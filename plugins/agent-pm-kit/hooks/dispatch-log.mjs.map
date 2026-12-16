@@ -1,7 +1,7 @@
 {
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/hooks/dispatch-log.mjs"],
-  "sourcesContent": ["import \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json PostToolUse `post-tool`, Stop `stop`): the code is lib/dispatch-log.ts.\nimport { main } from \"../lib/dispatch-log.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nawait main(platformOf(process.argv));\n"],
+  "sourcesContent": ["import \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json PreToolUse `pre-tool`, PostToolUse `post-tool`, Stop `stop`): the code is lib/dispatch-log.ts.\nimport { main } from \"../lib/dispatch-log.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nawait main(platformOf(process.argv));\n"],
   "mappings": ";;;;;;;;;;;;AAKA,MAAM,KAAK,WAAW,QAAQ,IAAI,CAAC;",
   "names": []
 }

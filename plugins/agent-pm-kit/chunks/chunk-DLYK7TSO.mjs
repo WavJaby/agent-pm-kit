@@ -4,7 +4,7 @@ import {
 } from "./chunk-JSB5YLDV.mjs";
 import {
   configDir
-} from "./chunk-BVE4724N.mjs";
+} from "./chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/lib/modules.ts
 import fs from "node:fs";
@@ -63,4 +63,4 @@ export {
   claudePreSplitImported,
   platformImported
 };
-//# sourceMappingURL=chunk-TNNJDZE4.mjs.map
+//# sourceMappingURL=chunk-DLYK7TSO.mjs.map

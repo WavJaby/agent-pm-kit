@@ -2,6 +2,29 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [0.1.29] - 2026-12-16
+
+### Added
+- `setup.py own-rules scan`: a read-only list of every section of your own global instruction files across Claude, Codex and Antigravity, with duplicates and same-title differences.
+
+### Changed
+- Own shared rules: a `.md` you put in `<state>/rules/shared/` now reaches Codex (override) and Antigravity (import file) as well as Claude; setup refuses to overwrite your file under a plugin rule name, sync keeps Antigravity's import files current, and the doctor flags an own file without its import file. Session-start sync leaves such a file too; the doctor names it.
+- Worker state notes leave git: they live at `<state>/state-notes/<project key>/<Task>.md` (`route.py note <task>` prints the path), are never committed, and a continuation worker reads the same file. An Antigravity headless worker cannot write there: it reports done / next / traps and the PM writes the file.
+- State notes are guarded by code. A dispatch whose `Task:` already has a running dispatch in the project is refused before it starts (hook on `Agent` and `delegate_task`, Claude and Codex; `worker_run start`). The note is deleted when the task ends (`done`, `abandoned`, a landing, `task_cancel`), never while a dispatch or attempt of it is open; `fail` keeps it. `docs_state.py show` lists leftover notes, `route.py note --remove <task>...` deletes them.
+- Codex writable roots: `setup.py apply --platform codex` takes `--writable-root personal=yes|no` and `--writable-root state-notes=yes|no` (repeatable) in place of `--store-root`; the output key is `writable_roots`.
+- Codex overrides stay current: setup records a hash of each Codex home's override inputs (its `AGENTS.md` + every `rules/shared/*.md`) as `inputs_sha` in `setup.json`, replacing `agents_md_sha`, and session start runs `setup.py sync` when it differs, so an edit to your own rule or `AGENTS.md` reaches Codex without a setup rerun; `compare` reports `inputs_changed` (was `agents_md_changed`). A record without the hash resyncs once. An `AGENTS.md` change no longer nudges; a missing or foreign override still does.
+- Codex worker briefs carry no paste: a Codex worker gets its note and worker rules from the Codex hooks setup installs (an untrusted Codex home is reported by the doctor); `session-note.mjs --worker-note --platform codex` is removed, Antigravity keeps the paste.
+
+### Fixed
+- Doctor's Codex hooks row recomputes each setup-written hook's trust hash: a hook whose definition changed after trust (Codex shows it Modified and skips it) warns with the re-trust step; a setup-recorded non-command handler is reported as a setup bug.
+- A worker run's liveness is its supervisor's identity, PID plus process start time recorded at launch, not a bare PID: a run whose PID was reused by an unrelated live process reads as `lost` in `list`, `wait` and `resume`; a live PID whose start time cannot be read fails the command instead of guessing.
+- Doctor reports a Codex hook trust hash it cannot verify instead of passing it.
+- Codex override: a delivered rule that is not installed no longer leaves a run of blank lines in `AGENTS.override.md`.
+- Migration `0.1.25_rules_split`: a failed run also removes the Antigravity import files of the own rules it moved into `shared/`.
+
+### Action needed
+- Codex users: rerun setup's Codex step and allow worker state notes (`--writable-root state-notes=yes`); without it a Codex worker asks for approval at each write of its state note.
+
 ## [0.1.28] - 2026-12-14
 
 ### Added

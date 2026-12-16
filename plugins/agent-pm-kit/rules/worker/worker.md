@@ -9,7 +9,7 @@ Applies when a PM started you. Never address the manager.
 Look it up or run it, also when that needs a request outside your sandbox: a request is normal work, not an exception. Memory only when neither works, tagged `recall`. One command per request, with one line of reason. Your role's row in the table of rule Roles, section Worker roles, still limits what you do.
 
 - May: commit in your own worktree; merge the default branch into your branch; download the project's declared packages; the project's full tests; read public pages (`curl`, `gh api`, web search).
-- May not unless the brief says so: push, land, release, merge into another branch, write to a shared branch. Never: credentials, system installs, writes outside your own worktree.
+- May not unless the brief says so: push, land, release, merge into another branch, write to a shared branch. Never: credentials, system installs, writes outside your own worktree and the paths your brief names.
 - Refused once: no second try; list every request, refused ones too, in your report.
 - No fetch path (tool missing, sandbox blocks): try another (`gh api`, `curl`, the page tool); none works: report the claim `unverified` with its URL, never as found.
 
@@ -23,7 +23,7 @@ Web search needs no request on any platform.
 
 ## Every role
 
-- Create the state note first where the brief names one; report under ~40 lines and ~1.5k characters unless the brief sets another size.
+- Create the state note first where the brief names one; it lives outside git, so never add it to a commit. Report under ~40 lines and ~1.5k characters unless the brief sets another size.
 - Scope: do the brief's work. Write only where the brief names: your worktree, your checkout's build directory (the project names how to find it), your scratch dir `.tmp/<task>/` (rules section Scratch files), and notes or logs under the path it names.
 - Scope covers links too: writing through a junction or symlink into another checkout's directories (build output, dependencies) is writing outside your scope; never create such links.
 - Intake: the session-start note's intake command, once per id on the brief's `Nodes:` line, before any other read.
@@ -37,5 +37,5 @@ Web search needs no request on any platform.
 - Options: ideal first, as if the project's rules and limits did not constrain it (Decision gate 2). Never propose bending a project rule (a deny ban, the platform layer, an environment-variable switch in product code, a hook bypass) without naming the rule it breaks.
 - Done: run the project's definition of done (named in its `CLAUDE.md`) before handing back, and report its verdict line, not an expectation. Exception: a stop at the context cap, below.
 - Context cap, soft: the session-start note's cap line (by the brief's `Kind:`); start wrapping up at its %.
-- At the cap: commit, write the state note (done / next / traps) at the path the brief names, then stop, or, when finishing in this context beats a fresh worker's restart, hand back `need <K>K: <reason>` (K = total context to finish, thousand tokens; with the id the cap message names). The PM extends and resumes you, or declines and continues with a fresh worker; never extend yourself. Do not run the definition of done: the worker that finishes runs it.
+- At the cap: commit your work, write the state note (done / next / traps) at the path the brief names, then stop, or, when finishing in this context beats a fresh worker's restart, hand back `need <K>K: <reason>` (K = total context to finish, thousand tokens; with the id the cap message names). The PM extends and resumes you, or declines and continues with a fresh worker; never extend yourself. Do not run the definition of done: the worker that finishes runs it.
 - End the report with a `Status:` line and the verdict lines.

@@ -28,6 +28,23 @@ def personal_index():
     return os.path.join(state_root(), "personal", "index", "INDEX.md")
 
 
+def dir_key(root):
+    """One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = lib/memory.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
+    return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))
+
+
+def state_notes_dir(state=None):
+    """-> <state>/state-notes: worker state notes, outside every checkout so none reaches git. A Codex writable root (setup.py WRITABLE_ROOTS)."""
+    return os.path.join(state or state_root(), "state-notes")
+
+
+def state_note_path(root, task, state=None):
+    """-> <state>/state-notes/<dir_key(root)>/<task>.md, the one place the note's path is built. root = the project root (linked worktree = its main checkout). ValueError: task is no file name."""
+    if task in ("", ".", "..") or re.search(r'[\s\\/<>:"|?*]', task):
+        raise ValueError(f"task {task!r}: want one token usable as a file name")
+    return os.path.join(state_notes_dir(state), dir_key(root), f"{task}.md")
+
+
 def codex_homes():
     """-> Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json; existing dirs only, deduplicated."""
     home = os.path.expanduser("~")

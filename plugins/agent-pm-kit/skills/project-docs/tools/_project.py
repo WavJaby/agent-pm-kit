@@ -1099,6 +1099,12 @@ def brief_nodes(text: str) -> list[str]:
     return [n for n in NODES_SEP.split(m.group(1)) if n] if m else []
 
 
+def running_dispatches(rows: list[dict]) -> dict[str, dict]:
+    """id -> dispatch row for each dispatch with no `report` row (any status); a re-dispatch of the id replaces the row."""
+    reported = {r.get("id") for r in rows if r.get("t") == "report"}
+    return {r.get("id"): r for r in rows if r.get("t") == "dispatch" and r.get("id") not in reported}
+
+
 def dispatch_nodes(row: dict) -> list[str]:
     """Nodes of a ledger `dispatch` row, split as `brief_nodes` splits: rows written before the comma split hold `a#V8b,`; normalised on read, the ledger stays append-only."""
     nodes = row.get("nodes")

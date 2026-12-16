@@ -25,7 +25,7 @@ import {
   renderHookOutput,
   role,
   sticky
-} from "../../../chunks/chunk-BVE4724N.mjs";
+} from "../../../chunks/chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts
 import { spawnSync } from "node:child_process";

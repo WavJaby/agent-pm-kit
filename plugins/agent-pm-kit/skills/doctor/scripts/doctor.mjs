@@ -9,7 +9,7 @@ import {
   configCommand,
   findExecutable,
   harnessStatus
-} from "../../../chunks/chunk-X7GFA7ZM.mjs";
+} from "../../../chunks/chunk-W65PPLN2.mjs";
 import {
   pluginRoot
 } from "../../../chunks/chunk-A2FJXY6R.mjs";
@@ -19,15 +19,15 @@ import {
 import {
   replyLanguageOf
 } from "../../../chunks/chunk-UMKRPMRU.mjs";
-import "../../../chunks/chunk-3J5C7ZSG.mjs";
-import "../../../chunks/chunk-JFUWRN4R.mjs";
+import "../../../chunks/chunk-XM3NRA6A.mjs";
+import "../../../chunks/chunk-MLG3VKKC.mjs";
 import {
   runBounded,
   toolArgv
 } from "../../../chunks/chunk-YI5Y6YAG.mjs";
 import {
   configDir
-} from "../../../chunks/chunk-BVE4724N.mjs";
+} from "../../../chunks/chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
 import fs3 from "node:fs";
@@ -80,6 +80,7 @@ function redactor(opts = {}) {
 }
 
 // plugins/agent-pm-kit/lib/doctor-checks.ts
+import crypto from "node:crypto";
 import fs2 from "node:fs";
 import os2 from "node:os";
 import path from "node:path";
@@ -112,6 +113,7 @@ var migrationsStaticFix = { kind: "offer", action: `Run migrate.py plan <ID> --p
 var rulesClaudeStaticFix = { kind: "offer", action: 'Run setup.py backup --config-dir "<cfg>", then setup.py apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
 var rulesCodexStaticFix = { kind: "offer", action: "Run setup.py backup --platform codex, then setup.py apply --platform codex --choice import.", owner: "agent-pm-kit" };
 var CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
+var trustFix = { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" };
 var hooksCodexStaticFix = { kind: "offer", action: `Run setup.py backup --platform codex, then setup.py hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
 var rulesAgyStaticFix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
 var configLinksStaticFix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
@@ -395,8 +397,17 @@ function classifyRulesClaude(out, setupRecord, ctx) {
   if (!setupRecord || typeof setupRecord.choice !== "string") {
     return { status: "warn", reason: "setup not run", fix: { kind: "offer", action: "/agent-pm-kit:setup", owner: "agent-pm-kit" } };
   }
-  if (setupRecord.choice === "skip") return { status: "pass", reason: "declined in setup", detail: "declined in setup" };
   const rows = parsed.value;
+  const shadowed = rows.filter((row) => row?.status === "shadowed").map((row) => String(row.path ?? row.rule ?? "unknown"));
+  if (shadowed.length) {
+    return {
+      status: "warn",
+      reason: `your own file ${shadowed[0]} holds a plugin rule name: that plugin rule is not installed`,
+      detail: { shadowed: shadowed.slice(0, 10) },
+      fix: { kind: "report", action: `Rename your file(s), or keep them (setup.py apply --keep), then run /agent-pm-kit:setup: ${shadowed.slice(0, 5).join(", ")}`, owner: "user" }
+    };
+  }
+  if (setupRecord.choice === "skip") return { status: "pass", reason: "declined in setup", detail: "declined in setup" };
   const foreign = rows.filter((row) => row?.status === "foreign");
   const missingCore = rows.filter((row) => !row?.module && row?.status !== "foreign" && row?.status !== "imported");
   const cfg = ctx?.cfg ?? "";
@@ -447,7 +458,7 @@ function classifyRulesCodex(out, ctx) {
       fix: { kind: "report", action: "Merge your AGENTS.override.md into AGENTS.md or move it aside, then rerun setup.", owner: "user" }
     };
   }
-  const changed = homes.filter((home2) => home2?.agents_md_changed === true).map((home2) => String(home2.dir ?? "unknown"));
+  const changed = homes.filter((home2) => home2?.inputs_changed === true).map((home2) => String(home2.dir ?? "unknown"));
   const absent = homes.filter((home2) => home2?.override === "absent").map((home2) => String(home2.dir ?? "unknown"));
   const olderSame = homes.flatMap((home2) => {
     const list = Array.isArray(home2?.older_pm_kit) ? home2.older_pm_kit : [];
@@ -455,7 +466,7 @@ function classifyRulesCodex(out, ctx) {
   });
   if (changed.length || absent.length || olderSame.length) {
     const parts = [];
-    if (changed.length) parts.push("AGENTS.md changed since setup");
+    if (changed.length) parts.push("AGENTS.override.md inputs changed since it was generated");
     if (absent.length) parts.push("AGENTS.override.md absent");
     if (olderSame.length) parts.push(`older pm-kit section(s) in AGENTS.md: ${olderSame.slice(0, 3).map((row) => row.section).join(", ")}`);
     const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "codex"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "codex", "--choice", "import"])}`;
@@ -470,7 +481,7 @@ var runRulesCodex = needsUv(async (ctx) => {
 var CODEX_EVENT_SNAKE = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PreCompact: "pre_compact", Stop: "stop" };
 function codexTrustedKeys(toml) {
   const unq = (k) => k.startsWith('"') ? JSON.parse(k) : k.slice(1, -1);
-  const out = /* @__PURE__ */ new Set();
+  const out = /* @__PURE__ */ new Map();
   let table = null;
   for (const raw of toml.split(/\r?\n/)) {
     const line = raw.trim();
@@ -484,11 +495,32 @@ function codexTrustedKeys(toml) {
       continue;
     }
     if (table === null) continue;
-    if (table && /^trusted_hash\s*=\s*["'][^"']+["']/.test(line)) out.add(table);
+    const hash = table ? line.match(/^trusted_hash\s*=\s*["']([^"']+)["']/) : null;
+    if (table && hash) out.set(table, hash[1]);
     const inl = !table && line.match(/^("(?:[^"\\]|\\.)*"|'[^']*')\s*=\s*\{(.*)\}\s*$/);
-    if (inl && /(^|[,{\s])trusted_hash\s*=\s*["'][^"']+["']/.test(inl[2])) out.add(unq(inl[1]));
+    const inlHash = inl ? inl[2].match(/(^|[,{\s])trusted_hash\s*=\s*["']([^"']+)["']/) : null;
+    if (inl && inlHash) out.set(unq(inl[1]), inlHash[2]);
   }
   return out;
+}
+var CODEX_MATCHER_EVENTS = /* @__PURE__ */ new Set(["PreToolUse", "PostToolUse", "SessionStart", "PreCompact"]);
+var CODEX_HOOK_HASH = /^sha256:[0-9a-f]{64}$/;
+var sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
+function codexHookHash(event, group, handlerIndex) {
+  const snake = CODEX_EVENT_SNAKE[event];
+  const h = Array.isArray(group.hooks) ? group.hooks[handlerIndex] : void 0;
+  if (!snake || !h || h.type !== "command" || typeof h.command !== "string") return null;
+  const handler = {
+    type: "command",
+    command: process.platform === "win32" && typeof h.commandWindows === "string" ? h.commandWindows : h.command,
+    timeout: Math.max(1, typeof h.timeout === "number" ? h.timeout : 600),
+    async: h.async === true
+  };
+  if (typeof h.statusMessage === "string") handler.statusMessage = h.statusMessage;
+  if (h.additionalContextLimit !== void 0 && h.additionalContextLimit !== 2500) handler.additionalContextLimit = h.additionalContextLimit;
+  const identity = { event_name: snake, hooks: [handler] };
+  if (CODEX_MATCHER_EVENTS.has(event) && typeof group.matcher === "string") identity.matcher = group.matcher;
+  return "sha256:" + crypto.createHash("sha256").update(JSON.stringify(sortKeys(identity))).digest("hex");
 }
 function classifyCodexHooks(recorded, homes) {
   if (!homes.length) return { status: "not tested", reason: "no Codex home" };
@@ -497,7 +529,7 @@ function classifyCodexHooks(recorded, homes) {
     return process.platform === "win32" ? n.toLowerCase() : n;
   };
   const rec = new Map(Object.entries(recorded ?? {}).map(([h, g]) => [fold(h), g]));
-  const missing = [], untrusted = [], unset = [];
+  const missing = [], untrusted = [], stale = [], unverifiable = [], setupBug = [], unset = [];
   for (const h of homes) {
     const own = rec.get(fold(h.home));
     if (!own) {
@@ -505,9 +537,9 @@ function classifyCodexHooks(recorded, homes) {
       continue;
     }
     const file = path.join(h.home, "hooks.json");
-    const trusted = new Set([...codexTrustedKeys(h.toml)].map((k) => {
+    const trusted = new Map([...codexTrustedKeys(h.toml)].map(([k, hash]) => {
       const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/);
-      return m ? `${fold(m[1])}:${m[2]}` : k;
+      return [m ? `${fold(m[1])}:${m[2]}` : k, hash];
     }));
     const events = h.hooks?.hooks ?? {};
     for (const [ev, group] of Object.entries(own)) {
@@ -519,14 +551,25 @@ function classifyCodexHooks(recorded, homes) {
       }
       const handlers = group.hooks ?? [];
       for (let j = 0; j < handlers.length; j++) {
-        if (!trusted.has(`${fold(file)}:${CODEX_EVENT_SNAKE[ev] ?? ev}:${i}:${j}`)) untrusted.push(`${file} ${ev}`);
+        const hash = codexHookHash(ev, group, j);
+        if (hash === null) {
+          setupBug.push(`${file} ${ev}`);
+          continue;
+        }
+        const stored = trusted.get(`${fold(file)}:${CODEX_EVENT_SNAKE[ev]}:${i}:${j}`);
+        if (stored === void 0) untrusted.push(`${file} ${ev}`);
+        else if (!CODEX_HOOK_HASH.test(stored)) unverifiable.push(`${file} ${ev}`);
+        else if (stored !== hash) stale.push(`${file} ${ev}`);
       }
     }
   }
-  const detail = { missing, untrusted, not_installed: unset };
+  const detail = { missing, untrusted, stale, unverifiable, setup_bug: setupBug, not_installed: unset };
   if (missing.length) return { status: "fail", reason: `${missing.length} agent-pm-kit hook group(s) missing from hooks.json`, detail, fix: hooksCodexStaticFix };
+  if (setupBug.length) return { status: "fail", reason: `${setupBug.length} agent-pm-kit hook(s) recorded with a non-command handler: setup bug`, detail, fix: hookFix };
   if (unset.length === homes.length) return { status: "warn", reason: "Codex hooks not installed", detail, fix: hooksCodexStaticFix };
-  if (untrusted.length) return { status: "warn", reason: `${untrusted.length} agent-pm-kit hook(s) not trusted: ${CODEX_TRUST_STEP}`, detail, fix: { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" } };
+  if (untrusted.length) return { status: "warn", reason: `${untrusted.length} agent-pm-kit hook(s) not trusted: ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
+  if (stale.length) return { status: "warn", reason: `${stale.length} agent-pm-kit hook(s) modified since trusted: ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
+  if (unverifiable.length) return { status: "warn", reason: `${unverifiable.length} agent-pm-kit hook(s) unverifiable: stored trust hash format unknown (Codex changed its hashing?); ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
   if (unset.length) return { status: "warn", reason: `Codex hooks not installed in ${unset.join(", ")}`, detail, fix: hooksCodexStaticFix };
   return { status: "pass", reason: "hooks present and trusted" };
 }
@@ -570,17 +613,19 @@ function classifyRulesAntigravity(out, ctx) {
       fix: { kind: "report", action: "Move conflicting rule file(s) aside or fix unparseable T3 rules.json, then rerun setup.", owner: "user" }
     };
   }
-  const absentFiles = files.filter((row) => row?.status === "absent" && (expected === null || expected.has(String(row.rule ?? ""))));
+  const ownAbsent = files.filter((row) => row?.status === "absent" && row?.own === true);
+  const absentFiles = files.filter((row) => row?.status === "absent" && row?.own !== true && (expected === null || expected.has(String(row.rule ?? ""))));
   const missingT3 = t3.filter((row) => row?.status === "missing");
-  if (absentFiles.length || missingT3.length) {
+  if (absentFiles.length || ownAbsent.length || missingT3.length) {
     const parts = [];
     if (absentFiles.length) parts.push(`absent rule(s): ${absentFiles.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
+    if (ownAbsent.length) parts.push(`own rule(s) without import file: ${ownAbsent.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
     if (missingT3.length) parts.push(`T3 rules.json missing entry (${missingT3.length})`);
     const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "antigravity"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
     return {
       status: "warn",
       reason: parts.join("; "),
-      detail: { absent: absentFiles.map((row) => row.rule), t3Missing: missingT3.map((row) => row.dir) },
+      detail: { absent: absentFiles.map((row) => row.rule), own: ownAbsent.map((row) => row.rule), t3Missing: missingT3.map((row) => row.dir) },
       fix: { kind: "offer", action, owner: "agent-pm-kit" }
     };
   }

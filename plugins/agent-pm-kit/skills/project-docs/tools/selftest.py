@@ -3561,6 +3561,13 @@ def routing_audit_leg(tmp: Path) -> None:
     log.write_text("".join(json.dumps(r) + "\n" for r in [disp(1.0, "alpha", c1), disp(3.0, "beta", c2), disp(5.0, "gamma", c1), disp(6.0, "delta", c1)]), encoding="utf-8")
     check("show: 4 open attempts -> count 4, the 3 oldest named by open time",
           routing() == ["routing 4 open attempt(s), this project; oldest: alpha, beta, gamma (route.py audit)"], str(routing()))
+    notes = log.parent.parent / "state-notes" / re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(here))
+    notes.mkdir(parents=True)
+    for task in ("alpha", "stray"):
+        (notes / f"{task}.md").write_text("x", encoding="utf-8")
+    check("show: a state note whose task has no open attempt and no running dispatch is a leftover with its remove command; an open task's is not",
+          routing()[1:] == ["routing 1 leftover state note(s): stray (no outcome); remove those no continuation will read: route.py note --remove stray"], str(routing()))
+    shutil.rmtree(notes)
     log.unlink()
     private = root / "docs" / PRIVATE
     plan = private / "plan" / "p.md"

@@ -4,11 +4,13 @@ Load when the PM runs on Codex under T3 Code: its T3 tools are `mcp__t3_code_dir
 
 Sandbox: the PM's shell has no network, and plain `uv` and `git commit` are denied. Each needs a one-command escalation request (`sandbox_permissions: require_escalated` + one-line justification, `rules/worker/worker.md` *Reach*): the delegation scripts (`uv run --no-project ...`) and any network read. One request per command.
 
+State notes (SKILL §4): `<state>/state-notes` is outside the workspace. A Codex worker writes there without a request only when setup's Codex step added it to `writable_roots` (`--writable-root state-notes=yes`; probe 2026-12-14, T3-delegated `gpt-6-luna`: a listed root was writable, an unlisted sibling denied); otherwise each write takes an escalation request.
+
 ## Start a worker
 No native subagent on Codex: every worker is `mcp__t3_code_direct__delegate_task`, model and effort in `target` and `target.options` (`reasoningEffort` for a Codex model). `isolation: "worktree"` for repo-writing roles; async (no `mode: "wait"`), so the report arrives as a task notification. The native-`Agent` branch of `references/t3.md` does not apply.
 
 ## Start a worker on another provider
-As `references/t3.md`: `delegate_task` with that provider's model in `target`, its brief the SKILL §4 paste. A Claude-model worker is the same call with the Claude provider.
+As `references/t3.md`: `delegate_task` with that provider's model in `target`, its brief an ordinary brief (rules and note from its hooks, SKILL §4). A Claude-model worker is the same call with the Claude provider.
 
 ## Route a worker to an account
 As `references/t3.md`: `delegate_task` with `providerInstanceId`.

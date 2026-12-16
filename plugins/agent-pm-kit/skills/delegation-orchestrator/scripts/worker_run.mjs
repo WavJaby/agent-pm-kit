@@ -12,7 +12,11 @@ import {
   configCommand,
   harnessStatus,
   isHarnessName
-} from "../../../chunks/chunk-X7GFA7ZM.mjs";
+} from "../../../chunks/chunk-W65PPLN2.mjs";
+import {
+  workerNote
+} from "../../../chunks/chunk-6VQEEFU5.mjs";
+import "../../../chunks/chunk-XYARL3IQ.mjs";
 import {
   startDetached
 } from "../../../chunks/chunk-EZQ53UGW.mjs";
@@ -22,24 +26,25 @@ import {
 import {
   parseBrief,
   record
-} from "../../../chunks/chunk-2GMYWKMQ.mjs";
+} from "../../../chunks/chunk-MNBRA34Z.mjs";
 import {
   LOCK_WAIT_MS,
   acquire,
   release,
   writeFileAtomic
 } from "../../../chunks/chunk-ETIMHWVS.mjs";
+import "../../../chunks/chunk-DLYK7TSO.mjs";
 import {
   effective
-} from "../../../chunks/chunk-3J5C7ZSG.mjs";
+} from "../../../chunks/chunk-XM3NRA6A.mjs";
 import {
   candidates
-} from "../../../chunks/chunk-JFUWRN4R.mjs";
+} from "../../../chunks/chunk-MLG3VKKC.mjs";
 import "../../../chunks/chunk-F53IDPRV.mjs";
 import {
   killProcessTree
 } from "../../../chunks/chunk-YI5Y6YAG.mjs";
-import "../../../chunks/chunk-BVE4724N.mjs";
+import "../../../chunks/chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/lib/worker-run.ts
 import { spawn, spawnSync } from "node:child_process";
@@ -107,7 +112,21 @@ function alive(pid) {
     throw e;
   }
 }
-var supervised = (run) => alive(run.supervisor_pid ?? run.launcher_pid);
+function selfStart() {
+  const started = processStart(process.pid);
+  if (!started) throw new Error("cannot read this process's start time");
+  return started;
+}
+function owned(pid, started) {
+  if (!pid || !alive(pid)) return false;
+  const now = processStart(pid);
+  if (now === null) {
+    if (!alive(pid)) return false;
+    throw new Error(`cannot read start time of PID ${pid}`);
+  }
+  return now === started;
+}
+var supervised = (run) => run.supervisor_pid !== null ? owned(run.supervisor_pid, run.supervisor_started) : owned(run.launcher_pid, run.launcher_started);
 function processStart(pid) {
   const opts = { encoding: "utf8", windowsHide: true, timeout: PROCESS_QUERY_MS };
   if (process.platform === "win32") {
@@ -226,14 +245,8 @@ function removeWorktree(project, worktree, branch) {
   }
   if (branchExists(project, `refs/heads/${branch}`)) git(project, "branch", "-D", "--", branch);
 }
-function workerNote(root, project, harness) {
-  const result = spawnSync(process.execPath, [path.join(root, "hooks", "session-note.mjs"), "--worker-note", "--platform", harness, project], {
-    cwd: project,
-    encoding: "utf8",
-    windowsHide: true
-  });
-  if (result.status !== 0) throw result.error ?? new Error(`worker note: ${lastLine(result.stderr || result.stdout) ?? result.status}`);
-  return result.stdout.trimEnd();
+function workerNote2(root, project, harness) {
+  return workerNote(project, harness, root);
 }
 function spawnWorker(dir, run) {
   const spec = HARNESS_TABLE[run.harness];
@@ -333,6 +346,7 @@ async function supervise(dir) {
     locked(runLock(dir), () => {
       if (fs.existsSync(completion(dir))) return;
       run.supervisor_pid = process.pid;
+      run.supervisor_started = selfStart();
       if (!fs.existsSync(stopFile(dir))) {
         started = spawnWorker(dir, run);
         run.child_pid = started.child.pid ?? null;
@@ -396,7 +410,8 @@ async function start(root, entry, args) {
   if (values.from !== void 0 && !useWorktree) throw new UsageError("--from needs --isolation worktree");
   const repo = useWorktree ? repoFor(project, values.from) : null;
   if (repo) git(project, "check-ref-format", `refs/heads/${task}-1`);
-  const text = spec.injectsBriefNotes ? [workerNote(root, project, validHarness), ...repo ? [WORKTREE_NOTE] : [], brief].filter(Boolean).join("\n\n") : brief;
+  const text = spec.injectsBriefNotes ? [workerNote2(root, project, validHarness), ...repo ? [WORKTREE_NOTE] : [], brief].filter(Boolean).join("\n\n") : brief;
+  const launcherStarted = selfStart();
   const { id, dir } = claim(project, task);
   const run = {
     id,
@@ -411,7 +426,9 @@ async function start(root, entry, args) {
     base: null,
     network: values.network ?? false,
     launcher_pid: process.pid,
+    launcher_started: launcherStarted,
     supervisor_pid: null,
+    supervisor_started: null,
     child_pid: null,
     child_started: null,
     started: (/* @__PURE__ */ new Date()).toISOString(),
@@ -550,6 +567,7 @@ async function resume(mode, root, entry, args) {
     }
     const executable = spec.resolveExecutable();
     const prompt = mode === "answer" ? rawText.startsWith("CONSULT-ANSWER:") ? rawText : `CONSULT-ANSWER: ${rawText}` : rawText;
+    const launcherStarted = selfStart();
     const { id, dir } = claimAttempt(chainId, latest.num + 1);
     const run = {
       id,
@@ -565,7 +583,9 @@ async function resume(mode, root, entry, args) {
       base,
       network: firstRun.network,
       launcher_pid: process.pid,
+      launcher_started: launcherStarted,
       supervisor_pid: null,
+      supervisor_started: null,
       child_pid: null,
       child_started: null,
       started: (/* @__PURE__ */ new Date()).toISOString(),

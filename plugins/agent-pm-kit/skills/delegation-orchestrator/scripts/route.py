@@ -9,6 +9,7 @@ trial [MODEL ANSWER] [--cap EFFORT] [--part KIND[:EFFORT] ...]: list trials or r
 offer [--refresh]: print the discovered offered model list; --refresh runs `agy models` first.
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
+note TASK... [--project DIR] [--remove]: print each task's state-note path (_paths.state_note_path), which the PM writes into the brief; route_log deletes the file when the task ends (route_log.drop_notes). --remove deletes a leftover `docs_state.py show` lists; refused, nothing deleted, while a named task has an open attempt or a running dispatch.
 
 Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
@@ -925,6 +926,21 @@ def cmd_audit(a):
     _log_cli(a, ["audit"] + (["--all"] if a.all else []) + (["--project", a.project] if a.project else []))
 
 
+def cmd_note(a):
+    root = rl.caller_project(a.project)
+    if root == rl.LEGACY:
+        raise ValueError("note: --project wants a repo dir")
+    paths = [_paths.state_note_path(root, task, a.state) for task in a.task]
+    if a.remove:
+        live = sorted(set(a.task) & rl.live_tasks(root, rl.read_rows(a.state)[0]))
+        if live:
+            raise ValueError(f"note --remove: open attempt or running dispatch of {', '.join(live)}; nothing deleted")
+        for p in paths:
+            if os.path.exists(p):
+                os.remove(p)
+    print("\n".join(p.replace(os.sep, "/") for p in paths))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--state", help="state root (default ~/.agent-pm-kit)")
@@ -958,6 +974,11 @@ def main(argv=None):
     u.add_argument("--project", help="project dir (default: the current dir's project root); '?' = rows without a project")
     u.add_argument("--all", action="store_true", help="every project, '?' included")
     u.set_defaults(run=cmd_audit)
+    n = sub.add_parser("note", help="print a task's state-note path; --remove deletes a leftover note")
+    n.add_argument("task", nargs="+")
+    n.add_argument("--remove", action="store_true", help="delete the notes; refused while a task has an open attempt or a running dispatch")
+    n.add_argument("--project", help="project dir (default: the current dir's project root)")
+    n.set_defaults(run=cmd_note)
     a = ap.parse_args(argv)
     try:
         a.run(a)

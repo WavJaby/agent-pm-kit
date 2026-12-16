@@ -160,7 +160,7 @@ def label(path, width=60):
             text = c if isinstance(c, str) else " ".join(p.get("text", "") for p in c if isinstance(p, dict))
             text = " ".join(text.split())
             # T3 prefixes every brief with the same role sentence; the state-note / brief file name the brief cites is the task's name
-            m = re.search(r"(?:state|briefs)[\\/]+([\w.-]+?)\.md", text)
+            m = re.search(r"(?:state-notes[\\/]+[\w-]+|state|briefs)[\\/]+([\w.-]+?)\.md", text)
             if m:
                 return m.group(1)
             if text and not text.startswith("<"):

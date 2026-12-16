@@ -1939,7 +1939,7 @@ def plan_selftest():
         check("quota_fit --by-task per plan", w5 == truth and sorted(est) == [36.0, 36.0, 72.0, 90.0], f"weights {w5} est {est}")
         loads.clear()
         with tempfile.TemporaryDirectory() as d:  # an empty icons dir: the marks fall back to letters
-            page, tabs = qr.report(types.SimpleNamespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"], ledger=None), icon_dir=d)
+            page, tabs = qr.report(types.SimpleNamespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"], ledger=None), now=datetime.fromtimestamp(base + 6 * 3600), icon_dir=d)  # fixture end: by the wall clock the rows leave the default 30 d range and the All tab draws nothing
             f = os.path.join(d, "report.html")
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write(page)

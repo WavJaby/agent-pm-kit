@@ -11,7 +11,7 @@ import {
   platformOf,
   platformTools,
   readHookStdin
-} from "../chunks/chunk-BVE4724N.mjs";
+} from "../chunks/chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/lib/hook-run.ts
 import { spawn } from "node:child_process";

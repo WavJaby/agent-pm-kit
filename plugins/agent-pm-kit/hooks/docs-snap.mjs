@@ -9,7 +9,7 @@ import {
 import {
   platformOf,
   readHookEvent
-} from "../chunks/chunk-BVE4724N.mjs";
+} from "../chunks/chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/lib/docs-snap.ts
 import { spawnSync } from "node:child_process";

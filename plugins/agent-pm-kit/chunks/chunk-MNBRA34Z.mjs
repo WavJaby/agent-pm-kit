@@ -22,10 +22,11 @@ import {
 import {
   PM,
   addContext,
+  deny,
   readHookEvent,
   role,
   sticky
-} from "./chunk-BVE4724N.mjs";
+} from "./chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/lib/dispatch-log.ts
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -54,11 +55,15 @@ function parseBrief(text) {
 function parseRouting(text) {
   return { kind: KIND_LINE.exec(text)?.[1] ?? null, reason: ROUTE_LINE.exec(text)?.[1] ?? null };
 }
+function briefText(p) {
+  const input = p.tool?.input;
+  return String((p.tool?.kind === "dispatch-native" ? input?.prompt : input?.task) ?? "");
+}
 function routingInput(p, ts = Date.now()) {
   const agent = p.tool?.kind === "dispatch-native";
   if (!agent && p.tool?.kind !== "dispatch-t3") return null;
   const input = p.tool?.input ?? {};
-  const text = String(agent ? input.prompt ?? "" : input.task ?? "");
+  const text = briefText(p);
   const { kind, reason } = parseRouting(text);
   if (!kind) return null;
   const target = agent ? {} : input.target ?? {};
@@ -182,15 +187,22 @@ function consultRows(p, answer, ledgerRows, ts = (/* @__PURE__ */ new Date()).to
 var consultRow = (session, id, answer, ts) => ({ t: "consult", ts, session: session ?? null, id, ...answer.thread ? { thread: answer.thread } : {}, answers: answer.answers, ...answer.resumed ? { resumed: answer.resumed } : {} });
 var consultBy = (answers) => answers.some((x) => x.trimStart().startsWith(REVIEW_MARK)) ? "review" : "pm";
 var reportRow = (session, id, status, ts, extra = {}) => ({ t: "report", ts, session: session ?? null, id, status, ...extra });
+function runningDispatches(ledgerRows) {
+  const reported = new Set(ledgerRows.filter((r) => r.t === "report").map((r) => r.id));
+  return ledgerRows.filter((r) => r.t === "dispatch" && !reported.has(r.id));
+}
+function taskBusy(ledgerRows, task) {
+  const d = task === null ? void 0 : runningDispatches(ledgerRows).findLast((r) => r.task === task);
+  if (!d) return "";
+  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with docs_state.py rec close {"${d.id}": "<reason>"}; separate work takes its own Task: name.`;
+}
 function cancelRows(p, ledgerRows, ts = (/* @__PURE__ */ new Date()).toISOString()) {
   const text = mcpText(p.tool?.response);
   if (typeof text !== "string") throw new Error("task_cancel result without text");
   const r = JSON.parse(text);
   if (typeof r.taskId !== "string" || typeof r.status !== "string") throw new Error("task_cancel result without taskId or status");
   const id = attemptOf(ledgerRows, r.taskId);
-  const dispatched = ledgerRows.some((x) => x.t === "dispatch" && x.id === id);
-  const reported = ledgerRows.some((x) => x.t === "report" && x.id === id);
-  if (r.status !== "cancel_requested" || !dispatched || reported) return [];
+  if (r.status !== "cancel_requested" || !runningDispatches(ledgerRows).some((x) => x.id === id)) return [];
   const rawReason = p.tool?.input?.reason;
   const reason = typeof rawReason === "string" ? rawReason.trim() || void 0 : void 0;
   return [reportRow(p.sessionId, id, "cancelled", ts, { reason })];
@@ -350,6 +362,8 @@ async function record(event, obj, ts = (/* @__PURE__ */ new Date()).toISOString(
     if (event === "dispatch") {
       if (dispatch) throw new Error(`duplicate dispatch id ${obj.id}`);
       rows = postToolRows(dispatchEvent, ts);
+      const busy = taskBusy(ledger, rows[0].task);
+      if (busy) throw new Error(busy);
       rows[0].tool = "headless";
       if (obj.worktree !== void 0) rows[0].worktrees = [{ path: obj.worktree }];
     } else {
@@ -373,9 +387,17 @@ async function record(event, obj, ts = (/* @__PURE__ */ new Date()).toISOString(
   return notes.filter(Boolean).join("\n\n");
 }
 async function runMode(mode, platform) {
-  if (mode !== "stop" && mode !== "post-tool") throw new Error(`unknown mode ${mode}`);
+  if (mode !== "stop" && mode !== "post-tool" && mode !== "pre-tool") throw new Error(`unknown mode ${mode}`);
   const p = readHookEvent(platform);
   if (role(p) !== PM) return;
+  if (mode === "pre-tool") {
+    const root = projectRoot(p.cwd ?? process.cwd());
+    if (root === null || !stateOn(root)) return;
+    const ledger = readLedger(docsPaths(root).ledger);
+    const busy = taskBusy([...ledger, ...stopRows(p, ledger)], parseBrief(briefText(p)).task);
+    if (busy) deny(p, busy);
+    return;
+  }
   const notes = [];
   try {
     if (mode === "post-tool") {
@@ -422,9 +444,7 @@ async function ledgerWrite(mode, p, notes) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
     if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0].answers))));
   } else if (mode === "post-tool" && !cancel && !answer) {
-    const input = p.tool?.input;
-    const text = String((p.tool?.kind === "dispatch-native" ? input?.prompt : input?.task) ?? "");
-    const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text)]);
+    const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, briefText(p))]);
     notes.push(migration, warning);
   }
 }
@@ -442,4 +462,4 @@ export {
   record,
   main
 };
-//# sourceMappingURL=chunk-2GMYWKMQ.mjs.map
+//# sourceMappingURL=chunk-MNBRA34Z.mjs.map

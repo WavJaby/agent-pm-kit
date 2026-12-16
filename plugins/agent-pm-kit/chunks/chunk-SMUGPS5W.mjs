@@ -85,6 +85,9 @@ function citationParts(text) {
 function addContext({ platform, event }, text) {
   process.stdout.write(renderHookOutput(platform, { kind: "context", event, text }));
 }
+function deny(ev, reason) {
+  process.stdout.write(renderHookOutput(ev.platform, { kind: "deny", reason }));
+}
 function block(ev, reason) {
   process.stdout.write(renderHookOutput(ev.platform, { kind: "block", reason }));
 }
@@ -405,6 +408,8 @@ function render(output) {
       return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
     case "block":
       return JSON.stringify({ decision: "block", reason: output.reason });
+    case "deny":
+      return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
     case "notice":
       return JSON.stringify({ systemMessage: output.message });
   }
@@ -842,6 +847,8 @@ function render2(output) {
       return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
     case "block":
       return JSON.stringify({ decision: "block", reason: output.reason });
+    case "deny":
+      return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
     case "notice":
       return JSON.stringify({ systemMessage: output.message });
   }
@@ -849,6 +856,7 @@ function render2(output) {
 function merge(outputs, event) {
   let blocked = false;
   const reasons = [];
+  const denials = [];
   const notices = [];
   const contexts = [];
   const texts = [];
@@ -880,7 +888,11 @@ function merge(outputs, event) {
     }
     const hso = o.hookSpecificOutput;
     if (hso !== null && typeof hso === "object" && !Array.isArray(hso)) {
-      const ctx = hso.additionalContext;
+      const { additionalContext: ctx, permissionDecision, permissionDecisionReason: why } = hso;
+      if (permissionDecision === "deny" && typeof why === "string" && why) {
+        denials.push(why);
+        used = true;
+      }
       if (typeof ctx === "string" && ctx) {
         contexts.push(ctx);
         used = true;
@@ -896,7 +908,13 @@ function merge(outputs, event) {
     out.reason = reasons.join("\n\n");
   }
   if (notices.length > 0) out.systemMessage = notices.join("\n");
-  if (contexts.length > 0) out.hookSpecificOutput = { hookEventName: event, additionalContext: contexts.join("\n\n") };
+  if (contexts.length > 0 || denials.length > 0) {
+    out.hookSpecificOutput = {
+      hookEventName: event,
+      ...denials.length > 0 ? { permissionDecision: "deny", permissionDecisionReason: denials.join("\n\n") } : {},
+      ...contexts.length > 0 ? { additionalContext: contexts.join("\n\n") } : {}
+    };
+  }
   return JSON.stringify(out);
 }
 function startPayload(payload) {
@@ -984,7 +1002,6 @@ function platformOf(argv) {
 }
 
 export {
-  PLATFORM_NAMES,
   HOOK_EVENT_NAMES,
   platformAdapter,
   dispatchedPlatform,
@@ -1000,7 +1017,8 @@ export {
   role,
   replyIsRead,
   addContext,
+  deny,
   block,
   configDir
 };
-//# sourceMappingURL=chunk-BVE4724N.mjs.map
+//# sourceMappingURL=chunk-SMUGPS5W.mjs.map

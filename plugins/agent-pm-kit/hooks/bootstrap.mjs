@@ -9,11 +9,12 @@ import {
   stateRoot
 } from "../chunks/chunk-JSB5YLDV.mjs";
 import {
+  codexStale,
   preSplit,
   rulesSha,
   setUnchanged,
   staleCopies
-} from "../chunks/chunk-B7YHCNZO.mjs";
+} from "../chunks/chunk-XYARL3IQ.mjs";
 import {
   startDetached
 } from "../chunks/chunk-EZQ53UGW.mjs";
@@ -23,10 +24,10 @@ import {
 import {
   writeFileAtomic
 } from "../chunks/chunk-ETIMHWVS.mjs";
-import "../chunks/chunk-TNNJDZE4.mjs";
+import "../chunks/chunk-DLYK7TSO.mjs";
 import {
   candidates
-} from "../chunks/chunk-JFUWRN4R.mjs";
+} from "../chunks/chunk-MLG3VKKC.mjs";
 import {
   runTool,
   toolArgv
@@ -39,7 +40,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-BVE4724N.mjs";
+} from "../chunks/chunk-SMUGPS5W.mjs";
 
 // plugins/agent-pm-kit/lib/bootstrap.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -317,19 +318,13 @@ function syncRules(state, root) {
   if (rulesSplitPending(state, done)) return false;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const imports = [done.choice === "import" ? done.rules_sha : shipped, ...Object.keys(PLATFORM_NAME).map((p) => done.platforms?.[p]?.choice === "import" ? done.platforms[p].rules_sha : shipped)];
-  if (!staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
+  const override = Array.isArray(done.installed) && codexStale(state, done).sync.length > 0;
+  if (!override && !staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
   const [cmd, ...args] = toolArgv(path4.join(root, "tools", "setup.py"), ["sync"]);
   startDetached(cmd, args);
   return true;
 }
 var PLATFORM_NAME = { antigravity: "Antigravity", codex: "Codex" };
-var agentsSha = (dir) => {
-  try {
-    return createHash2("sha256").update(fs4.readFileSync(path4.join(dir, "AGENTS.md"))).digest("hex");
-  } catch {
-    return null;
-  }
-};
 function t3Lacking() {
   const base = path4.join(home(), ".t3", "userdata", "providers", "antigravity");
   const key = (p) => process.platform === "win32" ? canonPath(p).toLowerCase() : canonPath(p);
@@ -356,7 +351,7 @@ function platformNudge(state, root) {
     const rec = done.platforms?.[p];
     if (rec?.choice !== "import") continue;
     if (rec.rules_sha !== shipped && !setUnchanged(root, done)) details.add(`${name}: rules written from an earlier rule set`);
-    for (const [home2, h] of Object.entries(rec.homes ?? {})) if (h?.agents_md_sha !== agentsSha(home2)) details.add(`${name}: AGENTS.md changed since setup wrote its override`);
+    if (p === "codex" && codexStale(state, done).blocked.length) details.add(`${name}: AGENTS.override.md is missing or not setup's, and its inputs changed`);
     if (p === "antigravity") for (const id of t3Lacking()) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
   }
   const list = [...details].join("; ");
