@@ -133,20 +133,21 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
       ["language-note.mjs", "--platform"],
       ["config-links.mjs", "session-start"],
       ["role-rules.mjs", "--platform"],
+      ["project-rules.mjs", "--platform"],
       ["project-state.mjs", "session-start"],
       ["pace.mjs", "prompt"],
       ["project-state.mjs", "prompt"],
       ["notes-stop.mjs", "prompt"],
     ],
   );
-  // First 7 carry rewritten SessionStart(startup) stdin; last 3 carry original UserPromptSubmit stdin; all target --platform codex.
-  for (const e of firstEntries.slice(0, 7)) {
+  // First 8 carry rewritten SessionStart(startup) stdin; last 3 carry original UserPromptSubmit stdin; all target --platform codex.
+  for (const e of firstEntries.slice(0, 8)) {
     const p = JSON.parse(e.stdin);
     assert.equal(p.hook_event_name, "SessionStart");
     assert.equal(p.source, "startup");
     assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
   }
-  for (const e of firstEntries.slice(7)) {
+  for (const e of firstEntries.slice(8)) {
     assert.equal(JSON.parse(e.stdin).hook_event_name, "UserPromptSubmit");
     assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
   }

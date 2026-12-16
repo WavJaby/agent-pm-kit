@@ -1508,7 +1508,8 @@ CODEX_HOOK_TIMEOUT = CODEX_HOOK_ENTRY_MAX + CODEX_HOOK_START  # seconds; a chang
 # Past a handler's additionalContextLimit Codex writes its additionalContext to a temp file and gives the model a truncated preview (unset = 2,500; 0 = never; codex-rs/hooks/src/output_spill.rs).
 # hooks.json key `additionalContextLimit`: codex-rs/protocol/src/hooks.rs HookHandlerConfig::Command; tokens = UTF-8 bytes / 4 (codex-rs/utils/string/src/truncate.rs approx_token_count).
 # The dispatcher merges every entry of an event into one output -> one limit holds them all. Measured PM first-prompt note, every rule module, full ledger: 3,665 tokens English, 5,958 Chinese; a live run 4,327.
-# Ceiling of the entries' own char caps: rules 9,000 ASCII + project state 10,000 all CJK (3 bytes each) + 2,000 other -> (9,000 + 30,000 + 2,000) / 4 = 10,250. Above it, not 0: a runaway note still goes to a file.
+# Ceiling of the entries' own char caps: rules 9,000 + project rules 9,000, both ASCII, + project state 10,000 all CJK (3 bytes each) + 2,000 other -> (18,000 + 30,000 + 2,000) / 4 = 12,500.
+# Past the limit only with every cap full at once. A limit, not 0: that case, like a runaway note, goes to a file.
 CODEX_CONTEXT_LIMIT = 12_000
 CODEX_CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")  # the events that emit additionalContext; on PreCompact / Stop Codex warns and ignores the key (hooks/src/engine/discovery.rs)
 CODEX_TRUST_STEP = "trust the agent-pm-kit hooks once per Codex home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks"

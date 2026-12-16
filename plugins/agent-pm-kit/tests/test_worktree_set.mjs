@@ -306,3 +306,43 @@ test("a member never writes main's ledger: a doc move that would rewrite it and 
     assert.match(migrate.out, /not a linked worktree/);
     for (const dir of [main("docs/.agent"), path.join(wt, "docs/.agent")]) assert.equal(fs.readFileSync(path.join(dir, ".ledger.jsonl"), "utf8").replaceAll("\r", ""), row, dir);
   }));
+
+const RULE = "---\ntrigger: always_on\n---\nr\n";
+
+test("project rules: a new set and a landed .agents regenerate .claude and commit it; a rerun refreshes nothing", { timeout: LIMIT }, fixture(({ main, put, git, ok, create }) => {
+  put(".claude/.gitignore", "settings.local.json\n");
+  git(main(".claude"), "init", "-q", "-b", "main");
+  git(main(".claude"), "add", "-A");
+  git(main(".claude"), "commit", "-q", "-m", "baseline");
+  put(".gitignore", "/docs/.agent/\n/.agents/\n/.claude/\n/vendored/\n/node_modules/\n");
+  git(main("."), "commit", "-q", "-am", "ignore .claude");
+
+  const wt = create("task-1");
+  const member = (p) => path.join(wt, p);
+  const md = (dir) => fs.readFileSync(path.join(dir, "CLAUDE.md"), "utf8");
+  assert.match(md(member(".claude")), /^<!-- agent-pm-kit:generated [^\n]*\n\n@\.\.\/\.agents\/AGENTS\.md\n$/);
+  for (const p of [".", ".claude", ".agents"]) assert.equal(git(member(p), "status", "--porcelain"), "", p);
+  assert.equal(git(member(".claude"), "log", "-1", "--format=%s"), "chore(rules): regenerate from .agents");
+  assert.equal(fs.existsSync(main(".claude/CLAUDE.md")), false); // main's is written at land
+
+  edit(wt, ".agents/rules/a.md", RULE);
+  ok(["create", "task-1"]);
+  assert.doesNotMatch(md(member(".claude")), /a\.md/);
+  ok(["commit", wt, "wip"]);
+  const out = JSON.parse(ok(["land", wt]));
+  assert.deepEqual(Object.keys(out.landed).sort(), [".agents", ".claude"]);
+  assert.match(md(main(".claude")), /@\.\.\/\.agents\/rules\/a\.md\n/);
+  assert.equal(git(main(".claude"), "status", "--porcelain"), "");
+  assert.equal(git(main(".claude"), "log", "-1", "--format=%s"), "chore(rules): regenerate from .agents");
+}));
+
+test("project rules: without a private .claude the set and main stay untouched", { timeout: LIMIT }, fixture(({ main, git, ok, create }) => {
+  const wt = create("task-1");
+  edit(wt, ".agents/rules/a.md", RULE);
+  ok(["commit", wt, "wip"]);
+  ok(["land", wt]);
+  for (const dir of [wt, main(".")]) {
+    assert.equal(fs.existsSync(path.join(dir, ".claude")), false, dir);
+    assert.equal(git(dir, "status", "--porcelain"), "", dir);
+  }
+}));

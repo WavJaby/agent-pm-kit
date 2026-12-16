@@ -734,6 +734,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["SessionStart", "startup|resume|clear|compact", "session-note.mjs", []],
     ["SessionStart", null, "config-links.mjs", ["session-start"]],
     ["SessionStart", "startup|clear|compact", "role-rules.mjs", []],
+    ["SessionStart", "startup|clear|compact", "project-rules.mjs", []],
     ["SessionStart", "startup|resume|clear|compact", "project-state.mjs", ["session-start"]],
     ["PreCompact", "manual|auto", "project-state.mjs", ["pre-compact"]],
     ["PreCompact", "manual|auto", "docs-snap.mjs", []],

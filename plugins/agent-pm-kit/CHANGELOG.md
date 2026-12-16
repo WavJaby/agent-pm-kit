@@ -2,6 +2,11 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+- Private project rules from a project's `.agents/`: `tools/project_rules.mjs [root] [--check]` writes `.claude/CLAUDE.md` (imports + one line per `model_decision` / `glob` rule) and copies of `.agents/skills/*/SKILL.md` into `.claude/skills/`; a Codex session gets the same rules, `always_on` inlined, by a SessionStart hook. `worktree_set create` and `land` regenerate and commit the outputs where `.claude` is a private repo.
+
 ## [0.1.29] - 2026-12-16
 
 ### Added

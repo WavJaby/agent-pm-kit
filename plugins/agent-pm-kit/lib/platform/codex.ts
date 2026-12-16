@@ -367,5 +367,8 @@ export function transcriptAt(ref: string): Transcript {
 /** Codex defers SessionStart(startup) to the session's first UserPromptSubmit because the role is first known there (S2 H1). */
 export const deferStartup = true;
 
+/** Codex reads no .agents rule file and its AGENTS.md path holds only the public ones: project rules arrive by SessionStart hook. */
+export const projectRulesByHook = true;
+
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { deferStartup, readEvent, render, tools, merge, startPayload, replyIsRead, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { deferStartup, projectRulesByHook, readEvent, render, tools, merge, startPayload, replyIsRead, configDir, ruleFiles, transcriptAt };

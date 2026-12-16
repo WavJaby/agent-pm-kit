@@ -12,6 +12,7 @@ import { parseArgs } from "node:util";
 import { effective } from "./config.ts";
 import { locked } from "./lockfile.ts";
 import { DOCS_TABLE, home, isPrivateRepo, mainCheckout, NAME, projectRoot, projectStateRoot } from "./paths.ts";
+import { generate } from "./project-rules.ts";
 import { SKILL } from "./worker-harness.ts";
 
 export const LOCK_REASON = `${NAME}-set`;
@@ -133,8 +134,19 @@ function openSet(arg: string): { wt: string; main: string } {
   return { wt, main };
 }
 
-/** Writes the project-rule outputs of the checkout at root. No generator exists yet: no-op. */
-function projectRules(_root: string): void {}
+// The private repos the project-rule outputs are made from (.agents) and tracked in (.claude).
+const RULE_REPOS = [".agents", ".claude"];
+
+// Regenerates root's .claude outputs (lib/project-rules.ts) and commits them; only where .claude is a private repo: elsewhere they would land in the code checkout.
+// A .claude already dirty is left uncommitted: the commit holds generated files only, never someone's edits.
+function projectRules(root: string, repos: string[]): void {
+  if (!repos.includes(".claude")) return;
+  const claude = path.join(root, ".claude");
+  const clean = !dirty(claude);
+  const { written, removed, problems } = generate(root);
+  for (const p of problems) console.error(`worktree_set: project rules of ${root}: ${p}`);
+  if (clean && (written.length || removed.length)) commitDirty(claude, "chore(rules): regenerate from .agents");
+}
 
 export function create(main: string, id: string, from?: string): string {
   if (!ID_RE.test(id)) throw new UsageError(`not a set id (letters, digits, . _ -): ${id}`);
@@ -146,6 +158,7 @@ export function create(main: string, id: string, from?: string): string {
     let tree = worktrees(main).find((t) => samePath(t.path, wt));
     const fresh = !tree;
     const made: string[] = []; // repos whose branch `id` this call created
+    let rulesAdded = false; // a rerun over a set in use regenerates nothing: rules are never refreshed mid-run
     try {
       if (!tree) {
         if (fs.existsSync(wt) || branchExists(main, id)) throw new Error(`worktree or branch already exists: ${id}`);
@@ -166,8 +179,9 @@ export function create(main: string, id: string, from?: string): string {
           git(repo, "worktree", "add", "-b", id, dir, privateDefault(repo));
           made.push(repo);
         }
+        rulesAdded ||= RULE_REPOS.includes(p);
       }
-      projectRules(wt);
+      if (rulesAdded) projectRules(wt, repos);
       return wt;
     } catch (e) {
       if (fresh) {
@@ -230,7 +244,12 @@ export function land(set: string): Landed {
   for (const { p, repo, branch } of todo) {
     git(repo, "merge", "--ff-only", branch);
     out.landed[p] = git(repo, "rev-parse", "HEAD");
-    if (p === ".agents") projectRules(main); // the project rules' source moved
+  }
+  // after every fast-forward: files written into main's .claude earlier would block its own. A landed .claude can carry outputs older than main's sources.
+  if (todo.some(({ p }) => RULE_REPOS.includes(p))) {
+    const repos = privateRepos(main);
+    if (repos.includes(".claude")) commitDirty(path.join(main, ".claude"), "docs(snap): land");
+    projectRules(main, repos);
   }
   return out;
 }
