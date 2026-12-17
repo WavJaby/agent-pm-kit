@@ -1170,14 +1170,14 @@ class NoteKeys(unittest.TestCase):
 
     NOTES_PY = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "project-docs", "tools", "notes.py")
     HASHES = f"{HUB}/.notes-hashes.json"
-    OLD = {"scripts.agent.run": "aaaa", "scripts.agent.run.f": "bbbb", "@code.src.K.K.run(int)": "cccc", "src.deleted.g": "dddd"}
+    OLD = {"agents.run": "aaaa", "agents.run.f": "bbbb", "@code.src.K.K.run(int)": "cccc", "src.deleted.g": "dddd"}
     FILES = {
         "pyproject.toml": '[project]\nname = "demo"\n',
-        "scripts/.agent/run.py": "def f():\n    return 1\n",
-        f"{HUB}/scripts/.agent/run.py.note": "## <module>\nfile trap\n\n## f\nf trap\n",
+        ".agents/run.py": "def f():\n    return 1\n",
+        f"{HUB}/.agents/run.py.note": "## <module>\nfile trap\n\n## f\nf trap\n",
         f"{HUB}/@code/src/K.java.note": "## K.run(int)\nk trap\n",
-        f"{HUB}/.notes-index.json": json.dumps({"scripts/.agent/run.py": {"scripts.agent.run": "file trap", "scripts.agent.run.f": "f trap"}}),
-        f"{HUB}/.notes-hashes.json": json.dumps({"files": {"scripts/.agent/run.py": "0"}, "symbols": OLD, "bodies": {"scripts.agent.run.f": "eeee"}, "heads": {".": "abc"}}),
+        f"{HUB}/.notes-index.json": json.dumps({".agents/run.py": {"agents.run": "file trap", "agents.run.f": "f trap"}}),
+        f"{HUB}/.notes-hashes.json": json.dumps({"files": {".agents/run.py": "0"}, "symbols": OLD, "bodies": {"agents.run.f": "eeee"}, "heads": {".": "abc"}}),
     }
     setUp, tearDown, mig, tree = NotesStore.setUp, NotesStore.tearDown, NotesStore.mig, NotesStore.tree
 
@@ -1197,7 +1197,7 @@ class NoteKeys(unittest.TestCase):
         before = self.tree()
         rc, out = self.mig("plan", KEYS_ID)
         self.assertEqual((rc, out[0]["lines"]), (0, [
-            "@code.src.K.K.run(int) -> @code/src/K.java#K.run(int)", "scripts.agent.run -> scripts/.agent/run.py", "scripts.agent.run.f -> scripts/.agent/run.py#f",
+            "@code.src.K.K.run(int) -> @code/src/K.java#K.run(int)", "agents.run -> .agents/run.py", "agents.run.f -> .agents/run.py#f",
             "src.deleted.g: digest of no stored note, dropped", f"docs/.agent/hidden-note/.notes-index.json: keys rewritten"]))
         self.assertEqual(self.tree(), before)
 
@@ -1205,15 +1205,15 @@ class NoteKeys(unittest.TestCase):
         self.assertEqual(self.mig("apply", KEYS_ID)[0], 0)
         tree = self.tree()
         self.assertEqual(json.loads(tree[self.HASHES]), {
-            "files": {"scripts/.agent/run.py": "0"}, "heads": {".": "abc"}, "bodies": {"scripts/.agent/run.py#f": "eeee"},
-            "symbols": {"scripts/.agent/run.py": "aaaa", "scripts/.agent/run.py#f": "bbbb", "@code/src/K.java#K.run(int)": "cccc"}})
-        self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {"scripts/.agent/run.py": {"scripts/.agent/run.py": "file trap", "scripts/.agent/run.py#f": "f trap"}})
+            "files": {".agents/run.py": "0"}, "heads": {".": "abc"}, "bodies": {".agents/run.py#f": "eeee"},
+            "symbols": {".agents/run.py": "aaaa", ".agents/run.py#f": "bbbb", "@code/src/K.java#K.run(int)": "cccc"}})
+        self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {".agents/run.py": {".agents/run.py": "file trap", ".agents/run.py#f": "f trap"}})
         self.assertNotIn(KEYS_ID, [m["id"] for m in self.mig("list")[1]])
         self.assertEqual(self.mig("apply", "--all")[0], 0)
         self.assertEqual(self.tree()[self.HASHES], tree[self.HASHES])
         os.remove(os.path.join(self.p, *f"{HUB}/@code/src/K.java.note".split("/")))  # no code root in this fixture
         stale = self.notes("stale")
-        self.assertIn("STALE   scripts/.agent/run.py#f\n", stale.stdout, stale.stderr)  # "bbbb" was affirmed against other code
+        self.assertIn("STALE   .agents/run.py#f\n", stale.stdout, stale.stderr)  # "bbbb" was affirmed against other code
 
 
 HANDOFF_ID = "0.1.19_handoff_retire"
@@ -1624,7 +1624,7 @@ RULES_ID = "0.1.19_rules_dir"
 PLUGIN = os.path.dirname(os.path.dirname(TOOL))
 SETUP = _setup_module()
 CORE = ["decision-gate", "execution", "git", "personal-memory", "roles", "worker"]
-NEW_CORE = ["pm/decision-gate", "pm/execution", "pm/git", "pm/personal-memory", "pm/roles", "shared/decision-gate", "shared/execution", "shared/git", "shared/role-rules", "shared/roles", "worker/worker"]
+NEW_CORE = ["pm/decision-gate", "pm/execution", "pm/git", "pm/personal-memory", "pm/roles", "shared/decision-gate", "shared/execution", "shared/git", "shared/project-rules", "shared/role-rules", "shared/roles", "worker/worker"]
 MODULE_PATHS = {"language": "shared/language", "reply-shape": "pm/reply-shape", "source-tags": "shared/source-tags", "writing": "shared/writing", "line-breaks": "shared/line-breaks", "commits": "shared/commits", "efficiency": "shared/efficiency", "code-search-auto": "shared/code-search-auto", "web-research": "shared/web-research"}
 BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n}.md\n" for n in sorted(CORE)) + "<!-- agent-pm-kit:end -->\n"
 
