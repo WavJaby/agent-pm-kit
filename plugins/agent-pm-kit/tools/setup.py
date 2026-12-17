@@ -3171,7 +3171,7 @@ def rule_tree_selftest(ok):
         "core names a module (title)": (lambda r: append(os.path.join(r, "shared", "git.md"), f"- see {title}\n"), [f"shared/git.md:{git_lines + 1}: names module {last}"]),
         "line in two files": (lambda r: append(os.path.join(r, "shared", "git.md"), line + "\n"), [f"line in 2 places (shared/git.md:{git_lines + 1}, modules/{first}.md:{first_at}): {line[:80]}"]),
         "rule line in two audience parts": (lambda r: append(os.path.join(r, "pm", "git.md"), git_rule + "\n"), [f"line in 2 places (pm/git.md:{pm_lines + 1}, shared/git.md:{git_at}): {git_rule[:80]}"]),
-        "heading in two core files": (lambda r: append(os.path.join(r, "shared", "git.md"), "# Execution\n"), [f"line in 4 places (pm/execution.md:1, shared/execution.md:1, shared/git.md:{git_lines + 1}, worker/execution.md:1): # Execution"]),
+        "heading in two core files": (lambda r: append(os.path.join(r, "shared", "git.md"), "# Execution\n"), [f"line in 3 places (pm/execution.md:1, shared/execution.md:1, shared/git.md:{git_lines + 1}): # Execution"]),
     }
     for what, (mutate, want) in mutations.items():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:

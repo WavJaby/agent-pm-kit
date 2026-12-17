@@ -10,6 +10,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Rule roles: a designer hands back a concept table (each concept added or retired; for an added one, the existing mechanism that could carry it)
 - Rule decision-gate (shared): anything illogical, odd, against a rule or unexplained, in scope or not, is raised for discussion instead of forced through (replaces "report out-of-scope findings at the end")
 - Rule decision-gate (PM): a design or proposal is gated by Decision gate 3-5 on its concept table before it reaches the manager
+- Rules: one home each for duplicated text -- background-job waiting (shared `execution.md` Processes; `pm/execution.md` and `worker/execution.md` Processes removed), the re-check of recalled claims (PM `decision-gate.md`; personal-memory and project-docs cite it), the known `path#Symbol` intake line (shared `execution.md`, Reading code; dropped from both code-search modules); delegation-orchestrator §10 hook-reaction list reduced to "follow a sticky-note header's text"
+- Rule git (shared): never bare `git stash` / `git stash pop` (the stash stack is shared by every worktree); set work aside with a WIP commit
 
 ### Fixed
 

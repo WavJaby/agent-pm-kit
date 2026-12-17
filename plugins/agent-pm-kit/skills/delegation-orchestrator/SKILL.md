@@ -130,7 +130,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
 ## 6. Waiting and keep-alive
 
 - No status peeks at a running worker unless the manager asks or it looks stuck.
-- No polling from the PM (job `wait` / `status` / log peeks while a build or land runs): each call re-reads the whole prefix (`references/measurements.md`, "Cost model"). Start the job, *Wait for a background job* on its result file, end the turn.
+- No polling from the PM (job `wait` / `status` / log peeks while a build or land runs): each call re-reads the whole prefix (`references/measurements.md`, "Cost model"). Start the job and wait as rule Execution, section Processes says.
 - While a worker or build runs: *Keep the cache warm*; stop when none runs. Only this session's own turns refresh its cache; workers' turns do not. A wake is automated, not the manager: check workers/jobs, answer in one line, ideally with no tool call when nothing changed.
 
 ## 7. Context budget
@@ -178,7 +178,7 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 - Sampler: the `sample` job (`tools/schedule.py install --job sample`, setup step 7) runs `scripts/quota_sample.py --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.py` (§1).
 - `scripts/` (read-only unless noted; flags: `--help`): `quota_fit.py` (cost per task from the brief's `Task:` line, one report per plan; else per-model %/$ per account, pooled per `plan`, never across plans), `quota_series.py` (per-interval %/$ per account), `context_usage.py` (§7), `dispatch_cost.py` (per ledger dispatch row: PM lookup, brief, worker turn 1, worker intake I (before its first work write), worker total; medians; `--id` = one worker's stages E/T/G/W, anomalies, top results).
 - Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py` (`--selftest`).
-- Hook output the PM acts on (each carries a sticky-note header; follow its text): `config-links` Stop block (a linked config file forked) -> tell the manager, fix with `node ~/.agent-pm-kit/launch.mjs config-links relink`; `bootstrap` update notice (CHANGELOG Action needed) -> relay to the manager once; migration notice (every PM session start while owed) -> relay to the manager; apply after a yes, `decline` after a no; `lang-check` Stop block -> rewrite the closing message in `reply_language`; `dispatch-log` reminder while `migration: incremental` -> send the worker its legacy docs from `show --filter migration`.
+- Hook output carrying a sticky-note header: follow its text.
 - Other machine on the same account: import its usage before a fit or report (`export_usage.py --help`).
 
 ## 10a. Several PM sessions on one repo or resource
@@ -213,7 +213,7 @@ A NEW worker whose brief names the capped worker's branch and carries the task's
 Tell a worker that resumes by itself (rate limit) from one that is gone (auth failure, crash) by its actual status, never by the notification text. Replace only a gone worker whose own jobs finished, from its state note, worktree state and job logs, and dispatch the replacement before recording `abandoned` (§5 step 4, State note).
 
 ### Wait for a background job
-One waiter that exits on the job's result and prints the verdict line; its completion wakes the PM.
+Rule Execution, section Processes; this binding names the calls.
 
 ### Keep the cache warm
 Wake the idle PM session before its prompt cache expires (1 h TTL on a subscription), so the next real turn reads the cache instead of rewriting the prefix.

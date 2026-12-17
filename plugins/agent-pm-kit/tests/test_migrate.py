@@ -1624,7 +1624,7 @@ RULES_ID = "0.1.19_rules_dir"
 PLUGIN = os.path.dirname(os.path.dirname(TOOL))
 SETUP = _setup_module()
 CORE = ["decision-gate", "execution", "git", "personal-memory", "roles", "worker"]
-NEW_CORE = ["pm/decision-gate", "pm/execution", "pm/git", "pm/personal-memory", "pm/roles", "shared/decision-gate", "shared/execution", "shared/git", "shared/role-rules", "shared/roles", "worker/execution", "worker/worker"]
+NEW_CORE = ["pm/decision-gate", "pm/execution", "pm/git", "pm/personal-memory", "pm/roles", "shared/decision-gate", "shared/execution", "shared/git", "shared/role-rules", "shared/roles", "worker/worker"]
 MODULE_PATHS = {"language": "shared/language", "reply-shape": "pm/reply-shape", "source-tags": "shared/source-tags", "writing": "shared/writing", "line-breaks": "shared/line-breaks", "commits": "shared/commits", "efficiency": "shared/efficiency", "code-search-auto": "shared/code-search-auto", "web-research": "shared/web-research"}
 BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n}.md\n" for n in sorted(CORE)) + "<!-- agent-pm-kit:end -->\n"
 

@@ -10,6 +10,11 @@
 
 - Never `pkill -f` or `pgrep -f` a string your own command line contains: it matches the calling shell (kills the caller, or a wait loop never ends). Kill by process name; wait on a completion marker.
 - No `sleep` loops or heartbeats.
+- Background job: one waiter on its result, never a poll. PM: start it, end the turn; its completion wakes the PM (keep-alive wakes: skill `agent-pm-kit:delegation-orchestrator` §6). Worker: wait in the same turn with the wait helper, never end the turn while it runs.
+
+## Reading code
+
+- A known `path#Symbol`: run the intake command on it; issue its `read:` line as your first read of the file: no search for the symbol, no whole-file Read; widen only for what the span and the printed callees do not hold (a caller, a cross-file name), names first.
 
 ## Scratch files
 

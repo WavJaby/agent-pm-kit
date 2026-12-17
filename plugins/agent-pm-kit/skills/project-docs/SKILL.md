@@ -36,7 +36,7 @@ The conclusion goes up the order (the comment, or the module doc's decision line
 
 Plan lifecycle: `plan/<repo path>/` exists only while an item there has an open item state or none yet. Done: the item's implementer updates the module doc (how it works now) and adds its decision line; when the PM lands the plan's last open item, the PM moves the plan doc to `archive/plan/<repo path>/` with its evidence (landing is the PM's). Rejected or obsolete: `rec` `state` `dropped <date> <why>`, then archive. Status is never a file or a doc line: existence = open, item state = the ledger row (`show`).
 
-Recall a memory tool injects (`history` tier, rule personal-memory) loses to `docs/` on a conflict; a recalled fact worth keeping is written to its home above.
+Recall a memory tool injects: rule Decision gate (`history` tier); a recalled fact worth keeping is written to its home above.
 
 A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/memory.md](references/memory.md): what each of `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry bundles more than one fact, the `! RETRACTED` / `! UNKNOWN` markers.
 
