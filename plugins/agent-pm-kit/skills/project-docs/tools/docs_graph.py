@@ -836,6 +836,8 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
     elif n.get("into"):
         lines.append("split into " + ",".join(s(p) for p in n["into"]))
     lines += [f"fold {s(e['from'])}" for e in inc[nid] if e["type"] == "folded"]
+    if n.get("closed_by") == "archived":
+        lines.append(f"closed by archived: its `at` {s(n['at'])} is in an archived doc")
 
     printed: set[tuple] = set()
     frontier, visited = [nid], {nid}
