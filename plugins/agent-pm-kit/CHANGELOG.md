@@ -2,6 +2,11 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Fixed
+- Archiving a plan doc reopened its requests: a request whose `at` node is in an archived doc is now closed (`closed_by: archived`), and a `(req:<n>)` record line in an archived doc still closes its request.
+
 ## [0.1.30] - 2026-12-17
 
 ### Added

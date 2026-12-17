@@ -2451,8 +2451,21 @@ def docs_request_leg(tmp: Path) -> None:
         f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger", f"{PRIVATE}/plan/topic/q.md:3: cites `req:88`: no such request in the ledger"], str(g["findings"]))
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
     check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L14" in p.stdout, p.stdout + p.stderr)
+    # a request at a section of an archived doc is closed (closed_by archived); one closed by a record line in a doc that was then archived stays closed; a live `at` stays open
+    old_md = topic.parents[1] / "archive" / "plan" / "topic" / "old.md"
+    old_md.write_text(old_md.read_text(encoding="utf-8") + "\nrecorded (req:91)\n", encoding="utf-8")
+    before_rows = ledger.read_bytes()
+    with ledger.open("a", encoding="utf-8") as f:
+        for rid, at in (("req:90", f"{PRIVATE}/archive/plan/topic/old.md#A1"), ("req:91", None), ("req:92", N + "#D6")):
+            f.write(json.dumps({"t": "req", "id": rid, "msg": "a1b2c3d4.00000099", "text": "archive probe", **({"at": at} if at else {})}) + "\n")
+    arch = {n["id"]: (n["state"], n.get("closed_by")) for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] if n["id"] in ("req:90", "req:91", "req:92")}
+    check("graph: request `at` an archived doc -> closed by archived; closed by a record in an archived doc stays closed; live `at` open", arch == {
+        "req:90": ("closed", "archived"), "req:91": ("closed", f"{PRIVATE}/archive/plan/topic/old.md"), "req:92": ("open", None)}, str(arch))
+    p = tool("docs_graph.py", "around", "req:90", cwd=root)
+    check("around an archived-closed request shows why", "archived" in p.stdout, p.stdout + p.stderr)
+    ledger.write_bytes(before_rows)
     (topic / "q.md").unlink()
-    (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").unlink()
+    old_md.unlink()
 
     # --- refusals: exit 2 and every file byte-identical, though the payload also holds a valid request
     good = {"a1b2c3d4.00000030": [{"text": "valid part"}]}
