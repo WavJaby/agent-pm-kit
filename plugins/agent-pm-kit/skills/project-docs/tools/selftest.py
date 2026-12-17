@@ -4980,7 +4980,7 @@ def main() -> int:
             del os.environ["GIT_DIR"]
         check("outside git the data copy would be swept", "private/run-01/copy.py" in outside, str(outside))
         shutil.rmtree(root / "private")
-        shutil.rmtree(root / "scripts")
+        shutil.rmtree(root / ".agents")
 
         print("\na checkout git cannot read is an error, not a walk")
         # .git points nowhere: git refuses it, so the walk must not stand in for git (it would find lib.rs).
