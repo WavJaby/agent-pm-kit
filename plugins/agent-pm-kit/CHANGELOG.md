@@ -7,6 +7,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 
 ### Changed
+- Claude native worktrees (`--worktree`, a subagent with `isolation: worktree`, `EnterWorktree`) are made by the plugin's `WorktreeCreate` hook (`hooks/worktree.mjs create` -> `worktree_set create <name>`): a worktree set with the private repos as members and the `.worktreeinclude` files copied; a session's `WorktreeRemove` commits the set and keeps it (exit 2), so only `worktree_set remove` removes one; Claude fires no `WorktreeRemove` for a subagent's worktree
 - `worker_run` makes and commits a worktree set (`worktree_set create` / `commit`): a worker in a project with private repos (`docs/.agent`, `.agents`, `.claude`) gets each as a nested member worktree; the result keeps `commit` = code hash and gains `commits` {member path: hash}; `create` copies the ignored files `.worktreeinclude` lists
 - One brief-header parser per language: `lib/brief.ts` (TS) and `quota_lib` (Python) read `Role:`, `Task:`, `Kind:`, `Effort:` as whole-line values (role from the five worker roles); `dispatch-log`, `pace`, `worker-caps`, `sticky`, `dispatch_cost` and `route_log` use them and their own regexes are gone. Behaviour change: the pace cap hook no longer reads prose such as "Role: researcher and more" as a role (it counted as researcher: no cap), and `dispatch_cost` no longer reports such a line as a role
 - Rule roles: a designer hands back a concept table (each concept added or retired; for an added one, the existing mechanism that could carry it)

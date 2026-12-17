@@ -367,3 +367,45 @@ test("create: copies the ignored files .worktreeinclude lists, no unignored or u
   assert.equal(git(wt, "status", "--porcelain"), "");
   assert.equal(fs.existsSync(main("local.env")), true);
 }));
+
+// Claude hooks WorktreeCreate / WorktreeRemove (hooks/worktree.mjs): fake payloads as Claude sends them (fields: code.claude.com/docs/en/hooks).
+const WORKTREE_HOOK = path.join(PLUGIN, "hooks", "worktree.mjs");
+
+test("hook WorktreeCreate: prints the set's path as the last line; members and .worktreeinclude files are in; a bad name or payload fails creation", { timeout: LIMIT }, fixture(({ project, put, git, run, env, home }) => {
+  put(".gitignore", "/docs/.agent/\n/.agents/\n/vendored/\n/node_modules/\n/local.env\n");
+  put(".worktreeinclude", "local.env\n");
+  put("local.env", "secret\n");
+  git(project, "add", ".gitignore", ".worktreeinclude");
+  git(project, "commit", "-q", "-m", "include list");
+  const hook = (kind, payload) => run(WORKTREE_HOOK, [kind], { input: payload, extraEnv: env, cwd: home });
+  const made = hook("create", { session_id: "s", cwd: project, hook_event_name: "WorktreeCreate", name: "bold-oak-a3f2" });
+  assert.equal(made.rc, 0, made.err);
+  const wt = made.out.trim().split("\n").at(-1);
+  assert.equal(wt, real(wt));
+  assert.equal(git(wt, "symbolic-ref", "--short", "HEAD"), "bold-oak-a3f2");
+  assert.equal(git(path.join(wt, ".agents"), "symbolic-ref", "--short", "HEAD"), "bold-oak-a3f2");
+  assert.equal(fs.readFileSync(path.join(wt, "local.env"), "utf8"), "secret\n");
+  assert.match(git(project, "worktree", "list", "--porcelain"), /locked/);
+  for (const payload of [{ cwd: project, name: "a/b" }, { cwd: project }, { name: "x" }]) {
+    const r = hook("create", payload);
+    assert.equal(r.rc, 1, JSON.stringify(payload));
+    assert.equal(r.out, "");
+    assert.match(r.err, /worktree_set:/);
+  }
+}));
+
+test("hook WorktreeRemove: commits every checkout of the set and keeps it (exit 2); only worktree_set remove removes", { timeout: LIMIT }, fixture(({ git, ok, run, env, create, head, home }) => {
+  const wt = create("sess-1");
+  edit(wt, "code.txt", "v2\n");
+  edit(wt, ".agents/AGENTS.md", "rules v2\n");
+  const r = run(WORKTREE_HOOK, ["remove"], { input: { session_id: "s", cwd: wt, hook_event_name: "WorktreeRemove", worktree_path: wt }, extraEnv: env, cwd: home });
+  assert.equal(r.rc, 2, r.err);
+  assert.equal(fs.existsSync(wt), true);
+  for (const p of [".", ".agents"]) assert.equal(git(path.join(wt, p), "status", "--porcelain"), "", p);
+  assert.equal(git(wt, "log", "-1", "--format=%s"), "chore(worktree): commit before the session leaves the worktree");
+  assert.equal(head(wt), git(wt, "rev-parse", "sess-1"));
+  ok(["remove", wt]);
+  assert.equal(fs.existsSync(wt), false);
+  const gone = run(WORKTREE_HOOK, ["remove"], { input: { worktree_path: wt }, extraEnv: env, cwd: home });
+  assert.equal(gone.rc, 2); // an unknown path never lets the directory go either
+}));

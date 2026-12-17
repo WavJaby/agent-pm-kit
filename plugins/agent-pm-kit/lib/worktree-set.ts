@@ -3,7 +3,7 @@
 // Private repo = ignored dir of the main checkout with its own .git dir and no remote: derived on every call, never listed anywhere.
 // The outer of a set made here stays `git worktree lock`ed for its whole life: removing an outer first destroys uncommitted member edits silently,
 // and only this module unlocks it. A set another tool made (T3) is taken as is by commit and land; create and remove are for ours.
-// CLI: tools/worktree_set.mjs.
+// CLI: tools/worktree_set.mjs. Claude native worktrees: hooks/worktree.mjs (hookMain).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -366,5 +366,34 @@ export function main(): void {
   } catch (e) {
     console.error(`worktree_set: ${message(e)}`);
     process.exitCode = e instanceof UsageError || (e as NodeJS.ErrnoException)?.code?.startsWith("ERR_PARSE_ARGS") ? 2 : 1;
+  }
+}
+
+/**
+ * Claude hooks WorktreeCreate / WorktreeRemove (hooks/worktree.mjs <create|remove>), payload on stdin.
+ * create: `name` -> the set's outer path as the last stdout line (Claude then skips .worktreeinclude: create copies it). Any failure -> exit 1, creation fails.
+ * remove (EnterWorktree/ExitWorktree only: Claude never fires it for a subagent's worktree): commits every checkout of the set, leaves it standing, exit 2.
+ * The hook does the removal itself or the directory stays and Claude falls back to nothing, so only `worktree_set remove` removes a set.
+ * https://code.claude.com/docs/en/hooks (WorktreeCreate: `name`, path as last stdout line, non-zero exit fails; WorktreeRemove: `worktree_path`, no decision control, exit != 0 with the dir present = removal failed).
+ */
+export function hookMain(kind: string): void {
+  try {
+    const payload = JSON.parse(fs.readFileSync(0, "utf8") || "{}") as { name?: unknown; cwd?: unknown; worktree_path?: unknown };
+    const str = (v: unknown, what: string): string => {
+      if (typeof v !== "string" || !v) throw new Error(`payload has no ${what}`);
+      return v;
+    };
+    if (kind === "create") {
+      console.log(create(projectMain(str(payload.cwd, "cwd")), str(payload.name, "name")));
+    } else if (kind === "remove") {
+      const wt = str(payload.worktree_path, "worktree_path");
+      const out = commit(wt, "chore(worktree): commit before the session leaves the worktree");
+      for (const [p, e] of Object.entries(out.errors)) console.error(`worktree_set: commit ${p}: ${e}`);
+      console.error(`worktree_set: ${wt} kept (committed); remove it with worktree_set remove after worktree_set land`);
+      process.exitCode = 2;
+    } else throw new UsageError("hook kind: create | remove");
+  } catch (e) {
+    console.error(`worktree_set: ${message(e)}`);
+    process.exitCode = kind === "remove" ? 2 : 1;
   }
 }
