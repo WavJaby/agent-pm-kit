@@ -18,7 +18,8 @@ import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.ts";
 import { toolArgv } from "./run-tool.mjs";
-import { KIND_LINE, capSub } from "./worker-caps.ts";
+import { parseBrief } from "./brief.ts";
+import { capSub } from "./worker-caps.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 
@@ -32,7 +33,6 @@ const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 const ROW = /^(.+?)(?: \[([^\]]*)\])? (first|open|closed .*?) room (\S+) left (\S+) % time-left (\S+) % used5 (\S+)(?: .*?)? 7d reset (.*?) 5h reset (.*)$/; // id: a hash (no spaces) or an Antigravity group name ("Claude and GPT models")
 const quietBand = (b: any): boolean => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the PM)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
-const ROLE_LINE = /^Role: (\w+)/m; // brief role line; none = implementer (rules section Worker)
 const WRAP = 1, CAP = 2; // wrapUp levels, said once each
 type ToolReader = (script: string, args: string[]) => Promise<string | null>;
 
@@ -124,7 +124,8 @@ const platformArgs = (p: HookEvent): string[] => (p.platform === "codex" ? ["--p
 function briefOf(p: HookEvent): { role: string; kind: string | null } {
   if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };
   const text = p.transcript?.firstPrompt() ?? "";
-  return { role: ROLE_LINE.exec(text)?.[1] ?? "implementer", kind: KIND_LINE.exec(text)?.[1] ?? null };
+  const { role, kind } = parseBrief(text);
+  return { role, kind };
 }
 
 /** {tokens, model, ext} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's; ext = its live extension K or null), null when not readable. */

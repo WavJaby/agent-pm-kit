@@ -285,7 +285,7 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
     """Contradictions of the ledger itself, one line per dispatch: `{head}: dispatch {sid} {problems} (clear: rec {"resolve": ...})`. head = its first node as the graph
     names it (`-`: the brief has no `Nodes:` line), sid = the id's last 12 chars (a unique suffix `rec` resolve accepts). Problems: no `Nodes:` line; the first node not an
     id'd section or request of the graph; a context node judged by its kind (`_context_problem`: doc id / request against the graph, code path against the code root,
-    symbol through `_lang`); an implementer (dispatch row `role`) whose hand-back `report` row (`hand_backs`) exists but whose item has no `commit` row: the hand-back
+    symbol through `_lang`) -- only while the dispatch has no `report` row (a handed-back or ENDED dispatch's context is not re-judged); an implementer (dispatch row `role`) whose hand-back `report` row (`hand_backs`) exists but whose item has no `commit` row: the hand-back
     was never recorded. Other roles hand back no commit. A dispatch with a `resolve` row is not judged. The `node: ` head keeps `record()` from printing the line
     unless it touched that node (a line matching no 'node: ' form is always printed).
     A dispatch to an item no doc defines is how a decision taken outside the plan shows up: the item is worked on, no item state can ever say so.
@@ -295,6 +295,7 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
     """
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     reported = hand_backs(rows)
+    finished = {r.get("id") for r in rows if r.get("t") == "report"}  # any status: handed back or ENDED
     resolved = resolved_dispatches(rows)
     since = opted_in_at(rows)  # None: no optin row yet (a pre-0.1.22 project), so no dispatch is judged
     code, symbols = code_root(ROOT, None), None
@@ -311,6 +312,8 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
                 if node is None or g.nodes[node]["type"] not in ("section", "request"):
                     problems.append("names no id'd section or request")  # the head carries the name
                 continue
+            if r.get("id") in finished:
+                continue  # context was valid at dispatch time; a later rename is drift (docs_links check), not this dispatch's anomaly
             symbols = symbols or Symbols(code)
             if why := _context_problem(g, name, code, symbols):
                 problems.append(f"{name}: {why}")
