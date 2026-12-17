@@ -1987,6 +1987,15 @@ def git_state_leg(tmp: Path) -> None:
     check("no State + landed -> no anomaly", ds.state_anomalies(g, gs) == [])
     pre = [{"t": "dispatch", "id": "old", "ts": "2026-12-04T00:00:00.000Z", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "optin", "ts": "2026-12-05T00:00:00.000Z", "session": None}, {"t": "dispatch", "id": "new", "ts": "2026-12-06T00:00:00.000Z", "nodes": []}]
     check("ledger anomalies judge dispatches from the optin row on only; an old `adopt` row is no row", ds.ledger_anomalies(g, pre) == ['-: dispatch new brief has no `Nodes:` line (clear: rec {"resolve": {"new": "<reason>"}})'], str(ds.ledger_anomalies(g, pre)))
+    ctx = [{"t": "optin", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "d-ctx", "ts": "2026-12-06T00:00:00.000Z", "role": "researcher", "nodes": [L, "gone/renamed.py#Sym"]}]
+    g.node(L, "section")
+    check("running dispatch: a context node that no longer resolves is still a line", len(ds.ledger_anomalies(g, ctx)) == 1 and "names no file" in ds.ledger_anomalies(g, ctx)[0], str(ds.ledger_anomalies(g, ctx)))
+    for st in ("completed", "cancelled"):
+        done = ctx + [{"t": "report", "id": "d-ctx", "status": st}]
+        check(f"{st} dispatch: context renamed after the hand-back / end -> no line", ds.ledger_anomalies(g, done) == [], str(ds.ledger_anomalies(g, done)))
+    impl = [dict(r, role="implementer") if r["t"] == "dispatch" else r for r in ctx] + [{"t": "report", "id": "d-ctx", "status": "completed"}]
+    check("handed-back implementer keeps the missing-commit check", len(ds.ledger_anomalies(g, impl)) == 1 and "no recorded commit" in ds.ledger_anomalies(g, impl)[0], str(ds.ledger_anomalies(g, impl)))
+    g.nodes.pop(L, None)
     no_row = [r for r in pre if r["t"] != "optin"]
     check("ledger anomalies: no optin row, no dispatch judged", ds.ledger_anomalies(g, no_row) == [], str(ds.ledger_anomalies(g, no_row)))
 

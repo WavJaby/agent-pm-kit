@@ -2,6 +2,11 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Fixed
+- `docs_state.py show`: a dispatch that has a report row (handed back or ended) no longer gets an anomaly line when a context node of its brief stops resolving (renamed symbol, moved file); these lines flooded the session-start injection and evicted the request/held/next groups. The missing-commit check of a handed-back implementer stays.
+
 ## [0.1.30] - 2026-12-17
 
 ### Added
