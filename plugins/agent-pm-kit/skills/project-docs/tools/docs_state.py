@@ -57,7 +57,7 @@ All input is validated first: any error -> exit 2, nothing written. Then, under 
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" open @<at> [from req:<k>]`, `? req:<n> near req:<c> <score|doc|recent> <open|closed> "<text>"` (up to SHOW_MAX per new request, best first; not on a split part or a `ref`), `~ req:<n> text: "<old>" -> "<new>"` (a reword), `x req:<k> split into req:<a>,req:<b>`, `+ req:<m> decided: <record>` (a `record`, on the request it names), `= req:<m> stays open: close {req:<m>} if answered, state queued if work follows` (a prompt, once per request decided by this call that ends it open with no item state), `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
 `+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason> | req:<k> folded into req:<m>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's implementer attempts), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
-then `open requests: N` and a `!` line per anomaly of the touched nodes. All writes are ledger rows except the decision line `record` appends to a section.
+then `owed <req>: <section> landed <sha7>` per open request a section landed by this call cites (`owed_lines`), `open requests: N`, a `!` line per anomaly of the touched nodes, and `owed: N (docs_state.py show --filter owed)` when N > 0 (all `owed` group lines). All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
 and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
 
@@ -72,14 +72,15 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
                 A second line lists this project's leftover state notes (route_log.leftover_notes: the note's task has no running dispatch and no open attempt), each with its last routing outcome (`fail`: a continuation still reads the note), and the command that removes them.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
+  owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.py --archive <doc>` for each live plan with no open / review item (`plan_items`) and no running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
   request       open manager requests with no item state (a request in review is listed there only): bare `req:<n>` references add graph edges; only a live doc's `(req:<n>)` record citation closes it. One with a decision on a message of it reads `request req:<n> decided <date> [@<at>] "<record>"` in place of `open ... "<text>"`: the latest by row ts; a `record` given with `at` lives in that section, not on a message, so it does not count
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          away markers: `<node> <date> <what -- why -- evidence>`
-  next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`. Also lists `archive <doc> (all items landed or dropped): docs_move.py --archive <doc>` for each live plan whose sections are all `dropped` in item state or judged landed from its ledger commit row on the default branch; empty plans qualify, and any section missing both keeps the plan off the list.
+  next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`.
   report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no item state, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
   git           a WSL code root whose distro failed the git probe (`git runner host: ...`: host git, worktree `dirty` may be false), merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch, or born after a running worktree-isolated dispatch that recorded none began and recorded by no dispatch; `removable` = clean and merged into the default branch: a cancelled or closed worker's too), branches ahead of their upstream
   Landed is judged per item from git, on the ledger's `commit` rows only (`rec commits`): that commit on the default branch = landed, on other branches only = review. No row, no judgement: an implementer hand-back without one is an anomaly.
-  Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
+  Caps (the plan, Q2): anomaly, running, review, owed, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
   `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}, git_runner: "wsl:<distro>" | "host"}.
   `--clean [--session ID]`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root (always); with `--session` (the calling PM's session id, named in the SessionStart injection), that session's own open routing attempts whose worker has ended (route log dispatch rows with `session` = ID, and a ledger `report` row for the same id, any status; a running worker does not block) and its implementer hand-backs with no commit row (ledger dispatch rows with `session` = ID; a hand-back with a `resolve` row is skipped) -- neither blocks while a later-started dispatch of the same task name is still running in this project (`running_dispatches`, e.g. a capped-worker continuation); a manager message with no ledger `msg` row (with `--messages`). Other sessions' and session-less rows never block; older anomalies stay visible in plain `show` (`!` lines, the `routing` line).
@@ -105,7 +106,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
+from _project import (ARCHIVE, EVIDENCE_DIR, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
                       drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
@@ -176,7 +177,7 @@ def _near(text: str, node: str | None, g: Graph, rows: list[dict], session: str 
     reqs = {rid: n for rid, n in g.nodes.items() if n.get("type") == "request" and n.get("closed_by") != "fold"}
     scores = lexical_scores({rid: n.get("text") or "" for rid, n in reqs.items()}, text)
     doc = g.nodes.get(node, {}).get("doc") if node else None
-    cited = {e["to"] for e in g.edges if e["type"] == "cites" and e["from"] == doc} if doc else set()
+    cited = {e["to"] for e in g.edges if e["type"] == "cites" and g.nodes.get(e["from"], {}).get("doc", e["from"]) == doc} if doc else set()
     in_doc = [rid for rid, n in reqs.items() if doc and (rid in cited or g.nodes.get(n.get("at") or "", {}).get("doc") == doc)]
     lexical = sorted((rid for rid in scores if rid in reqs and scores[rid] >= SIMILAR_SHOW), key=lambda rid: -scores[rid])
     order = [(rid, "lexical") for rid in lexical[:3]] + [(rid, "doc") for rid in in_doc[::-1][:3]] + [(rid, "recent") for rid in _recent(rows, session) if rid in reqs]
@@ -516,8 +517,9 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
                 commits = {**commit_pairs(rows), **plan["commits"]}
                 gs = git_state(code, commits)
                 landed = gs["nodes"].get(node, {}).get("state") == "landed"
-                referenced = any(e.get("to") == node and e.get("type") == "cites" and g.nodes.get(e.get("from"), {}).get("type") == "doc"
-                                 and not is_archived(e.get("from", "")) and g.nodes[e["from"]].get("status") != "superseded" for e in g.edges)
+                doc_of = lambda x: g.nodes.get(x, {}).get("doc", x)  # noqa: E731  # a cite edge starts at a section or a doc
+                referenced = any(e.get("to") == node and e.get("type") == "cites" and not is_archived(doc_of(e.get("from", ""))) and g.nodes.get(doc_of(e["from"]), {}).get("type") == "doc"
+                                 and g.nodes[doc_of(e["from"])].get("status") != "superseded" for e in g.edges)
                 if not landed and not referenced:
                     errors.append(f"close {key!r}: a landed/done outcome needs a landed request commit or a live doc reference")
                     continue
@@ -741,6 +743,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
         r = gs["nodes"].get(node)
         out.append(f"> {short(g, node)} {sha[:7]} " + (f"{r['state']}{' ' + ','.join(r['branches']) if r['state'] == 'review' and r['branches'] else ''}" if r else "(no default branch: landing not judged)"))
     out.extend(landing_routes(g2, gs, after, plan["commits"]))
+    out.extend(owed_lines(g2, gs, after, sections=set(plan["commits"])))  # open requests the sections just landed cite: act on each this turn
     out.extend(f"= {rid} stays open: close {{{rid}}} if answered, state queued if work follows" for rid in decided
                if g2.nodes[rid]["state"] == "open" and not g2.nodes[rid].get("item_state"))  # judged after the write: this call's close / state / landing count
     out.append(f"open requests: {sum(1 for n in g2.nodes.values() if n['type'] == 'request' and n['state'] == 'open')} (docs_state.py show --filter request)")
@@ -748,6 +751,9 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
     for a in [*gs["anomalies"], *state_anomalies(g2, gs), *ledger_anomalies(g2, after)]:
         if a.startswith(mine) or not re.match(r"\S+: ", a):
             out.append(f"! {a}")
+    owed = len(owed_lines(g2, gs, after)) + len(plan_candidates(g2, gs, after))
+    if owed:
+        out.append(f"owed: {owed} (docs_state.py show --filter owed)")
     return out
 
 
@@ -870,7 +876,7 @@ def load_state(code: Path, graph: Graph | None = None) -> tuple[Graph, dict, lis
 
 # --- show ---------------------------------------------------------------------------------
 
-GROUPS = ("anomaly", "migration", "running", "routing", "review", "request", "held", "ask", "manager", "away", "next", "report", "git")  # print order = priority: a char-bound cut takes the tail first
+GROUPS = ("anomaly", "migration", "running", "routing", "review", "owed", "request", "held", "ask", "manager", "away", "next", "report", "git")  # print order = priority: a char-bound cut takes the tail first
 NEXT_PER_PLAN = 3  # caps below: the plan's Q2 -- every uncapped group's line is an action owed, so those are never cut by count; these three are the groups that grow without an action behind them
 CAPS = {"next": 8, "report": 5, "git": 8}  # next: in all (NEXT_PER_PLAN per plan); report: newest; git: lines
 DEFAULT_MAX_CHARS = 6000  # plan Q2: state output + context_usage --state stay under the 10,000-char hook-injection limit
@@ -931,17 +937,42 @@ def _plan_order(g: Graph, plans: set[str]) -> list[str]:
     return out
 
 
-def _archive_hints(g: Graph, gs: dict, plans: set[str], plan: str | None) -> list[str]:
-    """Live plans with no sections, or whose id'd sections are all landed by a ledger commit or dropped -> archive actions."""
+def plan_candidates(g: Graph, gs: dict, rows: list[dict]) -> list[str]:
+    """Archive candidates, the one derivation (`show` group owed, drift plan-closed): live plan docs (kind plan, status live, under the plan root, not evidence) with no item
+    `open` / `review` by `plan_items` and no running dispatch naming one of their nodes. Itemless plans qualify: not derivable whether unstarted work is left, so the PM reads each."""
+    from docs_drift import PLAN_ROOT, plan_items  # deferred like derive's legacy_tag import
+
+    held = set()
+    for r in running_dispatches(rows).values():
+        for name in dispatch_nodes(r):
+            node = lookup(g, name) or name
+            held.add(g.nodes.get(node, {}).get("doc", node))
+    return [d for d, n in sorted(g.nodes.items())
+            if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live") and not is_archived(d) and d.startswith(PLAN_ROOT + "/")
+            and EVIDENCE_DIR not in d.split("/")[:-1] and d not in held and all(v in ("landed", "dropped") for v in plan_items(g, gs, d).values())]
+
+
+def owed_lines(g: Graph, gs: dict, rows: list[dict], sections: set[str] | None = None, doc: str | None = None) -> list[str]:
+    """`owed <req>: <section> landed <sha7>` per open request a landed section cites (`cites` edge from the section, `build`), until a ledger row names the request at or
+    after the landing's latest `commit` row (a state, close, away, commit or dispatch row: the PM acted; a message row mentioning the request is not action; derived, nothing stored). `sections` / `doc`: only those landed sections / that doc's."""
+    stamp = {(lookup(g, r["node"]) or r["node"]): _epoch(r.get("ts")) for r in rows if r.get("t") == "commit" and isinstance(r.get("node"), str)}  # latest row wins
+
+    def touched(row: dict, rid: str) -> bool:
+        return row.get("node") == rid or (row.get("t") == "dispatch" and any((lookup(g, n) or n) == rid for n in dispatch_nodes(row)))
+
     out = []
-    for doc in _plan_order(g, plans):
-        if plan is not None and doc != plan:
+    for e in g.edges:
+        src, section = e["from"], g.nodes.get(e["from"], {})
+        target = g.nodes.get(e["to"], {})
+        if e["type"] != "cites" or section.get("type") != "section" or gs["nodes"].get(src, {}).get("state") != "landed" or target.get("type") != "request":
             continue
-        items = [(nid, n) for nid, n in g.nodes.items() if n["type"] == "section" and n["doc"] == doc]
-        if not all((n.get("item_state") or "").partition(" ")[0] == "dropped" or gs["nodes"].get(nid, {}).get("state") == "landed" for nid, n in items):
+        if (sections is not None and src not in sections) or (doc is not None and section["doc"] != doc) or target["state"] != "open" or (target.get("item_state") or "").startswith("dropped"):
             continue
-        out.append(f"archive {doc} (all items landed or dropped): docs_move.py --archive {doc}")
-    return out
+        at = stamp.get(src)
+        if at is not None and any(touched(r, e["to"]) and (t := _epoch(r.get("ts"))) is not None and t >= at for r in rows):
+            continue
+        out.append(f"owed {e['to']}: {short(g, src)} landed {gs['nodes'][src]['sha'][:7]}")
+    return list(dict.fromkeys(out))
 
 
 def _canon(path: str) -> str:
@@ -1048,7 +1079,7 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
         groups["next"] += [f"next {s(nid)} {_clip(_heading_rest(n, nid))}".rstrip() for nid, n in take]
     groups["next"] += [f"next {nid} {json.dumps(_clip(n.get('text') or ''), ensure_ascii=False)}" for nid, n in requests
                        if n.get("item_state") == QUEUED and nid not in busy and nid not in gs["nodes"]]  # ledger order (node insertion = row order)
-    groups["next"] += _archive_hints(g, gs, plans, plan)
+    groups["owed"] = [*owed_lines(g, gs, rows, doc=plan), *(f"archive? {d}: docs_move.py --archive {d}" for d in plan_candidates(g, gs, rows) if plan is None or d == plan)]
 
     if plan is None:
         listed = sorted((d for d in reports if (st := _report_state(g, d) or "") != QUEUED and st.partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
