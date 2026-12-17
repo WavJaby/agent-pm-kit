@@ -8,7 +8,7 @@ import { claudeImported, claudePreSplitImported, moduleOn, platformImported, set
 import { NAME, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
-import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
+import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { platformAdapter, readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
@@ -68,7 +68,7 @@ export function workerNote({ route, cwd, root, platform, model }: NoteCtx): stri
   const reached = route === "session" ? true : rulesReached(route, platform, state, record);
   const files = route === "agent" && reached ? nativeRuleFiles(root, state, record, (n) => moduleOn(n)) : [];
   const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
-  const lines = [docs, route === "paste" ? projectLine(cwd) : "", fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  const lines = [docs, route === "paste" ? projectLine(cwd ?? undefined) : "", fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
   if (route === "session") return lines;
   const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
   if (!rules.length) return lines;
@@ -176,7 +176,7 @@ export function main(entryUrl: string, platform: PlatformName): void {
       } else {
         const r = role(ev);
         let text: string;
-        if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model });
+        if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model ?? undefined });
         else {
           let extra = "";
           try { extra = configLine(); } catch (e) { hookError("session-note:config", e); }
