@@ -7,11 +7,19 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 - Private project rules from a project's `.agents/`: `tools/project_rules.mjs [root] [--check]` writes `.claude/CLAUDE.md` (imports + one line per `model_decision` / `glob` rule) and copies of `.agents/skills/*/SKILL.md` into `.claude/skills/`; a Codex session gets the same rules, `always_on` inlined, by a SessionStart hook. `worktree_set create` and `land` regenerate and commit the outputs where `.claude` is a private repo.
 - Migration `0.1.30_private_repos` (docs-layout projects): `.agents/` and `.claude/` become private git repos (ignored, no remote), `scripts/.agent/` moves into `.agents/skills/`, a gitignored `CLAUDE.md` into `.agents/AGENTS.md`, tracked `CLAUDE.md` = `@AGENTS.md`; refused where those dirs hold the project's own tracked files; `<the file> refs <project> [--write]` rewrites references to `scripts/.agent/`
+- Worktree sets (`tools/worktree_set`): a private repo = an ignored dir with its own `.git` and no remote; a set = the code worktree + one nested worktree per private repo, outer locked for its life, members removed first; `land` merges main's member into the worker's and fast-forwards every member, refusing branches that change the ledger
+- A linked worktree whose `docs/.agent` is a worktree of the main corpus repo is its own project root for docs; ledger, ledger lock and per-project state stay with the main checkout, and ledger writes from a linked worktree are refused
+- The docs snapshot (Stop, PreCompact) also commits `.agents/` and `.claude/` when they are private repos, under one time budget; an `.agents` commit regenerates the project rules into `.claude`
 
 ### Changed
 - Skill delegation-orchestrator §2: with quota left over, the PM lists the open items waiting on a manager decision or never started, each with a recommendation, and asks which to decide and start (was: never invent tasks)
 - Rule role-rules: a Worker takes the starting agent's messages as its task even when the platform labels them "not the user" (T3 launch and send); they are not the Manager's approval
 - `setup.py memory off --platform claude` writes `autoMemoryEnabled: false` into `settings.json` of the config dir and its config-links group (every project), no longer into a project's `.claude/settings.json`
+
+### Fixed
+- `migrate.py list` could hang for days on a git child that never returned: a whole-process deadline now dumps the stack and exits 1
+- `migrate.py list/plan/apply --project X` failed with cwd outside any project
+- A Claude worker started by `t3_thread_launch` or `t3_thread_send` got PM rules: the T3 sender line before its `Role:` brief hid the brief
 
 ### Action needed
 - Run `setup.py memory off --platform claude` (setup step "Project memory") once per machine before the `0.1.30_private_repos` migration, which deletes a project's `.claude/settings.json` holding only that switch and refuses while a config dir still has memory on
