@@ -4953,15 +4953,15 @@ def main() -> int:
         print("\nwhat counts as source")
         # Name rules alone swept gitignored data: 212 of 223 inventoried "tools" on one repo were copies under `private/`.
         with (root / ".gitignore").open("a", encoding="utf-8") as ignore:
-            ignore.write("\nprivate/\nscripts/.agent/\n")
+            ignore.write("\nprivate/\n.agents/\n")
         tool_text = TOOL_SOURCE.replace("@@ a trap about this tool\n\n", "")
-        for rel in ("private/run-01/copy.py", "scripts/.agent/query/probe.py"):
+        for rel in ("private/run-01/copy.py", ".agents/skills/query/probe.py"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(tool_text, encoding="utf-8")
         listed = tool("tool_inventory.py", "--json", cwd=root)
         paths = [row["path"] for row in json.loads(listed.stdout or "[]")]
         check("gitignored data is not inventoried", not any(p.startswith("private/") for p in paths), str(paths))
-        check("an ignored .agent tree still is", "scripts/.agent/query/probe.py" in paths, str(paths) + listed.stderr)
+        check("an ignored .agents/skills tree still is", ".agents/skills/query/probe.py" in paths, str(paths) + listed.stderr)
         sys.path.insert(0, str(TOOLS))
         from _project import code_files, git_checkout
         from _lang import source_suffixes

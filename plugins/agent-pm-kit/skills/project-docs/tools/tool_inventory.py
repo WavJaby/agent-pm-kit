@@ -24,7 +24,7 @@ reach you when you open the file rather than on every turn.
 
 A **tool** is any `.py` with `__main__` and at least one `add_argument`, positional included.
 That is a property of the file, not of its directory -- naming `scripts/` here would be the same
-mistake that made `scripts/.agent` invisible to every default-configured sweep. Measured on one
+mistake that hid agent tools from every default-configured sweep. Measured on one
 repo: the test suite's 22 `__main__` files carry no argparse and drop out on their own, while
 requiring a `--flag` had dropped a real CLI whose only argument is positional.
 
@@ -54,7 +54,7 @@ DEFAULTS = {"read-only", "dry-run", "mutating"}
 # `Default:` only from tools that matched it -- which silently excused `--overwrite`, present
 # in four tools and as destructive as any of them. Whether a flag changes something is not
 # derivable from its name, and a deny-list of names is the same shape as the mistake that made
-# `scripts/.agent` invisible: it works until someone picks a word that is not on it.
+# agent tools invisible: it works until someone picks a word that is not on it.
 #
 # ⇒ **every tool declares `Default:`**, and the heuristic is gone rather than widened. A
 # read-only query tool saying so is information, not noise.
