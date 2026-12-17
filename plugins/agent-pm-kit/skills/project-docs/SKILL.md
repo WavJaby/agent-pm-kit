@@ -149,7 +149,7 @@ uv run $T/docs_data.py             # regenerate tables between data: markers fro
 uv run $T/docs_move.py             # move a doc or directory + rewrite every reference
 uv run $T/docs_split.py            # cut one document into a file per section
 uv run $T/docs_renumber.py         # renumber a section id + classify every mention
-uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags)
+uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags; --skill DIR rewrites a `.agents/skills/<name>/SKILL.md` listing + description)
 uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
 uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; exits 1 on failure
 ```

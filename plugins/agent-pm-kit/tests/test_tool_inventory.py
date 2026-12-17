@@ -24,8 +24,8 @@ def _git(cwd, *args):
     return subprocess.run(["git", "-C", os.fspath(cwd), *args], check=True, capture_output=True, text=True, env=env)
 
 
-def _tool(path, *, declared):
-    doc = '"""Fixture inventory command.\n'
+def _tool(path, *, declared, purpose="Fixture inventory command."):
+    doc = f'"""{purpose}\n'
     if declared:
         doc += "Default: read-only\n"
     doc += '"""\n'
@@ -67,6 +67,56 @@ class LinkedWorktreeInventory(unittest.TestCase):
                                     cwd=worktree, capture_output=True, text=True, encoding="utf-8", timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("tools; 0 need a declaration", result.stdout)
+
+
+class SkillInventory(unittest.TestCase):
+    """`--skill` / `--check` on a temp `.agents/skills`."""
+
+    def run_tool(self, root, *args):
+        tool = root / "plugins" / "agent-pm-kit" / "skills" / "project-docs" / "tools" / "tool_inventory.py"
+        return subprocess.run([sys.executable, os.fspath(tool), *args], cwd=root,
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+    def test_skill_rewrites_listing_and_description_and_check_follows(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            root = Path(d)
+            tools = root / "plugins" / "agent-pm-kit" / "skills" / "project-docs" / "tools"
+            tools.mkdir(parents=True)
+            for name in TOOL_FILES:
+                shutil.copy2(TOOLS / name, tools / name)
+            shared = root / "plugins" / "agent-pm-kit" / "skills" / "delegation-orchestrator" / "scripts"
+            shared.mkdir(parents=True)
+            shutil.copy2(PATHS, shared / "_paths.py")
+            skill = root / ".agents" / "skills" / "demo"
+            skill.mkdir(parents=True)
+            _tool(skill / "ctx_extract.py", declared=True, purpose="Extracts rows.")
+            _tool(skill / "ctx_fit.py", declared=True, purpose="Fits curves.")
+            _tool(skill / "find_docs.py", declared=True, purpose="Ranks docs.")
+            _git(root, "init", "-q")
+
+            checked = self.run_tool(root, "--check")
+            self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+            self.assertIn("tools but no SKILL.md", checked.stdout)
+
+            self.run_tool(root, "--skill", ".agents/skills/demo").check_returncode()
+            text = (skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn('description: "ctx_*: Extracts rows / Fits curves. find_docs: Ranks docs."', text)
+            self.assertIn("- `.agents/skills/demo/ctx_fit.py` -- Fits curves.\n", text)
+            self.assertEqual(self.run_tool(root, "--check").returncode, 0, self.run_tool(root, "--check").stdout)
+
+            _tool(skill / "find_docs.py", declared=True, purpose="Ranks documents.")
+            self.assertIn("tool listing is stale", self.run_tool(root, "--check").stdout)
+            self.run_tool(root, "--skill", ".agents/skills/demo").check_returncode()
+
+            (skill / "SKILL.md").write_text(text + "\nRun `find_docs.py` or `scripts/ctx_fit.py`.\n", encoding="utf-8")
+            out = self.run_tool(root, "--check").stdout
+            self.assertIn("`find_docs.py` is not named by its root-relative path", out)
+            self.assertIn("`ctx_fit.py` is not named by its root-relative path", out)
+
+            (skill / "SKILL.md").write_text(text.replace(text.split("\n")[2], 'description: "ctx_extract.py, ctx_fit.py, find_docs.py"'), encoding="utf-8")
+            self.assertIn("list of file names", self.run_tool(root, "--check").stdout)
+            (skill / "SKILL.md").write_text(text.replace(text.split("\n")[2], "description:"), encoding="utf-8")
+            self.assertIn("no frontmatter description", self.run_tool(root, "--check").stdout)
 
 
 if __name__ == "__main__":

@@ -3437,7 +3437,7 @@ class PrivateReposFixture:
         self.project("/docs/.agent/\nCLAUDE.md\nscripts/.agent/\n__pycache__/\n",
                      tracked=[(".agents/rules/agent-pm-kit-memory.md", "---\ntrigger: always_on\n---\n\nfacts in docs.\n"), (".claude/settings.json", '{\n  "autoMemoryEnabled": false\n}\n')],
                      files=[("CLAUDE.md", "# Private\n\nSee @docs/notes.md and `@docs/notes.md`.\n" "@AGENTS.md\nRun scripts/.agent/b_meter.py first.\n"), ("docs/notes.md", "n\n"),
-                            ("scripts/.agent/b_meter.py", '"""Meter the thing."""\nprint(__file__)\n'), ("scripts/.agent/q/run.py", "pass\n"),
+                            ("scripts/.agent/b_meter.py", '"""Meter the thing."""\nimport argparse\nif __name__ == "__main__":\n    argparse.ArgumentParser().add_argument("--x")\n    print(__file__)\n'), ("scripts/.agent/q/run.py", "pass\n"),
                             ("scripts/.agent/__pycache__/x.pyc", "x"), ("docs/.agent/memory/m.md", "`scripts/.agent/q/run.py`, scripts/.agent/b_meter.py and scripts/.agent/.\n")])
 
 
@@ -3509,6 +3509,7 @@ class PrivateReposKitLayout(PrivateReposFixture, unittest.TestCase):
         self.assertEqual(sorted(self.git("ls-files", at=".agents").split("\n")),
                          [".gitignore", "AGENTS.md", "rules/agent-pm-kit-memory.md", "skills/agent-tools/SKILL.md", "skills/agent-tools/b_meter.py", "skills/q/SKILL.md", "skills/q/run.py"])
         self.assertIn("- `.agents/skills/agent-tools/b_meter.py` -- Meter the thing.\n", self.text(".agents/skills/agent-tools/SKILL.md"))
+        self.assertIn('description: "b_meter: Meter the thing."', self.text(".agents/skills/agent-tools/SKILL.md"))  # written by tool_inventory.py --skill
         self.assertEqual(self.text(".agents/AGENTS.md"), "# Private\n\nSee @../docs/notes.md and `@docs/notes.md`.\nRun scripts/.agent/b_meter.py first.\n")
         self.assertEqual(self.text("CLAUDE.md"), "@AGENTS.md\n")
         self.assertIn("@../.agents/AGENTS.md", self.text(".claude/CLAUDE.md"))
