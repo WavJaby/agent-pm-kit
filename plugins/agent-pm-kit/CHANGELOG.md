@@ -7,6 +7,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 
 ### Changed
+- One brief-header parser per language: `lib/brief.ts` (TS) and `quota_lib` (Python) read `Role:`, `Task:`, `Kind:`, `Effort:` as whole-line values (role from the five worker roles); `dispatch-log`, `pace`, `worker-caps`, `sticky`, `dispatch_cost` and `route_log` use them and their own regexes are gone. Behaviour change: the pace cap hook no longer reads prose such as "Role: researcher and more" as a role (it counted as researcher: no cap), and `dispatch_cost` no longer reports such a line as a role
 - Rule roles: a designer hands back a concept table (each concept added or retired; for an added one, the existing mechanism that could carry it)
 - Rule decision-gate (shared): anything illogical, odd, against a rule or unexplained, in scope or not, is raised for discussion instead of forced through (replaces "report out-of-scope findings at the end")
 - Rule decision-gate (PM): a design or proposal is gated by Decision gate 3-5 on its concept table before it reaches the manager

@@ -57,7 +57,6 @@ SCRATCH_RE = re.compile(r"\.tmp[\\/]")  # a path under a run's .tmp/ (the gate's
 # the brief's state note (`State note: <path>`): bookkeeping a worker writes first by rule (rules/worker/worker.md), not its work
 STATE_NOTE_RE = re.compile(r"state note[\s:*=]*(?:`([^`\n]*[\\/.][^`\n]+)`|([^\s`(),;]*[\\/.][^\s`(),;]+))", re.I)  # a path or file name: holds a separator or an extension dot; backticked may hold spaces (a home dir)
 GATE_RE = re.compile(r"^Gate: (?!<)(.+?)[ \t\r]*$", re.M)  # the one gate command (brief line); a placeholder `<...>` is none
-ROLE_RE = re.compile(r"^Role: (\w+)", re.M)
 NOW_RE = re.compile(r"^Now: (.+?)\s*$", re.M)
 # brief chars per token: median 2.82 over 23 workers' turn-1 content (system + tool schemas + CLAUDE.md + brief chars / measured turn-1 prompt tokens), Opus 2.81, Haiku 2.83; no offline tokenizer
 CHARS_PER_TOKEN = 2.8
@@ -298,15 +297,15 @@ def analyze(path, brief, cfg):
     """One worker transcript -> {role, gate, model, resp, total, stages {I,E,T,G,W: _agg or None}, wall_I, anoms [str], top [str], notes [str]}.
     brief = the brief text (Gate:, Role:, State note lines); cfg = cost_cfg(). wall_I = first record to the first write (None: no write)."""
     first, rs, chars = _responses(path)
-    notes, gate, role = state_notes(brief), _line_value(GATE_RE, brief), _line_value(ROLE_RE, brief)
+    notes, gate, role = state_notes(brief), _line_value(GATE_RE, brief), q.role_of(brief)
     lab = _labels(rs, notes, gate, cfg["test_re"])
     stages = {s: _agg([r for r, x in zip(rs, lab) if x == s]) for s in STAGES}
     fe = next((r for r, x in zip(rs, lab) if x == "E"), None)  # the first write's response (E by construction)
     wall_i = fe["ts"] - first if fe is not None and first is not None else None
     anoms = []
-    if gate is None and role in (None, "implementer", "tester"):
+    if gate is None and role in ("implementer", "tester"):
         anoms.append("no Gate: line")
-    elif gate is not None and role in (None, "implementer", "tester") and fe is not None and stages["G"] is None:
+    elif gate is not None and role in ("implementer", "tester") and fe is not None and stages["G"] is None:
         anoms.append("no gate call")
     ng = stages["G"]["n"] if stages["G"] else 0
     if ng > cfg["gate_responses_n"]:

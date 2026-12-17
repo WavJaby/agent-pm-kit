@@ -164,14 +164,14 @@ class Parity(unittest.TestCase):
     def test_brief_rule_equal(self):
         # hooks (lib/sticky.ts isBrief) and tools (quota_lib.is_brief) decide "worker brief" by one rule: same verdict on every sample
         samples = ["Act as the implementer sub-agent for this task.\n\nTask: x", "Act as the reviewer and check this", "Role: implementer\nTask: x",
-                   "Role: tester", "  Role: designer\r\nx", "Role: boss\nx", "Role: implementer and more", "hello", ""]
+                   "Role: tester", "  Role: designer\r\nx", "Role: boss\nx", "Role: implementer and more", "hello", "", "Role: of the work\nx", "x\nRole: tester"]
         url = "file:///" + os.path.join(ROOT, "lib", "sticky.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ isBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map(isBrief)))"], ROOT)
         sys.path.insert(0, SCRIPTS)
         import quota_lib
         self.assertEqual(node, [quota_lib.is_brief(s) for s in samples])
-        self.assertEqual(node, [True, False, True, True, True, False, False, False, False])
+        self.assertEqual(node, [True, False, True, True, True, False, False, False, False, False, False])
 
     def test_sender_line_equal(self):
         # hooks (lib/sticky.ts stripSenderHeader) and tools (quota_parse_codex.T3_SENDER_RE, quota_lib.strip_sender) match the T3 sender line by one pattern: same verdict and same text on every sample
@@ -275,10 +275,10 @@ class Parity(unittest.TestCase):
         self.assertEqual(js, ["off", "off", "Off", None, None, None, None, None])
 
     def test_brief_nodes_equal(self):
-        # hooks (lib/dispatch-log.ts parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
+        # hooks (lib/brief.ts parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
         samples = ["Role: implementer\nTask: x\nNodes: G3c D5 Q8\n\nbody", "Nodes:G3c", "Nodes:\tG3c \t D5  ", "Nodes: G3c\r\nbody", "Nodes:", "Nodes: A\nNodes: B",
                    "  Nodes: A", "nodes: A", "no line", "", "Nodes: a.md#V8b, b.md#L11", "Nodes: A,B ,, C"]
-        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.ts").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "brief.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).nodes)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
@@ -287,16 +287,45 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [["G3c", "D5", "Q8"], ["G3c"], ["G3c", "D5"], ["G3c"], [], ["A"], [], [], [], [], ["a.md#V8b", "b.md#L11"], ["A", "B", "C"]])
 
     def test_brief_task_equal(self):
-        # the dispatch hook (lib/dispatch-log.ts parseBrief, the ledger task) and quota_lib.TASK_LINE_RE (routing, quota_fit, transcripts) read the brief's `Task:` line by one rule: same name on every sample
+        # the dispatch hook (lib/brief.ts parseBrief, the ledger task) and quota_lib.TASK_LINE_RE (routing, quota_fit, transcripts) read the brief's `Task:` line by one rule: same name on every sample
         samples = ["Role: implementer\nTask: x-1\nNodes: A", "Task: x\r\nbody", "Task: <task>", "Task: what can be turned off", "Task:x", "Task: x  ", "  Task: x",
                    "task: x", "Task: a\nTask: b", "Task:", "Task: a/b#c", ""]
-        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.ts").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "brief.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).task)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
         import quota_lib
         self.assertEqual(node, [(m.group(1) if (m := quota_lib.TASK_LINE_RE.search(s)) else None) for s in samples])
         self.assertEqual(node, ["x-1", "x", None, None, None, "x", None, None, "a", None, "a/b#c", None])
+
+    def test_brief_header_equal(self):
+        # lib/brief.ts parseBrief (every TS reader: dispatch-log, pace, worker-run) and the quota_lib / _project line regexes read one brief header by one rule: same role, task, kind, nodes, effort on every sample
+        samples = ["Role: researcher\nTask: x\nKind: research\nNodes: A B\nEffort: high\n\nbody", "Role: of the work is prose\nTask: x", "Task: x\nKind: bounded", "Role: tester  \r\nTask: t\r\nEffort: low\r\n",
+                   "Role: researcher and more", "Role: Researcher", "Role: boss", "Role:reviewer", "  Role: designer", "role: designer", "Role: <role>", "x\nRole: reviewer\ny", "Role: reviewer\nRole: tester",
+                   "Effort: <effort>x", "Effort: high max", "Effort: xhigh\n", "Effort:", "Task: <task>\nKind: <kind>", ""]
+        url = "file:///" + os.path.join(ROOT, "lib", "brief.ts").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e",
+                    f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map(parseBrief)))"], ROOT)
+        sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
+        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
+        import quota_lib, _project
+
+        def py(s):
+            t, k, e = quota_lib.TASK_LINE_RE.search(s), quota_lib.KIND_LINE_RE.search(s), quota_lib.EFFORT_LINE_RE.search(s)
+            return {"role": quota_lib.role_of(s), "task": t.group(1) if t else None, "kind": k.group(1) if k else None, "nodes": _project.brief_nodes(s), "effort": e.group(1) if e else None}
+        self.assertEqual(node, [py(s) for s in samples])
+        self.assertEqual([n["role"] for n in node], ["researcher", "implementer", "implementer", "tester", "implementer", "implementer", "implementer", "implementer", "implementer", "implementer",
+                                                      "implementer", "reviewer", "reviewer", "implementer", "implementer", "implementer", "implementer", "implementer", "implementer"])
+        self.assertEqual([n["effort"] for n in node], ["high", None, None, "low", None, None, None, None, None, None, None, None, None, "<effort>x", None, "xhigh", None, None, None])
+        self.assertEqual(node[0], {"role": "researcher", "task": "x", "kind": "research", "nodes": ["A", "B"], "effort": "high"})
+
+    def test_roles_equal(self):
+        # the five worker roles: one list per language
+        url = "file:///" + os.path.join(ROOT, "lib", "brief.ts").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e", f"import {{ ROLES }} from {json.dumps(url)}; console.log(JSON.stringify(ROLES))"], ROOT)
+        sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
+        import quota_lib
+        self.assertEqual(node, list(quota_lib.ROLES))
 
     def test_brief_kind_equal(self):
         # the dispatch hook (lib/dispatch-log.ts parseRouting) and quota_lib.task_of read the brief's `Kind:` line by one rule: same value on every sample
