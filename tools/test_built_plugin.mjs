@@ -9,6 +9,8 @@ import { PLUGIN, SOURCE_PLUGIN, hook, rows, startPayload, stopPayload, withHome 
 assert.notEqual(PLUGIN, SOURCE_PLUGIN, "run the manifest tests against the built plugin");
 const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
 const extraEnv = { CLAUDE_PLUGIN_ROOT: PLUGIN };
+// Worktree hooks reject the generic payload (create: cwd is no git repository; remove: no worktree_path) by design: creation fails (1), removal never lets the directory go (2). Behaviour with real payloads: tests/test_worktree_set.mjs.
+const REJECTS_GENERIC_PAYLOAD = { WorktreeCreate: 1, WorktreeRemove: 2 };
 const worker = { agent_id: "distribution-test" }; // fixture home has no project for the PM migration check
 
 for (const [event, groups] of Object.entries(hooks)) {
@@ -19,7 +21,8 @@ for (const [event, groups] of Object.entries(hooks)) {
         assert.equal(command.command, "node");
         const input = event === "Stop" ? stopPayload(home, worker) : startPayload(home, "startup", { ...worker, hook_event_name: event });
         const result = run(entry, args, { cwd: home, input, extraEnv });
-        assert.equal(result.rc, 0, result.err);
+        assert.equal(result.rc, REJECTS_GENERIC_PAYLOAD[event] ?? 0, result.err);
+        if (event in REJECTS_GENERIC_PAYLOAD) assert.match(result.err, /^worktree_set: /);
         assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false, result.err);
       }));
     }

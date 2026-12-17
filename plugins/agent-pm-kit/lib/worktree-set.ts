@@ -370,15 +370,14 @@ export function main(): void {
 }
 
 /**
- * Claude hooks WorktreeCreate / WorktreeRemove (hooks/worktree.mjs <create|remove>), payload on stdin.
+ * Claude hooks WorktreeCreate / WorktreeRemove (hooks/worktree.mjs <create|remove>), payload parsed by the entry (hooks/worktree.mjs, platform adapter stdin).
  * create: `name` -> the set's outer path as the last stdout line (Claude then skips .worktreeinclude: create copies it). Any failure -> exit 1, creation fails.
  * remove (EnterWorktree/ExitWorktree only: Claude never fires it for a subagent's worktree): commits every checkout of the set, leaves it standing, exit 2.
  * The hook does the removal itself or the directory stays and Claude falls back to nothing, so only `worktree_set remove` removes a set.
  * https://code.claude.com/docs/en/hooks (WorktreeCreate: `name`, path as last stdout line, non-zero exit fails; WorktreeRemove: `worktree_path`, no decision control, exit != 0 with the dir present = removal failed).
  */
-export function hookMain(kind: string): void {
+export function hookMain(kind: string, payload: { name?: unknown; cwd?: unknown; worktree_path?: unknown }): void {
   try {
-    const payload = JSON.parse(fs.readFileSync(0, "utf8") || "{}") as { name?: unknown; cwd?: unknown; worktree_path?: unknown };
     const str = (v: unknown, what: string): string => {
       if (typeof v !== "string" || !v) throw new Error(`payload has no ${what}`);
       return v;
