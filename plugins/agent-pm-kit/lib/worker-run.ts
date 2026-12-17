@@ -16,7 +16,7 @@ import { pluginRoot } from "./plugin-root.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
 import { killProcessTree } from "./run-tool.mjs";
 import { configCommand, HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
-import { defaultRef, setPath, worktreeLock } from "./worktree-set.ts";
+import { commit as commitSet, create as createSet, defaultRef, discard, heads } from "./worktree-set.ts";
 
 const POLL_MS = 1000;
 const STOP_MS = 15_000;
@@ -49,6 +49,7 @@ type Run = {
   worktree: string | null;
   branch: string | null;
   base: string | null;
+  member_bases?: Record<string, string>; // private-repo member path -> HEAD when this attempt began
   network: boolean;
   launcher_pid: number;
   launcher_started: string | null;
@@ -68,6 +69,7 @@ type Result = {
   exit: number | null;
   session: string | null;
   commit: string | null;
+  commits: Record<string, string>; // member path -> HEAD, members this attempt moved
   commit_error: string | null;
   error: string | null;
   report: string;
@@ -79,8 +81,6 @@ type Result = {
 };
 type Termination = { exit: number | null; error: string | null };
 type Stop = { reason: string | null; child_error?: string };
-type Repo = { common: string; startRef: string };
-
 const runs = () => path.join(stateRoot(), "workers", "runs");
 const manifest = (dir: string) => path.join(dir, "run.json");
 const completion = (dir: string) => path.join(dir, "result.json");
@@ -181,17 +181,15 @@ function branchExists(project: string, ref: string): boolean {
   return gitResult(project, "show-ref", "--verify", "--quiet", ref).status === 0;
 }
 
-function repoFor(project: string, from?: string): Repo {
-  const common = git(project, "rev-parse", "--path-format=absolute", "--git-common-dir");
+// The start branch must resolve before a run id is claimed; create resolves it again.
+function requireStart(project: string, from?: string): void {
   if (from !== undefined) {
-    const startRef = `refs/heads/${from}`;
-    if (!from || !branchExists(project, startRef)) throw new UsageError(`--from: no local branch "${from}"`);
-    return { common, startRef };
+    if (!from || !branchExists(project, `refs/heads/${from}`)) throw new UsageError(`--from: no local branch "${from}"`);
+    return;
   }
   const startRef = defaultRef(project);
   if (!startRef) throw new UsageError("cannot resolve the default branch (origin/HEAD, main or master)");
   git(project, "rev-parse", "--verify", `${startRef}^{commit}`);
-  return { common, startRef };
 }
 
 function requireHarness(root: string, harness: string): { harness: HarnessName; spec: HarnessSpec; config: ReturnType<typeof effective> } {
@@ -241,18 +239,6 @@ function claimAttempt(chainId: string, startNum: number): { id: string; dir: str
   }
 }
 
-function removeWorktree(project: string, worktree: string, branch: string): void {
-  const removed = gitResult(project, "worktree", "remove", "--force", worktree);
-  if (removed.status !== 0) {
-    const registered = git(project, "worktree", "list", "--porcelain", "-z").split("\0")
-      .some((field) => field.startsWith("worktree ") && samePath(path.resolve(field.slice("worktree ".length)), path.resolve(worktree)));
-    if (registered) requireGit(removed, ["worktree", "remove", worktree]);
-    // git can leave a directory behind after failing before it registers the worktree.
-    fs.rmSync(worktree, { recursive: true, force: true });
-  }
-  if (branchExists(project, `refs/heads/${branch}`)) git(project, "branch", "-D", "--", branch);
-}
-
 /** Worker note of a brief-injecting harness (codex, antigravity): session-note's builder, in-process. */
 function workerNote(root: string, project: string, harness: HarnessName): string {
   return sessionWorkerNote({ route: "paste", cwd: project, root, platform: harness as Exclude<HarnessName, "claude-code"> });
@@ -282,20 +268,21 @@ function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promis
   }
 }
 
-function commit(run: Run): Pick<Result, "commit" | "commit_error"> {
-  if (!run.worktree) return { commit: null, commit_error: null };
-  let commit_error: string | null = null, head: string | null = null;
+function commit(run: Run): Pick<Result, "commit" | "commits" | "commit_error"> {
+  if (!run.worktree) return { commit: null, commits: {}, commit_error: null };
+  const errors: string[] = [];
+  let all: Record<string, string> = {};
   try {
-    if (git(run.worktree, "status", "--porcelain", "--untracked-files=all")) {
-      git(run.worktree, "add", "-A");
-      const args = ["commit", "-m", `wip(${run.task}): headless hand-back`];
-      const result = gitResult(run.worktree, ...args);
-      if (result.status !== 0) commit_error = result.error?.message ?? lastLine(result.stderr || result.stdout) ?? `git commit exited ${result.status}`;
-    }
-  } catch (e) { commit_error = message(e); }
-  try { head = git(run.worktree, "rev-parse", "HEAD"); }
-  catch (e) { commit_error ??= message(e); }
-  return { commit: head === run.base ? null : head, commit_error };
+    const done = commitSet(run.worktree, `wip(${run.task}): headless hand-back`);
+    all = done.commits;
+    for (const [p, e] of Object.entries(done.errors)) errors.push(p === "." ? lastLine(e) ?? e : `${p}: ${lastLine(e) ?? e}`);
+  } catch (e) {
+    errors.push(message(e));
+    try { all = { ".": git(run.worktree, "rev-parse", "HEAD") }; } catch (e2) { errors.push(message(e2)); }
+  }
+  const { ".": head = null, ...members } = all;
+  const commits = Object.fromEntries(Object.entries(members).filter(([p, h]) => h !== run.member_bases?.[p]));
+  return { commit: head === run.base ? null : head, commits, commit_error: errors.join("; ") || null };
 }
 
 async function finalize(dir: string, run: Run, termination: Termination, lost = false): Promise<Result> {
@@ -397,10 +384,10 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   if (!task || !RUN_NAME.test(task)) throw new UsageError("brief must have a one-token Task: usable as a run name");
   const useWorktree = (isolation ?? (role === "implementer" ? "worktree" : "none")) === "worktree";
   if (values.from !== undefined && !useWorktree) throw new UsageError("--from needs --isolation worktree");
-  const repo = useWorktree ? repoFor(project, values.from) : null;
-  if (repo) git(project, "check-ref-format", `refs/heads/${task}-1`);
+  if (useWorktree) requireStart(project, values.from);
+  if (useWorktree) git(project, "check-ref-format", `refs/heads/${task}-1`);
   const text = spec.injectsBriefNotes
-    ? [workerNote(root, project, validHarness), ...(repo ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n")
+    ? [workerNote(root, project, validHarness), ...(useWorktree ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n")
     : brief;
   const launcherStarted = selfStart();
   const { id, dir } = claim(project, task);
@@ -413,15 +400,13 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   };
   let dispatched = false;
   try {
-    if (repo) {
-      const worktree = setPath(project, id);
-      locked(worktreeLock(repo.common), () => {
-        if (fs.existsSync(worktree) || branchExists(project, `refs/heads/${id}`)) throw new Error(`worktree or branch already exists: ${id}`);
-        run.worktree = worktree;
-        run.branch = id;
-        git(project, "worktree", "add", "-b", id, worktree, repo.startRef);
-        run.base = git(worktree, "rev-parse", "HEAD");
-      });
+    if (useWorktree) {
+      // the set = code worktree + a member worktree per private repo (docs/.agent, .agents, .claude); create undoes a failed start itself
+      run.worktree = createSet(project, id, values.from);
+      run.branch = id;
+      const { ".": base, ...members } = heads(run.worktree);
+      run.base = base!;
+      run.member_bases = members;
     }
     fs.writeFileSync(path.join(dir, "brief.md"), text);
     for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
@@ -442,10 +427,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
       await finalize(dir, run, { exit: null, error: message(e) });
     } else {
       try {
-        if (repo && run.worktree && run.branch) {
-          const { worktree, branch } = run;
-          locked(worktreeLock(repo.common), () => removeWorktree(project, worktree, branch));
-        }
+        if (run.worktree) discard(run.worktree);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
     throw e;
@@ -520,7 +502,7 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
       if (s) { session = s; break; }
     }
     if (!session) throw new UsageError(`run ${latest.id} has no session id`);
-    let base: string | null = null;
+    let base: string | null = null, memberBases: Record<string, string> = {};
     if (firstRun.worktree) {
       if (!fs.existsSync(firstRun.worktree) || !fs.statSync(firstRun.worktree).isDirectory()) {
         throw new UsageError(`worktree is gone: ${firstRun.worktree}`);
@@ -528,6 +510,7 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
       const head = gitResult(firstRun.worktree, "rev-parse", "HEAD");
       if (head.status !== 0) throw new UsageError(`worktree is gone: ${firstRun.worktree}`);
       base = head.stdout.trimEnd();
+      memberBases = Object.fromEntries(Object.entries(heads(firstRun.worktree)).filter(([p]) => p !== "."));
     } else if (!fs.existsSync(firstRun.project) || !fs.statSync(firstRun.project).isDirectory()) {
       throw new UsageError(`project directory is gone: ${firstRun.project}`);
     }
@@ -538,7 +521,7 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
     const run: Run = {
       id, attempt_of: chainId, project: firstRun.project, harness: firstRun.harness, model: firstRun.model,
       effort: firstRun.effort, role: firstRun.role, task: firstRun.task, worktree: firstRun.worktree,
-      branch: firstRun.branch, base, network: firstRun.network, launcher_pid: process.pid, launcher_started: launcherStarted,
+      branch: firstRun.branch, base, member_bases: memberBases, network: firstRun.network, launcher_pid: process.pid, launcher_started: launcherStarted,
       supervisor_pid: null, supervisor_started: null, child_pid: null, child_started: null, started: new Date().toISOString(),
       dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? firstRun.dispatch_session ?? null,
       executable, resume_session: session,

@@ -17,8 +17,9 @@ import { SKILL } from "./worker-harness.ts";
 
 export const LOCK_REASON = `${NAME}-set`;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/; // one path segment and one branch name
+const INCLUDE_FILE = ".worktreeinclude";
 const USAGE = `Usage:
-  worktree_set create ID [--from BRANCH] [--project DIR]   make the set, print its path (rerun: adds what is missing)
+  worktree_set create ID [--from BRANCH] [--project DIR]   make the set, print its path (rerun: adds what is missing); copies the ignored files .worktreeinclude lists
   worktree_set commit SET MESSAGE                          commit every dirty checkout of the set
   worktree_set land SET                                    fast-forward main's private repos to the set's branches (not the code repo)
   worktree_set remove SET                                  remove a clean set made by create; branches stay
@@ -148,6 +149,23 @@ function projectRules(root: string, repos: string[]): void {
   if (clean && (written.length || removed.length)) commitDirty(claude, "chore(rules): regenerate from .agents");
 }
 
+// Ignored files of main that .worktreeinclude (gitignore syntax) lists, copied to the same relative path of the set: untracked there, so a commit never takes them.
+// Both lists must match: a pattern naming a file .gitignore does not ignore copies nothing. A nested repo (a private one is a member) is never copied.
+function copyIncluded(main: string, wt: string): void {
+  const list = path.join(main, INCLUDE_FILE);
+  if (!fs.existsSync(list)) return;
+  const matched = git(main, "ls-files", "-z", "--others", "--ignored", `--exclude-from=${list}`).split("\0").filter((e) => e && !e.endsWith("/"));
+  if (!matched.length) return;
+  const r = spawnSync("git", ["check-ignore", "-z", "--stdin"], { cwd: main, input: matched.join("\0") + "\0", encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
+  if (r.status !== 0 && r.status !== 1) throw new Error(`git check-ignore: ${(r.stderr || "").trim() || `exit ${r.status}`}`);
+  for (const rel of r.stdout.split("\0").filter(Boolean)) {
+    const to = path.join(wt, rel);
+    if (fs.existsSync(to)) continue;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(main, rel), to);
+  }
+}
+
 export function create(main: string, id: string, from?: string): string {
   if (!ID_RE.test(id)) throw new UsageError(`not a set id (letters, digits, . _ -): ${id}`);
   git(main, "check-ref-format", `refs/heads/${id}`);
@@ -169,6 +187,7 @@ export function create(main: string, id: string, from?: string): string {
         tree = { path: wt, branch: id, locked: null };
       } else if (tree.branch !== id) throw new Error(`${wt} is on ${tree.branch ?? "no branch"}, not ${id}`);
       if (tree.locked === null) git(main, "worktree", "lock", "--reason", LOCK_REASON, wt);
+      if (fresh) copyIncluded(main, wt);
       for (const p of repos) {
         const dir = path.join(wt, p), repo = path.join(main, p);
         if (isMember(dir, repo)) continue;
@@ -199,6 +218,12 @@ function commitDirty(dir: string, subject: string): void {
   if (!dirty(dir)) return;
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", subject);
+}
+
+/** HEAD of every checkout of the set; "." = the code worktree. */
+export function heads(set: string): Record<string, string> {
+  const { wt, main } = openSet(set);
+  return Object.fromEntries([".", ...members(main, wt)].map((p) => [p, git(path.join(wt, p), "rev-parse", "HEAD")]));
 }
 
 /** Commits every dirty checkout of the set; "." = the code worktree. -> each checkout's HEAD; a refused commit is reported, the others still run. */
@@ -269,6 +294,17 @@ function removeSet(main: string, wt: string): void {
     run(main, ["worktree", "lock", "--reason", LOCK_REASON, wt]); // best effort: git may have dropped the entry already
     throw e;
   }
+}
+
+/** Removes a set made by create whose work is not wanted, and the branch `id` in every repo: a run that failed to start. Still refuses uncommitted changes. */
+export function discard(set: string): void {
+  const { wt, main } = openSet(set);
+  const id = git(wt, "symbolic-ref", "--short", "HEAD");
+  locked(worktreeLock(commonDir(main)), () => {
+    const repos = members(main, wt).map((p) => path.join(main, p));
+    removeSet(main, wt);
+    for (const repo of [main, ...repos]) if (branchExists(repo, id)) git(repo, "branch", "-D", "--", id);
+  });
 }
 
 const t3Worktrees = (): string => path.join(home(), ".t3", "worktrees");

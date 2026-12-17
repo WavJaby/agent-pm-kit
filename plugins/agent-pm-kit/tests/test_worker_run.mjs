@@ -48,6 +48,12 @@ if (mode !== "nosession") console.log(JSON.stringify({ type: "thread.started", t
 console.log("malformed event preserved");
 if (["change", "fail", "hold", "consult"].includes(mode)) fs.writeFileSync("worker.txt", mode);
 if (mode === "change2") fs.writeFileSync("worker2.txt", "second");
+if (mode === "private") {
+  for (const [file, text] of [["docs/.agent/plan/note.md", "plan note\n"], [".agents/skills/x/SKILL.md", "skill x\n"]]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+}
 if (mode === "hold") {
   const child = spawn(process.execPath, ["-e", process.env.WORKER_STUB_HOLD], { stdio: "ignore", windowsHide: true });
   child.once("spawn", () => fs.writeFileSync(path.join(dir, "grandchild.pid"), String(child.pid)));
@@ -711,6 +717,48 @@ test("non-implementer defaults to no worktree and a spawn error still records fa
   assert.equal(rows(f.ledger).at(-1).status, "failed");
 }));
 
+test("a worker that edits only private repos hands back one commit per member; .worktreeinclude files are copied", () => fixture(async (f) => {
+  f.enable();
+  fs.writeFileSync(path.join(f.project, ".git", "info", "exclude"), "");
+  for (const [rel, text] of [[".gitignore", "/docs/.agent/\n/.agents/\n/secret.env\n/other.env\n"], [".worktreeinclude", "secret.env\nnot-ignored.txt\n"],
+    ["not-ignored.txt", "x\n"], ["secret.env", "token\n"], ["other.env", "unlisted\n"], [".agents/AGENTS.md", "rules\n"], ["docs/.agent/plan/a.md", "plan\n"]]) {
+    fs.mkdirSync(path.dirname(path.join(f.project, rel)), { recursive: true });
+    fs.writeFileSync(path.join(f.project, rel), text);
+  }
+  f.git("add", ".gitignore", ".worktreeinclude", "not-ignored.txt");
+  f.git("commit", "-m", "ignore rules");
+  const members = [".agents", "docs/.agent"];
+  const base = {};
+  for (const p of members) {
+    const dir = path.join(f.project, p);
+    for (const args of [["init", "-q", "-b", "main"], ["config", "user.name", "Worker test"], ["config", "user.email", "worker@example.invalid"], ["config", "commit.gpgSign", "false"], ["add", "-A"], ["commit", "-q", "-m", "baseline"]]) f.exec("git", args, dir);
+    base[p] = f.exec("git", ["rev-parse", "HEAD"], dir).trim();
+  }
+  f.putBrief("private");
+  const run = await f.start([], { mode: "private" });
+  const finish = await f.wait(run.id);
+  await f.join(run);
+  assert.equal(finish.code, 0, finish.err);
+  const result = f.result(run.id);
+  assert.equal(result.commit_error, null);
+  assert.equal(result.commit, null); // the code worktree is unchanged
+  assert.deepEqual(Object.keys(result.commits).sort(), members);
+  for (const p of members) {
+    const dir = path.join(run.worktree, p);
+    assert.equal(result.commits[p], f.exec("git", ["rev-parse", "HEAD"], dir).trim(), p);
+    assert.notEqual(result.commits[p], base[p], p);
+    assert.equal(f.exec("git", ["rev-parse", "HEAD^"], dir).trim(), base[p], p);
+    assert.equal(f.exec("git", ["show", "-s", "--format=%s", "HEAD"], dir).trim(), "wip(private): headless hand-back", p);
+    assert.equal(f.exec("git", ["status", "--porcelain"], dir).trim(), "", p);
+  }
+  assert.equal(f.exec("git", ["show", `${result.commits[".agents"]}:skills/x/SKILL.md`], f.project + "/.agents"), "skill x\n");
+  assert.equal(f.exec("git", ["show", `${result.commits["docs/.agent"]}:plan/note.md`], f.project + "/docs/.agent"), "plan note\n");
+  assert.equal(fs.readFileSync(path.join(run.worktree, "secret.env"), "utf8"), "token\n");
+  for (const rel of ["other.env"]) assert.equal(fs.existsSync(path.join(run.worktree, rel)), false, rel);
+  assert.equal(f.git("-C", run.worktree, "status", "--porcelain"), "");
+  assert.match(finish.out, /^private-1 completed commit=none/m);
+}));
+
 test("a failed worktree checkout is rolled back before dispatch", () => fixture(async (f) => {
   f.enable();
   f.putBrief("checkout-error");
@@ -908,7 +956,7 @@ test("resume refuses unknown id, running attempt, missing session, removed workt
   const gone = await f.start([], { mode: "clean" });
   assert.equal((await f.wait(gone.id)).code, 0);
   await f.join(gone);
-  f.git("worktree", "remove", "--force", gone.worktree);
+  f.git("worktree", "remove", "--force", "--force", gone.worktree); // a set is locked: two forces
   const goneRes = await f.cli(["continue", gone.id, "after remove"]);
   assert.equal(goneRes.code, 2, goneRes.err);
   assert.match(goneRes.err, /worktree is gone/);

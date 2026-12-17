@@ -346,3 +346,24 @@ test("project rules: without a private .claude the set and main stay untouched",
     assert.equal(git(dir, "status", "--porcelain"), "", dir);
   }
 }));
+
+test("create: copies the ignored files .worktreeinclude lists, no unignored or unlisted one, no private repo", { timeout: LIMIT }, fixture(({ project, main, put, git, create }) => {
+  put(".gitignore", "/docs/.agent/\n/.agents/\n/vendored/\n/node_modules/\n/local.env\n/cfg/\n/other.env\n");
+  put(".worktreeinclude", "local.env\ncfg/*.json\nkept.txt\n.agents/\n");
+  put("local.env", "secret\n");
+  put("other.env", "unlisted\n");
+  put("cfg/a.json", "{}\n");
+  put("cfg/b.txt", "no\n");
+  put("kept.txt", "tracked, not ignored\n");
+  git(project, "add", ".gitignore", ".worktreeinclude", "kept.txt");
+  git(project, "commit", "-q", "-m", "include list");
+  const wt = create("task-1");
+  const has = (rel) => fs.existsSync(path.join(wt, rel));
+  assert.equal(fs.readFileSync(path.join(wt, "local.env"), "utf8"), "secret\n");
+  assert.equal(has("cfg/a.json"), true);
+  for (const rel of ["other.env", "cfg/b.txt"]) assert.equal(has(rel), false, rel);
+  assert.equal(git(path.join(wt, ".agents"), "rev-parse", "--is-inside-work-tree"), "true"); // a member, not a copy
+  assert.equal(git(path.join(wt, ".agents"), "rev-parse", "--path-format=absolute", "--git-common-dir").endsWith(".agents/.git"), true);
+  assert.equal(git(wt, "status", "--porcelain"), "");
+  assert.equal(fs.existsSync(main("local.env")), true);
+}));
