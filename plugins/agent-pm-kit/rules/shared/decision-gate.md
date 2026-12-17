@@ -17,7 +17,7 @@
 ## Communication
 
 - Did a measurement change the agreed plan? Say so explicitly. Silence means unchanged.
-- Before proposing, grep the plan and the project `CLAUDE.md` for each item; an item that changes the plan names the decision it overrides and is listed apart, so the manager decides it explicitly: a mixed proposal can silently override earlier decisions.
+- Before proposing, grep the plan and the project rules for each item; an item that changes the plan names the decision it overrides and is listed apart, so the manager decides it explicitly: a mixed proposal can silently override earlier decisions.
 - Correct a wrong framing as soon as it is known -- including one stated earlier in the session, or a number already reported.
 - Time estimates at agent pace, never human-developer pace: expected iterations x one build/test cycle + fetch/clone time + manager-decision waits. The range comes from iteration uncertainty, not code volume. Calibrate against the repo's commit times (`git log --date`).
 
@@ -30,8 +30,7 @@
 
 # Knowledge layout
 
-- The `agent-pm-kit:project-docs` skill owns the `docs/` layout, what a project `CLAUDE.md` holds, and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, editing a project `CLAUDE.md`, or writing, replacing or deleting a tool.
-- Local by default: `docs/.agent/` is private, `docs/` outside it public (project-docs). The project `CLAUDE.md` and agent-only tools (`scripts/.agent/`) are agent working state, gitignored unless the project says otherwise. Commit agent state only when the manager says to. Anything tracked (code, tests, CI, public tools, public docs) must not depend on a local file: a clone may not have it.
+- The `agent-pm-kit:project-docs` skill owns the `docs/` layout and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, or writing, replacing or deleting a tool. Project rules: rule Project rules.
 - Same fact in two homes -> keep the more specific one, point from the other.
 - Instruction files (rules, skills, references, briefs, prompts) describe the current design only. No transition text ("if it still holds the old X, update it"): existing content is handled by a migration or reported to the user, never by an instruction line.
 - Reference direction is docs -> code, never code -> docs: docs may stay uncommitted, so a comment pointing at them dangles in a clone. A comment stands alone and carries the conclusion or derivation; experiment data, history and full evidence live in docs, which cite the code site by file and function/class name (the durable key a grep over the docs finds), plus line number where useful (it may rot).

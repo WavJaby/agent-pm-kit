@@ -2,7 +2,7 @@
 // Worktree set = a code worktree (outer) + one worktree per private repo of the project, nested at the same relative path, all on the set's branch.
 // Private repo = ignored dir of the main checkout with its own .git dir and no remote: derived on every call, never listed anywhere.
 // The outer of a set made here stays `git worktree lock`ed for its whole life: removing an outer first destroys uncommitted member edits silently,
-// and only this module unlocks it. A set another tool made (T3) is taken as is by commit and land; create and remove are for ours.
+// and only this module unlocks it. A set another tool made (T3) is taken as is by commit, land and remove (no lock to release); only create is for ours.
 // CLI: tools/worktree_set.mjs. Claude native worktrees: hooks/worktree.mjs (hookMain).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -22,7 +22,7 @@ const USAGE = `Usage:
   worktree_set create ID [--from BRANCH] [--project DIR]   make the set, print its path (rerun: adds what is missing); copies the ignored files .worktreeinclude lists
   worktree_set commit SET MESSAGE                          commit every dirty checkout of the set
   worktree_set land SET                                    fast-forward main's private repos to the set's branches (not the code repo)
-  worktree_set remove SET                                  remove a clean set made by create; branches stay
+  worktree_set remove SET                                  remove a clean set (a T3 set after its thread settled); branches stay
   worktree_set prune [--project DIR]                       prune stale entries and landed member branches; list unlocked worktrees and unmerged private branches
   worktree_set repos [--project DIR]                       the private repos`;
 
@@ -334,7 +334,6 @@ export function inventory(main: string): { repos: string[]; live: string[]; unlo
 
 export function remove(set: string): string {
   const { wt, main } = openSet(set);
-  if (under(wt, t3Worktrees())) throw new Error(`${wt} is a T3 worktree: T3 removes it`);
   const lock = worktreeLock(commonDir(main));
   locked(lock, () => removeSet(main, wt));
   return wt;

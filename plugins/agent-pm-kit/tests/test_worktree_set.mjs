@@ -254,7 +254,7 @@ test("land stops on a merge conflict with the member as it was; uncommitted memb
     assert.equal(head(main(".agents")), rules);
   }));
 
-test("a set made by another tool: commit and land take it as is; remove leaves a T3 one to T3", { timeout: LIMIT },
+test("a set made by another tool: commit, land and remove take it as is (an unlocked outer needs no unlock)", { timeout: LIMIT },
   fixture(({ home, project, main, git, ok, fails, head }) => {
     const wt = path.join(home, ".t3", "worktrees", "proj", "t3-1");
     git(project, "worktree", "add", "-q", "-b", "t3-1", wt);
@@ -263,7 +263,11 @@ test("a set made by another tool: commit and land take it as is; remove leaves a
     ok(["commit", wt, "wip"]);
     assert.deepEqual(Object.keys(JSON.parse(ok(["land", wt])).landed), ["docs/.agent"]);
     assert.equal(head(main("docs/.agent")), head(path.join(wt, "docs/.agent")));
-    fails(["remove", wt], /T3 removes it/);
+    edit(wt, "docs/.agent/plan/c.md", "dirty\n");
+    fails(["remove", wt], /uncommitted changes in docs\/\.agent/);
+    ok(["commit", wt, "wip2"]);
+    ok(["remove", wt]);
+    assert.equal(fs.existsSync(wt), false);
     assert.deepEqual(JSON.parse(ok(["prune"])).unlocked, []);
   }));
 

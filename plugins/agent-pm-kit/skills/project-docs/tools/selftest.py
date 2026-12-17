@@ -1429,7 +1429,7 @@ def migration_tools_leg(tmp: Path) -> None:
     put(f"docs/{a}/report/R27.md", "---\none_line: r27\n---\n\n## R27 x\n")
     put(f"docs/{a}/plan/z/a.md", "---\nkind: plan\none_line: za\n---\n")
     put("CLAUDE.md", "Inbox `docs/.agent/report/R27.md`.\n")
-    script = put("scripts/.agent/importer.py", "\"\"\"Imports `docs/.agent/report/R27.md` from the old layout, on purpose.\"\"\"\n")
+    script = put("scripts/importer.py", "\"\"\"Imports `docs/.agent/report/R27.md` from the old layout, on purpose.\"\"\"\n")
     rows = [{"t": "dispatch", "id": "d", "nodes": ["report/R27.md#R27", "plan/t/m1.md"]}, {"t": "commit", "node": "report/R27.md#R27", "sha": "0" * 40},
             {"t": "commit", "node": "docs/.agent/report/R27.md", "sha": "1" * 40}]
     ledger = agent / ".ledger.jsonl"
@@ -1440,7 +1440,7 @@ def migration_tools_leg(tmp: Path) -> None:
         {**rows[0], "nodes": ["archive/report/R27.md#R27", "plan/t/m1.md"]}, {**rows[1], "node": "archive/report/R27.md#R27"},
         {**rows[2], "node": "docs/.agent/archive/report/R27.md"}], str(got) + p.stdout + p.stderr)
     check("docs_move: a script outside docs/ is listed, not rewritten; CLAUDE.md naming a doc moved into archive/ is listed, not rewritten",
-          "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and "scripts/.agent/importer.py: 1 reference(s), not rewritten" in p.stdout
+          "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and "scripts/importer.py: 1 reference(s), not rewritten" in p.stdout
           and "CLAUDE.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
           and (root / "CLAUDE.md").read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n", p.stdout + p.stderr)
     put("CLAUDE.md", "Plans `docs/.agent/plan/t/m2.md`.\n")

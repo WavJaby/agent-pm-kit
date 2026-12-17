@@ -130,7 +130,7 @@ test("session-note dispatch-only (state store on, layout: off): a Worker gets no
 
 // Rules fixtures. Expectations are read from the shipped tree by literal file names, never through lib/rules.ts.
 const ruleText = (f) => fs.readFileSync(path.join(PLUGIN, "rules", f), "utf8").trim();
-const PM_CORE = ["decision-gate", "execution", "git", "personal-memory", "roles"], WORKER_CORE = ["worker"], SHARED_CORE = ["decision-gate", "execution", "git", "role-rules", "roles"];
+const PM_CORE = ["decision-gate", "execution", "git", "personal-memory", "roles"], WORKER_CORE = ["worker"], SHARED_CORE = ["decision-gate", "execution", "git", "project-rules", "role-rules", "roles"];
 const SHARED_MODS = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto", "web-research"]; // binds all, the fresh-install set
 const OFFERED = [...SHARED_MODS.slice(0, 1), "reply-shape", ...SHARED_MODS.slice(1, 7), "code-search-builtin", "web-research"]; // manifest order
 const SPLIT_SET = { ...Object.fromEntries(PM_CORE.map((n) => [`pm/${n}`, `pm/${n}.md`])), ...Object.fromEntries(SHARED_CORE.map((n) => [`shared/${n}`, `shared/${n}.md`])), ...Object.fromEntries(WORKER_CORE.map((n) => [`worker/${n}`, `worker/${n}.md`])),

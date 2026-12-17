@@ -56,7 +56,7 @@ private static final int MAX_RETRIES = 3;
 
 ## Store and keys
 
-- Key path: the file's repo-relative path (`src/a/b.py`, `scripts/.agent/q/run.py`).
+- Key path: the file's repo-relative path (`src/a/b.py`, `.agents/skills/q/run.py`).
 - Note key: `<key path>#<symbol>` (`src/a/b.py#Picker.analyse`), the file's own note the bare key path: the grammar of a doc's code citation (SKILL.md), so a key can be pasted into a doc (a code-root key without its `@code/`). Keys never use line numbers. In a shell, single-quote a key: `$`, `<`, `(`, `[`, `!` are shell syntax.
 - `.note` file: `## <symbol>` is the part of the key after `#`; `## <module>` is the file's own note. Symbols in source order; names the source no longer has go last. A note line that starts with `## ` is stored with one leading backslash.
 - No notes: no file. A `.note` with text before its first heading, or a heading twice, is refused (`_parse_store`): repair it by hand. Never author a note in a `.note` file: write the marker.

@@ -15,4 +15,4 @@
 
 # Knowledge layout
 
-- Where a fact lives: personal store vs project `docs/`: rule personal-memory; a rule: a rule file or `CLAUDE.md`, changed only after explaining why it is durable and getting the manager's yes.
+- Where a fact lives: personal store vs project `docs/`: rule personal-memory; a rule: rule Project rules.

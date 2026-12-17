@@ -83,7 +83,7 @@ const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplic
 // about which files are annotatable is how a marker gets written in a place nothing sweeps.
 // Subtractive by design -- no tree is named, because naming `src/` is what made the agent
 // tooling invisible. `docs/` is pruned because the notes tree lives inside it.
-const DOT_DIRS_KEPT = new Set<string>([DOCS_TABLE.PRIVATE]);
+const DOT_DIRS_KEPT = new Set<string>([".agents"]);
 const PRUNED = new Set<string>(["__pycache__", "docs"]);
 
 // The gate block git_hooks.py --init writes; equal to git_hooks.BLOCK (tests/test_parity.py). Template literal: no backticks, no `${`.
@@ -182,7 +182,7 @@ function walkFiles(root: string, dir: string, out: string[]): void {
 }
 
 // Same rule as _project.code_files, which carries the reasoning: in a git work tree, what git considers the project plus
-// ignored trees with a kept dot-dir in their own path (`scripts/.agent/`); gitignored data (`private/`) is never source.
+// ignored trees with a kept dot-dir in their own path (`.agents/`); gitignored data (`private/`) is never source.
 // Measured on one repo: name rules alone swept 5,484 .py, 5,441 of them under `private/`. ~0.05 s per git call.
 // `safe.directory` per call: a UNC checkout is owned by the distro user, and git refuses it without its own path listed.
 // A .git that git cannot read throws instead of walking (_project._checkout_fault): the walk would sweep what git excludes.
@@ -253,7 +253,7 @@ function sessionEdits(root: string, sid: string | null | undefined, platform: Pl
   return new Set<string>(editRows(root, platform, (l) => l.includes(sid as string)).filter((r) => r.session === sid).map((r) => r.file));
 }
 
-// Root-relative paths this session wrote (Edit/Write targets under root; a worktree session's corpus edits land in the main checkout's docs/).
+// Root-relative paths this session wrote (Edit/Write targets under root; a worktree session's corpus edits land in its own docs/.agent member).
 function ownFiles(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
   const base = `${canonPath(root)}/`;
   return new Set([...(sid ? sessionEdits(root, sid, platform) : [])].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));

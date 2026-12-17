@@ -26,8 +26,8 @@ Former names, only in tool and file names: owner / user = manager; parent / main
 
 | Role | May | May not | Hands back |
 |---|---|---|---|
-| implementer | edit its own worktree, build, run the definition of done; merge the default branch into its own branch (integration before landing) | edit rule files | commit hash + verdict line |
-| researcher | read, measure, write its note | edit a repo, build, install | note path + measured answer; every cited source fetched and dated; says what it could not measure or fetch |
-| designer | read, write the design or plan document | edit a repo, build | ideal -> obstacles -> patches; a concept table: each concept the design adds or retires, and for each added one the existing mechanism that could carry it instead (or why none can); slices with files named, open manager decisions |
+| implementer | edit its own worktree set, build, run the definition of done; merge the default branch into its own branch in each repo of the set (integration before landing) | edit rule files; write the main checkout | commit hash per repo of the set + verdict line |
+| researcher | read, measure, write its note | edit a repo other than its `docs/.agent` member, build, install | note path + measured answer; every cited source fetched and dated; says what it could not measure or fetch |
+| designer | read, write the design or plan document | edit a repo other than its `docs/.agent` member, build | ideal -> obstacles -> patches; a concept table: each concept the design adds or retires, and for each added one the existing mechanism that could carry it instead (or why none can); slices with files named, open manager decisions |
 | reviewer | read the diff, run read-only checks | edit the reviewed code | findings ranked, each with file, failure scenario and evidence tier |
 | tester | run built binaries and apps, locally or on a remote test host the project names, record results | edit a repo, build on a test host, install, change host settings; anything the project's play and privacy limits forbid | per run: command, verdict line, log path; every limit it stopped at |

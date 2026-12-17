@@ -30,7 +30,7 @@ Ask in order; the first yes decides. The machine check column names the check th
 | 6 | Open work | id'd item in `plan/<repo path>/` (its state: a ledger row, `rec state`); no module yet -> `report/` | `plan-closed`, `plan-path` |
 | 7 | Done plan, rejected option, history, superseded design | `archive/` mirror | `archive-mirror` |
 | 8 | Request, item state, away decision, dispatch, commit | ledger (tool-written) | `show` anomalies |
-| -- | Constrains how any turn works | project `CLAUDE.md` (outside the order) | -- |
+| -- | Constrains how any turn works | project rules (rule Project rules; outside the order) | -- |
 
 The conclusion goes up the order (the comment, or the module doc's decision line), the numbers down (note, evidence), linked.
 
@@ -39,8 +39,6 @@ Plan lifecycle: `plan/<repo path>/` exists only while an item there has an open 
 Recall a memory tool injects: rule Decision gate (`history` tier); a recalled fact worth keeping is written to its home above.
 
 A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/memory.md](references/memory.md): what each of `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry bundles more than one fact, the `! RETRACTED` / `! UNKNOWN` markers.
-
-Before editing a project `CLAUDE.md`: [references/claude-md.md](references/claude-md.md).
 
 ## Location first; `kind` only where the location is silent
 

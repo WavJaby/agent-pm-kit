@@ -633,15 +633,15 @@ def package_root(repo: Path) -> Path:
 # Dot-directories are pruned by allow-list, not deny-list. The junk is project-specific and
 # enormous -- measured on one repo: `.venv` 15,516 `.py`, `.uv-python` 1,492, `.backup` 550, out
 # of 28,546 -- so a global tool cannot enumerate what to exclude, but it can enumerate what to
-# include. `.agent` is the house location for agent tools, not a project quirk.
+# include. `.agents` is the house location for agent tools, not a project quirk.
 # `docs/` is pruned because the notes tree lives inside it: mirroring it would mirror itself.
 #
 # In a git work tree the candidate set is what git considers the project -- tracked + untracked-not-ignored -- plus every
-# ignored tree whose own path has a kept dot-dir (`scripts/.agent/` is gitignored by house policy yet is exactly what must be swept).
+# ignored tree whose own path has a kept dot-dir (`.agents/` is a private repo, ignored by the code repo, yet is exactly what must be swept).
 # Name rules alone scanned gitignored data: on one repo 212 of 223 "tools" were copies under `private/` (lab runs, pilots), 33 s a run.
 # An ignored tree is reported collapsed (`private/`), so a `.agent` nested *inside* one is not seen -- the house location is never there.
 # Outside git there is nothing to ask, so the name-rule walk is the whole rule. A .git that git cannot read is a fault, never a walk (_checkout_fault).
-DOT_DIRS_KEPT = {PRIVATE}
+DOT_DIRS_KEPT = {".agents"}
 PRUNED = {"__pycache__", "docs"}
 
 
@@ -1374,7 +1374,7 @@ def frontmatter(text: str) -> dict[str, str | list]:
 # --- leak predicate: one direction, public -> private -------------------------------------
 # A path naming the private half: any path-shaped token with a `.agent/` segment. A link or backtick that
 # resolves under docs/.agent/ necessarily spells the segment, so the literal is the whole test, and it also
-# catches prose (`see .agent/plan/x.md`) and `scripts/.agent/` (agent-only, gitignored by house policy too).
+# catches prose (`see .agent/plan/x.md`).
 _PRIVATE_PATH = re.compile(rf"(?<![\w.-])((?:[\w.-]+/)*{re.escape(PRIVATE)}/[\w./-]*)")
 _SECTION_DEF = re.compile(rf"^{HEADING_HASHES}{HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}", re.M)
 _SECTION_CITE = re.compile(rf"(?<![\w.-])({SECTION_ID_BODY}){SECTION_ID_END}")

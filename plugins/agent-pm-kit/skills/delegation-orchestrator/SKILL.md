@@ -163,7 +163,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
 
 At the end of a session or day, in one turn (docs-snap commits `docs/.agent` on Stop by itself; the next session re-derives state from `show`):
 
-1. Worktree sets: check `docs_state.py show --filter git`. Run `worktree_set remove <wt>` for each clean, landed set outside T3, including native Claude sets. Settle clean, landed T3 sets through T3. Run `worktree_set prune` after cleanup and list remaining sets and unlanded branches for the manager. Delete `.tmp/<task>` in the main checkout for landed or abandoned tasks.
+1. Worktree sets: check `docs_state.py show --filter git`. Run `worktree_set remove <wt>` for each clean, landed set, including native Claude sets; a T3 set: settle its thread first, then remove (members, then the outer; the thread still reads). Run `worktree_set prune` after cleanup and list remaining sets and unlanded branches for the manager. Delete `.tmp/<task>` in the main checkout for landed or abandoned tasks.
 2. Unpushed branches: the ahead-of-upstream lines of `show` `git`; list them for the manager, never push unasked.
 3. AWAY report (§8): every `show --filter away` decision, if the manager was away.
 4. Keep-alive off when no worker or job runs (*Keep the cache warm*, its stop call).
