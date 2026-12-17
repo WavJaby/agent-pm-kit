@@ -32,10 +32,11 @@ export function registryKey(root: string): string {
 }
 
 // Bound of checkNow = bootstrap's hook timeout (hooks/hooks.json: 10 s) minus the rest of bootstrap (node start, file work, notices; no Python).
-// Rest measured 2026-12-09, Windows 11, `node hooks/bootstrap.mjs` with the record current, 5 runs: 496-597 ms (node -e 0: 43 ms). Reserve 2 s = ~3.5x the slowest run.
-// Check measured the same day: cold run alone 0.95-1.09 s (empty uv cache, 3 runs); a first start with a stale record took 2.56 s incl. rest. 8 s = ~4x that.
+// Rest measured 2026-12-09, Windows 11, `node hooks/bootstrap.mjs` with the record current, 5 runs: 496-597 ms (node -e 0: 43 ms). Loaded, measured 2026-12-17 (20 cpus, 40 / 80 powershell starts in flight, 10 runs each): 0.76-2.14 s, quiet 0.15-0.17 s.
+// Reserve 4 s = ~2x the slowest loaded run: past the hook timeout the host kills bootstrap and every notice is lost; a check cut short only retries next start.
+// Check measured the same day: cold run alone 0.95-1.09 s (empty uv cache, 3 runs); a first start with a stale record took 2.56 s incl. rest. 6 s = ~2.3x the latter.
 const HOOK_TIMEOUT_MS = 10_000;
-const BOOTSTRAP_REST_MS = 2_000;
+const BOOTSTRAP_REST_MS = 4_000;
 export const CHECK_TIMEOUT_MS = HOOK_TIMEOUT_MS - BOOTSTRAP_REST_MS;
 
 // Owed = pending and not declined. `declined` (migrate.py decline ID) is the only way a notice stops short of apply; a new migration is a new id; a declined id stays declined across versions. Old `delivered` fields are ignored.

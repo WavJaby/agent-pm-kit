@@ -17,6 +17,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `setup.py memory off --platform claude` writes `autoMemoryEnabled: false` into `settings.json` of the config dir and its config-links group (every project), no longer into a project's `.claude/settings.json`
 
 ### Fixed
+- `worker_run` failed on a loaded host with `cannot read this process's start time`: the process start-time query bound is 34 s (was 5 s), and the run lock wait covers one query
+- The session-start hook could pass its 10 s timeout on a loaded host and lose every notice: the migration check is bounded at 6 s (was 8 s)
 - `migrate.py list` could hang for days on a git child that never returned: a whole-process deadline now dumps the stack and exits 1
 - `migrate.py list/plan/apply --project X` failed with cwd outside any project
 - A Claude worker started by `t3_thread_launch` or `t3_thread_send` got PM rules: the T3 sender line before its `Role:` brief hid the brief

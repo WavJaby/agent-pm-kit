@@ -70,9 +70,9 @@ export function alive(pid: number | null): boolean {
   }
 }
 
-/** body under `lock` held in this process's name, waiting LOCK_WAIT_MS; throws when still busy. */
-export function locked<T>(lock: string, body: () => T): T {
-  if (!acquire(lock, LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${lock}`);
+/** body under `lock` held in this process's name, waiting waitMs; throws when still busy. */
+export function locked<T>(lock: string, body: () => T, waitMs = LOCK_WAIT_MS): T {
+  if (!acquire(lock, waitMs, alive)) throw new Error(`lock busy: ${lock}`);
   try { return body(); } finally { release(lock); }
 }
 

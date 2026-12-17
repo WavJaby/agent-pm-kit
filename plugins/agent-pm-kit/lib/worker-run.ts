@@ -20,8 +20,11 @@ import { defaultRef, setPath, worktreeLock } from "./worktree-set.ts";
 const POLL_MS = 1000;
 const STOP_MS = 15_000;
 const START_POLL_MS = 50;
-const PROCESS_QUERY_MS = 5000; // Bound the OS query while holding a run lock.
-const START_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
+// Ends a hung start-time query; no performance gate. Windows: each query starts powershell.exe. Measured 2026-12-17, 20 cpus: alone 0.8 s median, slowest single read 2.25 s (host at 100 % cpu); with 40 / 80 starts in flight max 9.5 / 16.7 s (5 s bound failed there).
+// = slowest single read x 15 (_paths.TEST_LOAD_FACTOR, the loaded-host headroom).
+const PROCESS_QUERY_MS = 2250 * 15;
+const RUN_LOCK_WAIT_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS; // a run lock holder may run one query (child start time, child kill)
+const START_MS = PROCESS_QUERY_MS + RUN_LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS; // supervisor: own query, lock, child query
 const WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
 const USAGE = `Usage:
   worker_run start --harness codex|antigravity|claude-code [--account NAME] --model M --effort E [--isolation worktree|none] [--from BRANCH] [--network] [--project DIR] BRIEF_FILE
@@ -296,7 +299,7 @@ function commit(run: Run): Pick<Result, "commit" | "commit_error"> {
 
 async function finalize(dir: string, run: Run, termination: Termination, lost = false): Promise<Result> {
   const lock = runLock(dir);
-  if (!acquire(lock, LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${lock}`);
+  if (!acquire(lock, RUN_LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${lock}`);
   try {
     const existing = readJson<Result>(completion(dir));
     if (existing) return existing;
@@ -335,17 +338,18 @@ async function supervise(dir: string): Promise<void> {
   let termination: Termination = { exit: null, error: null };
   let started: ReturnType<typeof spawnWorker> | undefined;
   try {
+    const self = selfStart(); // outside the lock: needs no exclusion
     locked(runLock(dir), () => {
       if (fs.existsSync(completion(dir))) return;
       run.supervisor_pid = process.pid;
-      run.supervisor_started = selfStart();
+      run.supervisor_started = self;
       if (!fs.existsSync(stopFile(dir))) {
         started = spawnWorker(dir, run);
         run.child_pid = started.child.pid ?? null;
         run.child_started = run.child_pid ? processStart(run.child_pid) : null;
       }
       writeJson(manifest(dir), run);
-    });
+    }, RUN_LOCK_WAIT_MS);
     if (started) termination = await started.done;
   } catch (e) {
     if (started?.child.pid) {
@@ -610,7 +614,7 @@ async function stop(args: string[]): Promise<number> {
     const childError = killRecordedChild(run);
     if (childError && childError !== stop.child_error) writeJson(file, { ...stop, child_error: childError });
     return null;
-  });
+  }, RUN_LOCK_WAIT_MS);
   if (result) { printResult(result); return 0; }
   const deadline = Date.now() + STOP_MS;
   for (;;) {
