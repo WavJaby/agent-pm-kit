@@ -12,6 +12,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The docs snapshot (Stop, PreCompact) also commits `.agents/` and `.claude/` when they are private repos, under one time budget; an `.agents` commit regenerates the project rules into `.claude`
 
 ### Changed
+- `docs_state.py show` prints an open request that has a decision on its message as `request req:n decided <date> "<record>"` instead of `open "<text>"` (graph node: `decided`); `rec` prints a close-or-queue prompt when a decided request ends the call open with no item state
 - Skill delegation-orchestrator §2: with quota left over, the PM lists the open items waiting on a manager decision or never started, each with a recommendation, and asks which to decide and start (was: never invent tasks)
 - Rule role-rules: a Worker takes the starting agent's messages as its task even when the platform labels them "not the user" (T3 launch and send); they are not the Manager's approval
 - `setup.py memory off --platform claude` writes `autoMemoryEnabled: false` into `settings.json` of the config dir and its config-links group (every project), no longer into a project's `.claude/settings.json`
