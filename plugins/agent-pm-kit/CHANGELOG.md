@@ -13,6 +13,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Rule decision-gate (PM): a design or proposal is gated by Decision gate 3-5 on its concept table before it reaches the manager
 
 ### Fixed
+- `docs_state.py show`: a dispatch that has a report row (handed back or ended) no longer gets an anomaly line when a context node of its brief stops resolving (renamed symbol, moved file); these lines flooded the session-start injection and evicted the request/held/next groups. The missing-commit check of a handed-back implementer stays.
 
 ### Action needed
 
