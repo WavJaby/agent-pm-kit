@@ -16,14 +16,16 @@ import { hookError } from "./hook-errors.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { memoryNotice } from "./memory.ts";
 import { checkNow, deliverNotice } from "./migrations.ts";
-import { canonPath, home, layoutOn, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
+import { canonPath, findRoot, home, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { pluginRoot } from "./plugin-root.ts";
+import { t3Thread } from "./project-state.ts";
 import { codexStale, preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { toolArgv } from "./run-tool.mjs";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
+import { privateRepos } from "./worktree-set.ts";
 
 type Notice = { text: string; mark?: () => void };
 
@@ -141,6 +143,20 @@ function memory(state: string, cwd: string | null, root: string): Notice | null 
   return project !== null && layoutOn(project) ? memoryNotice(state, projectStateRoot(project), root) : null;
 }
 
+/** Only the PM can read T3 project settings. Give it the absolute paths expected in trackedFolders. */
+function t3Registration(cwd: string | null): Notice | null {
+  if (!cwd || !t3Thread()) return null;
+  const checkout = findRoot(cwd, [".git"]);
+  if (!checkout) return null;
+  const main = mainCheckout(checkout);
+  const paths = privateRepos(main).map((repo) => path.join(main, repo));
+  if (!paths.length) return null;
+  return { text: [
+    `T3 worktree registration. Compare \`t3_project_read\` \`trackedFolders\` paths with these private repos of the main checkout: ${JSON.stringify(paths)}`,
+    "If every path is registered, continue. If any are missing, ask the Manager to switch this PM thread to Full access for one turn. In that turn call `t3_project_update` with the existing `trackedFolders` plus the missing repos (the field replaces the list), then ask the Manager to switch back to Auto.",
+  ].join("\n") };
+}
+
 const guarded = <T>(fn: () => T): T | null => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };
 
 export function main(entryUrl: string, platform: PlatformName): void {
@@ -160,7 +176,7 @@ export function main(entryUrl: string, platform: PlatformName): void {
     if (p?.event === "SessionStart" && replyIsRead(platform) && role(p) === PM) {
       const { cwd } = p;
       guarded(() => checkNow(state, root, cwd)); // before the notices: a stale record is checked in this start; a failed check logs and shows nothing
-      const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, cwd), () => memory(state, cwd, root), () => nudge(state, root), () => platformNudge(state, root)].map(guarded).filter((n): n is Notice => Boolean(n));
+      const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, cwd), () => memory(state, cwd, root), () => nudge(state, root), () => platformNudge(state, root), () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
       if (texts.length) addContext(p, texts.join("\n\n"));
       for (const n of notices) if (n.mark) guarded(n.mark);

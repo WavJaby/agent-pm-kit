@@ -23,7 +23,7 @@ const USAGE = `Usage:
   worktree_set commit SET MESSAGE                          commit every dirty checkout of the set
   worktree_set land SET                                    fast-forward main's private repos to the set's branches (not the code repo)
   worktree_set remove SET                                  remove a clean set made by create; branches stay
-  worktree_set prune [--project DIR]                       prune stale entries; list unlocked worktrees and unmerged private branches
+  worktree_set prune [--project DIR]                       prune stale entries and landed member branches; list unlocked worktrees and unmerged private branches
   worktree_set repos [--project DIR]                       the private repos`;
 
 type Tree = { path: string; branch: string | null; locked: string | null };
@@ -308,6 +308,29 @@ export function discard(set: string): void {
 }
 
 const t3Worktrees = (): string => path.join(home(), ".t3", "worktrees");
+const linkedTrees = (main: string): Tree[] => worktrees(main).filter((tree) => !samePath(tree.path, main));
+const unlockedTrees = (trees: Tree[]): string[] => trees.filter((tree) => tree.locked === null && !under(tree.path, t3Worktrees())).map((tree) => tree.path);
+
+function branchList(repo: string, ...options: string[]): string[] {
+  return git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", ...options, "refs/heads/").split("\n").filter(Boolean);
+}
+
+function unmergedBranches(main: string, repos: string[]): Record<string, string[]> {
+  const unmerged: Record<string, string[]> = {};
+  for (const p of repos) {
+    const repo = path.join(main, p);
+    const branches = branchList(repo, `--no-merged=${privateDefault(repo)}`);
+    if (branches.length) unmerged[p] = branches;
+  }
+  return unmerged;
+}
+
+/** Read-only worktree diagnostics for the main checkout. Live includes sets created by T3. */
+export function inventory(main: string): { repos: string[]; live: string[]; unlocked: string[]; unmerged: Record<string, string[]> } {
+  const repos = privateRepos(main);
+  const live = linkedTrees(main).filter((tree) => fs.existsSync(path.join(tree.path, ".git")));
+  return { repos, live: live.map((tree) => tree.path), unlocked: unlockedTrees(live), unmerged: unmergedBranches(main, repos) };
+}
 
 export function remove(set: string): string {
   const { wt, main } = openSet(set);
@@ -318,16 +341,24 @@ export function remove(set: string): string {
 }
 
 export function prune(main: string): { unlocked: string[]; unmerged: Record<string, string[]> } {
-  const repos = privateRepos(main);
-  for (const repo of [main, ...repos.map((p) => path.join(main, p))]) git(repo, "worktree", "prune");
-  const unlocked = worktrees(main).filter((t) => t.locked === null && !samePath(t.path, main) && !under(t.path, t3Worktrees())).map((t) => t.path);
-  const unmerged: Record<string, string[]> = {};
-  for (const p of repos) {
-    const repo = path.join(main, p);
-    const branches = git(repo, "for-each-ref", "--format=%(refname:short)", `--no-merged=${privateDefault(repo)}`, "refs/heads/").split("\n").filter(Boolean);
-    if (branches.length) unmerged[p] = branches;
-  }
-  return { unlocked, unmerged };
+  return locked(worktreeLock(commonDir(main)), () => {
+    const repos = privateRepos(main);
+    for (const repo of [main, ...repos.map((p) => path.join(main, p))]) git(repo, "worktree", "prune");
+    const trees = linkedTrees(main);
+    const unmerged = unmergedBranches(main, repos);
+    const blocked = new Set([...trees.map((tree) => tree.branch), ...Object.values(unmerged).flat()]);
+    // Removed sets leave their same-named code branch behind. Require the whole set's committed work to have landed before cleaning up its branches.
+    const baseRef = defaultRef(main);
+    const outerBranches = new Set(baseRef ? branchList(main, `--merged=${baseRef}`) : []);
+    for (const p of repos) {
+      const repo = path.join(main, p);
+      const base = privateDefault(repo);
+      const checkedOut = new Set(worktrees(repo).map((tree) => tree.branch));
+      const landed = branchList(repo, `--merged=${base}`).filter((b) => outerBranches.has(b) && !blocked.has(b) && !checkedOut.has(b));
+      if (landed.length) git(repo, "branch", "-d", "--", ...landed);
+    }
+    return { unlocked: unlockedTrees(trees), unmerged };
+  });
 }
 
 // The main checkout of the project dir is in: from a member or a subdirectory too.

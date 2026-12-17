@@ -541,14 +541,14 @@ def _judge(code: Path, sha: str, landed: set[str]) -> dict:
 
 
 def _worktree_probe(wt: dict, landed: set[str] | None) -> dict:
-    """wt + merged (HEAD in `landed`: `_reachable` of the default branch's tip, None without one) + dirty (`status --porcelain` not empty, asked in the
-    worktree itself) + born (epoch s the worktree's `.git` file was written: once, by `git worktree add`; None unreadable). One status spawn per worktree."""
+    """wt + merged (HEAD in `landed`) + dirty (includes untracked files, None if unreadable) + born (mtime of `.git`, None if unreadable). One status spawn per worktree."""
     try:
         born = (Path(wt["path"]) / ".git").stat().st_mtime
     except OSError:
         born = None
     merged = landed is not None and bool(wt["head"]) and wt["head"] in landed
-    return {**wt, "merged": merged, "dirty": bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip()), "born": born}
+    status = git(Path(wt["path"]), "status", "--porcelain", "--untracked-files=all")
+    return {**wt, "merged": merged, "dirty": bool(status.strip()) if status is not None else None, "born": born}
 
 
 def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None = None, nodes_only: bool = False) -> dict:

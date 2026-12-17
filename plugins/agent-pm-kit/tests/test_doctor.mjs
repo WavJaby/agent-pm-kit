@@ -272,6 +272,7 @@ test("registry order: migrations follows hook-errors, the other checks follow in
     "plugin-validate",
     "hook-errors",
     "migrations",
+    "worktree-sets",
     "rules-claude",
     "rules-codex",
     "hooks-codex",
@@ -287,6 +288,55 @@ test("registry order: migrations follows hook-errors, the other checks follow in
     "other-plugins",
   ]);
 });
+
+test("worktree-sets reports unlocked outers, unlanded members, stale rules, and live hook errors", () => withHome(({ home, write, run, exec }) => {
+  const project = path.join(home, "project");
+  const git = (dir, ...args) => {
+    const result = exec("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
+    assert.equal(result.rc, 0, result.err);
+    return result.out.trim();
+  };
+  const init = (dir) => {
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "baseline");
+  };
+  write("project/.gitignore", "/.agents/\n/.claude/\n/docs/.agent/\n");
+  write("project/.agents/AGENTS.md", "project rules\n");
+  write("project/docs/.agent/.gitignore", ".hook-log*\n");
+  const generator = path.join(PLUGIN, "tools", "project_rules.mjs");
+  assert.equal(run(generator, [project]).rc, 0);
+  init(project);
+  for (const repo of [".agents", ".claude", "docs/.agent"]) init(path.join(project, repo));
+  const wt = path.join(home, ".t3", "worktrees", "project", "worker");
+  const member = path.join(wt, ".agents");
+  git(project, "worktree", "add", "-qb", "worker", wt);
+  for (const repo of [".agents", ".claude", "docs/.agent"]) git(path.join(project, repo), "worktree", "add", "-qb", "worker", path.join(wt, repo));
+  const inspect = (args = []) => {
+    const result = run(ENTRY, ["--check", "worktree-sets", ...args], { cwd: project });
+    assert.ok([0, 1].includes(result.rc), result.err);
+    return JSON.parse(result.out).checks[0];
+  };
+  assert.equal(inspect().status, "pass");
+  const loose = path.join(home, "loose");
+  git(project, "worktree", "add", "-qb", "loose", loose);
+  write(".t3/worktrees/project/worker/.agents/rules/new.md", "---\ntrigger: always_on\n---\nNew rule\n");
+  git(member, "add", ".");
+  git(member, "commit", "-qm", "update rules");
+  const log = write(".t3/worktrees/project/worker/docs/.agent/.hook-log.1", '{"time":"2026-12-17T11:00:00Z","outcome":"error:index"}\n');
+  write(".t3/worktrees/project/worker/docs/.agent/.hook-log", '{"time":"2026-12-18T11:00:00Z","outcome":"hit"}\n{');
+  const row = inspect();
+  assert.equal(row.status, "warn");
+  assert.match(row.reason, /unlocked outer worktrees, unlanded member branches, stale project rules outputs, project hook logs with errors/);
+  assert.equal(path.resolve(row.detail.unlocked[0]), loose);
+  assert.deepEqual(row.detail.unlocked.length, 1); // T3 owns the unlocked worker outer
+  assert.deepEqual(row.detail.unmerged, { ".agents": ["worker"] });
+  assert.ok(row.detail.staleRules.some((item) => item.endsWith(".claude/CLAUDE.md")));
+  assert.equal(path.resolve(row.detail.hookLogs[0].split(": 1 hook error")[0]), log);
+  assert.match(row.detail.hookLogs[0], /error:index$/);
+  assert.deepEqual(inspect(["--since", "2026-12-18"]).detail.hookLogs, []);
+  assert.doesNotMatch(fs.readFileSync(path.join(wt, ".claude", "CLAUDE.md"), "utf8"), /new\.md/);
+}));
 
 test("classifyMigrations: pass, warn, migration refusal, and unparseable output", () => {
   const pass = classifyMigrations({ status: 0, stdout: "[]\n", stderr: "" }, FAKE_CTX);

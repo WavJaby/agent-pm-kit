@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { loadedMs, PLUGIN, withHome } from "./harness.mjs";
+import { currentRecord, hook, loadedMs, PLUGIN, startPayload, withHome } from "./harness.mjs";
 
 const CLI = path.join(PLUGIN, "tools", "worktree_set.mjs");
 const PRIVATE = ["docs/.agent", ".agents"];
@@ -267,20 +267,59 @@ test("a set made by another tool: commit and land take it as is; remove leaves a
     assert.deepEqual(JSON.parse(ok(["prune"])).unlocked, []);
   }));
 
-test("prune: drops stale entries, lists unlocked worktrees and private branches not landed", { timeout: LIMIT },
-  fixture(({ home, project, main, git, ok, create }) => {
+test("prune: cleans up landed member branches of removed sets and reports unlanded branches", { timeout: LIMIT },
+  fixture(({ home, project, main, git, tryGit, ok, create }) => {
     const wt = create("task-1");
     edit(wt, "docs/.agent/plan/b.md", "unlanded\n");
     ok(["commit", wt, "wip"]);
     const loose = path.join(home, "loose");
     git(project, "worktree", "add", "-q", "-b", "loose", loose);
     const gone = path.join(home, "gone");
+    git(project, "branch", "gone");
     git(main(".agents"), "worktree", "add", "-q", "-b", "gone", gone);
     fs.rmSync(gone, { recursive: true, force: true });
+    const landed = create("landed");
+    edit(landed, ".agents/AGENTS.md", "landed\n");
+    ok(["commit", landed, "test(worktree): edit project rules"]);
+    ok(["land", landed]);
+    ok(["remove", landed]);
+    git(main(".agents"), "branch", "private-bookmark");
     const out = JSON.parse(ok(["prune"]));
     assert.deepEqual(out.unlocked.map(real), [real(loose)]);
     assert.deepEqual(out.unmerged, { "docs/.agent": ["task-1"] });
     assert.doesNotMatch(git(main(".agents"), "worktree", "list", "--porcelain"), /gone$/m);
+    assert.notEqual(tryGit(main(".agents"), "show-ref", "--verify", "refs/heads/gone").rc, 0);
+    for (const p of PRIVATE) {
+      assert.notEqual(tryGit(main(p), "show-ref", "--verify", "refs/heads/landed").rc, 0);
+      git(main(p), "show-ref", "--verify", "refs/heads/task-1"); // one is unmerged; the other is checked out
+    }
+    git(project, "show-ref", "--verify", "refs/heads/landed");
+    git(main(".agents"), "show-ref", "--verify", "refs/heads/private-bookmark");
+    ok(["remove", wt]);
+    assert.deepEqual(JSON.parse(ok(["prune"])), out);
+    git(main(".agents"), "show-ref", "--verify", "refs/heads/task-1"); // sibling still unlanded even after removal
+  }));
+
+test("bootstrap gives a T3 PM the main private paths to compare with trackedFolders", { timeout: LIMIT },
+  fixture(({ project, main, put, env, run, create }) => {
+    const cwd = create("pm-checkout");
+    put("../.agent-pm-kit/migrations.json", currentRecord(cwd));
+    const input = startPayload(project, "startup", { cwd });
+    const start = (extraEnv) => {
+      const result = run(hook("bootstrap.mjs"), [], { input, cwd, extraEnv: { ...env, ...extraEnv } });
+      assert.equal(result.rc, 0, result.err);
+      return result.out;
+    };
+    const output = JSON.parse(start({ T3CODE_THREAD_ID: "thread:pm" })).hookSpecificOutput.additionalContext;
+    const [, listed] = /^T3 worktree registration.*: (\[.*\])$/m.exec(output);
+    const paths = JSON.parse(listed);
+    assert.deepEqual(paths.sort(), PRIVATE.map(main).sort());
+    const read = { trackedFolders: [{ name: ".agents", path: main(".agents") }, { name: "other", path: main("vendored") }] };
+    assert.deepEqual(paths.filter((p) => !read.trackedFolders.some((f) => f.path === p)), [main("docs/.agent")]);
+    assert.match(output, /t3_project_read.*trackedFolders/);
+    assert.match(output, /t3_project_update.*existing `trackedFolders` plus the missing repos/);
+    assert.doesNotMatch(start({}), /T3 worktree registration/);
+    assert.doesNotMatch(start({ T3CODE_THREAD_ID: "thread:delegated-task:worker" }), /T3 worktree registration/);
   }));
 
 test("a member never writes main's ledger: a doc move that would rewrite it and a project migration are refused", { timeout: loadedMs(40) },

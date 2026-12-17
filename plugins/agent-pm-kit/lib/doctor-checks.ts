@@ -4,12 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NODE_MIN } from "./node-guard.ts";
-import { codexHomes, home } from "./paths.ts";
+import { codexHomes, docsPaths, findRoot, home, mainCheckout } from "./paths.ts";
+import { generate } from "./project-rules.ts";
 import { replyLanguageOf } from "./options.ts";
 import { isDeepStrictEqual } from "node:util";
 import { findExecutable } from "./which.ts";
 import { runBounded, toolArgv } from "./run-tool.mjs";
 import { configCommand, harnessStatus, type HarnessName } from "./worker-harness.ts";
+import { inventory } from "./worktree-set.ts";
 
 export const TAGS = ["rules-not-followed", "session-note-missing", "stop-loop-or-block", "slow-session", "quota-wrong", "routing-or-dispatch", "docs-state-wrong", "links-broken", "memory-wrong", "intake-or-search", "language"] as const;
 export type Tag = (typeof TAGS)[number];
@@ -242,6 +244,58 @@ async function readTail(file: string, maxBytes: number = HOOK_LOG_TAIL_BYTES): P
   } finally {
     await handle.close();
   }
+}
+
+const worktreeFix: Fix = { kind: "report", action: "Inspect the worktree sets, their project rules and hook logs. Use worktree_set land, remove or prune as appropriate.", owner: "agent-pm-kit" };
+
+async function notesHookErrors(file: string, since: string | null): Promise<string[]> {
+  let text: string;
+  try { text = await fs.promises.readFile(file, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    return [`${file}: ${error instanceof Error ? error.message : String(error)}`];
+  }
+  const cutoff = since === null ? null : Date.parse(since);
+  let count = 0;
+  let latest = "";
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    let row: { outcome?: unknown; time?: unknown } | null;
+    try { row = JSON.parse(line); } catch { continue; } // last row can be in flight
+    if (typeof row?.outcome !== "string" || !row.outcome.startsWith("error:")) continue;
+    if (cutoff !== null && !(typeof row.time === "string" && Date.parse(row.time) >= cutoff)) continue;
+    count++;
+    latest = row.outcome;
+  }
+  return count ? [`${file}: ${count} hook error(s), latest ${latest}`] : [];
+}
+
+async function runWorktreeSets(ctx: Ctx): Promise<Outcome> {
+  const checkout = findRoot(ctx.cwd, [".git"]);
+  if (!checkout) return { status: "not tested", reason: "no project checkout" };
+  const main = mainCheckout(checkout);
+  const { repos, live, unlocked, unmerged } = inventory(main);
+  const roots = [main, ...live];
+  const staleRules = repos.includes(".claude") ? roots.flatMap((root) => {
+    try {
+      const { written, removed, problems } = generate(root, { check: true });
+      return [...written, ...removed, ...problems].map((item) => `${root}: ${item}`);
+    } catch (error) {
+      return [`${root}: ${error instanceof Error ? error.message : String(error)}`];
+    }
+  }) : [];
+  const hookLogs = (await Promise.all(roots.flatMap((root) => {
+    const file = docsPaths(root).hookLog;
+    return [`${file}.1`, file].map((log) => notesHookErrors(log, ctx.since));
+  }))).flat();
+  const warnings = [
+    unlocked.length && "unlocked outer worktrees",
+    Object.keys(unmerged).length && "unlanded member branches",
+    staleRules.length && "stale project rules outputs",
+    hookLogs.length && "project hook logs with errors",
+  ].filter(Boolean);
+  return warnings.length ? { status: "warn", reason: warnings.join(", "), detail: { unlocked, unmerged, staleRules, hookLogs } }
+    : { status: "pass", reason: "no worktree set warnings" };
 }
 
 async function runHookErrors(ctx: Ctx): Promise<Outcome> {
@@ -994,6 +1048,10 @@ const CORE_CHECKS: Check[] = [
   {
     id: "migrations", group: "base", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
     symptoms: ["rules-not-followed", "docs-state-wrong", "memory-wrong"], fix: migrationsStaticFix, run: runMigrations,
+  },
+  {
+    id: "worktree-sets", group: "routing", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "routing-or-dispatch", "docs-state-wrong"], fix: worktreeFix, run: runWorktreeSets,
   },
   {
     id: "rules-claude", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,

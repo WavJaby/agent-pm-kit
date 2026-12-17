@@ -78,7 +78,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   away          away markers: `<node> <date> <what -- why -- evidence>`
   next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`.
   report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no item state, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
-  git           a WSL code root whose distro failed the git probe (`git runner host: ...`: host git, worktree `dirty` may be false), merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch, or born after a running worktree-isolated dispatch that recorded none began and recorded by no dispatch; `removable` = clean and merged into the default branch: a cancelled or closed worker's too), branches ahead of their upstream
+  git           git runner fallback, merge / rebase / cherry-pick in progress, linked worktree sets and their private members, unlanded private branches, branches ahead of their upstream. `in use` = recorded by a running dispatch, or born after a running worktree-isolated dispatch that recorded none began and recorded by no dispatch. `removable` = outer and members clean and merged into their respective default branches.
   Landed is judged per item from git, on the ledger's `commit` rows only (`rec commits`): that commit on the default branch = landed, on other branches only = review. No row, no judgement: an implementer hand-back without one is an anomaly.
   Caps (the plan, Q2): anomaly, running, review, owed, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
@@ -106,9 +106,9 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (ARCHIVE, EVIDENCE_DIR, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
-from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
+from _project import (ARCHIVE, EVIDENCE_DIR, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, git_batch, init_private_repo, is_archived,
+                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, same_repo, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
+from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, _worktrees, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
 from git_hooks import GateError, corpus_ignored, exclude_file, ignore_corpus, install as install_gate, plan as gate_plan
@@ -989,23 +989,71 @@ def _epoch(iso: object) -> float | None:
         return None
 
 
+def _private_worktrees(trees: list[dict]) -> tuple[dict[str, list[dict]], dict[str, list[str]]]:
+    """Private members by outer path + unlanded branches by repo. Twin of worktree-set.ts discovery via the docs tools' Git runner (native or WSL)."""
+    members: dict[str, list[dict]] = {}
+    unlanded: dict[str, list[str]] = {}
+    if not trees:
+        return members, unlanded
+    main = Path(trees[0]["path"])
+    ignored = git_batch(main, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory") or b""
+    for entry in ignored.split(b"\0"):
+        if not entry.endswith(b"/"):
+            continue
+        rel = os.fsdecode(entry[:-1])
+        repo = main / rel
+        if not (repo / ".git").is_dir() or git(repo, "remote") != "":
+            continue
+        base = (git(repo, "symbolic-ref", "--quiet", "HEAD") or "").strip()
+        branches = git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", f"--no-merged={base}", "refs/heads/") if base else None
+        if branches:
+            unlanded[rel] = branches.splitlines()
+        expected = {_canon(str(Path(tree["path"]) / rel)): tree["path"] for tree in trees[1:]}
+        if not expected:
+            continue
+        for member in _worktrees(repo)[1:]:
+            outer = expected.get(_canon(member["path"]))
+            checkout = Path(member["path"])
+            if outer is None or not (checkout / ".git").is_file() or not same_repo(checkout, repo):
+                continue
+            status = git(checkout, "status", "--porcelain", "--untracked-files=all")
+            if member["branch"]:
+                merged = branches is not None and member["branch"] not in unlanded.get(rel, ())
+            else:
+                merged = bool(base and member["head"]) and git(repo, "merge-base", "--is-ancestor", member["head"], base) is not None
+            verdict = "unknown" if status is None else "dirty" if status.strip() else "landed" if merged else "unmerged"
+            members.setdefault(outer, []).append({"repo": rel, "branch": member["branch"], "path": member["path"], "verdict": verdict})
+    return members, unlanded
+
+
 def _worktree_lines(gs: dict, running: list[dict], rows: list[dict]) -> list[str]:
     """Linked worktrees (the first `worktree list` entry is the main one): `in use` = its path is recorded by a running dispatch (`worktrees` of a
     dispatch row with no report row: a fresh worktree is clean and at the default branch's HEAD, so it reads as merged while its worker reads), or it was born
     (`.git` written) after a running dispatch asked for isolation worktree but recorded none began (`since`, the call's start; `ts` on rows without it) and no
     dispatch row records it: T3 delegate_task returns before T3 adds the worktree, so its row holds none (lib/dispatch-log.ts); else `removable` = clean and HEAD
-    merged into the default branch, else `unmerged` / `dirty` (probed by `git_state`)."""
+    merged into the default branch in each checkout of the set, else `unmerged` / `dirty`."""
     recorded = lambda dispatches: {_canon(w["path"]) for r in dispatches for w in (r.get("worktrees") or []) if isinstance(w, dict) and isinstance(w.get("path"), str)}  # noqa: E731
     paths, claimed = recorded(running), recorded(r for r in rows if r.get("t") == "dispatch")
     starts = [t for r in running if r.get("isolation") == "worktree" and not r.get("worktrees") and (t := _epoch(r.get("since") or r.get("ts"))) is not None]
     first = min(starts, default=None)
+    members, unlanded = _private_worktrees(gs["worktrees"])
     out = []
     for wt in gs["worktrees"][1:]:
         late = first is not None and wt.get("born") is not None and wt["born"] >= first and _canon(wt["path"]) not in claimed
+        nested = members.get(wt["path"], [])
         if _canon(wt["path"]) in paths or late:
-            out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} in use")
-            continue
-        out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} " + ("dirty" if wt["dirty"] else "removable" if wt["merged"] else "unmerged"))
+            verdict = "in use"
+        elif wt["dirty"] or any(m["verdict"] == "dirty" for m in nested):
+            verdict = "dirty"
+        elif wt["dirty"] is None or any(m["verdict"] == "unknown" for m in nested):
+            verdict = "unknown"
+        elif wt["merged"] and all(m["verdict"] == "landed" for m in nested):
+            verdict = "removable"
+        else:
+            verdict = "unmerged"
+        out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} {verdict}")
+        out.extend(f"git member {m['repo']} {m['branch'] or '(detached)'} {m['path']} {m['verdict']}" for m in nested)
+    out.extend(f"git unlanded member {repo} {branch}" for repo, branches in unlanded.items() for branch in branches)
     return out
 
 
