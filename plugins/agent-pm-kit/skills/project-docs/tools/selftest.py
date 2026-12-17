@@ -2751,11 +2751,12 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
     # --- I3 bullet 2: context ids judged by kind
     (root / "docs" / "guide.md").write_text("# User guide\n", encoding="utf-8")
     append({"t": "dispatch", "id": "d-ctx", "role": "researcher", "task": "ctx",
-            "nodes": ["req:5", "src/x.py", "src/x.py#run", "src/x.py#nope", "src/missing.py", "docs/guide.md", f"{P}#S1", f"{P}#Z9", "req:99", "freeform"]},
-           {"t": "report", "id": "d-ctx", "status": "completed"})
+            "nodes": ["req:5", "src/x.py", "src/x.py#run", "src/x.py#nope", "src/missing.py", "docs/guide.md", f"{P}#S1", f"{P}#Z9", "req:99", "freeform"]})  # running: only a dispatch without a report row has its context judged
     got = json.loads(py(state).stdout)["anomalies"]
     check("I3 context ids by kind: symbol not found, missing file, unknown section and request flagged; existing file + symbol, user doc, section, plain word pass",
           sorted(got) == [f"req:5: dispatch d-ctx src/x.py#nope: symbol not found; src/missing.py: names no file of the code root; {P}#Z9: names no id'd section or request; req:99: names no id'd section or request (clear: rec {{\"resolve\": {{\"d-ctx\": \"<reason>\"}}}})"], str(got))
+    append({"t": "report", "id": "d-ctx", "status": "completed"})
+    check("I3 the same dispatch handed back: its unresolved context ids are no longer judged", json.loads(py(state).stdout)["anomalies"] == [], str(json.loads(py(state).stdout)["anomalies"]))
 
     # --- I3 bullet 4: `rec close req:<n>` -> close row, request closed, its running dispatches end
     append({"t": "dispatch", "id": "d-r6", "role": "researcher", "task": "r6", "nodes": ["req:6"]})
