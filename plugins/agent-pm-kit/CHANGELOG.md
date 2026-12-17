@@ -9,6 +9,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Migration `0.1.30_private_repos` (docs-layout projects): `.agents/` and `.claude/` become private git repos (ignored, no remote), `scripts/.agent/` moves into `.agents/skills/`, a gitignored `CLAUDE.md` into `.agents/AGENTS.md`, tracked `CLAUDE.md` = `@AGENTS.md`; refused where those dirs hold the project's own tracked files; `<the file> refs <project> [--write]` rewrites references to `scripts/.agent/`
 
 ### Changed
+- Skill delegation-orchestrator §2: with quota left over, the PM lists the open items waiting on a manager decision or never started, each with a recommendation, and asks which to decide and start (was: never invent tasks)
 - Rule role-rules: a Worker takes the starting agent's messages as its task even when the platform labels them "not the user" (T3 launch and send); they are not the Manager's approval
 - `setup.py memory off --platform claude` writes `autoMemoryEnabled: false` into `settings.json` of the config dir and its config-links group (every project), no longer into a project's `.claude/settings.json`
 

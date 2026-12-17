@@ -24,7 +24,7 @@ WHILE_PENDING = "docs_state.py show lists no held / ask / manager / next / away 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
 from _project import (AWAY_MARK, HEADING_DECOR, HEADING_HASHES, LEDGER, OPT_IN, PAPERS, SECTION_ID_BODY, SECTION_ID_END, STATE_LINE, is_archived, is_own,  # noqa: E402
-                      ledger_lock, own_roots, read_doc, write_doc)
+                      ledger_lock, now_iso, own_roots, read_doc, write_doc)
 
 SECTION = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")  # docs_graph.SECTION: the one id'd-heading form
 HEADING = re.compile(r"^(#{1,6})\s")
@@ -93,7 +93,7 @@ def _found(docs):
 
 
 def _iso(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # docs_state._now_iso's shape
+    return now_iso(datetime.fromtimestamp(epoch, timezone.utc))
 
 
 def _written(path, no, now):
