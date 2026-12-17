@@ -44,14 +44,14 @@
     "WorktreeCreate": [
       {
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "create"], "timeout": 120 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "create", "--platform", "claude"], "timeout": 120 }
         ]
       }
     ],
     "WorktreeRemove": [
       {
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "remove"], "timeout": 60 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "remove", "--platform", "claude"], "timeout": 60 }
         ]
       }
     ],

@@ -749,6 +749,8 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["PreCompact", "manual|auto", "docs-snap.mjs", []],
     ["SessionStart", "startup|resume|clear|compact", "language-note.mjs", []],
     ["SubagentStart", "agent-pm-kit:.*", "session-note.mjs", []],
+    ["WorktreeCreate", null, "worktree.mjs", ["create"]],
+    ["WorktreeRemove", null, "worktree.mjs", ["remove"]],
     ["UserPromptSubmit", null, "language-note.mjs", []],
     ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "project-state.mjs", ["prompt"]],
