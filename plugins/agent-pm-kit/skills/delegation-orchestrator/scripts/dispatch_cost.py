@@ -43,7 +43,7 @@ import quota_lib as q  # noqa: E402
 import quota_parse as qp  # noqa: E402
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill: the ledger's one reader and path (appended: this dir's modules win)
-from _project import LEDGER, project_root, read_ledger  # noqa: E402
+from _project import ledger_path, project_root, read_ledger  # noqa: E402
 
 SKILL = "delegation-orchestrator"
 DISPATCH_TOOLS = ("Agent", "mcp__t3-code__delegate_task")  # the dispatch-log hook's matcher (lib/dispatch-log.ts)
@@ -462,7 +462,7 @@ def by_day(ds):
 def ledger_of(cwd):
     """The ledger path of cwd's project (a worktree reads its main checkout's); None without a project."""
     root = project_root(Path(cwd))
-    return root / "docs" / LEDGER if root is not None else None
+    return ledger_path(root / "docs") if root is not None else None
 
 
 def ktok(v):

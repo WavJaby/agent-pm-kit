@@ -8,7 +8,7 @@ import {
   layoutOn,
   notesProject,
   projectRoot
-} from "../../../chunks/chunk-JSB5YLDV.mjs";
+} from "../../../chunks/chunk-KF2DSYSD.mjs";
 import {
   PM,
   WORKER,
@@ -18,7 +18,7 @@ import {
   readHookEvent,
   role,
   sticky
-} from "../../../chunks/chunk-SMUGPS5W.mjs";
+} from "../../../chunks/chunk-HQBNCZ2N.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-context-core.ts
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";

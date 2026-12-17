@@ -128,7 +128,7 @@ Before citing a paper: an abstract is never evidence; read the full text first. 
 
 ## Tools
 
-Beside this file in `tools/`; run from anywhere inside the project -- root is the nearest `docs/.agent` inside the nearest git repo (else that repo's root); with no repo above, the nearest `docs/.agent`, else `pyproject.toml`. The corpus belongs to the repo: from a linked worktree the same rule runs in its main checkout (cwd mapped to the same relative dir), so a worktree shares the main checkout's corpus, ledger and `.project-docs`; a worktree's own `docs/.agent` is refused. `--code-root .` checks the worktree's own code.
+Beside this file in `tools/`; run from anywhere inside the project -- root is the nearest `docs/.agent` inside the nearest git repo (else that repo's root); with no repo above, the nearest `docs/.agent`, else `pyproject.toml`. The corpus belongs to the repo: from a linked worktree the same rule runs in its main checkout (cwd mapped to the same relative dir), so a worktree shares the main checkout's corpus, ledger and `.project-docs`. Except a worktree whose `docs/.agent` is itself a git worktree of the main `docs/.agent` repo: the worktree is the root (its own corpus, `.project-docs`, derived state and hook log), while the ledger and its lock stay in the main checkout; any other `docs/.agent` in a linked worktree is refused. `--code-root .` checks the worktree's own code.
 
 ```bash
 T=<skill-dir>/tools   # <skill-dir>: the base directory the harness prints when this skill loads

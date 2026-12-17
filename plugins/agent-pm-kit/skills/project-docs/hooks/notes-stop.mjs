@@ -11,11 +11,12 @@ import {
   keyPath,
   layoutOn,
   optInLines,
-  projectRoot
-} from "../../../chunks/chunk-JSB5YLDV.mjs";
+  projectRoot,
+  projectStateRoot
+} from "../../../chunks/chunk-KF2DSYSD.mjs";
 import {
   runTool
-} from "../../../chunks/chunk-YI5Y6YAG.mjs";
+} from "../../../chunks/chunk-NGARETKW.mjs";
 import {
   PM,
   WORKER,
@@ -25,7 +26,7 @@ import {
   renderHookOutput,
   role,
   sticky
-} from "../../../chunks/chunk-SMUGPS5W.mjs";
+} from "../../../chunks/chunk-HQBNCZ2N.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts
 import { spawnSync } from "node:child_process";
@@ -606,7 +607,7 @@ function ownerOf(cwd) {
     const mine = checkout(dir);
     for (const l of optInLines(readFileSync(docsPaths(root).optIn, "utf8"))) {
       const m = OWNER_LINE.exec(l);
-      if (m && checkout(resolve(root, m[2] ?? ".")) === mine) return m[1];
+      if (m && checkout(resolve(projectStateRoot(root), m[2] ?? ".")) === mine) return m[1];
     }
     return void 0;
   } catch {

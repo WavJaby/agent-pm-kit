@@ -6,32 +6,33 @@ import {
   hookError,
   layoutOn,
   projectRoot,
+  projectStateRoot,
   stateRoot
-} from "../chunks/chunk-JSB5YLDV.mjs";
+} from "../chunks/chunk-KF2DSYSD.mjs";
+import {
+  startDetached
+} from "../chunks/chunk-SS67WRAA.mjs";
+import {
+  pluginRoot
+} from "../chunks/chunk-A2FJXY6R.mjs";
 import {
   codexStale,
   preSplit,
   rulesSha,
   setUnchanged,
   staleCopies
-} from "../chunks/chunk-XYARL3IQ.mjs";
-import {
-  startDetached
-} from "../chunks/chunk-EZQ53UGW.mjs";
-import {
-  pluginRoot
-} from "../chunks/chunk-A2FJXY6R.mjs";
+} from "../chunks/chunk-3JE7CW5B.mjs";
 import {
   writeFileAtomic
-} from "../chunks/chunk-ETIMHWVS.mjs";
-import "../chunks/chunk-DLYK7TSO.mjs";
-import {
-  candidates
-} from "../chunks/chunk-MLG3VKKC.mjs";
+} from "../chunks/chunk-NJQGUVBG.mjs";
+import "../chunks/chunk-LOM3NRG2.mjs";
 import {
   runTool,
   toolArgv
-} from "../chunks/chunk-YI5Y6YAG.mjs";
+} from "../chunks/chunk-NGARETKW.mjs";
+import {
+  candidates
+} from "../chunks/chunk-362XBYTZ.mjs";
 import {
   PM,
   addContext,
@@ -40,7 +41,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-SMUGPS5W.mjs";
+} from "../chunks/chunk-HQBNCZ2N.mjs";
 
 // plugins/agent-pm-kit/lib/bootstrap.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -183,7 +184,8 @@ var readJson2 = (f) => {
 var installedVersion = (root) => readJson2(path2.join(root, ".claude-plugin", "plugin.json")).version;
 var recordFile = (state) => path2.join(state, "migrations.json");
 var projectOf = (cwd) => {
-  const p = projectRoot(path2.resolve(cwd));
+  const own = projectRoot(path2.resolve(cwd));
+  const p = own === null ? null : projectStateRoot(own);
   return p !== null && process.platform === "win32" ? p.replace(/^[a-z]:/, (d) => d.toUpperCase()) : p;
 };
 function registryKey(root) {
@@ -198,7 +200,7 @@ function registryKey(root) {
   return `${version}+${createHash("sha256").update(names.join("\0")).digest("hex").slice(0, 12)}`;
 }
 var HOOK_TIMEOUT_MS = 1e4;
-var BOOTSTRAP_REST_MS = 2e3;
+var BOOTSTRAP_REST_MS = 4e3;
 var CHECK_TIMEOUT_MS = HOOK_TIMEOUT_MS - BOOTSTRAP_REST_MS;
 var declined = (entry, m) => Array.isArray(entry.declined) && entry.declined.includes(m.id);
 var owed = (entry, key) => entry?.checked === key ? (entry.pending ?? []).filter((m) => !declined(entry, m)) : [];
@@ -389,7 +391,7 @@ Relay each item to the Manager once, in this turn's closing message. Do not act 
 }
 function memory(state, cwd, root) {
   const project = cwd ? projectRoot(path4.resolve(cwd)) : null;
-  return project !== null && layoutOn(project) ? memoryNotice(state, project, root) : null;
+  return project !== null && layoutOn(project) ? memoryNotice(state, projectStateRoot(project), root) : null;
 }
 var guarded = (fn) => {
   try {

@@ -12,7 +12,7 @@ Only sections whose heading carries an id are split out. Anything before the fir
 
 Each section file gets stub frontmatter: `one_line` = the heading text after the id (first 15 words), `kind` = the source's, written only where the new location states none. Relative links inside a moved section follow its new depth (docs_move's rewrite, one implementation).
 
-References are rewritten in the same pass, for the same reason `docs_move.py` does it: doing the two halves separately is what left `docs/model-workers-inventory.md` dangling. Rewritten: what docs_move rewrites (`docs_move.rewritable`: .md / .json under docs/, the root CLAUDE.md / AGENTS.md); any other match is listed. Ledger `node` / `at` / `nodes` fields follow too, under the ledger lock (`_project.rewrite_ledger_nodes`, docs_move's implementation): `<source>#<id>` of a split section -> `<into>/<id>.md#<id>`, any other naming of the source -> the set README. Line endings: each file keeps its own; new files take the source's.
+References are rewritten in the same pass, for the same reason `docs_move.py` does it: doing the two halves separately is what left `docs/model-workers-inventory.md` dangling. Rewritten: what docs_move rewrites (`docs_move.rewritable`: .md / .json under docs/, the root CLAUDE.md / AGENTS.md); any other match is listed. Ledger `node` / `at` / `nodes` fields follow too, under the ledger lock (`_project.rewrite_ledger_nodes`, docs_move's implementation): `<source>#<id>` of a split section -> `<into>/<id>.md#<id>`, any other naming of the source -> the set README. Line endings: each file keeps its own; new files take the source's. From a linked worktree a split that would rewrite them is refused.
 
 Default: dry-run
 """

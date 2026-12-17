@@ -1,6 +1,6 @@
 import {
   LOCK_STALE_MS
-} from "./chunk-JSB5YLDV.mjs";
+} from "./chunk-KF2DSYSD.mjs";
 
 // plugins/agent-pm-kit/lib/lockfile.ts
 import fs from "node:fs";
@@ -45,6 +45,25 @@ function acquire(lock, waitMs = 0, ownerAlive) {
   }
 }
 var release = (lock) => fs.rmSync(lock, { force: true });
+function alive(pid) {
+  if (!pid) return false;
+  try {
+    return process.kill(pid, 0);
+  } catch (e) {
+    const code = e.code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw e;
+  }
+}
+function locked(lock, body, waitMs = LOCK_WAIT_MS) {
+  if (!acquire(lock, waitMs, alive)) throw new Error(`lock busy: ${lock}`);
+  try {
+    return body();
+  } finally {
+    release(lock);
+  }
+}
 var REFUSED = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
 function renameRetry(tmp, dest, { dropTmp = true, rename = fs.renameSync, sleep = pause } = {}) {
   for (let waited = 0; ; waited += LOCK_POLL_MS) {
@@ -74,7 +93,9 @@ export {
   LOCK_WAIT_MS,
   acquire,
   release,
+  alive,
+  locked,
   renameRetry,
   writeFileAtomic
 };
-//# sourceMappingURL=chunk-ETIMHWVS.mjs.map
+//# sourceMappingURL=chunk-NJQGUVBG.mjs.map

@@ -16,11 +16,11 @@ SUMMARY = "The opt-in instant moves from the `.project-docs` mtime into a ledger
 WHILE_PENDING = "the Stop gate checks no manager message and `ledger_anomalies` judges no dispatch in this project until it runs (no opt-in instant)."
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
-from _project import LEDGER, OPT_IN, ledger_lock, opted_in_at, read_ledger  # noqa: E402
+from _project import LEDGER, OPT_IN, ledger_lock, now_iso, opted_in_at, read_ledger  # noqa: E402
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # docs_state._now_iso's shape
+    return now_iso(datetime.now(timezone.utc))
 
 
 def _instant(rows):

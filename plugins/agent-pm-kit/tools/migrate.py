@@ -11,7 +11,7 @@ Migrations are kept indefinitely: the probe is cheap, so no deletion release and
 One plugin version runs for every project (no per-project pin) -> a declined migration leaves new code on old state: features that depend on one check its pending() state or a marker it writes, never the plugin version.
 
 usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--project DIR] | plan ID|--all [--project DIR] [--scope S] | apply ID|--all [--project DIR] [--scope S] | decline ID [--project DIR]
-  list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending, options?}
+  list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending, options?}; past LIST_BOUND_S: stack on stderr, rc 1, no JSON
     --record KEY: also stores it for the session hooks in <state>/migrations.json: global = {checked: KEY, pending: [SCOPE global]}, and with --project projects[DIR] = the SCOPE project and corpus ones (corpus only where layout is on); no --project -> global only.
       KEY = the hooks' registry identity (lib/migrations.ts registryKey), stored as given; an entry's declined ids are kept across keys. Under the file's lock, atomic; any failure -> nothing written (the next session start retries)
   plan: JSON array of {id, pending, lines} (+ declined: true when the record marks it declined; lines still computed): ID alone, --all = every pending one; a corpus ID where layout is off -> []
@@ -20,12 +20,13 @@ usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--projec
     success (exit 0, nothing due included) -> the record's owed lists of the host and --project are rewritten from the registry (checked and declined stay; an entry never checked stays absent); record lock held past its wait -> {applied, error}, exit 1, a rerun writes it
   decline: ID, --project DIR (default: the current directory): adds ID to `declined` on its record entry (global, or projects[DIR] for a project or corpus ID) under the file's lock -> {declined: ID}; the session-start notice stops offering it, and apply skips it unless named (apply). Exit 2: ID missing or unknown; 1: the record lock held past its wait
 --project defaults to the current directory (not with --record). --scope global|project|corpus: only that scope's migrations are listed, planned by --all or applied; project = project and corpus. Exit 2: unknown id or a malformed registry entry.
+apply: a project or corpus migration is refused for a linked worktree (it writes the ledger and the main corpus: run it in the main checkout).
 
 Reads: migrations/*.py, whatever each migration's pending/plan reads, docs/.agent/.project-docs (corpus gate)
 Writes: apply: whatever the migration changes, then <state>/migrations.json on success; list --record and decline: <state>/migrations.json
 Default: read-only
 """
-import argparse, importlib.util, json, os, sys
+import argparse, faulthandler, importlib.util, json, os, sys
 from pathlib import Path
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,6 +38,9 @@ import _project  # noqa: E402  layout_on: the corpus gate, one implementation
 SCOPES = ("global", "project", "corpus")
 SCOPE_FAMILY = {"global": ("global",), "project": ("project", "corpus"), "corpus": ("corpus",)}  # --scope project: every per-project migration
 KINDS = ("script", "guided")
+# list's whole-process deadline (req:357: a child git that never exits hung it for days). Measured 2026-12-17 on this host, alone:
+# 2.8 s on this repo; 0.7-1.9 s on the 16 recorded project roots. x _paths.TEST_LOAD_FACTOR (loaded-host headroom, same as the test runners) = 42 s.
+LIST_BOUND_S = 2.8 * _paths.TEST_LOAD_FACTOR
 
 
 def _vkey(v):
@@ -175,7 +179,7 @@ def decline(project, mid, scope):
         _paths.write_json(path, rec)
 
 
-def main(argv=None):
+def _parser():
     ap = argparse.ArgumentParser(description="per-version migrations of user data")
     ap.add_argument("cmd", choices=("list", "plan", "apply", "decline"))
     ap.add_argument("id", nargs="?")
@@ -183,7 +187,21 @@ def main(argv=None):
     ap.add_argument("--project", help="default: the current directory; with --record: none (global ones only)")
     ap.add_argument("--scope", choices=SCOPES, help="only that scope's migrations; project = project and corpus")
     ap.add_argument("--record", metavar="KEY", help="list: store the result in <state>/migrations.json for the session hooks")
+    return ap
+
+
+def main(argv=None):
+    ap = _parser()
     a = ap.parse_args(argv)
+    if a.cmd == "list":  # a blocked probe (any child, any cause) ends here: stack on stderr, exit 1. Not for apply: a hard exit skips its restore
+        faulthandler.dump_traceback_later(LIST_BOUND_S, exit=True)
+    try:
+        return _run(ap, a)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+
+
+def _run(ap, a):
     if a.record and a.scope:
         ap.error("--record stores both scopes: no --scope")
     project = os.path.abspath(a.project or os.getcwd()) if a.project or not a.record else None
@@ -239,6 +257,9 @@ def main(argv=None):
             skipped.append(m.ID)
             continue
         r = root_of(m, project)
+        if m.SCOPE != "global" and _project.project_state_root(Path(project)) != Path(project):
+            print(json.dumps({"applied": done, "failed": m.ID, "error": "project migrations write the ledger and the main corpus: run in the main checkout, not a linked worktree"}))
+            return 1
         if m.KIND == "guided":  # a playbook the PM runs with the manager's approval: nothing to execute or verify here
             guided.append({"id": m.ID, "playbook": playbook_path(m)})
             continue

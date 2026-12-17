@@ -2,8 +2,27 @@
 import {
   hookError,
   projectRoot,
+  projectStateRoot,
   stateRoot
-} from "../../../chunks/chunk-JSB5YLDV.mjs";
+} from "../../../chunks/chunk-KF2DSYSD.mjs";
+import {
+  workerNote
+} from "../../../chunks/chunk-4PTMUNAU.mjs";
+import {
+  startDetached
+} from "../../../chunks/chunk-SS67WRAA.mjs";
+import {
+  pluginRoot
+} from "../../../chunks/chunk-A2FJXY6R.mjs";
+import {
+  parseBrief,
+  record
+} from "../../../chunks/chunk-IFVIVTMO.mjs";
+import {
+  defaultRef,
+  setPath,
+  worktreeLock
+} from "../../../chunks/chunk-KLBGYDBN.mjs";
 import {
   HARNESSES,
   HARNESS_TABLE,
@@ -12,52 +31,42 @@ import {
   configCommand,
   harnessStatus,
   isHarnessName
-} from "../../../chunks/chunk-W65PPLN2.mjs";
-import {
-  workerNote
-} from "../../../chunks/chunk-6VQEEFU5.mjs";
-import "../../../chunks/chunk-XYARL3IQ.mjs";
-import {
-  startDetached
-} from "../../../chunks/chunk-EZQ53UGW.mjs";
-import {
-  pluginRoot
-} from "../../../chunks/chunk-A2FJXY6R.mjs";
-import {
-  parseBrief,
-  record
-} from "../../../chunks/chunk-MNBRA34Z.mjs";
+} from "../../../chunks/chunk-VNJPJ6FF.mjs";
+import "../../../chunks/chunk-Z7TPJZOB.mjs";
+import "../../../chunks/chunk-3JE7CW5B.mjs";
 import {
   LOCK_WAIT_MS,
   acquire,
+  alive,
+  locked,
   release,
   writeFileAtomic
-} from "../../../chunks/chunk-ETIMHWVS.mjs";
-import "../../../chunks/chunk-DLYK7TSO.mjs";
-import {
-  effective
-} from "../../../chunks/chunk-XM3NRA6A.mjs";
-import {
-  candidates
-} from "../../../chunks/chunk-MLG3VKKC.mjs";
+} from "../../../chunks/chunk-NJQGUVBG.mjs";
+import "../../../chunks/chunk-LOM3NRG2.mjs";
 import "../../../chunks/chunk-F53IDPRV.mjs";
 import {
   killProcessTree
-} from "../../../chunks/chunk-YI5Y6YAG.mjs";
-import "../../../chunks/chunk-SMUGPS5W.mjs";
+} from "../../../chunks/chunk-NGARETKW.mjs";
+import {
+  effective
+} from "../../../chunks/chunk-IPHYI3TJ.mjs";
+import {
+  candidates
+} from "../../../chunks/chunk-362XBYTZ.mjs";
+import "../../../chunks/chunk-HQBNCZ2N.mjs";
 
 // plugins/agent-pm-kit/lib/worker-run.ts
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 var POLL_MS = 1e3;
 var STOP_MS = 15e3;
 var START_POLL_MS = 50;
-var PROCESS_QUERY_MS = 5e3;
-var START_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
+var PROCESS_QUERY_MS = 2250 * 15;
+var RUN_LOCK_WAIT_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS;
+var START_MS = PROCESS_QUERY_MS + RUN_LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
 var WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
 var USAGE = `Usage:
   worker_run start --harness codex|antigravity|claude-code [--account NAME] --model M --effort E [--isolation worktree|none] [--from BRANCH] [--network] [--project DIR] BRIEF_FILE
@@ -75,6 +84,7 @@ var reportFile = (dir) => path.join(dir, "report.md");
 var message = (error) => error instanceof Error ? error.message : String(error);
 var errorCode = (e) => e?.code;
 var lastLine = (s) => s.trimEnd().split(/\r?\n/).at(-1)?.trim() || null;
+var currentProject = () => projectStateRoot(projectRoot(process.cwd()) ?? process.cwd());
 var samePath = (a, b) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 function readText(file) {
   try {
@@ -91,27 +101,8 @@ function readJson(file) {
 function writeJson(file, data) {
   writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n", void 0);
 }
-function locked(file, body) {
-  if (!acquire(file, LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${file}`);
-  try {
-    return body();
-  } finally {
-    release(file);
-  }
-}
 var runLock = (dir) => path.join(dir, "run.lock");
-var worktreeLock = (common) => path.join(common, "agent-pm-kit-worktree.lock");
 var cwdOf = (run) => run.worktree ?? run.project;
-function alive(pid) {
-  if (!pid) return false;
-  try {
-    return process.kill(pid, 0);
-  } catch (e) {
-    if (errorCode(e) === "ESRCH") return false;
-    if (errorCode(e) === "EPERM") return true;
-    throw e;
-  }
-}
 function selfStart() {
   const started = processStart(process.pid);
   if (!started) throw new Error("cannot read this process's start time");
@@ -177,11 +168,7 @@ function repoFor(project, from) {
     if (!from || !branchExists(project, startRef2)) throw new UsageError(`--from: no local branch "${from}"`);
     return { common, startRef: startRef2 };
   }
-  const root = gitResult(project, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
-  const remote = root.status === 0 ? root.stdout.trimEnd() : "";
-  const origin = "refs/remotes/origin/";
-  const local = remote.startsWith(origin) ? `refs/heads/${remote.slice(origin.length)}` : "";
-  const startRef = local && branchExists(project, local) ? local : remote || ["refs/heads/main", "refs/heads/master"].find((ref) => branchExists(project, ref));
+  const startRef = defaultRef(project);
   if (!startRef) throw new UsageError("cannot resolve the default branch (origin/HEAD, main or master)");
   git(project, "rev-parse", "--verify", `${startRef}^{commit}`);
   return { common, startRef };
@@ -299,7 +286,7 @@ function commit(run) {
 }
 async function finalize(dir, run, termination, lost = false) {
   const lock = runLock(dir);
-  if (!acquire(lock, LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${lock}`);
+  if (!acquire(lock, RUN_LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${lock}`);
   try {
     const existing = readJson(completion(dir));
     if (existing) return existing;
@@ -343,17 +330,18 @@ async function supervise(dir) {
   let termination = { exit: null, error: null };
   let started;
   try {
+    const self = selfStart();
     locked(runLock(dir), () => {
       if (fs.existsSync(completion(dir))) return;
       run.supervisor_pid = process.pid;
-      run.supervisor_started = selfStart();
+      run.supervisor_started = self;
       if (!fs.existsSync(stopFile(dir))) {
         started = spawnWorker(dir, run);
         run.child_pid = started.child.pid ?? null;
         run.child_started = run.child_pid ? processStart(run.child_pid) : null;
       }
       writeJson(manifest(dir), run);
-    });
+    }, RUN_LOCK_WAIT_MS);
     if (started) termination = await started.done;
   } catch (e) {
     if (started?.child.pid) {
@@ -396,12 +384,12 @@ async function start(root, entry, args) {
   const briefFile = positionals[0];
   if (positionals.length !== 1 || !briefFile || !harness || !model?.trim() || !effort || !/^[a-z]+$/.test(effort)) throw new UsageError(USAGE);
   if (isolation !== void 0 && isolation !== "worktree" && isolation !== "none") throw new UsageError("isolation must be worktree or none");
-  const { harness: validHarness, spec, config } = requireHarness(root, harness);
+  const { harness: validHarness, spec } = requireHarness(root, harness);
   if (values.network && !spec.supportsNetwork) throw new UsageError(`harness "${validHarness}" does not support --network`);
   if (!spec.requiresAccount && values.account !== void 0) throw new UsageError(`--account is not valid for harness "${validHarness}"`);
   const account = spec.requiresAccount ? resolveAccount(values.account) : null;
   const executable = spec.resolveExecutable();
-  const project = values.project === void 0 ? projectRoot(process.cwd()) ?? process.cwd() : fs.realpathSync.native(values.project);
+  const project = values.project === void 0 ? currentProject() : fs.realpathSync.native(values.project);
   if (!fs.statSync(project).isDirectory()) throw new UsageError(`project is not a directory: ${project}`);
   const brief = fs.readFileSync(briefFile, "utf8");
   const { task, role } = parseBrief(brief);
@@ -439,9 +427,7 @@ async function start(root, entry, args) {
   let dispatched = false;
   try {
     if (repo) {
-      const configured = String(config["worker.headless_root"]);
-      const parent = configured.startsWith("~/") || configured.startsWith("~\\") ? path.join(os.homedir(), configured.slice(2)) : path.resolve(project, configured);
-      const worktree = path.join(parent, path.basename(project), id);
+      const worktree = setPath(project, id);
       locked(worktreeLock(repo.common), () => {
         if (fs.existsSync(worktree) || branchExists(project, `refs/heads/${id}`)) throw new Error(`worktree or branch already exists: ${id}`);
         run.worktree = worktree;
@@ -662,7 +648,7 @@ async function stop(args) {
     const childError = killRecordedChild(run);
     if (childError && childError !== stop2.child_error) writeJson(file, { ...stop2, child_error: childError });
     return null;
-  });
+  }, RUN_LOCK_WAIT_MS);
   if (result) {
     printResult(result);
     return 0;
@@ -684,12 +670,12 @@ async function stop(args) {
 function list(args) {
   const { values } = parseArgs({ args, options: { all: { type: "boolean" } } });
   if (!fs.existsSync(runs())) return 0;
-  const project = projectRoot(process.cwd()) ?? process.cwd();
+  const project = currentProject();
   for (const entry of fs.readdirSync(runs(), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, void 0, { numeric: true }))) {
     if (!entry.isDirectory()) continue;
     const dir = path.join(runs(), entry.name);
     const run = readJson(manifest(dir));
-    if (!run || !values.all && !samePath(projectRoot(run.project) ?? run.project, project)) continue;
+    if (!run || !values.all && !samePath(projectStateRoot(projectRoot(run.project) ?? run.project), project)) continue;
     const result = readJson(completion(dir));
     const status = result?.status ?? (supervised(run) ? "running" : "lost");
     const age = Math.max(0, Math.floor((Date.now() - Date.parse(run.started)) / 1e3));

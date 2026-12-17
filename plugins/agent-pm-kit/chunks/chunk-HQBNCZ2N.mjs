@@ -2,7 +2,7 @@ import {
   __export,
   home,
   hookError
-} from "./chunk-JSB5YLDV.mjs";
+} from "./chunk-KF2DSYSD.mjs";
 
 // plugins/agent-pm-kit/lib/platform/index.ts
 import { readFileSync as readFileSync3 } from "node:fs";
@@ -54,7 +54,7 @@ function role(p, env = process.env) {
   if (p.subagent?.id) return WORKER;
   if (env.AGENT_PM_KIT_WORKER || isDelegatedThread(env)) return WORKER;
   const first = p.transcript?.firstPrompt() ?? p.prompt?.text;
-  if (first !== void 0 && isBrief(first)) return WORKER;
+  if (first !== void 0 && isBrief(stripSenderHeader(first))) return WORKER;
   return PM;
 }
 function replyIsRead(platform, env = process.env) {
@@ -441,6 +441,7 @@ __export(codex_exports, {
   configDir: () => configDir2,
   deferStartup: () => deferStartup,
   merge: () => merge,
+  projectRulesByHook: () => projectRulesByHook,
   readEvent: () => readEvent2,
   render: () => render2,
   replyIsRead: () => replyIsRead3,
@@ -947,7 +948,8 @@ function transcriptAt2(ref) {
   return codexTranscript(ref);
 }
 var deferStartup = true;
-var adapter = { deferStartup, readEvent: readEvent2, render: render2, tools: tools2, merge, startPayload, replyIsRead: replyIsRead3, configDir: configDir2, ruleFiles: ruleFiles2, transcriptAt: transcriptAt2 };
+var projectRulesByHook = true;
+var adapter = { deferStartup, projectRulesByHook, readEvent: readEvent2, render: render2, tools: tools2, merge, startPayload, replyIsRead: replyIsRead3, configDir: configDir2, ruleFiles: ruleFiles2, transcriptAt: transcriptAt2 };
 
 // plugins/agent-pm-kit/lib/platform/types.ts
 var PLATFORM_NAMES = ["claude", "codex", "antigravity"];
@@ -1021,4 +1023,4 @@ export {
   block,
   configDir
 };
-//# sourceMappingURL=chunk-SMUGPS5W.mjs.map
+//# sourceMappingURL=chunk-HQBNCZ2N.mjs.map

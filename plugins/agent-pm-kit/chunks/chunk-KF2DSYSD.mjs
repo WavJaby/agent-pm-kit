@@ -90,8 +90,23 @@ function projectRoot(cwd) {
   let git = findRoot(cwd, [repo]);
   let start = cwd;
   const main = git === null ? null : mainCheckout(git);
-  if (main !== null && main !== git) [start, git] = [path.join(main, path.relative(git, cwd)), main];
+  if (main !== null && main !== git) {
+    const own = findRoot(cwd, [corpus], git);
+    if (own !== null && sameRepo(path.join(own, corpus), path.join(main, path.relative(git, own), corpus))) return own;
+    [start, git] = [path.join(main, path.relative(git, cwd)), main];
+  }
   return findRoot(start, [corpus], git) ?? git ?? findRoot(cwd, [project]);
+}
+function projectStateRoot(root) {
+  const real = realPath(root);
+  const git = findRoot(real, [DOCS_TABLE.ROOT_MARKERS[1]]);
+  if (git === null) return root;
+  const main = mainCheckout(git);
+  return main === git ? root : path.join(main, path.relative(git, real));
+}
+function sameRepo(a, b) {
+  const common = commonDir(canonPath(a));
+  return common !== null && common === commonDir(canonPath(b));
 }
 var realPath = (p) => {
   try {
@@ -154,8 +169,13 @@ function docsPaths(root, prefix = "") {
     notesIndex: path.join(docs, DOCS_TABLE.NOTES_INDEX),
     notesHashes: path.join(docs, DOCS_TABLE.NOTES_HASHES),
     optIn: path.join(docs, DOCS_TABLE.OPT_IN),
-    ledger: path.join(docs, DOCS_TABLE.LEDGER),
-    ledgerLock: path.join(docs, DOCS_TABLE.LEDGER_LOCK),
+    // main checkout's, never a worktree's tracked copy (= _project.ledger_path); getters: only a ledger user pays the .git walk
+    get ledger() {
+      return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER);
+    },
+    get ledgerLock() {
+      return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER_LOCK);
+    },
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),
     hookLog: path.join(docs, PRIVATE, ".hook-log")
     // notes-context rows; rotated to .hook-log.1
@@ -409,8 +429,11 @@ export {
   codexHomes,
   DOCS_TABLE,
   SOURCE_SUFFIXES,
+  isPrivateRepo,
   findRoot,
   projectRoot,
+  projectStateRoot,
+  mainCheckout,
   KEYED_LINE,
   optInLines,
   stateOn,
@@ -430,4 +453,4 @@ export {
   unreportedHookErrors,
   markHookErrorsReported
 };
-//# sourceMappingURL=chunk-JSB5YLDV.mjs.map
+//# sourceMappingURL=chunk-KF2DSYSD.mjs.map

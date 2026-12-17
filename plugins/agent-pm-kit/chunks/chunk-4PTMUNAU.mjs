@@ -8,34 +8,34 @@ import {
   stateOn,
   stateRoot,
   unreportedHookErrors
-} from "./chunk-JSB5YLDV.mjs";
+} from "./chunk-KF2DSYSD.mjs";
+import {
+  pluginRoot
+} from "./chunk-A2FJXY6R.mjs";
 import {
   NOTE_MAX,
   fitRules,
   nativeRuleFiles,
   preSplit,
   workerRules
-} from "./chunk-XYARL3IQ.mjs";
-import {
-  pluginRoot
-} from "./chunk-A2FJXY6R.mjs";
+} from "./chunk-3JE7CW5B.mjs";
 import {
   claudeImported,
   claudePreSplitImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "./chunk-DLYK7TSO.mjs";
+} from "./chunk-LOM3NRG2.mjs";
+import {
+  CAP_ROWS
+} from "./chunk-F53IDPRV.mjs";
 import {
   FAMILIES,
   configLine,
   effective,
   family,
   forFamily
-} from "./chunk-XM3NRA6A.mjs";
-import {
-  CAP_ROWS
-} from "./chunk-F53IDPRV.mjs";
+} from "./chunk-IPHYI3TJ.mjs";
 import {
   PM,
   WORKER,
@@ -45,7 +45,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "./chunk-SMUGPS5W.mjs";
+} from "./chunk-HQBNCZ2N.mjs";
 
 // plugins/agent-pm-kit/lib/session-note.ts
 import fs from "node:fs";
@@ -205,4 +205,4 @@ export {
   workerNote,
   main
 };
-//# sourceMappingURL=chunk-6VQEEFU5.mjs.map
+//# sourceMappingURL=chunk-4PTMUNAU.mjs.map

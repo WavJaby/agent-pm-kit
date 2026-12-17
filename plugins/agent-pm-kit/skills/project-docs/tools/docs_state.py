@@ -55,7 +55,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     Clears nothing else: a `commit` row clears a missing commit as before; open routing attempts and unrecorded manager messages are never cleared by a resolve. Resolving an already resolved dispatch writes nothing.
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
-Output, one line per change: `+ req:<n> <key> "<text>" open @<at> [from req:<k>]`, `? req:<n> near req:<c> <score|doc|recent> <open|closed> "<text>"` (up to SHOW_MAX per new request, best first; not on a split part or a `ref`), `~ req:<n> text: "<old>" -> "<new>"` (a reword), `x req:<k> split into req:<a>,req:<b>`, `+ req:<m> decided: <record>` (a `record`, on the request it names), `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
+Output, one line per change: `+ req:<n> <key> "<text>" open @<at> [from req:<k>]`, `? req:<n> near req:<c> <score|doc|recent> <open|closed> "<text>"` (up to SHOW_MAX per new request, best first; not on a split part or a `ref`), `~ req:<n> text: "<old>" -> "<new>"` (a reword), `x req:<k> split into req:<a>,req:<b>`, `+ req:<m> decided: <record>` (a `record`, on the request it names), `= req:<m> stays open: close {req:<m>} if answered, state queued if work follows` (a prompt, once per request decided by this call that ends it open with no item state), `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
 `+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason> | req:<k> folded into req:<m>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's implementer attempts), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
 then `open requests: N` and a `!` line per anomaly of the touched nodes. All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
@@ -72,7 +72,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
                 A second line lists this project's leftover state notes (route_log.leftover_notes: the note's task has no running dispatch and no open attempt), each with its last routing outcome (`fail`: a continuation still reads the note), and the command that removes them.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
-  request       open manager requests with no item state (a request in review is listed there only): bare `req:<n>` references add graph edges; only a live doc's `(req:<n>)` record citation closes it
+  request       open manager requests with no item state (a request in review is listed there only): bare `req:<n>` references add graph edges; only a live doc's `(req:<n>)` record citation closes it. One with a decision on a message of it reads `request req:<n> decided <date> [@<at>] "<record>"` in place of `open ... "<text>"`: the latest by row ts; a `record` given with `at` lives in that section, not on a message, so it does not count
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          away markers: `<node> <date> <what -- why -- evidence>`
   next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`. Also lists `archive <doc> (all items landed or dropped): docs_move.py --archive <doc>` for each live plan whose sections are all `dropped` in item state or judged landed from its ledger commit row on the default branch; empty plans qualify, and any section missing both keeps the plan off the list.
@@ -106,7 +106,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
+                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
@@ -337,10 +337,6 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
         elif kind == "state" and (why := state_problem(str(value))):
             out.append(f"{name}: state `{value}`: {why}")
     return list(dict.fromkeys(out))
-
-
-def _now_iso(now: datetime) -> str:
-    return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # the shape JS `toISOString()` writes
 
 
 def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict]]:
@@ -595,13 +591,13 @@ def _append_records(text: str, doc: str, ops: list[tuple[str, str]]) -> str:
 def record(payload: object, now: datetime | None = None) -> list[str]:
     """`rec`: validate, then ledger rows + doc edits under the lock (module docstring) -> the output lines. Raises RecError before anything is written."""
     now = now or datetime.now(timezone.utc)
-    ledger = DOCS / LEDGER
+    ledger = ledger_path(DOCS)
     if not state_on(DOCS):
         raise RecError(f"project not opted in: no docs/{OPT_IN}; run `docs_state.py init` (after the manager's yes)")
     g = build(states=False)
     code = code_root(ROOT, None)
     plan = _validate(payload, g, code, read_ledger(ledger))
-    ts = _now_iso(now)
+    ts = now_iso(now)
     today = now.astimezone().date().isoformat()
     own = own_session()  # the writer's full session id: every row carries it
     prefixes = {k.partition(".")[0] for k in plan["msgs"]}
@@ -621,6 +617,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
         created: set[tuple[str, str]] = set()  # (key, id) already shown on the request's own `+` line
         decisions: dict[str, dict[str, str]] = {}  # msg key -> {req id: record}: a decision with no `at` (kept on the key's `msg` row)
         parts: dict[str, list[str]] = {}  # split source -> its new part ids, in call order
+        decided: dict[str, None] = {}  # request ids this call records a decision on, in call order
         for key, reqs in plan["msgs"].items():
             for req in reqs or []:
                 rid = req["ref"] or f"req:{next_id}"
@@ -654,6 +651,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                 else:
                     decisions.setdefault(key, {})[rid] = req["record"]
                 out.append(f"+ {rid} decided: {_clip(req['record'])}")
+                decided[rid] = None
         for key, ids in links.items():  # after every `req` row: a request exists before a `msg` row names it
             have = {i for r in rows if r.get("t") == "msg" and r.get("key") == key for i in r.get("reqs") or []}
             ids = list(dict.fromkeys(ids))
@@ -740,6 +738,8 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
         r = gs["nodes"].get(node)
         out.append(f"> {short(g, node)} {sha[:7]} " + (f"{r['state']}{' ' + ','.join(r['branches']) if r['state'] == 'review' and r['branches'] else ''}" if r else "(no default branch: landing not judged)"))
     out.extend(landing_routes(g2, gs, after, plan["commits"]))
+    out.extend(f"= {rid} stays open: close {{{rid}}} if answered, state queued if work follows" for rid in decided
+               if g2.nodes[rid]["state"] == "open" and not g2.nodes[rid].get("item_state"))  # judged after the write: this call's close / state / landing count
     out.append(f"open requests: {sum(1 for n in g2.nodes.values() if n['type'] == 'request' and n['state'] == 'open')} (docs_state.py show --filter request)")
     mine = tuple(f"{n}:" for n in dict.fromkeys(touched))
     for a in [*gs["anomalies"], *state_anomalies(g2, gs), *ledger_anomalies(g2, after)]:
@@ -785,7 +785,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
             raise RecError(f"--gate {refused[0]}; run without --gate, or fix the hook first")
     # What a failure restores: paths this run creates, bytes of files it edits.
     created = [p for p in (DOCS, priv, priv / ".git") if not p.exists()]
-    touched = [priv / ".gitignore", marker, DOCS / EXTERNAL_ROOTS, DOCS / LEDGER] + ([exclude_file(ROOT)] if repo else [])
+    touched = [priv / ".gitignore", marker, DOCS / EXTERNAL_ROOTS, ledger_path(DOCS)] + ([exclude_file(ROOT)] if repo else [])
     edited = {f: f.read_bytes() for f in touched if f.is_file()}
     out = []
     try:
@@ -793,8 +793,8 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
         if not marker.exists():
             marker.write_bytes(f"{LAYOUT_OFF}\n".encode() if layout_off else b"")
             out.append(f"docs/{OPT_IN}: created ({'dispatch-only' if layout_off else 'opted in'})")
-            optin = {"t": "optin", "ts": _now_iso(datetime.now(timezone.utc)), "session": None}
-            with ledger_lock(DOCS), open(DOCS / LEDGER, "ab") as f:
+            optin = {"t": "optin", "ts": now_iso(datetime.now(timezone.utc)), "session": None}
+            with ledger_lock(DOCS), open(ledger_path(DOCS), "ab") as f:
                 f.write(f"{json.dumps(optin)}\n".encode("utf-8"))
             out.append(f"docs/{LEDGER}: `optin` row {optin['ts']} (the opt-in instant)")
         elif layout_off and layout_on(DOCS):
@@ -856,7 +856,7 @@ def load_state(code: Path, graph: Graph | None = None) -> tuple[Graph, dict, lis
     Commits judged = the ledger's `commit` rows. A request with a running dispatch is not closed by landing.
     `graph` = a build of this corpus the caller already holds: reused as it is (not closed, no worktrees; the callers reading it want plan items,
     which read section nodes and `gs` nodes only). Saves a second build of every doc in one process (`around` -> legacy marks)."""
-    rows = read_ledger(DOCS / LEDGER)
+    rows = read_ledger(ledger_path(DOCS))
     if graph is not None:
         return graph, git_state(code, commit_pairs(rows), nodes_only=True), rows
     g = build(states=False)
@@ -1020,7 +1020,9 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
         groups["held"].append(f"held {s(nid)} {_clip(blocker)}" + (f" ({r['sha'][:7]} on {','.join(r['branches']) or '(no local branch)'})" if r else ""))
     for nid, n in requests:
         if nid not in in_review and not n.get("item_state"):
-            groups["request"].append(f"request {nid} open" + (f" @{s(n['at'])}" if n.get("at") else "") + f" {json.dumps(_clip(n.get('text') or ''), ensure_ascii=False)}")
+            d = n.get("decided")
+            head, text = (f"decided {(d.get('ts') or '')[:10]}", d["record"]) if d else ("open", n.get("text") or "")
+            groups["request"].append(f"request {nid} {head}" + (f" @{s(n['at'])}" if n.get("at") else "") + f" {json.dumps(_clip(text), ensure_ascii=False)}")
     groups["ask"] = [f"ask {s(nid)} {_clip(q)}" for nid, q in by_state("ask")]
     groups["manager"] = [f"manager {s(nid)} {_clip(a)}" for nid, a in by_state("manager")]
     for nid, n in g.nodes.items():
