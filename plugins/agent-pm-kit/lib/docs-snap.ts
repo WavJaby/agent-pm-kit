@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: MIT
-// Stop, PreCompact: commits the private corpus docs/.agent (its own local repo, no remote) when `status --porcelain` is non-empty.
+// Stop, PreCompact: commits each private repo of the main checkout when `status --porcelain` is non-empty: docs/.agent (the corpus), .agents, .claude.
+// Repos: the corpus always (as before); .agents and .claude only when privateRepos lists them. An absent repo is skipped silently.
+// After an .agents commit: project_rules (S4) regenerates main's .claude outputs; the .claude pass that follows commits them in the same snap.
 // Subject "docs(snap): <session id> <changed first-level names>", no trailer.
 // No repo (a clone, an unmigrated project) = no-op, no output.
-// A lock file git names (index.lock, refs/heads/<branch>.lock, ...): younger than LOCK_STALE_MS = a commit in flight: silent exit, the next Stop retries.
+// A lock file git names (index.lock, refs/heads/<branch>.lock, ...): younger than LOCK_STALE_MS = a commit in flight: that repo is skipped silently, the others still run; the next Stop retries.
 // Older = stale: one hookError row per session and lock, naming the path; the lock is never removed.
 // Any other failure: one hookError row; the turn is never blocked.
-// One BUDGET_MS deadline over all git calls; the hooks.json timeout (35 s) stays above it.
+// One BUDGET_MS deadline over all repos and git calls; the hooks.json timeout (35 s) stays above it.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
-import { LOCK_STALE_MS, docsPaths, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
+import { generate } from "./project-rules.ts";
+import { DOCS_TABLE, LOCK_STALE_MS, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { RULE_REPOS, privateRepos } from "./worktree-set.ts";
 
 const BUDGET_MS = 30_000;
+const CORPUS = `docs/${DOCS_TABLE.PRIVATE}`; // first: its commit does not depend on the rule repos
+const [AGENTS, CLAUDE] = RULE_REPOS as [string, string]; // .agents before .claude: the S4 outputs written after an .agents commit are committed by the .claude pass
+const REPO_ORDER = [CORPUS, AGENTS, CLAUDE];
 
 const git = (dir: string, args: string[], deadline: number): SpawnSyncReturns<string> =>
   spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, timeout: Math.max(1, deadline - Date.now()) });
@@ -45,24 +52,60 @@ function staleLock(lock: string, ev: HookEvent): void {
   try { mkdirSync(dirname(marker), { recursive: true }); writeFileSync(marker, ""); } catch { } // unwritable: the row repeats on the next Stop
 }
 
+// The repos of the main checkout to snap, in REPO_ORDER. The corpus is taken as is (no listing: an unmigrated project pays nothing extra).
+// .agents and .claude need privateRepos: a repo that gained a remote, or is not ignored, is not the kit's. A failed listing: the corpus alone, one row.
+function snapRepos(main: string): string[] {
+  const present = REPO_ORDER.filter((p) => existsSync(join(main, p, ".git")));
+  if (present.every((p) => p === CORPUS)) return present;
+  try {
+    const listed = privateRepos(main);
+    return present.filter((p) => p === CORPUS || listed.includes(p));
+  } catch (e) {
+    hookError("docs-snap", e);
+    return present.filter((p) => p === CORPUS);
+  }
+}
+
+// -> true when this call committed. A held lock or a refusal returns false; the other repos of the turn still run.
+function snapRepo(dir: string, ev: HookEvent, deadline: number): boolean {
+  const lock = join(dir, ".git", "index.lock");
+  if (existsSync(lock)) { staleLock(lock, ev); return false; }
+  // --no-renames: one path per entry ("XY path"), so the names come from this snapshot and no second git call is needed
+  const st = git(dir, ["--no-optional-locks", "status", "--porcelain", "-z", "--no-renames"], deadline);
+  if (failed(st)) { fail(st, "status", dir, ev); return false; }
+  const names = st.stdout.split("\0").filter(Boolean).map((e) => e.slice(3).split("/")[0]);
+  if (!names.length) return false;
+  const add = git(dir, ["add", "-A"], deadline);
+  if (failed(add)) { fail(add, "add", dir, ev); return false; }
+  const subject = `docs(snap): ${ev.sessionId || "unknown-session"} ${[...new Set(names)].sort().join(", ")}`;
+  const commit = git(dir, ["commit", "-q", "-m", subject], deadline);
+  if (failed(commit)) { fail(commit, "commit", dir, ev); return false; }
+  return true;
+}
+
+// S4: writes main's .claude outputs from its .agents. Problems are rows: a generator note on stderr would reach the transcript of every turn.
+function regenerateRules(main: string): void {
+  try {
+    for (const p of generate(main).problems) hookError("docs-snap", new Error(`project rules: ${p}`));
+  } catch (e) {
+    hookError("docs-snap", e);
+  }
+}
+
 function snap(ev: HookEvent): void {
   const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return;
-  const dir = docsPaths(projectStateRoot(root)).privateDir; // the main corpus: the ledger is written there from any checkout
-  if (!existsSync(join(dir, ".git"))) return;
-  const lock = join(dir, ".git", "index.lock");
-  if (existsSync(lock)) return staleLock(lock, ev);
+  const main = projectStateRoot(root); // the main checkout: the ledger and the kit's repos are written there from any checkout
   const deadline = Date.now() + BUDGET_MS;
-  // --no-renames: one path per entry ("XY path"), so the names come from this snapshot and no second git call is needed
-  const st = git(dir, ["--no-optional-locks", "status", "--porcelain", "-z", "--no-renames"], deadline);
-  if (failed(st)) return fail(st, "status", dir, ev);
-  const names = st.stdout.split("\0").filter(Boolean).map((e) => e.slice(3).split("/")[0]);
-  if (!names.length) return;
-  const add = git(dir, ["add", "-A"], deadline);
-  if (failed(add)) return fail(add, "add", dir, ev);
-  const subject = `docs(snap): ${ev.sessionId || "unknown-session"} ${[...new Set(names)].sort().join(", ")}`;
-  const commit = git(dir, ["commit", "-q", "-m", subject], deadline);
-  if (failed(commit)) fail(commit, "commit", dir, ev);
+  const repos = snapRepos(main);
+  for (const p of repos) {
+    if (Date.now() >= deadline) {
+      hookError("docs-snap", new Error(`budget ${BUDGET_MS} ms spent: ${p} and later repos not snapped this turn`));
+      return;
+    }
+    const committed = snapRepo(join(main, p), ev, deadline);
+    if (committed && p === AGENTS && repos.includes(CLAUDE)) regenerateRules(main);
+  }
 }
 
 export function main(platform: PlatformName): void {

@@ -200,3 +200,81 @@ test("a commit that fails for another reason is not silent: exit 0, a stderr not
   assert.match(rows[0].msg, /^commit: /);
   assert.equal(git("rev-list", "--count", "HEAD"), "1");
 }));
+
+// The migrated layout: a real main checkout ignoring its three kit repos, each a repo of its own with a baseline commit.
+function kit(home, write) {
+  const env = gitEnv(home);
+  const git = (dir, ...args) => {
+    const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const proj = path.join(home, "proj");
+  write("proj/.gitignore", "/docs/.agent/\n/.agents/\n/.claude/\n");
+  write("proj/docs/public.md", "public\n");
+  write("proj/docs/.agent/plan/a.md", "plan v1\n");
+  write("proj/.agents/AGENTS.md", "rules v1\n");
+  write("proj/.agents/rules/style.md", "---\ntrigger: always_on\n---\nStyle v1\n");
+  write("proj/.agents/skills/tool/SKILL.md", "---\nname: tool\ndescription: a tool\n---\nUse it.\n");
+  write("proj/.claude/.gitignore", "settings.local.json\nworktrees/\n");
+  git(proj, "init", "-q");
+  git(proj, "add", "-A");
+  git(proj, "commit", "-q", "-m", "baseline");
+  for (const p of ["docs/.agent", ".agents", ".claude"]) {
+    git(path.join(proj, p), "init", "-q");
+    git(path.join(proj, p), "add", "-A");
+    git(path.join(proj, p), "commit", "-q", "-m", "baseline");
+  }
+  return { proj, git: (repo, ...args) => git(path.join(proj, repo), ...args) };
+}
+
+test("private repos: each dirty repo gets one commit; the .agents commit regenerates .claude/CLAUDE.md and the skill copy, committed in .claude in the same snap", () => withHome(({ home, write, run }) => {
+  const { proj, git } = kit(home, write);
+  write("proj/docs/.agent/plan/a.md", "plan v2\n");
+  write("proj/.agents/AGENTS.md", "rules v2\n");
+  write("proj/.agents/skills/lint/SKILL.md", "---\nname: lint\ndescription: lints\n---\nRun it.\n");
+  const r = snapRun(run, home, stopPayload(home, { cwd: proj }));
+  assert.deepEqual([r.rc, r.out, r.err], [0, "", ""]);
+  assert.equal(git("docs/.agent", "log", "-1", "--format=%B"), `docs(snap): ${SID} plan`);
+  assert.equal(git(".agents", "log", "-1", "--format=%B"), `docs(snap): ${SID} AGENTS.md, skills`);
+  assert.equal(git(".claude", "log", "-1", "--format=%B"), `docs(snap): ${SID} .project-rules.json, CLAUDE.md, skills`);
+  assert.equal(git(".claude", "rev-list", "--count", "HEAD"), "2");
+  assert.match(fs.readFileSync(path.join(proj, ".claude", "CLAUDE.md"), "utf8"), /^@\.\.\/\.agents\/AGENTS\.md$/m);
+  assert.equal(fs.readFileSync(path.join(proj, ".claude", "skills", "lint", "SKILL.md"), "utf8"), fs.readFileSync(path.join(proj, ".agents", "skills", "lint", "SKILL.md"), "utf8"));
+  for (const repo of ["docs/.agent", ".agents", ".claude"]) assert.equal(git(repo, "status", "--porcelain"), "", repo);
+  const again = snapRun(run, home, stopPayload(home, { cwd: proj }));
+  assert.deepEqual([again.rc, again.out, again.err], [0, "", ""]);
+  assert.equal(git(".claude", "rev-list", "--count", "HEAD"), "2");
+}));
+
+test("held lock in .agents: that repo is skipped silently, the corpus commits; the next Stop commits .agents and regenerates .claude", () => withHome(({ home, write, run, state }) => {
+  const { proj, git } = kit(home, write);
+  write("proj/docs/.agent/plan/a.md", "plan v2\n");
+  write("proj/.agents/AGENTS.md", "rules v2\n");
+  const lock = path.join(proj, ".agents", ".git", "index.lock");
+  fs.writeFileSync(lock, "");
+  const input = stopPayload(home, { cwd: proj });
+  const held = snapRun(run, home, input);
+  assert.deepEqual([held.rc, held.out, held.err], [0, "", ""]);
+  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false, "a held lock writes no row");
+  assert.equal(git("docs/.agent", "rev-list", "--count", "HEAD"), "2");
+  assert.equal(git(".agents", "rev-list", "--count", "HEAD"), "1");
+  assert.equal(fs.existsSync(path.join(proj, ".claude", "CLAUDE.md")), false, "no .agents commit, no regeneration");
+  fs.rmSync(lock);
+  const next = snapRun(run, home, input);
+  assert.deepEqual([next.rc, next.out, next.err], [0, "", ""]);
+  assert.equal(git(".agents", "rev-list", "--count", "HEAD"), "2");
+  assert.equal(git(".claude", "rev-list", "--count", "HEAD"), "2");
+  assert.match(fs.readFileSync(path.join(proj, ".claude", "CLAUDE.md"), "utf8"), /@\.\.\/\.agents\/AGENTS\.md/);
+}));
+
+test("no .claude repo: an .agents commit writes nothing under .claude; the code checkout is untouched", () => withHome(({ home, write, run }) => {
+  const { proj, git } = kit(home, write);
+  fs.rmSync(path.join(proj, ".claude"), { recursive: true, force: true });
+  write("proj/.agents/AGENTS.md", "rules v2\n");
+  const r = snapRun(run, home, stopPayload(home, { cwd: proj }));
+  assert.deepEqual([r.rc, r.out, r.err], [0, "", ""]);
+  assert.equal(git(".agents", "rev-list", "--count", "HEAD"), "2");
+  assert.equal(fs.existsSync(path.join(proj, ".claude")), false);
+  assert.equal(git(".", "status", "--porcelain"), "");
+}));

@@ -175,6 +175,19 @@ test("Claude hook I/O: payload fields, role signals and exact output", () => {
   assert.equal(render({ kind: "context", event: prompt.event, text: "Line 1\nLine 2" }), '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Line 1\\nLine 2"}}');
 });
 
+test("role(): the T3 sender line in front of a delegated first prompt does not hide the brief; the scheduled-task header does", () => {
+  const SENDER = '[T3 Code: the agent in T3 thread "thread-1" sent this message, not the user.]';
+  const SCHED = '[T3 Code: scheduled task "nightly" sent this prompt, not the user typing in this chat.]';
+  const first = (prompt) => role(claudeEvent({ hook_event_name: "UserPromptSubmit", prompt }), {});
+  assert.equal(first(`${SENDER}\nRole: implementer\nTask: x`), WORKER);
+  assert.equal(first(`${SENDER}\n\nRole: reviewer\nTask: x`), WORKER); // blank line after the header
+  assert.equal(first(`${SENDER}\r\nAct as the tester sub-agent for this task.\r\n\r\nTask: x`), WORKER); // T3 wrapper sentence
+  assert.equal(first(`${SENDER}\nPlease review the diff and tell me what is wrong.`), PM);
+  assert.equal(first(`${SENDER}\nRole: you are my reviewer`), PM);
+  assert.equal(first(`${SCHED}\nRole: implementer\nTask: x`), PM); // standing prompt of a scheduled task: PM rules
+  assert.equal(first("Role: implementer\nTask: x"), WORKER); // no header: unchanged
+});
+
 test("hooks/: only command entries and hooks.json", () => {
   const dir = path.join(PLUGIN, "hooks");
   const entries = [...ENTRIES].filter((e) => path.dirname(e) === dir).map((e) => path.basename(e));

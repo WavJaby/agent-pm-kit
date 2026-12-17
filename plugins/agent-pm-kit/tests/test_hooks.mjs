@@ -341,6 +341,15 @@ test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: 
   assert.match(who(), /-> Worker;/);
 }));
 
+test("role() from the transcript: a first prompt with the T3 sender line (t3_thread_launch / t3_thread_send) reads Worker for a brief, PM for ordinary text", () => withHome(({ home, run, write }) => {
+  const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
+  const SENDER = '[T3 Code: the agent in T3 thread "thread-1" sent this message, not the user.]';
+  write("t.jsonl", JSON.stringify({ type: "user", message: { content: `${SENDER}\n\nRole: researcher\nTask: x` } }) + "\n");
+  assert.match(who(), /-> Worker;/);
+  write("t.jsonl", JSON.stringify({ type: "user", message: { content: `${SENDER}\n\nPlease check the release notes.` } }) + "\n");
+  assert.match(who(), /-> PM;/);
+}));
+
 test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stale ones replaced", () => withHome(({ state, run }) => {
   assert.equal(run(hook("bootstrap.mjs"), [], { input: "{}" }).rc, 0);
   const root = path.join(state, "root"), launch = path.join(state, "launch.mjs");
