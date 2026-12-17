@@ -2420,6 +2420,7 @@ def docs_request_leg(tmp: Path) -> None:
         f"~ {P}#S2 state: queued -> held P0",
         f"- {P}#S3 state: queued",
         f"> {P}#S1 {main_sha[:7]} landed",
+        "= req:1 stays open: close {req:1} if answered, state queued if work follows",
         "open requests: 2 (docs_state.py show --filter request)"], p.stdout + p.stderr)  # S1's state is written after its commit landed: a revisited state, no anomaly
     got = rows()
     check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got == [
@@ -2790,6 +2791,26 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
     check("ref req:4 + record: output `+ req:4 decided`, msg row carries records {req:4: line}, no req row",
           p.returncode == 0 and "+ req:4 decided: B: smaller ledger" in p.stdout.splitlines() and new.get("t") == "msg" and new.get("key") == "a1b2c3d4.00000050"
           and new.get("reqs") == ["req:4"] and new.get("records") == {"req:4": "B: smaller ledger"}, p.stdout + p.stderr + str(new))
+    prompt = "= req:4 stays open: close {req:4} if answered, state queued if work follows"
+    check("decision on a request with no item state: one close-or-queue prompt", p.stdout.splitlines().count(prompt) == 1, p.stdout)
+
+    def request_lines() -> dict[str, str]:
+        return {ln.split()[1]: ln for ln in tool("docs_state.py", "show", "--filter", "request", cwd=root).stdout.splitlines() if ln.startswith("request ")}
+
+    def node(rid: str) -> dict:
+        return next(n for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] if n["id"] == rid)
+
+    got = request_lines()
+    check("show: a decided request reads `decided <date> \"<record>\"`, an undecided one stays `open \"<text>\"`; graph JSON carries `decided` on the decided one only",
+          got.get("req:4") == f'request req:4 decided {new.get("ts", "")[:10]} "B: smaller ledger"' and got.get(made, "").startswith(f'request {made} open "')
+          and node("req:4")["decided"]["record"] == "B: smaller ledger" and "decided" not in node(made), str(got))
+    p = rec({"msgs": {"a1b2c3d4.00000055": [{"ref": "req:4", "record": "B2: smallest ledger"}]}, "state": {"req:4": "queued"}})
+    check("decision with an item state set in the same call: no prompt, latest decision wins in the graph, request leaves the `request` group",
+          p.returncode == 0 and "stays open" not in p.stdout and node("req:4")["decided"]["record"] == "B2: smallest ledger" and "req:4" not in request_lines(), p.stdout + p.stderr)
+    p = rec({"msgs": {"a1b2c3d4.00000056": [{"ref": "req:4", "record": "B3: keep the ledger"}]}})
+    check("decision on a request that already has an item state: no prompt", p.returncode == 0 and "stays open" not in p.stdout, p.stdout + p.stderr)
+    p = rec({"state": {"req:4": None}})
+    check("item state cleared: the request is listed again with its latest decision", p.returncode == 0 and request_lines().get("req:4", "").endswith('"B3: keep the ledger"'), p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", "req:4", cwd=root)
     check("ref req:4 + record: `around req:4` prints the decision line", " a1b2c3d4.00000050 B: smaller ledger" in p.stdout, p.stdout + p.stderr)
     doc = root / "docs" / PRIVATE / P

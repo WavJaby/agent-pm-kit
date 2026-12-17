@@ -52,12 +52,12 @@ Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the late
 Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first; the words are not in the graph: `around` reads them), `at` (node it concerns), `state` open | closed, `closed_by`
   (first record citation; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
   `texts` [{ts, text}] the replaced texts of a reword (a later `req` row with the same id: the last text wins);
-  a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions;
+  a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions; `decided` = the latest of them by ts;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
 
   A section's `title` = its heading text (id included).
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msgs?, at?, decisions?, into?, closed_by?, reason?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msgs?, at?, decisions?, decided?, into?, closed_by?, reason?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -312,6 +312,9 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
     for e in [e for e in g.edges if e["type"] == "parent" and e.get("source") == "split"]:  # a split part inherits its source's messages; decisions stay on the source (landed work stays there)
         part, src = g.nodes[e["from"]], g.nodes[e["to"]]
         part["msgs"] = [*(part.get("msgs") or []), *(k for k in src.get("msgs") or [] if k not in (part.get("msgs") or []))] or None
+    for n in g.nodes.values():  # after the folds: a moved decision can be the latest
+        if n.get("type") == "request" and n.get("decisions"):
+            n["decided"] = sorted(n["decisions"], key=lambda d: d.get("ts") or "")[-1]
     _ledger_marks(g, read_ledger(ledger_path(DOCS)))
 
     for doc, text in sorted(texts.items()):
