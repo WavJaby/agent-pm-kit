@@ -286,7 +286,6 @@ def _session_accts(session, state):
 # T3 providerInstanceId prefix -> (route harness, its target.options effort id): the one table of a delegate's provider (orchestrator_capabilities, 2026-12-07).
 # A native Agent (provider None) = claude-code, effort from the brief's Effort: line only. Prefix: T3 names extra instances of one provider '<id>_<suffix>'.
 PROVIDERS = (("claudeAgent", "claude-code", "effort"), ("claude-code", "claude-code", "effort"), ("codex", "codex", "reasoningEffort"), ("antigravity", "antigravity", "thought_level"))
-EFFORT_LINE_RE = re.compile(r"^Effort: (\S+)[ \t\r]*$", re.M)  # brief-side effort, used when the call options name none
 
 
 def provider_of(provider):
@@ -326,7 +325,7 @@ def hook_row(d, state=None):
     provider = d.get("provider")
     harness, eff_id = provider_of(provider)
     opts = d.get("options") if isinstance(d.get("options"), dict) else {}
-    m = EFFORT_LINE_RE.search(brief)
+    m = q.EFFORT_LINE_RE.search(brief)  # the brief's Effort: line, used when the call options name none
     effort = (opts.get(eff_id) if eff_id else None) or (m.group(1) if m else None) or "?"
     model = d.get("model") or "?"
     cand = {"model": quota_parse.family(model) or model, "effort": effort, "harness": harness, "budget": budget_of(harness, model, provider, d.get("session"), state, d.get("acct"))}

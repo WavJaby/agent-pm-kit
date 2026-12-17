@@ -32,7 +32,7 @@ import { hookError } from "./hook-errors.ts";
 import { acquire, release } from "./lockfile.ts";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "./paths.ts";
 import { runTool, runToolBounded } from "./run-tool.mjs";
-import { KIND_LINE } from "./worker-caps.ts"; // the value is checked by route_log, not here
+import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
 import { PM, addContext, deny, role, sticky } from "./sticky.ts";
@@ -40,24 +40,16 @@ import { PM, addContext, deny, role, sticky } from "./sticky.ts";
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
 const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
-const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
-const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 const ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
-export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE_RE (whole line, one token; prose -> no task); tests/test_parity.py holds them equal
-const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; TASK_LINE remains the route key grammar
-export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
-const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
+const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; brief.ts TASK_LINE remains the route key grammar
 const isConsultTool = (kind: ToolKind | null | undefined): boolean => kind === "pending-t3" || kind === "send-t3"; // a PM answer to a worker's question (answerOf)
 const CONSULT_ANSWER = "CONSULT-ANSWER:"; // first words of a t3_thread_send answer (rules Worker, Consult / raise)
 const REVIEW_MARK = "[by review]"; // answer prefix: a review worker's answer the PM relayed (routing row by review)
 
-/** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
-export function parseBrief(text: string): { task: string | null; role: string; nodes: string[] } {
-  return {
-    task: TASK_LINE.exec(text)?.[1] ?? null,
-    role: ROLE_LINE.exec(text)?.[1] ?? "implementer",
-    nodes: NODES_LINE.exec(text)?.[1]!.split(NODES_SEP).filter(Boolean) ?? [],
-  };
+/** {task, role, nodes} of a brief for its dispatch row (lib/brief.ts parseBrief). */
+function dispatchFields(text: string): { task: string | null; role: string; nodes: string[] } {
+  const { task, role, nodes } = parseBrief(text);
+  return { task, role, nodes };
 }
 
 /** {kind, reason} of a brief: its Kind: and Route: lines, null when absent. */
@@ -180,14 +172,14 @@ export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: strin
   if (p.tool?.kind === "dispatch-native") {
     const r = p.tool.response as any;
     if (typeof r?.agentId !== "string") throw new Error("Agent result without agentId");
-    dispatch = { tool: "Agent", id: r.agentId, ...parseBrief(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
+    dispatch = { tool: "Agent", id: r.agentId, ...dispatchFields(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
     if (r.status === "completed") rows.push({ t: "report", id: r.agentId, status: "completed" }); // foreground: no notification follows
   } else if (p.tool?.kind === "dispatch-t3") {
     const text = mcpText(p.tool?.response);
     if (typeof text !== "string") throw new Error("delegate_task result without text");
     const r = JSON.parse(text);
     if (typeof r.taskId !== "string") throw new Error("delegate_task result without taskId");
-    dispatch = { tool: "delegate_task", id: r.taskId, thread: r.childThreadId, ...parseBrief(String(input.task ?? "")), model: input.target?.model, isolation: input.isolation };
+    dispatch = { tool: "delegate_task", id: r.taskId, thread: r.childThreadId, ...dispatchFields(String(input.task ?? "")), model: input.target?.model, isolation: input.isolation };
     if (input.mode === "wait" && r.workState === "result_available") rows.push({ t: "report", id: r.taskId, status: r.status }); // waited and finished (a timeout or a question ends the wait without a result: the relay reports it later); workState value seen for completed only
   } else {
     throw new Error(`unexpected tool ${p.tool?.name ?? undefined}`);

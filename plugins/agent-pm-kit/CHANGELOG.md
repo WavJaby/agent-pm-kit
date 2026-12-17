@@ -7,13 +7,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 
 ### Changed
+- One brief-header parser per language: `lib/brief.ts` (TS) and `quota_lib` (Python) read `Role:`, `Task:`, `Kind:`, `Effort:` as whole-line values (role from the five worker roles); `dispatch-log`, `pace`, `worker-caps`, `sticky`, `dispatch_cost` and `route_log` use them and their own regexes are gone. Behaviour change: the pace cap hook no longer reads prose such as "Role: researcher and more" as a role (it counted as researcher: no cap), and `dispatch_cost` no longer reports such a line as a role
 - Rule roles: a designer hands back a concept table (each concept added or retired; for an added one, the existing mechanism that could carry it)
 - Rule decision-gate (shared): anything illogical, odd, against a rule or unexplained, in scope or not, is raised for discussion instead of forced through (replaces "report out-of-scope findings at the end")
 - Rule decision-gate (PM): a design or proposal is gated by Decision gate 3-5 on its concept table before it reaches the manager
 - Rules: one home each for duplicated text -- background-job waiting (shared `execution.md` Processes; `pm/execution.md` and `worker/execution.md` Processes removed), the re-check of recalled claims (PM `decision-gate.md`; personal-memory and project-docs cite it), the known `path#Symbol` intake line (shared `execution.md`, Reading code; dropped from both code-search modules); delegation-orchestrator §10 hook-reaction list reduced to "follow a sticky-note header's text"
 - Rule git (shared): never bare `git stash` / `git stash pop` (the stash stack is shared by every worktree); set work aside with a WIP commit
+- Worker start note: one `workerNote` assembles it for every route (SessionStart, SubagentStart, Antigravity paste, worker_run prefix); the paste and worker_run note now put the rules after the docs/caps/intake lines under a `Worker rules:` header, as the Claude role-agent note already did (same text, different order)
 
 ### Fixed
+- Archiving a plan doc reopened its requests: a request whose `at` node is in an archived doc is now closed (`closed_by: archived`), and a `(req:<n>)` record line in an archived doc still closes its request.
+- `docs_state.py show`: a dispatch that has a report row (handed back or ended) no longer gets an anomaly line when a context node of its brief stops resolving (renamed symbol, moved file); these lines flooded the session-start injection and evicted the request/held/next groups. The missing-commit check of a handed-back implementer stays.
 
 ### Action needed
 

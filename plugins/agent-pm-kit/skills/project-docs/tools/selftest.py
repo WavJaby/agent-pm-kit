@@ -1987,6 +1987,15 @@ def git_state_leg(tmp: Path) -> None:
     check("no State + landed -> no anomaly", ds.state_anomalies(g, gs) == [])
     pre = [{"t": "dispatch", "id": "old", "ts": "2026-12-04T00:00:00.000Z", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "optin", "ts": "2026-12-05T00:00:00.000Z", "session": None}, {"t": "dispatch", "id": "new", "ts": "2026-12-06T00:00:00.000Z", "nodes": []}]
     check("ledger anomalies judge dispatches from the optin row on only; an old `adopt` row is no row", ds.ledger_anomalies(g, pre) == ['-: dispatch new brief has no `Nodes:` line (clear: rec {"resolve": {"new": "<reason>"}})'], str(ds.ledger_anomalies(g, pre)))
+    ctx = [{"t": "optin", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "d-ctx", "ts": "2026-12-06T00:00:00.000Z", "role": "researcher", "nodes": [L, "gone/renamed.py#Sym"]}]
+    g.node(L, "section")
+    check("running dispatch: a context node that no longer resolves is still a line", len(ds.ledger_anomalies(g, ctx)) == 1 and "names no file" in ds.ledger_anomalies(g, ctx)[0], str(ds.ledger_anomalies(g, ctx)))
+    for st in ("completed", "cancelled"):
+        done = ctx + [{"t": "report", "id": "d-ctx", "status": st}]
+        check(f"{st} dispatch: context renamed after the hand-back / end -> no line", ds.ledger_anomalies(g, done) == [], str(ds.ledger_anomalies(g, done)))
+    impl = [dict(r, role="implementer") if r["t"] == "dispatch" else r for r in ctx] + [{"t": "report", "id": "d-ctx", "status": "completed"}]
+    check("handed-back implementer keeps the missing-commit check", len(ds.ledger_anomalies(g, impl)) == 1 and "no recorded commit" in ds.ledger_anomalies(g, impl)[0], str(ds.ledger_anomalies(g, impl)))
+    g.nodes.pop(L, None)
     no_row = [r for r in pre if r["t"] != "optin"]
     check("ledger anomalies: no optin row, no dispatch judged", ds.ledger_anomalies(g, no_row) == [], str(ds.ledger_anomalies(g, no_row)))
 
@@ -2451,8 +2460,21 @@ def docs_request_leg(tmp: Path) -> None:
         f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger", f"{PRIVATE}/plan/topic/q.md:3: cites `req:88`: no such request in the ledger"], str(g["findings"]))
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
     check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L14" in p.stdout, p.stdout + p.stderr)
+    # a request at a section of an archived doc is closed (closed_by archived); one closed by a record line in a doc that was then archived stays closed; a live `at` stays open
+    old_md = topic.parents[1] / "archive" / "plan" / "topic" / "old.md"
+    old_md.write_text(old_md.read_text(encoding="utf-8") + "\nrecorded (req:91)\n", encoding="utf-8")
+    before_rows = ledger.read_bytes()
+    with ledger.open("a", encoding="utf-8") as f:
+        for rid, at in (("req:90", f"{PRIVATE}/archive/plan/topic/old.md#A1"), ("req:91", None), ("req:92", N + "#D6")):
+            f.write(json.dumps({"t": "req", "id": rid, "msg": "a1b2c3d4.00000099", "text": "archive probe", **({"at": at} if at else {})}) + "\n")
+    arch = {n["id"]: (n["state"], n.get("closed_by")) for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] if n["id"] in ("req:90", "req:91", "req:92")}
+    check("graph: request `at` an archived doc -> closed by archived; closed by a record in an archived doc stays closed; live `at` open", arch == {
+        "req:90": ("closed", "archived"), "req:91": ("closed", f"{PRIVATE}/archive/plan/topic/old.md"), "req:92": ("open", None)}, str(arch))
+    p = tool("docs_graph.py", "around", "req:90", cwd=root)
+    check("around an archived-closed request shows why", "archived" in p.stdout, p.stdout + p.stderr)
+    ledger.write_bytes(before_rows)
     (topic / "q.md").unlink()
-    (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").unlink()
+    old_md.unlink()
 
     # --- refusals: exit 2 and every file byte-identical, though the payload also holds a valid request
     good = {"a1b2c3d4.00000030": [{"text": "valid part"}]}
@@ -2742,11 +2764,12 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
     # --- I3 bullet 2: context ids judged by kind
     (root / "docs" / "guide.md").write_text("# User guide\n", encoding="utf-8")
     append({"t": "dispatch", "id": "d-ctx", "role": "researcher", "task": "ctx",
-            "nodes": ["req:5", "src/x.py", "src/x.py#run", "src/x.py#nope", "src/missing.py", "docs/guide.md", f"{P}#S1", f"{P}#Z9", "req:99", "freeform"]},
-           {"t": "report", "id": "d-ctx", "status": "completed"})
+            "nodes": ["req:5", "src/x.py", "src/x.py#run", "src/x.py#nope", "src/missing.py", "docs/guide.md", f"{P}#S1", f"{P}#Z9", "req:99", "freeform"]})  # running: only a dispatch without a report row has its context judged
     got = json.loads(py(state).stdout)["anomalies"]
     check("I3 context ids by kind: symbol not found, missing file, unknown section and request flagged; existing file + symbol, user doc, section, plain word pass",
           sorted(got) == [f"req:5: dispatch d-ctx src/x.py#nope: symbol not found; src/missing.py: names no file of the code root; {P}#Z9: names no id'd section or request; req:99: names no id'd section or request (clear: rec {{\"resolve\": {{\"d-ctx\": \"<reason>\"}}}})"], str(got))
+    append({"t": "report", "id": "d-ctx", "status": "completed"})
+    check("I3 the same dispatch handed back: its unresolved context ids are no longer judged", json.loads(py(state).stdout)["anomalies"] == [], str(json.loads(py(state).stdout)["anomalies"]))
 
     # --- I3 bullet 4: `rec close req:<n>` -> close row, request closed, its running dispatches end
     append({"t": "dispatch", "id": "d-r6", "role": "researcher", "task": "r6", "nodes": ["req:6"]})

@@ -7,7 +7,8 @@ import { parseArgs } from "node:util";
 import { candidates } from "./account-core.ts";
 import { effective } from "./config.ts";
 import { startDetached } from "./detach-core.ts";
-import { parseBrief, record } from "./dispatch-log.ts";
+import { parseBrief } from "./brief.ts";
+import { record } from "./dispatch-log.ts";
 import { hookError } from "./hook-errors.ts";
 import { acquire, alive, locked, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
@@ -254,7 +255,7 @@ function removeWorktree(project: string, worktree: string, branch: string): void
 
 /** Worker note of a brief-injecting harness (codex, antigravity): session-note's builder, in-process. */
 function workerNote(root: string, project: string, harness: HarnessName): string {
-  return sessionWorkerNote(project, harness as Exclude<HarnessName, "claude-code">, root);
+  return sessionWorkerNote({ route: "paste", cwd: project, root, platform: harness as Exclude<HarnessName, "claude-code"> });
 }
 
 function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promise<Termination> } {
