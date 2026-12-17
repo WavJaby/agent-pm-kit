@@ -121,11 +121,11 @@ Offer each separately; nothing is installed without a yes.
 
 For the project in cwd when it has `docs/.agent` (project facts live only there; a platform's own memory hides them from a PM on another platform). The session-start notice points here.
 
-1. `T memory status --project <main checkout root>`: per Claude config dir `on` + the project's store files; Codex: the project's `.codex/config.toml` keys and per Codex home `trusted` + `on`; Antigravity's workspace rule. Show it.
+1. `T memory status --project <main checkout root>`: per Claude config dir `on` + the project's store files; Codex: per Codex home the global `config.toml` keys + `on`; Antigravity's workspace rule. Show it.
 2. Per platform, ask; act only on a yes (each backs up first; `T memory remove` reverts what still holds setup's bytes):
    - Claude Code: per machine, every project. `T memory off --platform claude` writes `autoMemoryEnabled: false` into `settings.json` of the config dir and of every other dir of its config-links group (a hard link is written in place, kept); no project file, so every checkout and worktree is covered. Tell the user it changes all their projects. A dir outside the group that `status` still reports `on`: repeat with `--config-dir <dir>`. `conflicts` (rc 1): another value there, kept; show it.
-   - Codex: per project. `T memory off --platform codex --project <root>` writes `[features] memories`, `[memories] use_memories`, `generate_memories` = false into `<root>/.codex/config.toml` (tracked: commit it), and `[projects.'<root>'] trust_level = "trusted"` into each Codex home's `config.toml` that lacks it (Codex ignores an untrusted project's file); tell the user it writes that trust entry. `conflicts` (rc 1): a home with another `trust_level` for the project, kept; show it.
-   - Antigravity: no switch. `T memory off --platform antigravity --project <root>` writes `.agents/rules/agent-pm-kit-memory.md` telling the agent not to store project facts in Knowledge.
+   - Codex: per machine, every project. `T memory off --platform codex` writes `[features] memories`, `[memories] use_memories`, `generate_memories` = false into each Codex home's global `config.toml` (other lines kept; an explicit `true` there is flipped, so the yes covers it). No project file and no trust entry.
+   - Antigravity: no switch. `T memory off --platform antigravity --project <root>` writes `.agents/rules/agent-pm-kit-memory.md` telling the agent not to store project facts in Knowledge Items or the native memory (`memory_write`, `MEMORY.md`).
 3. Archive: `T memory list --project <root>` lists the Claude store files. You (not the tool) read each and move its facts into `docs/.agent` (project fact) or a cross-project home; then, on the user's yes, `T memory delete --project <root> --files <a>,<b>` (backup first; a file outside the store is refused). Codex and Antigravity stores are global: say entries are not identifiable per project.
 
 ## 8. Summary

@@ -18,7 +18,7 @@ Edges (from -> to):
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
   cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
-  cites     doc -> request       a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
+  cites     section|doc -> request  a `req:<n>` token in prose or an inline code span, from the innermost id'd section around it, else the doc (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
   folded    request -> request    a duplicate request folded into another (ledger `close` row with `into`; its messages and decisions move to the target)
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
@@ -321,6 +321,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         fields = frontmatter(text)
         body = prose(text.replace("\r\n", "\n"))
         cited = prose(text.replace("\r\n", "\n"), spans=False).split("\n")  # ids are written in backticks: only fences are examples
+        sections = _sections(text.replace("\r\n", "\n").removesuffix("\n").split("\n"))
         for no, line in enumerate(body.split("\n"), 1):
             archived = is_archived(doc)  # history: its citations make no edge and dangle nowhere (drift exempts archives the same way), but a `(req:<n>)` record line there stays a closure: archiving a doc must not reopen what it closed
             record_ids = set(REQ_RECORD.findall(cited[no - 1]))
@@ -331,7 +332,8 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
                         g.findings.append(f"{doc}:{no}: cites `{rid}`: {UNKNOWN_REQUEST}")
                     continue
                 if not archived:
-                    g.edge(doc, rid, "cites", line=no)
+                    sid = _owner(sections, no)  # innermost id'd section around the line: "what does this section link to" (docs_state.owed_lines)
+                    g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rid, "cites", line=no)
                 if n in record_ids and g.nodes[rid]["state"] == "open":
                     g.node(rid, "request", state="closed", closed_by=doc)
             for m in DOC_LINK.finditer(line):

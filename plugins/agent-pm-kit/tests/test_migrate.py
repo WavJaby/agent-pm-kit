@@ -3284,6 +3284,70 @@ class ReplyLanguageMigration(unittest.TestCase):
         self.assertFalse(os.path.exists(self.opts))
 
 
+CODEX_MEMORY_ID = "0.1.31_codex_memory_global"
+
+
+class CodexMemoryGlobalMigration(unittest.TestCase):
+    """The shipped 0.1.31_codex_memory_global on a temp HOME whose setup.json records the old project-layer writes: the project file setup wrote goes, a changed one stays, the old rule text is rewritten, the trust entry stays."""
+
+    OLD_RULE = ("---\ntrigger: always_on\n---\n\n"
+                "Do not store facts about this project in Knowledge Items: they live in docs/.agent of this project, where every platform's agent reads them.\n").encode()
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.tmp, "proj")
+        os.makedirs(os.path.join(self.home, ".agent-pm-kit"))
+        os.makedirs(self.proj)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def sha(self, data):
+        import hashlib
+        return hashlib.sha256(data).hexdigest()
+
+    def mig(self, *args):
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        env.update({"HOME": self.home, "USERPROFILE": self.home})
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.proj], capture_output=True, text=True, env=env)
+        return r.returncode, json.loads(r.stdout)
+
+    def record(self, **platforms):
+        self.write(os.path.join(self.home, ".agent-pm-kit", "setup.json"), json.dumps({"platforms": platforms}).encode())
+
+    def test_old_records_retired_once(self):
+        keys = b"[features]\nmemories = false\n"
+        pf, kept = os.path.join(self.proj, ".codex", "config.toml"), os.path.join(self.tmp, "other", ".codex", "config.toml")
+        rule = os.path.join(self.proj, ".agents", "rules", "agent-pm-kit-memory.md")
+        trust = os.path.join(self.home, ".codex", "config.toml")
+        self.write(pf, keys)
+        self.write(kept, keys)
+        self.write(rule, self.OLD_RULE)
+        self.write(trust, b"[projects.'x']\ntrust_level = \"trusted\"\n")
+        self.record(**{"memory-codex": {pf: {"was": None, "now": self.sha(keys)}, kept: {"was": None, "now": self.sha(b"other")}},
+                       "memory-codex-trust": {trust: {"was": "", "now": self.sha(b"x")}},
+                       "memory-antigravity": {rule: {"was": None, "now": self.sha(self.OLD_RULE)}}})
+        self.assertIn(CODEX_MEMORY_ID, [m["id"] for m in self.mig("list")[1]])
+        self.assertEqual(self.mig("apply", CODEX_MEMORY_ID), (0, {"applied": [CODEX_MEMORY_ID]}))
+        self.assertFalse(os.path.exists(pf))
+        self.assertFalse(os.path.exists(os.path.dirname(pf)))
+        self.assertTrue(os.path.exists(kept))  # changed since setup wrote it
+        self.assertTrue(os.path.exists(trust))
+        with open(rule, "rb") as f:
+            text = f.read()
+        self.assertIn(b"memory_write", text)
+        with open(os.path.join(self.home, ".agent-pm-kit", "setup.json"), encoding="utf-8") as f:
+            platforms = json.load(f)["platforms"]
+        self.assertEqual(sorted(platforms), ["memory-antigravity"])
+        self.assertEqual(self.mig("list")[1], [])
+
+
 PRIVATE_REPOS_ID = "0.1.30_private_repos"
 
 

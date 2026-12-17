@@ -28,11 +28,10 @@ export function claudeMemory(root: string, env: NodeJS.ProcessEnv = process.env)
   });
 }
 
-// Codex memory keys: false in every one turns it off (= setup.py CODEX_OFF). The project layer <root>/.codex/config.toml counts only while a user config trusts root:
-// [projects.'<root>'] trust_level = "trusted" (probe codex-cli 0.174.0, 2026-12-07).
+// Codex memory keys in each home's global config.toml: false in every one turns it off (= setup.py CODEX_OFF). The project layer is not read: it loads only under a path-exact trust key (R65).
 const CODEX_KEYS = ["features.memories", "memories.use_memories", "memories.generate_memories"];
 
-/** config.toml text -> {"<table>.<key>": raw value} for flat `key = value` lines (comments dropped); a quoted table key keeps its quotes. Enough for these keys, not a TOML parser. */
+/** config.toml text -> {"<table>.<key>": raw value} for flat `key = value` lines (comments dropped). Enough for these keys, not a TOML parser. */
 export function tomlFlat(toml: string): Record<string, string> {
   const out: Record<string, string> = {};
   let table = "";
@@ -46,25 +45,11 @@ export function tomlFlat(toml: string): Record<string, string> {
   return out;
 }
 
-/** Root paths a config.toml trusts: [projects.'<path>'] or [projects."<path>"] tables with trust_level = "trusted". */
-export function trustedRoots(flat: Record<string, string>): string[] {
-  const out = [];
-  for (const [k, v] of Object.entries(flat)) {
-    const m = k.match(/^projects\.(?:'([^']*)'|("(?:[^"\\]|\\.)*"))\.trust_level$/);
-    if (m && v === '"trusted"') out.push(m[1] ?? JSON.parse(m[2]!));
-  }
-  return out;
-}
-
-const norm = (p: string): string => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
-
-/** Codex homes (paths.ts codexHomes) where memory is on for root: a key true in the user config, the project layer's value winning while trusted. */
-export function codexMemoryOn(root: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const proj = tomlFlat(readText(path.join(root, ".codex", "config.toml")));
+/** Codex homes (paths.ts codexHomes) where memory is on: a key true in the home's global config.toml. */
+export function codexMemoryOn(env: NodeJS.ProcessEnv = process.env): string[] {
   return codexHomes(env).filter((d) => {
     const user = tomlFlat(readText(path.join(d, "config.toml")));
-    const trusted = trustedRoots(user).some((r) => norm(r) === norm(root));
-    return CODEX_KEYS.some((k) => (trusted && proj[k] !== undefined ? proj[k] : user[k]) === "true");
+    return CODEX_KEYS.some((k) => user[k] === "true");
   });
 }
 
@@ -77,7 +62,7 @@ export function memoryNotice(state: string, root: string | null | undefined, plu
   const claude = claudeMemory(root, env);
   const on = claude.filter((c) => c.on).map((c) => c.dir);
   const stored = claude.filter((c) => c.files.length).map((c) => `${c.dir} (${c.files.length} files)`);
-  const codex = codexMemoryOn(root, env);
+  const codex = codexMemoryOn(env);
   if (!on.length && !stored.length && !codex.length) return null;
   const mark = () => {
     const cur = readJson(file) ?? {};
@@ -87,7 +72,7 @@ export function memoryNotice(state: string, root: string | null | undefined, plu
   const parts = [
     on.length && `Claude Code auto-memory is on (global) in: ${on.join(", ")}.`,
     stored.length && `Claude memory files of this project: ${stored.join(", ")}.`,
-    codex.length && `Codex memories are on for this project in: ${codex.join(", ")}.`,
+    codex.length && `Codex memories are on in: ${codex.join(", ")}.`,
   ].filter(Boolean);
   const text = `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} ` +
     `Tell the Manager once, in this turn's closing message: the setup step "Project memory" (\`/agent-pm-kit:setup\`; status: \`uv run --no-project --quiet "${tool}" memory status --project "${root}"\`) turns it off per platform and archives the store into docs/.agent, on their yes. Do not act yourself.`;

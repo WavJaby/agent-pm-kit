@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { projectKey, tomlFlat, trustedRoots } from "../lib/memory.ts";
+import { projectKey, tomlFlat } from "../lib/memory.ts";
 import { NAME } from "../lib/paths.ts";
 import { currentRecord, hook, startPayload, withHome } from "./harness.mjs";
 
@@ -13,22 +13,21 @@ test("projectKey: every char but [A-Za-z0-9] -> '-'", () => {
   assert.equal(projectKey(path.resolve("/q")).replace(/^[A-Za-z]-/, ""), "-q"); // a Windows drive letter "C:" -> "C-"
 });
 
-test("tomlFlat + trustedRoots: flat keys per table, comments dropped; trusted project paths in either quote form", () => {
-  const flat = tomlFlat("[features]\r\nmemories = true # on\r\n[projects.'C:\\x y']\ntrust_level = \"trusted\"\n[projects.\"/a\\\\b\"]\ntrust_level = \"trusted\"\n[projects.'/c']\ntrust_level = \"untrusted\"\n");
+test("tomlFlat: flat keys per table, comments dropped", () => {
+  const flat = tomlFlat("[features]\r\nmemories = true # on\r\n[memories]\nuse_memories = false\n");
   assert.equal(flat["features.memories"], "true");
-  assert.deepEqual(trustedRoots(flat), ["C:\\x y", "/a\\b"]);
+  assert.equal(flat["memories.use_memories"], "false");
   assert.deepEqual(tomlFlat("# [features]\nmemories = true\n"), { ".memories": "true" });
 });
 
-test("codexMemoryOn: a user key true -> on; the project layer's false wins only while trusted", () => withHome(({ home, exec, write }) => {
-  const root = path.join(home, "p");
+test("codexMemoryOn: a key true in a home's global config.toml -> on; the project layer is not read", () => withHome(({ home, exec, write }) => {
   const url = JSON.stringify(new URL("../lib/memory.ts", import.meta.url).href);
-  const on = () => JSON.parse(exec(process.execPath, ["--input-type=module", "-e", `import { codexMemoryOn } from ${url}; console.log(codexMemoryOn(${JSON.stringify(root)}).length)`]).out);
+  const on = () => JSON.parse(exec(process.execPath, ["--input-type=module", "-e", `import { codexMemoryOn } from ${url}; console.log(codexMemoryOn().length)`]).out);
   write(".codex/config.toml", "[features]\nmemories = true\n");
   assert.equal(on(), 1);
   write("p/.codex/config.toml", "[features]\nmemories = false\n");
-  assert.equal(on(), 1); // untrusted: the project layer is ignored
-  write(".codex/config.toml", `[features]\nmemories = true\n\n[projects.'${root}']\ntrust_level = "trusted"\n`);
+  assert.equal(on(), 1); // the project layer does not turn it off
+  write(".codex/config.toml", "[features]\nmemories = false\n\n[memories]\nuse_memories = false\ngenerate_memories = false\n");
   assert.equal(on(), 0);
 }));
 
@@ -63,7 +62,7 @@ test("bootstrap: memory notice once per docs/.agent project; off + empty store -
   write(".codex/config.toml", "[features]\nmemories = true\n");
   const c = proj("c");
   const third = ctx(c);
-  assert.match(third, /Codex memories are on for this project in: [^\n]*\.codex\./);
+  assert.match(third, /Codex memories are on in: [^\n]*\.codex\./);
   assert.doesNotMatch(third, /Claude Code auto-memory is on/);
   // no docs/.agent -> never checked
   fs.mkdirSync(path.join(home, "plain"));

@@ -2455,11 +2455,11 @@ def docs_request_leg(tmp: Path) -> None:
         "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msgs": ["a1b2c3d4.00000007"], "at": f"{N}#D6", "state": "open"},
         "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msgs": ["a1b2c3d4.00000007"], "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
-    check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 14)], str(cites))
+    check("graph: `req:` cites edge from the innermost id'd section around the line (else the doc), with its line", cites == [(f"{N}#D6", "req:1", 14)], str(cites))
     check("graph: unknown id -> one finding each, plain or in an inline code span; fenced block and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
         f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger", f"{PRIVATE}/plan/topic/q.md:3: cites `req:88`: no such request in the ledger"], str(g["findings"]))
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
-    check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L14" in p.stdout, p.stdout + p.stderr)
+    check("around a request node: kind column and the citing section", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P}#D6 L14" in p.stdout, p.stdout + p.stderr)
     # a request at a section of an archived doc is closed (closed_by archived); one closed by a record line in a doc that was then archived stays closed; a live `at` stays open
     old_md = topic.parents[1] / "archive" / "plan" / "topic" / "old.md"
     old_md.write_text(old_md.read_text(encoding="utf-8") + "\nrecorded (req:91)\n", encoding="utf-8")
@@ -2654,7 +2654,7 @@ def docs_request_policy_leg(tmp: Path) -> None:
     state = graph()
     request = next(n for n in state["nodes"] if n["id"] == "req:1")
     check("bare req:1 adds a cites edge and leaves the request open / listed", request["state"] == "open" and "request req:1 open" in requests()
-          and any(e["from"].endswith("/plan/p.md") and e["to"] == "req:1" and e["type"] == "cites" for e in state["edges"]), str(request))
+          and any(e["from"].endswith("/plan/p.md#S1") and e["to"] == "req:1" and e["type"] == "cites" for e in state["edges"]), str(request))
     p = rec({"close": {"req:1": "done after reference"}})
     check("done close with the live bare reference -> closes explicitly", p.returncode == 0 and "x req:1 closed" in p.stdout, p.stdout + p.stderr)
 
@@ -3034,6 +3034,54 @@ def docs_show_leg(tmp: Path) -> None:
     run(["git", "merge", "--abort"], root, check=True)
     p = tool("docs_state.py", "show", "--clean", "--session", "sess-me", "--messages", "a1b2c3d4.00000001", cwd=root)
     check("--clean after the merge is aborted -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
+
+
+def owed_leg(tmp: Path) -> None:
+    """S3 gate: a landing lists the open requests its section cites (`rec` output and `show` group owed) until a ledger row names the request; a cite outside any id'd section lists nothing; archive candidates (one derivation) are held by an open item or a running dispatch and never an archived doc."""
+    print("\nowed: dependents of a landing, archive candidates")
+    root = tmp / "owed-proj"
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    topic.mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    for cmd in (["git", "init", "-q", "-b", "main", "."], ["git", "config", "user.email", "t@example.com"], ["git", "config", "user.name", "t"]):
+        run(cmd, root, check=True)
+    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
+
+    def rec(payload: object) -> subprocess.CompletedProcess:
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))
+
+    def owed() -> list[str]:
+        out = tool("docs_state.py", "show", "--filter", "owed", cwd=root).stdout.splitlines()
+        return [] if out == ["no open state"] else out
+
+    (root / "base").write_text("base", encoding="utf-8")
+    run(["git", "add", "base"], root, check=True)
+    run(["git", "commit", "-qm", "base"], root, check=True)
+    sha = run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
+    p = rec({"msgs": {"a1b2c3d4.00000001": [{"text": "waits on the first section"}, {"text": "cited outside any section"}]}})
+    check("owed: setup requests", p.returncode == 0, p.stdout + p.stderr)
+    P, N = "plan/topic/p.md", f"{PRIVATE}/plan/topic/p.md"
+    (topic / "p.md").write_text("---\nkind: plan\none_line: p\n---\n\n# Plan\n\nIntro cites req:2 outside any section.\n\n## S1 First\nUnblocks req:1.\n\n## S2 Second\nbody\n", encoding="utf-8")
+    (root / "docs" / PRIVATE / "archive" / "plan" / "topic").mkdir(parents=True)
+    (root / "docs" / PRIVATE / "archive" / "plan" / "topic" / "old.md").write_text("---\nkind: plan\none_line: old\n---\n\n# Old\n\n## A1 Done\nbody\n", encoding="utf-8")
+    p = rec({"state": {f"{P}#S2": "queued"}, "commits": {f"{P}#S1": sha[:7]}})
+    lines = p.stdout.splitlines()
+    check("owed: rec landing S1 lists the open request it cites, then the count", f"owed req:1: {P}#S1 landed {sha[:7]}" in lines and lines[-1] == "owed: 1 (docs_state.py show --filter owed)"
+          and not any("req:2" in ln and ln.startswith("owed ") for ln in lines), p.stdout + p.stderr)
+    check("owed: show lists the same line; a plan with an open item (S2 queued) and an archived doc are no candidate", owed() == [f"owed req:1: {P}#S1 landed {sha[:7]}"], str(owed()))
+    p = rec({"state": {"req:1": "queued"}})
+    check("owed: a state row on the request clears it", p.returncode == 0 and owed() == [] and "owed:" not in p.stdout, p.stdout + p.stderr + str(owed()))
+    p = rec({"state": {f"{P}#S2": None}})
+    check("owed: nothing open in the plan -> `archive?` candidate", owed() == [f"archive? {N}: docs_move.py --archive {N}"], p.stdout + p.stderr + str(owed()))
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "dispatch", "id": "d1", "nodes": [f"{N}#S2"], "task": "t", "role": "implementer", "ts": "2999-01-01T00:00:00.000Z"}) + "\n")
+    check("owed: a running dispatch on one of its nodes holds the plan", owed() == [], str(owed()))
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "report", "id": "d1", "status": "completed", "ts": "2999-01-01T00:00:01.000Z"}) + "\n")
+    check("owed: the dispatch handed back -> candidate again", owed() == [f"archive? {N}: docs_move.py --archive {N}"], str(owed()))
+    drift = tool("docs_drift.py", "--only", "plan-closed", cwd=root).stdout
+    check("owed: drift plan-closed names the same candidate, not the archived doc", f"{N}: candidate" in drift and "old.md" not in drift, drift)
 
 
 def derived_landing_leg(tmp: Path) -> None:
@@ -4259,14 +4307,11 @@ def module_mirror_leg(tmp: Path) -> None:
     sha = run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
     with ledger.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"t": "commit", "node": f"{PRIVATE}/plan/pkg/landed.md#S1", "sha": sha, "session": None}) + "\n")
-    archive = tool("docs_state.py", "show", "--filter", "next", cwd=root).stdout.splitlines()
-    check("next lists archive actions for all dropped or landed plans, skips a plan with no item state or commit",
-          f"archive {PRIVATE}/plan/pkg/landed.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/pkg/landed.md" in archive
-          and f"archive {PRIVATE}/plan/pkg/empty.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/pkg/empty.md" in archive
-          and f"archive {PRIVATE}/plan/topic/b.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/topic/b.md" in archive
-          and f"archive {PRIVATE}/plan/pkg/c.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/pkg/c.md" in archive
-          and not any(f"archive {PRIVATE}/plan/topic/no-state.md" in ln for ln in archive)
-          and not any(f"archive {PRIVATE}/plan/pkg/a.md" in ln for ln in archive), "\n".join(archive))
+    archive = tool("docs_state.py", "show", "--filter", "owed", cwd=root).stdout.splitlines()
+    check("owed lists archive candidates: landed, empty, dropped and itemless plans; a plan with an open item stays off; no line left in `next`",
+          all(f"archive? {PRIVATE}/plan/{d}: docs_move.py --archive {PRIVATE}/plan/{d}" in archive for d in ("pkg/landed.md", "pkg/empty.md", "topic/b.md", "pkg/c.md", "topic/no-state.md"))
+          and not any(f"{PRIVATE}/plan/pkg/a.md" in ln for ln in archive)
+          and not any(ln.startswith("archive ") for ln in tool("docs_state.py", "show", "--filter", "next", cwd=root).stdout.splitlines()), "\n".join(archive))
     drift = tool("docs_drift.py", *[a for c in ("module-size", "module-data", "module-path", "plan-path", "plan-closed", "memory-scope") for a in ("--only", c)], cwd=root).stdout
     r = f"{PRIVATE}/reference/pkg"
     check("module-size: doc longer than its counted code (excluded files not counted); a doc within its bound is silent",
@@ -4276,8 +4321,8 @@ def module_mirror_leg(tmp: Path) -> None:
           and f"docs_move.py {PRIVATE}/reference/old/README.md {PRIVATE}/reference/newdir/README.md" in drift, drift)
     check("plan-path: a topic dir is a finding, a code dir is not", f"{PRIVATE}/plan/topic/b.md: `topic/` is no code path" in drift
           and f"{PRIVATE}/plan/pkg/a.md: `" not in drift, drift)
-    check("plan-closed: all items dropped -> archive it; an open item keeps the plan", f"{PRIVATE}/plan/topic/b.md: all 1 item(s) landed or dropped" in drift
-          and f"{PRIVATE}/plan/pkg/a.md: all" not in drift, drift)
+    check("plan-closed: nothing open -> archive candidate (the `owed` derivation); an open item keeps the plan", f"{PRIVATE}/plan/topic/b.md: candidate" in drift
+          and f"{PRIVATE}/plan/pkg/a.md: candidate" not in drift, drift)
     check("memory-scope: every citation in one module -> home it there", f"{PRIVATE}/memory/M1.md: every code citation is in one module -- home it in {r}/route.md" in drift, drift)
 
     p = tool("docs_graph.py", "around", "pkg/route.py#run", cwd=root)
@@ -4595,7 +4640,7 @@ def js_leg(tmp: Path) -> None:
 
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
-        "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
+        "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.

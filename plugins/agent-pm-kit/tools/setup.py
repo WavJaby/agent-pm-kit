@@ -54,12 +54,11 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   apply: backs up what it replaces (<state>/backup/<time>/; `restore DIR` undoes it), writes <state>/config-links.json, runs `config-links relink` through the launcher. What relink refuses is reported, not forced.
 `memory status|list|off|delete|remove [--project ROOT] [--platform P]`: project facts live only in docs/.agent; ROOT = the main checkout (default cwd).
   status: per Claude config dir {on (no layer of settings.json, <ROOT>/.claude/settings{,.local}.json sets autoMemoryEnabled false), files of <config>/projects/<key>/memory};
-  Codex {project: <ROOT>/.codex/config.toml keys, homes: [{home, trusted, keys, on}]}; Antigravity's workspace rule. list: the project's Claude memory files (the PM sorts each into docs/.agent or a cross-project home; the tool never moves).
+  Codex {homes: [{home, keys, on}]} (the global config.toml keys); Antigravity's workspace rule. list: the project's Claude memory files (the PM sorts each into docs/.agent or a cross-project home; the tool never moves).
   off --platform claude|codex|antigravity (backup first, idempotent; ask the user per platform):
   claude -> autoMemoryEnabled false in settings.json of the config dir and of every other dir of its config-links group (every project, checkout and worktree; no project file); a hard link is written in place; other members, order and formatting kept; created when absent; another value there -> conflicts, kept, rc 1;
-  codex -> [features] memories, [memories] use_memories + generate_memories = false in <ROOT>/.codex/config.toml (tracked), then [projects.'<ROOT>'] trust_level = "trusted"
-  in each Codex home's config.toml lacking it (the project layer loads only when trusted); another trust_level there -> conflicts, kept, rc 1;
-  antigravity -> <ROOT>/.agents/rules/agent-pm-kit-memory.md telling the agent not to store project facts in Knowledge (no switch exists).
+  codex -> [features] memories, [memories] use_memories + generate_memories = false in each Codex home's global config.toml (not the project layer: it loads only under a path-exact trust key and is a tracked file); other lines kept;
+  antigravity -> <ROOT>/.agents/rules/agent-pm-kit-memory.md telling the agent not to store project facts in Knowledge Items or the native memory (memory_write, MEMORY.md); no switch exists.
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 
 Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
@@ -1739,12 +1738,12 @@ def revert_settings(cfg, only=None):
 
 # ---- project memory: project facts live in docs/.agent only; each platform's own memory is turned off where it has a switch
 
-# Codex project layer <root>/.codex/config.toml: these keys false turn memory off for the project; loaded only while a user config trusts it,
-# [projects.'<abs root>'] trust_level = "trusted", else silently ignored (probe codex-cli 0.174.0, 2026-12-07). Store: one per CODEX_HOME, global.
+# Codex keys in each Codex home's global config.toml: all false = memory off; the store is one per CODEX_HOME. Not the project layer <root>/.codex/config.toml:
+# it loads only under a path-exact [projects.'<root>'] trust key (forward-slash and worktree paths miss; R65, codex-cli 0.178.0) and is a tracked file in the user's repo.
 CODEX_OFF = (("features", "memories"), ("memories", "use_memories"), ("memories", "generate_memories"))
 AGY_MEMORY_RULE = (b"---\ntrigger: always_on\n---\n\n"
-                   b"Do not store facts about this project in Knowledge Items: they live in docs/.agent of this project, where every platform's agent reads them.\n")
-AGY_MEMORY_FILE = (".agents", "rules", f"{NAME}-memory.md")  # workspace rule dir Antigravity loads from cwd up to the .git root; Knowledge has no switch
+                   b"Do not store facts about this project in Antigravity's native memory (Knowledge Items, the memory_write tool, MEMORY.md): they live in docs/.agent of this project, where every platform's agent reads them.\n")
+AGY_MEMORY_FILE = (".agents", "rules", f"{NAME}-memory.md")  # workspace rule dir Antigravity loads from cwd up to the .git root; neither mechanism has a switch (R65)
 
 
 PROJECT_SETTINGS = ("settings.json", "settings.local.json")  # read at the checkout Claude runs in; a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337) (= lib/memory.ts)
@@ -1785,34 +1784,22 @@ def read_toml(path):
         return {}
 
 
-def codex_project_file(root):
-    return os.path.join(root, ".codex", "config.toml")
-
-
-def codex_trusted(home, root):
-    """-> True when <home>/config.toml has [projects.'<root>'] trust_level = "trusted" (path compared canonically)."""
-    return any(canon(k) == canon(root) and isinstance(v, dict) and v.get("trust_level") == "trusted" for k, v in (read_toml(os.path.join(home, "config.toml")).get("projects") or {}).items())
-
-
 def codex_keys(t):
     return {f"{tb}.{k}": (t.get(tb) or {}).get(k) if isinstance(t.get(tb), dict) else None for tb, k in CODEX_OFF}
 
 
-def codex_memory(root):
-    """-> {project: {file, keys}, homes: [{home, trusted, keys, on}]}: keys = raw values (null = unset); on = some key true in the user config and not every project key false
-    while trusted, or a project key true while trusted (the project layer wins only when trusted)."""
-    proj = codex_keys(read_toml(codex_project_file(root)))
+def codex_memory():
+    """-> {homes: [{home, keys, on}]}: keys = raw values of CODEX_OFF in the home's global config.toml (null = unset); on = some key true."""
     homes = []
     for h in codex_homes():
-        user, trusted = codex_keys(read_toml(os.path.join(h, "config.toml"))), codex_trusted(h, root)
-        eff = {k: (proj[k] if trusted and proj[k] is not None else user[k]) for k in user}
-        homes.append({"home": h, "trusted": trusted, "keys": user, "on": any(v is True for v in eff.values())})
-    return {"project": {"file": codex_project_file(root), "keys": proj}, "homes": homes}
+        keys = codex_keys(read_toml(os.path.join(h, "config.toml")))
+        homes.append({"home": h, "keys": keys, "on": any(v is True for v in keys.values())})
+    return {"homes": homes}
 
 
 def memory_status(root):
     agy = os.path.join(root, *AGY_MEMORY_FILE)
-    return {"project": os.path.abspath(root), "claude": claude_memory(root), "codex": codex_memory(root),
+    return {"project": os.path.abspath(root), "claude": claude_memory(root), "codex": codex_memory(),
             "antigravity": {"present": os.path.isdir(gemini_dir()), "rule": agy if read_bytes(agy) == AGY_MEMORY_RULE else None,
                             "store": "Knowledge Items: one global pool, entries not identifiable per project"}}
 
@@ -1822,7 +1809,7 @@ def memory_targets(plat, root, cfg):
     if plat == "claude":
         return claude_settings_files(cfg)
     if plat == "codex":
-        return [codex_project_file(root)] + [os.path.join(h, "config.toml") for h in codex_homes()]
+        return [os.path.join(h, "config.toml") for h in codex_homes()]
     return [os.path.join(root, *AGY_MEMORY_FILE)]
 
 
@@ -1871,11 +1858,6 @@ def codex_toml_off(text):
     return text
 
 
-def toml_key(s):
-    """TOML quoted key: literal '...' (Codex's own form) unless s holds a quote, then a basic string."""
-    return f"'{s}'" if "'" not in s and "\n" not in s else json.dumps(s)
-
-
 def json_set_top(text, key, lit):
     """-> text with "key": lit appended as the last member (caller: key absent, text one JSON object). Other members, order, indent and line ends kept; a one-line object stays one line; blank text -> new 2-space object."""
     nl = "\r\n" if "\r\n" in text else "\n"
@@ -1895,7 +1877,7 @@ def memory_off(plat, root, cfg):
     backup = backup_files(memory_targets(plat, root, cfg))
     if plat == "claude":
         return {"backup": backup, **claude_memory_off(cfg)}
-    return {"backup": backup, **(codex_memory_off if plat == "codex" else agy_memory_off)(root)}
+    return {"backup": backup, **(codex_memory_off() if plat == "codex" else agy_memory_off(root))}
 
 
 def record_write(key, p, new):
@@ -1935,28 +1917,18 @@ def claude_memory_off(cfg):
     return out
 
 
-def codex_memory_off(root):
-    """Codex: every CODEX_OFF key false in <root>/.codex/config.toml (tracked in the repo), then the trust entry the project layer needs (manager 2026-12-07):
-    [projects.'<root>'] trust_level = "trusted" in each Codex home's config.toml lacking it; another trust_level there -> conflicts, never overwritten. -> {written, conflicts}."""
-    p = codex_project_file(root)
-    new = codex_toml_off((read_bytes(p) or b"").decode("utf-8-sig")).encode("utf-8")
-    out = {"written": [p] if record_write("memory-codex", p, new) else [], "conflicts": []}
+def codex_memory_off():
+    """Codex: every CODEX_OFF key false in each Codex home's config.toml (global; other lines kept, an explicit true flipped on the user's yes). -> {written}."""
+    out = {"written": []}
     for h in codex_homes():
         hp = os.path.join(h, "config.toml")
-        if codex_trusted(h, root):
-            continue
-        other = [v.get("trust_level") for k, v in (read_toml(hp).get("projects") or {}).items() if canon(k) == canon(root) and isinstance(v, dict)]
-        if other:
-            out["conflicts"].append({"path": hp, "trust_level": other[0]})
-            continue
-        text = (read_bytes(hp) or b"").decode("utf-8-sig")
-        if record_write("memory-codex-trust", hp, toml_set(text, f"projects.{toml_key(os.path.abspath(root))}", 'trust_level = "trusted"', "trust_level").encode("utf-8")):
+        if record_write("memory-codex-home", hp, codex_toml_off((read_bytes(hp) or b"").decode("utf-8-sig")).encode("utf-8")):
             out["written"].append(hp)
     return out
 
 
 def agy_memory_off(root):
-    """Antigravity: no switch; <root>/.agents/rules/agent-pm-kit-memory.md tells the agent not to store project facts in Knowledge. -> {written, conflicts?}."""
+    """Antigravity: no switch; <root>/.agents/rules/agent-pm-kit-memory.md tells the agent not to store project facts in Knowledge Items or its native memory. -> {written, conflicts?}."""
     p = os.path.join(root, *AGY_MEMORY_FILE)
     cur = read_bytes(p)
     if cur is not None:
@@ -1968,7 +1940,7 @@ def agy_memory_off(root):
 def memory_remove():
     """Reverts `memory off` on every platform, each file only while it still holds what setup wrote. -> {reverted, kept}."""
     out = {"reverted": [], "kept": []}
-    for plat in ("claude", "codex", "codex-trust", "antigravity"):
+    for plat in ("claude", "codex-home", "antigravity"):
         for p, r in (platforms_record().get(f"memory-{plat}") or {}).items():
             if sha(read_bytes(p)) != r["now"]:
                 out["kept"].append(p)
@@ -2390,7 +2362,7 @@ def rules_link_selftest(ok, run):
         ok(tree_snapshot(h, skip=(f".{NAME}/backup", f".{NAME}/setup.json")) == before and not os.path.lexists(rules_link(cfg)), "rules link failure: links not put back as they were")
 
 
-PERSONAL_HEAD = "<!-- generated by personal.py sync from ../entries/*.md; never edit by hand -->\n# Personal memory index\nA line that bears on the task -> read `entries/<slug>.md` beside this index first; each entry is what was true when written, so check it against its source.\n"  # literal: an empty store's INDEX.md
+PERSONAL_HEAD = "<!-- generated by personal.py sync from ../entries/*.md; never edit by hand -->\n# Personal memory index\nA line that bears on the task -> read `entries/<slug>.md` beside this index first; each entry is what was true when written, so check it against its source. Repeated errors or confusing behaviour mid-task -> scan this index again.\n"  # literal: an empty store's INDEX.md
 
 
 def personal_selftest(ok, run):
@@ -3196,7 +3168,7 @@ def spec_sha(mod_root, mods):
 
 
 def memory_selftest(ok, run):
-    """memory on a temp home: status/list see the store and a project layer; codex off writes the project keys + the trust entry (absent -> written, trusted -> unchanged, other value -> reported), remove restores the bytes; agy rule written once; claude off in the config dir settings.json (absent -> written, false -> unchanged, true -> reported; formats kept; a config-links group written, hard link kept; remove restores); delete refuses a foreign file."""
+    """memory on a temp home: status/list see the store and a project layer; codex off writes the global keys (rerun unchanged), remove restores the bytes; agy rule written once; claude off in the config dir settings.json (absent -> written, false -> unchanged, true -> reported; formats kept; a config-links group written, hard link kept; remove restores); delete refuses a foreign file."""
     for text, want in (("", "[features]\nm = false\n"), ("model = 'x'", "model = 'x'\n\n[features]\nm = false\n"),
                        ("[features]\nother = 1\n[x]\n", "[features]\nm = false\nother = 1\n[x]\n"), ("[features]\r\nm = true\r\n", "[features]\r\nm = false\r\n")):
         ok(toml_set(text, "features", "m = false", "m") == want, f"toml_set({text!r}) = {toml_set(text, 'features', 'm = false', 'm')!r}")
@@ -3246,25 +3218,20 @@ def memory_selftest(ok, run):
         rg = run(h, "memory", "remove")
         ok(os.path.samefile(f1, f2) and read_bytes(f2) == b'{"model":"x"}' and read_bytes(f3) == b'{"model":"y"}' and rg["kept"] == [], f"claude remove group: {rg!r}")
         os.remove(os.path.join(h, "." + NAME, "config-links.json"))
-        home_toml, toml = os.path.join(h, ".codex", "config.toml"), os.path.join(root, ".codex", "config.toml")
+        home_toml = os.path.join(h, ".codex", "config.toml")
         write_bytes(home_toml, b"[features]\nmemories = true\n")
         cs = run(h, "memory", "status", "--project", root)["codex"]
-        ok([(x["trusted"], x["on"]) for x in cs["homes"]] == [(False, True)], f"codex status: {cs!r}")
-        off = run(h, "memory", "off", "--platform", "codex", "--project", root)  # trust absent -> written
-        ok(read_bytes(toml) == b"[features]\nmemories = false\n\n[memories]\ngenerate_memories = false\nuse_memories = false\n" and off["written"] == [toml, home_toml]
-           and read_bytes(home_toml) == f"[features]\nmemories = true\n\n[projects.'{os.path.abspath(root)}']\ntrust_level = \"trusted\"\n".encode(), f"codex off: {read_bytes(toml)!r} {read_bytes(home_toml)!r} {off!r}")
-        ok([(x["trusted"], x["on"]) for x in run(h, "memory", "status", "--project", root)["codex"]["homes"]] == [(True, False)], "codex: trusted project layer not counted")
-        ok(run(h, "memory", "off", "--platform", "codex", "--project", root)["written"] == [], "codex off rerun (already trusted) wrote")
-        h2 = os.path.join(h, ".codex-b")  # a second home whose entry for the project has another trust_level -> reported, kept
-        other = f"[projects.'{os.path.abspath(root)}']\ntrust_level = \"untrusted\"\n".encode()
-        write_bytes(os.path.join(h2, "config.toml"), other)
-        o2 = run(h, "memory", "off", "--platform", "codex", "--project", root, rc=1)
-        ok(o2["conflicts"] == [{"path": os.path.join(h2, "config.toml"), "trust_level": "untrusted"}] and read_bytes(os.path.join(h2, "config.toml")) == other, f"codex other trust_level: {o2!r}")
+        ok([x["on"] for x in cs["homes"]] == [True], f"codex status: {cs!r}")
+        off = run(h, "memory", "off", "--platform", "codex", "--project", root)  # the global keys, no project file, no trust entry
+        ok(off["written"] == [home_toml] and read_bytes(home_toml) == b"[features]\nmemories = false\n\n[memories]\ngenerate_memories = false\nuse_memories = false\n"
+           and read_bytes(os.path.join(root, ".codex", "config.toml")) is None, f"codex off: {read_bytes(home_toml)!r} {off!r}")
+        ok([x["on"] for x in run(h, "memory", "status", "--project", root)["codex"]["homes"]] == [False], "codex: off keys still read on")
+        ok(run(h, "memory", "off", "--platform", "codex", "--project", root)["written"] == [], "codex off rerun (already false) wrote")
         rule = os.path.join(root, ".agents", "rules", f"{NAME}-memory.md")
         ok(run(h, "memory", "off", "--platform", "antigravity", "--project", root)["written"] == [rule] and read_bytes(rule) == AGY_MEMORY_RULE, "agy off: rule not written")
         rm = run(h, "memory", "remove")
-        ok(read_bytes(home_toml) == b"[features]\nmemories = true\n" and read_bytes(toml) is None and read_bytes(rule) is None
-           and sorted(rm["reverted"]) == sorted([canon(toml), canon(home_toml), canon(rule)]), f"memory remove: {rm!r}")
+        ok(read_bytes(home_toml) == b"[features]\nmemories = true\n" and read_bytes(rule) is None
+           and sorted(rm["reverted"]) == sorted([canon(home_toml), canon(rule)]), f"memory remove: {rm!r}")
         foreign = os.path.join(h, "other.md")
         write_bytes(foreign, b"y\n")
         ok("not a file of this project" in run(h, "memory", "delete", "--project", root, "--files", foreign, rc=1) and read_bytes(foreign) == b"y\n", "memory delete: foreign file not refused")
