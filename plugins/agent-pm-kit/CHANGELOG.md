@@ -10,6 +10,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Rule roles: a designer hands back a concept table (each concept added or retired; for an added one, the existing mechanism that could carry it)
 - Rule decision-gate (shared): anything illogical, odd, against a rule or unexplained, in scope or not, is raised for discussion instead of forced through (replaces "report out-of-scope findings at the end")
 - Rule decision-gate (PM): a design or proposal is gated by Decision gate 3-5 on its concept table before it reaches the manager
+- Worker start note: one `workerNote` assembles it for every route (SessionStart, SubagentStart, Antigravity paste, worker_run prefix); the paste and worker_run note now put the rules after the docs/caps/intake lines under a `Worker rules:` header, as the Claude role-agent note already did (same text, different order)
 
 ### Fixed
 

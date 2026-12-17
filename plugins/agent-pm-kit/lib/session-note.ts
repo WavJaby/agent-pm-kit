@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
+// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "./config.ts";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
 import fs from "node:fs";
@@ -24,6 +24,7 @@ const WORKER_NOTE = {
   dispatchOnly:
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
 };
+const AGENT_HEAD = "pm-kit worker agent: the Skill and Agent tools are off. ";
 // Plugin agent types (agents/<role>.md) start with this; any other subagent gets nothing here.
 const AGENT_PREFIX = `${NAME}:`;
 
@@ -47,34 +48,38 @@ function projectLine(cwd: string | undefined): string {
   return mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
 }
 
-/** SubagentStart note of a pm-kit worker agent (Skill + Agent denied; CLAUDE.md files and the shared rules load as in any session): docs rule, caps (payload has no model), intake command, then the rules its global set lacks (workerRules). root = plugin root. */
-export function agentNote(cwd: string | null | undefined, root: string): string {
-  const dispatch = isDispatchOnly(cwd);
-  const head = "pm-kit worker agent: the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
-  let caps = "";
-  try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
-  const state = stateRoot();
-  const record = setupRecord(state);
-  const reached = preSplit(record) ? claudePreSplitImported(state) : claudeImported(state);
-  const on = (n: string) => moduleOn(n);
-  const files = reached ? nativeRuleFiles(root, state, record, on) : [];
-  const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
-  const lines = [head, fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
-  const rules = workerRules(root, state, record, { reached, on });
-  if (!rules.length) return lines;
-  const open = `${lines}\nWorker rules:\n\n`;
-  return open + fitRules(rules, NOTE_MAX - sticky("session-note", WORKER, open).length);
-}
-
 // Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
 
-/** Non-Claude worker note: the Antigravity paste (`--worker-note`, SKILL §4) and worker_run's brief note for the codex and antigravity harnesses (lib/worker-run.ts): the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
- * + the rules its global set lacks (workerRules): worker/, and shared/ too unless the platform's installed copy reaches the worker (platformImported). */
-export function workerNote(cwd: string, platform: WorkerPlatform, root: string): string {
+/** Where a worker note goes; the lines are the same, only these differ (one table, no per-route assembly):
+ *  session = SessionStart of a Claude/Codex worker: a Skill tool loads the skills, the rules come from the role-rules hook (own NOTE_MAX budget), CLAUDE.md files load natively.
+ *  agent   = SubagentStart of a pm-kit role agent (Skill + Agent off): skills by path, `native` caps, rules inline within the hook limit, read-first rule files when the global set may lack them.
+ *  paste   = non-Claude worker (Antigravity paste `--worker-note`, worker_run brief prefix): skills by path, project CLAUDE.md named as read-first, rules inline (no limit) unless the platform's installed copy reaches it. */
+export type NoteRoute = "session" | "agent" | "paste";
+export type NoteCtx = { route: NoteRoute; cwd: string | null | undefined; root: string; platform: PlatformName; model?: string };
+
+/** The worker start note, for every route: docs rule, project CLAUDE.md, caps, intake command, then the rules its global set lacks (workerRules). root = plugin root. */
+export function workerNote({ route, cwd, root, platform, model }: NoteCtx): string {
   const dispatch = isDispatchOnly(cwd);
-  const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch)].filter(Boolean).join("\n");
-  const rules = workerRules(root, stateRoot(), setupRecord(), { reached: platformImported(platform), on: (n) => moduleOn(n) });
-  return [...rules.map((r) => r.text), lines].join("\n\n");
+  const docs = route === "session" ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : (route === "agent" ? AGENT_HEAD : "") + docsRuleLine(root, dispatch);
+  let caps = "";
+  try { caps = capLine(model ?? "", route === "agent" ? "native" : undefined, platform); } catch (e) { hookError("session-note:config", e); }
+  const state = stateRoot();
+  const record = route === "session" ? null : setupRecord(state);
+  const reached = route === "session" ? true : rulesReached(route, platform, state, record);
+  const files = route === "agent" && reached ? nativeRuleFiles(root, state, record, (n) => moduleOn(n)) : [];
+  const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
+  const lines = [docs, route === "paste" ? projectLine(cwd) : "", fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  if (route === "session") return lines;
+  const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
+  if (!rules.length) return lines;
+  const open = `${lines}\nWorker rules:\n\n`;
+  return open + fitRules(rules, route === "agent" ? NOTE_MAX - sticky("session-note", WORKER, open).length : Infinity);
+}
+
+/** Does the worker's global instruction set already hold shared/ (and the pre-split flat set)? agent: its Claude config link; paste: the platform's imported copy. */
+function rulesReached(route: NoteRoute, platform: PlatformName, state: string, record: unknown): boolean {
+  if (route === "paste") return platformImported(platform);
+  return preSplit(record) ? claudePreSplitImported(state) : claudeImported(state);
 }
 
 const capOf = (caps: Record<string, unknown>, sub: string) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
@@ -158,7 +163,7 @@ export function main(entryUrl: string, platform: PlatformName): void {
   const root = pluginRoot(entryUrl);
   if (process.argv[2] === "--worker-note") {
     const [flag, platform, dir] = process.argv.slice(3);
-    if (flag === "--platform" && WORKER_PLATFORMS.includes(platform as WorkerPlatform)) process.stdout.write(`${workerNote(dir || process.cwd(), platform as WorkerPlatform, root)}\n`);
+    if (flag === "--platform" && WORKER_PLATFORMS.includes(platform as WorkerPlatform)) process.stdout.write(`${workerNote({ route: "paste", cwd: dir || process.cwd(), root, platform: platform as WorkerPlatform })}\n`);
     else {
       process.stdout.write(`usage: session-note.mjs --worker-note --platform ${WORKER_PLATFORMS.join("|")} [project dir]\n`);
       process.exitCode = 2;
@@ -167,19 +172,20 @@ export function main(entryUrl: string, platform: PlatformName): void {
     try {
       const ev = readHookEvent(platform);
       if (ev.event === "SubagentStart") {
-        if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, agentNote(ev.cwd, root)));
+        if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, workerNote({ route: "agent", cwd: ev.cwd, root, platform: ev.platform })));
       } else {
         const r = role(ev);
-        const dispatch = isDispatchOnly(ev.cwd);
-        let extra = "";
-        try { extra = r === PM ? configLine() : capLine(ev.model ?? "", undefined, ev.platform); } catch (e) { hookError("session-note:config", e); }
-        const rootLine = r === PM && ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
-        // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
-        const errors = r === PM && ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
-        const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
-        const intake = r === WORKER ? intakeLine(root, dispatch) : "";
-        const compact = r === PM && ev.source === "compact" ? postCompactLine(ev.cwd) : "";
-        const text = [note, extra, rootLine, intake, compact, errors].filter(Boolean).join("\n");
+        let text: string;
+        if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model });
+        else {
+          let extra = "";
+          try { extra = configLine(); } catch (e) { hookError("session-note:config", e); }
+          const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
+          // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
+          const errors = ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
+          const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
+          text = [extra, rootLine, compact, errors].filter(Boolean).join("\n");
+        }
         if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
       }
     } catch (e) {

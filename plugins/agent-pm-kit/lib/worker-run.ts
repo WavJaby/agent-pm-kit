@@ -254,7 +254,7 @@ function removeWorktree(project: string, worktree: string, branch: string): void
 
 /** Worker note of a brief-injecting harness (codex, antigravity): session-note's builder, in-process. */
 function workerNote(root: string, project: string, harness: HarnessName): string {
-  return sessionWorkerNote(project, harness as Exclude<HarnessName, "claude-code">, root);
+  return sessionWorkerNote({ route: "paste", cwd: project, root, platform: harness as Exclude<HarnessName, "claude-code"> });
 }
 
 function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promise<Termination> } {
