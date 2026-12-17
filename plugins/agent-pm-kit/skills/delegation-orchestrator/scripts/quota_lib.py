@@ -827,16 +827,27 @@ def brief_core(first):
     return (first[m.end():] if m else (first or "")).strip()
 
 
-# Brief signals = exactly what the kit's own dispatch paths write (lib/sticky.ts isBrief, the same two patterns; tests/test_parity.py holds them equal):
+# Brief header lines (Role, Task, Kind, Effort): the one Python set; TS twin lib/brief.ts, tests/test_parity.py holds both equal. Each value is the WHOLE line (prose "Role: of the work" is none); `<...>` = unfilled template.
+# Nodes: _project.NODES_LINE.
+ROLES = ("implementer", "researcher", "designer", "reviewer", "tester")  # the five worker roles (rules section Worker)
+ROLE_LINE_RE = re.compile(r"^Role: (" + "|".join(ROLES) + r")[ \t\r]*$", re.M)
+
+
+def role_of(text):
+    """A brief's Role: line value; none (or not one of ROLES) = implementer (rules section Worker)."""
+    m = ROLE_LINE_RE.search(text or "")
+    return m.group(1) if m else "implementer"
+
+
+# Brief signals = exactly what the kit's own dispatch paths write (lib/sticky.ts isBrief; tests/test_parity.py holds them equal):
 # T3's wrapper sentence on its own line, or a first line `Role: <one of the five roles>`. Never a bare prefix a person may type ("Act as the reviewer and ...").
 BRIEF_HEAD_RE = re.compile(r"Act as the \S+ sub-agent for this task\.(\r?\n|$)")
-ROLE_LINE_RE = re.compile(r"Role: (implementer|researcher|designer|reviewer|tester)[ \t]*(\r?\n|$)")
 
 
 def is_brief(prompt):
     """True when a first prompt is a worker brief the kit itself wrote."""
     t = (prompt or "").lstrip()
-    return bool(BRIEF_HEAD_RE.match(t) or ROLE_LINE_RE.match(t))
+    return bool(BRIEF_HEAD_RE.match(t) or ROLE_LINE_RE.match(t.split("\n", 1)[0]))
 
 
 # T3 sender line on a delegated child's first prompt: the pattern is quota_parse_codex.T3_SENDER_RE (the one Python copy; quota_lib imports that module, not the reverse).
@@ -859,6 +870,7 @@ def is_worker(thread, first):
 TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)[ \t\r]*$", re.M)  # whole line, one token: "Task: observe the ..." is prose, no task (every platform, routing included)
 PHASE_LINE_RE = re.compile(r"^Phase: (\S+)", re.M)
 KIND_LINE_RE = re.compile(r"^Kind: (?!<)(\S+)[ \t\r]*$", re.M)  # routing kind; whole line, so prose "Kind: of ..." is none
+EFFORT_LINE_RE = re.compile(r"^Effort: (\S+)[ \t\r]*$", re.M)  # brief-side effort
 NO_TASK = {"task": None, "phase": None, "task_kind": None}
 
 

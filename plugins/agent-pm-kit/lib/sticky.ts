@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Shared by every text-emitting hook: the sticky-note header, the role detector, the T3 text helpers, the hook I/O. Header text and role rule live here only.
+import { ROLE_LINE } from "./brief.ts";
 import { platformAdapter, renderHookOutput } from "./platform/index.ts";
 import type { HookEvent, PlatformName, Quote } from "./platform/types.ts";
 
@@ -20,11 +21,10 @@ const DELEGATED_THREAD = /^thread:delegated-task:/;
 // Brief signals = exactly what the kit's own dispatch paths write, never a bare prefix a person may type ("Act as the reviewer and ...", "Role: ..." in prose):
 // T3's delegate wrapper opens with the sentence below on its own paragraph (same pattern as quota_lib.T3_ROLE_PREAMBLE_RE); a brief sent without the wrapper opens with a `Role: <role>` line naming one of the five worker roles.
 const WRAPPER_HEAD = /^Act as the \S+ sub-agent for this task\.(\r?\n|$)/;
-const ROLE_LINE = /^Role: (implementer|researcher|designer|reviewer|tester)[ \t]*(\r?\n|$)/;
 
 export function isBrief(prompt: string): boolean {
   const t = prompt.trimStart();
-  return WRAPPER_HEAD.test(t) || ROLE_LINE.test(t);
+  return WRAPPER_HEAD.test(t) || ROLE_LINE.test(t.split("\n", 1)[0]!); // Role line on the FIRST line only
 }
 
 // T3 sender line that Codex keeps in a delegated first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`.

@@ -415,6 +415,16 @@ test("pace, worker: a delegated session reads its brief against the haiku entry 
   const pm = write("p/pm.jsonl", [JSON.stringify({ type: "user", message: { content: "hello" } }), usage(500_000)].join("\n") + "\n");
   assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: sid(2), transcript_path: pm } }).out, "");
   assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${sid(2)}.json`)), false);
+  // lib/brief.ts: only a whole-line `Role: <role>` counts. Prose "Role: researcher and more" / "Role: of" is no role -> implementer, capped like any worker (the old `\w+` read it as researcher / "of")
+  const prose = (line) => JSON.stringify({ type: "user", message: { content: `Act as the implementation sub-agent for this task.\n\n${line}\nTask: t` } });
+  const pr = write("p/pr.jsonl", [prose("Role: researcher and more"), usage(500_000)].join("\n") + "\n");
+  const po = write("p/po.jsonl", [prose("Role: of the work"), usage(500_000)].join("\n") + "\n");
+  const [prosed, prosedOf] = wrap(h, [
+    { p: { ...input, session_id: sid(7), transcript_path: pr }, reply: reply(500_000) },
+    { p: { ...input, session_id: sid(8), transcript_path: po }, reply: reply(500_000) },
+  ]);
+  assert.equal(prosed.args?.[0], "context_usage.py");
+  assert.equal(prosedOf.args?.[0], "context_usage.py");
 }));
 
 test("capSub: brief Kind -> worker.caps_k sub-key (lib/worker-caps.ts)", () => {
