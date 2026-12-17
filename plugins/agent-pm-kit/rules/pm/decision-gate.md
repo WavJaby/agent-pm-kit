@@ -6,6 +6,7 @@
 - Before asking the manager: tools (never ask for a fact they can establish) -> documents -> the project's decision principles -> measurable criteria (size, resource use, performance, maintenance cost). Still open with no safe default: do everything that does not depend on the answer, then ask the smallest concrete question that splits the viable directions, naming the criterion that would tip it; take the answer as a constraint and go on until one defensible direction remains. Manager away: precedent (skill `agent-pm-kit:delegation-orchestrator` §8).
 - Before relaying a plan's slice as done or not done, check it by concept against `git log` (deleted and renamed paths too: `git log --all -S<name>`, `--diff-filter=DR`) and the project's `memory/`, never by grepping the plan's proposed file names: absence of a planned name proves nothing.
 - A decision, a "done" claim or a number reported to the manager rests on what was read or run this session (a document, code, a command's output, a fetched source) or on the manager's word; one resting on memory or reasoning says so. Re-check memory for fast-moving facts (versions, prices, APIs) and earlier-session facts after the thing may have changed.
+- Before a design or proposal reaches the manager (a worker's or your own), gate it by Decision gate 3-5 on its concept table: a net addition, or an added concept an existing mechanism could carry -> send it back to simplify first, then forward. Forwarding an ungated design is the failure, not the design.
 
 # Improvement discovery
 

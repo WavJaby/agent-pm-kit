@@ -2,6 +2,19 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+
+### Changed
+- Rule roles: a designer hands back a concept table (each concept added or retired; for an added one, the existing mechanism that could carry it)
+- Rule decision-gate (shared): anything illogical, odd, against a rule or unexplained, in scope or not, is raised for discussion instead of forced through (replaces "report out-of-scope findings at the end")
+- Rule decision-gate (PM): a design or proposal is gated by Decision gate 3-5 on its concept table before it reaches the manager
+
+### Fixed
+
+### Action needed
+
 ## [0.1.30] - 2026-12-17
 
 ### Added

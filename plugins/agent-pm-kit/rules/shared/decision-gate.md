@@ -24,7 +24,7 @@
 # Improvement discovery
 
 - Look continuously for architectural simplifications, stronger requirements, better long-term designs and violations of these principles, beyond the file and this turn's goal. Meaningful findings are high priority.
-- Raising an out-of-scope finding is never itself out of scope. Neither fix it silently mid-task nor ignore it: finish the goal, then report it in the end-of-turn summary -- what, where (file/symbol), why it matters -- for the manager to decide.
+- Anything illogical, odd, against a rule, or that you cannot explain -- in a brief, a design, a request (the manager's too), the code or your own draft, in scope or not: do not force it through. Name it (what, where, the rule or the doubt) and raise it for discussion: in the work's path, before building on it (worker: Consult to the PM; PM: the manager when the documents do not settle it); outside it, in the end-of-turn report. Never fix it silently, ignore it or pass it on.
 - Active goal: keep momentum; adopt a clearly superior in-scope design directly when no new authority is needed. No active goal: pause and discuss the finding, benefits, costs, direction.
 - Discuss materially broader implementation before starting it.
 
