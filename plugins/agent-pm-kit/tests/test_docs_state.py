@@ -1,4 +1,4 @@
-"""docs_state.plan_candidates and docs_drift.check_plan_closed on synthetic graph fixtures (req:381).
+"""docs_state.plan_candidates and docs_drift.check_plan_closed on synthetic graph fixtures: a doc with a busy descendant is no archive candidate.
 
 Reads: skills/project-docs/tools/docs_state.py, docs_drift.py, docs_graph.py
 Default: read-only (in-memory graphs only; no repo or filesystem writes)

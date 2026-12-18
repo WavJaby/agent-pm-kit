@@ -52,6 +52,7 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_schedule.py  # renders job files of all 3 OS; never installs
       - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
       - run: python plugins/agent-pm-kit/tests/test_migrate.py  # migration runner on fixture registries; temp HOME and projects only
+      - run: python plugins/agent-pm-kit/tests/test_docs_state.py  # archive candidates: busy descendants hold a plan; synthetic graphs only
       - run: python plugins/agent-pm-kit/tests/test_lease.py  # shared-resource lease: take, renew, expiry, release; temp dir only
   typecheck:
     runs-on: ubuntu-latest
