@@ -73,6 +73,7 @@ from _project import (
     walk_tree,
     frontmatter,
     git,
+    instruction_files,
     is_archived,
     is_own,
     is_private,
@@ -142,7 +143,7 @@ def _text(path: Path) -> str:
 
 
 def _is_archive(path: Path) -> bool:
-    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id. A path outside docs/ (root CLAUDE.md / AGENTS.md, scanned by dangling) is never archive."""
+    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id. A path outside docs/ (project instruction files, scanned by dangling) is never archive."""
     return DOCS in path.parents and is_archived(path.relative_to(DOCS).as_posix())
 
 
@@ -232,7 +233,7 @@ def _links() -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
                 out[here].add(cand)
                 inbound[cand].add(here)
         dirs |= _named_dirs(here, text, known_dirs)
-    for extra in (ROOT / "scripts", ROOT / "CLAUDE.md", ROOT / "AGENTS.md"):
+    for extra in (ROOT / "scripts", *instruction_files(ROOT)):
         if not extra.exists():
             continue
         files = [extra] if extra.is_file() else walk_tree(extra)[0]
@@ -333,7 +334,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
     # R6's only citation. Nothing reported them, because this check saw `docs/` alone while the
     # orphan check counted `CLAUDE.md` as a referrer. A document every turn reads is the last
     # place a dangling reference should be invisible.
-    for path in [*paths, *(f for f in (ROOT / "CLAUDE.md", ROOT / "AGENTS.md") if f.is_file())]:
+    for path in [*paths, *instruction_files(ROOT)]:
         if _is_archive(path):
             continue
         here = path.relative_to(DOCS).as_posix() if DOCS in path.parents else ""

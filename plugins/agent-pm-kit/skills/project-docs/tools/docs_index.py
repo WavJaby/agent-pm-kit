@@ -44,6 +44,7 @@ from _project import (
     code_root,
     UNKNOWN_MARK,
     corpus_docs,
+    instruction_files,
     location_kind,
     repo_root,
     walk_tree,
@@ -59,7 +60,7 @@ INDEX = DOCS / INDEX_REL
 INDEX_FILES = ("README.md", f"{PLAN}/README.md")
 # Everything that can name a document -- a gate manifest citing an evidence file is a reference
 # like any other, and an orphan check blind to them would condemn load-bearing evidence.
-REFERRERS = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")
+REFERRERS = ("docs", "scripts")
 
 ISO_DATE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 HEADER_DATE = re.compile(r"^(?:Updated|Written|Measured|Opened|Decided|Read):\s*(20\d{2}-\d{2}-\d{2})", re.M)
@@ -211,8 +212,7 @@ def build() -> dict:
     for here, entry in entries.items():
         entry["links_in"] = sorted(inbound.get(here, ()))
 
-    for extra in REFERRERS:
-        target = ROOT / extra
+    for target in [*(ROOT / extra for extra in REFERRERS), *instruction_files(ROOT)]:
         if not target.exists() or target.as_posix().endswith("/docs"):
             continue
         files = [target] if target.is_file() else walk_tree(target, (".md", ".py", ".json", ".txt"))[0]

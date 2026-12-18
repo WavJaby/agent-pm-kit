@@ -36,18 +36,18 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from _project import HEADING_DECOR, HEADING_HASHES, INDEX as INDEX_REL, SECTION_ID_BODY, SECTION_ID_END, read_doc, repo_root, write_doc
+from _project import HEADING_DECOR, HEADING_HASHES, INDEX as INDEX_REL, SECTION_ID_BODY, SECTION_ID_END, instruction_files, read_doc, repo_root, write_doc
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
 # Same reach as docs_move.py: a gate manifest or a script comment naming an id is a reference.
-SCAN = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")
+SCAN = ("docs", "scripts")
 # group 1 is the heading prefix, kept so a rewrite puts the new id back under the same heading.
 SECTION_ID = re.compile(rf"^({HEADING_HASHES}{HEADING_DECOR})({SECTION_ID_BODY}){SECTION_ID_END}")
 
 
 def _files() -> list[Path]:
-    out: list[Path] = []
+    out: list[Path] = instruction_files(ROOT)
     for entry in SCAN:
         target = ROOT / entry
         if target.is_file():

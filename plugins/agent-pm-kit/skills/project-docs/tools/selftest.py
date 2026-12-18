@@ -1615,6 +1615,15 @@ def docs_drift_orphan_leg(tmp: Path) -> None:
     text = p.stdout + p.stderr
     check("an evidence doc is exempt from uncovered only: nothing citing it is still an orphan",
           "evidence/run.md: nothing in docs" in text and "evidence/run.md: no README" not in text, text)
+    (root / ".agents" / "rules").mkdir(parents=True)
+    (root / ".agents" / "rules" / "r.md").write_text("See `.agent/lone.md` and [nope](.agent/nope.md).\n", encoding="utf-8")
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "CLAUDE.md").write_text("See `.agent/plan/t/evidence/run.md` and [nope](.agent/nope2.md).\n", encoding="utf-8")
+    p = tool("docs_drift.py", "--only", "orphan", "--only", "dangling", cwd=root)
+    text = p.stdout + p.stderr
+    check("docs_drift: .agents/rules counts as referrer and dangling source; .claude/CLAUDE.md is ignored",
+          "  .agent/lone.md:" not in text and ".agents/rules/r.md: links to `.agent/nope.md`" in text
+          and ".claude/CLAUDE.md" not in text and "evidence/run.md: nothing in docs" in text, text)
 
 
 def docs_links_leg(tmp: Path) -> None:
