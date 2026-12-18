@@ -3121,6 +3121,22 @@ def owed_leg(tmp: Path) -> None:
     check("owed: the dispatch handed back -> candidate again", owed() == [f"archive? {N}: docs_move.py --archive {N}"], str(owed()))
     drift = tool("docs_drift.py", "--only", "plan-closed", cwd=root).stdout
     check("owed: drift plan-closed names the same candidate, not the archived doc", f"{N}: candidate" in drift and "old.md" not in drift, drift)
+    (topic / "README.md").write_text("---\nkind: plan\none_line: topic index\n---\n\n# Topic\n", encoding="utf-8")
+    (topic / "parent.md").write_text("---\nkind: plan\none_line: parent\n---\n\n# Parent\n", encoding="utf-8")
+    (topic / "child.md").write_text("---\nkind: plan\nparent: parent.md\none_line: child\n---\n\n# Child\n\n## C1 Open\nbody\n", encoding="utf-8")
+    (topic / "done.md").write_text("---\nkind: plan\none_line: done\n---\n\n# Done\n\n## D1 Done\nbody\n", encoding="utf-8")
+    p = rec({"state": {"plan/topic/child.md#C1": "queued", "plan/topic/done.md#D1": "dropped 2026-12-01 superseded"}})
+    check("owed: setup child/done state", p.returncode == 0, p.stdout + p.stderr)
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "req", "id": "req:9", "text": "anchored on p", "at": f"{N}#S1", "ts": "2999-01-01T00:00:02.000Z"}) + "\n")
+    got = owed()
+    check("owed: README with open child, parent with open child, and doc with open @req stay off; true candidate stays on",
+          f"archive? {PRIVATE}/plan/topic/done.md: docs_move.py --archive {PRIVATE}/plan/topic/done.md" in got
+          and all(f"{PRIVATE}/plan/topic/{name}" not in ln for name in ("README.md", "parent.md", "child.md", "p.md") for ln in got), str(got))
+    drift2 = tool("docs_drift.py", "--only", "plan-closed", cwd=root).stdout
+    check("owed: drift plan-closed matches the same filtered candidates",
+          f"{PRIVATE}/plan/topic/done.md: candidate" in drift2
+          and all(f"{PRIVATE}/plan/topic/{name}: candidate" not in drift2 for name in ("README.md", "parent.md", "p.md")), drift2)
 
 
 def derived_landing_leg(tmp: Path) -> None:

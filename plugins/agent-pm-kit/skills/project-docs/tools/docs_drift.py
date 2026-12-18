@@ -666,7 +666,7 @@ def legacy_docs(paths: list[Path], state: tuple | None = None, graph=None) -> di
     """Docs still in an older layout -> the first reason: the progress of an incremental migration (`migration: incremental`, L11), derived, never stored.
     Layout = the `kind` findings (live docs only, see check_kind) and `archive-mirror` findings (an archive doc outside legacy/ that mirrors no live dir:
     it moves to legacy/), the module mirror's (layout v3, M4): `plan-path` (a plan outside the code mirror), `module-path` (a reference doc whose code
-    is gone or never was: an older topic doc) and `plan-closed` (archive candidate: a live plan with nothing open and nothing running), plus frontmatter: a live private doc with no `one_line`,
+    is gone or never was: an older topic doc) and `plan-closed` (archive candidate: a live plan with nothing open, anchored or running on itself or its descendants), plus frontmatter: a live private doc with no `one_line`,
     or no `kind` where its path states none (the fields docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full
     migration reaches 0; public and own-docs docs are not ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists,
     its wording is judged per task. `state`: check_plan_closed's (loaded there only for an unmarked plan doc); `graph`: a build the caller holds, reused for that load."""
@@ -961,8 +961,8 @@ def plan_items(g, gs: dict, doc: str) -> dict[str, str]:
 
 
 def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None) -> list[str]:
-    """An archive candidate among `paths`: a live plan doc with no open item and no running dispatch (`docs_state.plan_candidates`, the one derivation `show` also
-    prints). Not proof the work is done (an unstarted slice has no row): read it, then archive (docs_move.py --archive, after the module doc took its design:
+    """An archive candidate among `paths`: a live plan doc with no open item, open anchored request, or running dispatch on itself or its descendants (`docs_state.plan_candidates`,
+    the one derivation `show` also prints). Not proof the work is done (an unstarted slice has no row): read it, then archive (docs_move.py --archive, after the module doc took its design:
     decision line + archive link) or record its open work as a state row. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here, on `graph` when the caller holds one."""
     rels = {rel for p in paths if (rel := _live_private(p)) and rel.startswith(PLAN_ROOT + "/")}
     if not rels:

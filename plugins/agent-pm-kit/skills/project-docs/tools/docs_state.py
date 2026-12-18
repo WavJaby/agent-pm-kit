@@ -72,7 +72,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
                 A second line lists this project's leftover state notes (route_log.leftover_notes: the note's task has no running dispatch and no open attempt), each with its last routing outcome (`fail`: a continuation still reads the note), and the command that removes them.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
-  owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.py --archive <doc>` for each live plan with no open / review item (`plan_items`) and no running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
+  owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.py --archive <doc>` for each live plan where neither the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an open / review item (`plan_items`), an open request anchored at it (`at`), or a running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
   request       open manager requests with no item state (a request in review is listed there only): `req:<n>` citations (bare or parenthesized) add graph edges only and never close a request; only ledger rows (`close`, fold, split, or a landed commit) or an archived `at` doc close one. One with a decision on a message of it reads `request req:<n> decided <date> [@<at>] "<record>"` in place of `open ... "<text>"`: the latest by row ts; a `record` given with `at` lives in that section, not on a message, so it does not count
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          away markers: `<node> <date> <what -- why -- evidence>`
@@ -99,6 +99,7 @@ import difflib
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -938,18 +939,50 @@ def _plan_order(g: Graph, plans: set[str]) -> list[str]:
 
 
 def plan_candidates(g: Graph, gs: dict, rows: list[dict]) -> list[str]:
-    """Archive candidates, the one derivation (`show` group owed, drift plan-closed): live plan docs (kind plan, status live, under the plan root, not evidence) with no item
-    `open` / `review` by `plan_items` and no running dispatch naming one of their nodes. Itemless plans qualify: not derivable whether unstarted work is left, so the PM reads each."""
+    """Archive candidates, the one derivation (`show` group owed, drift plan-closed): live plan docs (kind plan, status live, under the plan root, not evidence) where neither
+    the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an item `open` / `review` by `plan_items`, an open
+    request anchored at it (`at`), or a running dispatch naming one of its nodes. Itemless plans qualify: not derivable whether unstarted work is left, so the PM reads each."""
     from docs_drift import PLAN_ROOT, plan_items  # deferred like derive's legacy_tag import
 
-    held = set()
-    for r in running_dispatches(rows).values():
-        for name in dispatch_nodes(r):
-            node = lookup(g, name) or name
-            held.add(g.nodes.get(node, {}).get("doc", node))
+    def doc_of(name: str) -> str:
+        node = lookup(g, name) or name
+        if node in g.nodes:
+            return g.nodes[node].get("doc", node)
+        base = name.split("#", 1)[0]
+        return lookup(g, base) or base
+
+    live_docs = {d for d, n in g.nodes.items() if n["type"] == "doc" and _live(g, d)}
+    busy = {doc_of(name) for r in running_dispatches(rows).values() for name in dispatch_nodes(r)}
+    busy |= {doc_of(n["at"]) for n in g.nodes.values() if n["type"] == "request" and n["state"] == "open" and n.get("at")}
+    item_docs = {n["doc"] for nid, n in g.nodes.items() if n["type"] == "section" and n.get("doc") in live_docs
+                 and (n.get("item_state") is not None or (gs["nodes"].get(nid) or {}).get("state") is not None)}
+    busy |= {d for d in item_docs if any(v not in ("landed", "dropped") for v in plan_items(g, gs, d).values())}
+    busy &= live_docs
+
+    parents: dict[str, set[str]] = {}
+    for e in g.edges:
+        if e["type"] == "parent" and g.nodes.get(e["from"], {}).get("type") == "doc" and g.nodes.get(e["to"], {}).get("type") == "doc":
+            parents.setdefault(e["from"], set()).add(e["to"])
+    stack = list(busy)
+    while stack:
+        cur = stack.pop()
+        up = set(parents.get(cur, ()))
+        if cur in live_docs:
+            folder = posixpath.dirname(cur)
+            while folder and folder != PRIVATE:
+                readme = f"{folder}/README.md"
+                if readme != cur and readme in g.nodes:
+                    up.add(readme)
+                if "/" not in folder:
+                    break
+                folder = posixpath.dirname(folder)
+        for p in up:
+            if p not in busy:
+                busy.add(p)
+                stack.append(p)
     return [d for d, n in sorted(g.nodes.items())
             if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live") and not is_archived(d) and d.startswith(PLAN_ROOT + "/")
-            and EVIDENCE_DIR not in d.split("/")[:-1] and d not in held and all(v in ("landed", "dropped") for v in plan_items(g, gs, d).values())]
+            and EVIDENCE_DIR not in d.split("/")[:-1] and d not in busy]
 
 
 def owed_lines(g: Graph, gs: dict, rows: list[dict], sections: set[str] | None = None, doc: str | None = None) -> list[str]:

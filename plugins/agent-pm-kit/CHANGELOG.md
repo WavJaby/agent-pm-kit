@@ -10,6 +10,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Changed
 - Retired doc-citation closure of requests (req:380): removed `REQ_RECORD` and its closure path in `docs_graph.py`. Bare `req:<n>` and parenthesized `(req:<n>)` citations in docs are both reference edges only; only ledger rows (`close`, fold, split, or a landed commit) or an archived `at` doc close a request. Updated `docs_state.py` help, `_project.py`, and `delegation-orchestrator` §7.
 
+### Fixed
+- `docs_state.py plan_candidates` (and drift `plan-closed`, req:381): a live plan doc is no longer listed as an archive candidate while it or any descendant (graph `parent` descendants, and for a `README.md` every live doc in its directory subtree) has an open/review item, an open request anchored at it (`at`), or a running dispatch.
+
 ### Action needed
 - Projects with requests closed only by `(req:<n>)` doc lines: run `migrate.py apply 0.1.33_req_record_retire` when session start offers it so those requests stay closed.
 
