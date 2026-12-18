@@ -2,12 +2,12 @@
 import "../chunks/chunk-KF2DSYSD.mjs";
 import {
   hook
-} from "../chunks/chunk-Z7TPJZOB.mjs";
-import "../chunks/chunk-3JE7CW5B.mjs";
-import "../chunks/chunk-LOM3NRG2.mjs";
+} from "../chunks/chunk-HZ6N24BB.mjs";
+import "../chunks/chunk-UO7YJD4G.mjs";
+import "../chunks/chunk-I4FF6EUE.mjs";
 import {
   platformOf
-} from "../chunks/chunk-HQBNCZ2N.mjs";
+} from "../chunks/chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/hooks/project-rules.mjs
 hook(platformOf(process.argv));

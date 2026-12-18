@@ -13,20 +13,22 @@ import {
   release
 } from "./chunk-NJQGUVBG.mjs";
 import {
-  KIND_LINE
-} from "./chunk-F53IDPRV.mjs";
-import {
   runTool,
   runToolBounded
 } from "./chunk-NGARETKW.mjs";
 import {
+  KIND_LINE,
+  NODES_LINE,
+  NODES_SEP,
   PM,
+  ROLE_LINE,
   addContext,
   deny,
+  parseBrief,
   readHookEvent,
   role,
   sticky
-} from "./chunk-HQBNCZ2N.mjs";
+} from "./chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/lib/dispatch-log.ts
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -35,22 +37,14 @@ import { fileURLToPath } from "node:url";
 var LOCK_WAIT_MS = 2e3;
 var ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
 var ROUTE_TIMEOUT_MS = 6e4;
-var ROLES = ["implementer", "researcher", "designer", "reviewer", "tester"];
-var ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 var ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
-var TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m;
 var TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m;
-var NODES_LINE = /^Nodes:[ \t]*(.*)$/m;
-var NODES_SEP = /[\s,]+/;
 var isConsultTool = (kind) => kind === "pending-t3" || kind === "send-t3";
 var CONSULT_ANSWER = "CONSULT-ANSWER:";
 var REVIEW_MARK = "[by review]";
-function parseBrief(text) {
-  return {
-    task: TASK_LINE.exec(text)?.[1] ?? null,
-    role: ROLE_LINE.exec(text)?.[1] ?? "implementer",
-    nodes: NODES_LINE.exec(text)?.[1].split(NODES_SEP).filter(Boolean) ?? []
-  };
+function dispatchFields(text) {
+  const { task, role: role2, nodes } = parseBrief(text);
+  return { task, role: role2, nodes };
 }
 function parseRouting(text) {
   return { kind: KIND_LINE.exec(text)?.[1] ?? null, reason: ROUTE_LINE.exec(text)?.[1] ?? null };
@@ -145,14 +139,14 @@ function postToolRows(p, ts = (/* @__PURE__ */ new Date()).toISOString()) {
   if (p.tool?.kind === "dispatch-native") {
     const r = p.tool.response;
     if (typeof r?.agentId !== "string") throw new Error("Agent result without agentId");
-    dispatch = { tool: "Agent", id: r.agentId, ...parseBrief(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
+    dispatch = { tool: "Agent", id: r.agentId, ...dispatchFields(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
     if (r.status === "completed") rows.push({ t: "report", id: r.agentId, status: "completed" });
   } else if (p.tool?.kind === "dispatch-t3") {
     const text = mcpText(p.tool?.response);
     if (typeof text !== "string") throw new Error("delegate_task result without text");
     const r = JSON.parse(text);
     if (typeof r.taskId !== "string") throw new Error("delegate_task result without taskId");
-    dispatch = { tool: "delegate_task", id: r.taskId, thread: r.childThreadId, ...parseBrief(String(input.task ?? "")), model: input.target?.model, isolation: input.isolation };
+    dispatch = { tool: "delegate_task", id: r.taskId, thread: r.childThreadId, ...dispatchFields(String(input.task ?? "")), model: input.target?.model, isolation: input.isolation };
     if (input.mode === "wait" && r.workState === "result_available") rows.push({ t: "report", id: r.taskId, status: r.status });
   } else {
     throw new Error(`unexpected tool ${p.tool?.name ?? void 0}`);
@@ -457,9 +451,8 @@ async function main(platform) {
 }
 
 export {
-  parseBrief,
   readLedger,
   record,
   main
 };
-//# sourceMappingURL=chunk-IFVIVTMO.mjs.map
+//# sourceMappingURL=chunk-CDAUY7SX.mjs.map

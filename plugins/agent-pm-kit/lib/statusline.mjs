@@ -6,7 +6,7 @@ import {
 } from "../chunks/chunk-NJQGUVBG.mjs";
 import {
   configDir
-} from "../chunks/chunk-HQBNCZ2N.mjs";
+} from "../chunks/chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/lib/statusline-core.ts
 import { execFileSync } from "node:child_process";

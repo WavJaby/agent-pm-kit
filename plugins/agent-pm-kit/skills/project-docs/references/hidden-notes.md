@@ -6,7 +6,7 @@ Notes for the agent live in `docs/.agent/hidden-note/`, one `.note` file per ann
 
 ## Which tree a fact goes in
 
-- Where a fact goes: the I3 table in [SKILL.md](../SKILL.md), "Where a fact goes". Hidden notes hold its row 2: a number, a measurement, a failed attempt, a trap (dies with one symbol).
+- Where a fact goes: the table in [SKILL.md](../SKILL.md), "Where a fact goes". Hidden notes hold its row 2: a number, a measurement, a failed attempt, a trap (dies with one symbol).
 
 Keep the conclusion in source ("window must be >= 4096"), the evidence in the note ("2048 drifts 3 cents"). Never restate the signature or what the code plainly does. Do not go looking for notes: the read hook delivers them. Use `query <substring>` only to search across files for a half-remembered symptom.
 
@@ -56,7 +56,7 @@ private static final int MAX_RETRIES = 3;
 
 ## Store and keys
 
-- Key path: the file's repo-relative path (`src/a/b.py`, `scripts/.agent/q/run.py`).
+- Key path: the file's repo-relative path (`src/a/b.py`, `.agents/skills/q/run.py`).
 - Note key: `<key path>#<symbol>` (`src/a/b.py#Picker.analyse`), the file's own note the bare key path: the grammar of a doc's code citation (SKILL.md), so a key can be pasted into a doc (a code-root key without its `@code/`). Keys never use line numbers. In a shell, single-quote a key: `$`, `<`, `(`, `[`, `!` are shell syntax.
 - `.note` file: `## <symbol>` is the part of the key after `#`; `## <module>` is the file's own note. Symbols in source order; names the source no longer has go last. A note line that starts with `## ` is stored with one leading backslash.
 - No notes: no file. A `.note` with text before its first heading, or a heading twice, is refused (`_parse_store`): repair it by hand. Never author a note in a `.note` file: write the marker.

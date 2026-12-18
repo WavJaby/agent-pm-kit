@@ -24,7 +24,7 @@ reach you when you open the file rather than on every turn.
 
 A **tool** is any `.py` with `__main__` and at least one `add_argument`, positional included.
 That is a property of the file, not of its directory -- naming `scripts/` here would be the same
-mistake that made `scripts/.agent` invisible to every default-configured sweep. Measured on one
+mistake that hid agent tools from every default-configured sweep. Measured on one
 repo: the test suite's 22 `__main__` files carry no argparse and drop out on their own, while
 requiring a `--flag` had dropped a real CLI whose only argument is positional.
 
@@ -40,7 +40,7 @@ import re
 import sys
 from pathlib import Path
 
-from _project import ONE_LINE_MAX_WORDS, code_files, git, linked_worktree, repo_root
+from _project import ONE_LINE_MAX_WORDS, code_files, git, linked_worktree, read_doc, repo_root, write_doc
 
 PROJECT = repo_root()  # shared corpus and instruction root
 CHECKOUT = linked_worktree() or PROJECT  # code files and staged scope follow the active checkout
@@ -54,7 +54,7 @@ DEFAULTS = {"read-only", "dry-run", "mutating"}
 # `Default:` only from tools that matched it -- which silently excused `--overwrite`, present
 # in four tools and as destructive as any of them. Whether a flag changes something is not
 # derivable from its name, and a deny-list of names is the same shape as the mistake that made
-# `scripts/.agent` invisible: it works until someone picks a word that is not on it.
+# agent tools invisible: it works until someone picks a word that is not on it.
 #
 # ⇒ **every tool declares `Default:`**, and the heuristic is gone rather than widened. A
 # read-only query tool saying so is information, not noise.
@@ -122,8 +122,131 @@ def _parse(path: Path) -> dict | None:
     }
 
 
+SKILLS = ".agents/skills"  # private skill root: one dir per skill, its tools beside SKILL.md; the nested .agents repo is invisible to code_files
+MARKERS = ("<!-- agent-pm-kit:tools:begin -->", "<!-- agent-pm-kit:tools:end -->")
+
+
+def _skill_paths(skill: Path) -> list[Path]:
+    return sorted(p for p in skill.rglob("*.py") if "__pycache__" not in p.parts and p.name != "__init__.py")
+
+
 def collect() -> list[dict]:
-    return sorted(filter(None, (_parse(p) for p in code_files(CHECKOUT))), key=lambda t: t["path"])
+    paths = {*code_files(CHECKOUT), *(p for s in (CHECKOUT / SKILLS).glob("*/") for p in _skill_paths(s))}
+    return sorted(filter(None, (_parse(p) for p in paths)), key=lambda t: t["path"])
+
+
+# ---- skills: the SKILL.md of a `.agents/skills/<name>/` dir is derived from its tools (listing between markers + frontmatter description)
+def _purpose(t: dict) -> str:
+    return t["one_line"].rstrip(".") or Path(t["path"]).stem
+
+
+def listing(tools: list[dict]) -> str:
+    return "".join(f"- `{t['path']}` -- {t['one_line'] or Path(t['path']).stem}\n" for t in tools)
+
+
+def describe(tools: list[dict]) -> str:
+    """Frontmatter description from the tools' one_lines, grouped by the first `_` token of the file stem; a group of 2+ is named by its longest shared token prefix (`ctx_optimum_*`)."""
+    groups: dict[str, list[dict]] = {}
+    for t in tools:
+        groups.setdefault(Path(t["path"]).stem.split("_")[0], []).append(t)
+    out = []
+    for group in groups.values():
+        tokens = [Path(t["path"]).stem.split("_") for t in group]
+        shared = []
+        for column in zip(*tokens):
+            if len(set(column)) > 1:
+                break
+            shared.append(column[0])
+        label = "_".join(shared) + "_*" if len(group) > 1 else "_".join(tokens[0])
+        out.append(f"{label}: " + " / ".join(_purpose(t) for t in group) + ".")
+    return " ".join(out)
+
+
+FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+
+
+def _frontmatter(text: str) -> tuple[str, str]:
+    """(frontmatter block, body); ('', text) when there is none."""
+    m = FRONT.match(text)
+    return (m.group(1), text[m.end():]) if m else ("", text)
+
+
+def _description(front: str) -> str:
+    m = re.search(r"^description:[ \t]*(.*)$", front, re.M)
+    if not m:
+        return ""
+    value = m.group(1).strip()
+    if value[:1] == '"':
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value.strip('"')
+    return value.strip("'")
+
+
+def _with_description(front: str, description: str) -> str:
+    line = f"description: {json.dumps(description, ensure_ascii=False)}"
+    kept = re.sub(r"^description:.*(?:\n[ \t]+.*)*\n?", "", front + "\n", flags=re.M).rstrip("\n")
+    return f"{kept}\n{line}" if kept else line
+
+
+def _tools_of(skill: Path) -> list[dict]:
+    return sorted(filter(None, (_parse(p) for p in _skill_paths(skill))), key=lambda t: t["path"])
+
+
+def _with_listing(body: str, tools: list[dict]) -> str:
+    block = f"{MARKERS[0]}\n{listing(tools)}{MARKERS[1]}"
+    begin, end = body.find(MARKERS[0]), body.find(MARKERS[1])
+    if begin >= 0 and end > begin:
+        return body[:begin] + block + body[end + len(MARKERS[1]):]
+    return body.rstrip("\n") + f"\n\n{block}\n"
+
+
+def rewrite_skill(skill: Path) -> Path:
+    """Regenerate `skill/SKILL.md`: the listing between the markers and the frontmatter description, both from the dir's tools. A missing SKILL.md is created (name = dir name)."""
+    target = skill / "SKILL.md"
+    tools = _tools_of(skill)
+    if target.is_file():
+        text, nl = read_doc(target)
+    else:
+        text, nl = f"---\nname: {skill.name}\n---\n\n# {skill.name}\n\nPaths are relative to the project root.\n", "\n"
+    front, body = _frontmatter(text)
+    front = _with_description(front, describe(tools) if tools else "")
+    write_doc(target, f"---\n{front}\n---\n" + _with_listing(body, tools), nl)
+    return target
+
+
+FILE_NAME = re.compile(r"[\w./-]+\.py\b")
+
+
+def skill_problems() -> list[str]:
+    """Per `.agents/skills/<name>/SKILL.md`: listing drift, a script named by a non-root-relative path, a missing description, a description that is a file-name list."""
+    out = []
+    for skill in sorted(p for p in (CHECKOUT / SKILLS).glob("*/") if p.is_dir()):
+        target, rel = skill / "SKILL.md", f"{SKILLS}/{skill.name}"
+        tools = _tools_of(skill)
+        if not target.is_file():
+            if tools:
+                out.append(f"{rel}: tools but no SKILL.md (`tool_inventory.py --skill {rel}` writes it)")
+            continue
+        front, body = _frontmatter(read_doc(target)[0])
+        description = _description(front)
+        if not description:
+            out.append(f"{rel}/SKILL.md: no frontmatter description")
+        else:
+            names = {n for n in FILE_NAME.findall(description)}
+            rest = FILE_NAME.sub("", description)
+            if len(names) >= 2 or (names and len(re.findall(r"[A-Za-z]{3,}", rest)) < 3):
+                out.append(f"{rel}/SKILL.md: description is a list of file names, not what the skill does")
+        if tools and _with_listing(body, tools) != body:
+            out.append(f"{rel}/SKILL.md: tool listing is stale (`tool_inventory.py --skill {rel}`)")
+        for t in tools:
+            name = Path(t["path"]).name
+            for m in re.finditer(rf"[\w./-]*{re.escape(name)}(?!\w)", body):
+                if m.group(0) != t["path"]:
+                    out.append(f"{rel}/SKILL.md: `{name}` is not named by its root-relative path `{t['path']}`")
+                    break
+    return out
 
 
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -253,10 +376,16 @@ def main() -> int:
     ap.add_argument("--check", action="store_true",
                     help="exit 1 on anything a human still has to declare, and on a flag the "
                          "instruction file names that no tool has")
+    ap.add_argument("--skill", metavar="DIR",
+                    help="rewrite DIR/SKILL.md (a `.agents/skills/<name>` dir): the listing between the tools markers and the frontmatter description, from the dir's tools")
     ap.add_argument("--staged", action="store_true",
                     help="with --check, only tools staged for commit")
     args = ap.parse_args()
 
+    if args.skill:
+        skill = Path(args.skill)
+        print(rewrite_skill(skill if skill.is_absolute() else CHECKOUT / skill))
+        return 0
     tools = collect()
     if args.staged:
         # The only honest scope for a pre-commit gate: a commit must not fail over a file the
@@ -269,6 +398,8 @@ def main() -> int:
         return 0
     if args.check:
         found = problems(tools)
+        if not args.staged:
+            found += skill_problems()  # the private skills are not git-staged in this repo
         # Not under `--staged`: the instruction file is one file, often gitignored, and a
         # commit must not fail over drift in a document the author did not touch.
         ghosts = [] if args.staged else ghost_flags(tools)

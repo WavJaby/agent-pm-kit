@@ -7,7 +7,7 @@ import {
 } from "../chunks/chunk-CE52K5O7.mjs";
 import {
   moduleOn
-} from "../chunks/chunk-LOM3NRG2.mjs";
+} from "../chunks/chunk-I4FF6EUE.mjs";
 import {
   PM,
   WORKER,
@@ -17,7 +17,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-HQBNCZ2N.mjs";
+} from "../chunks/chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/lib/lang-check.ts
 import { appendFileSync, mkdirSync } from "node:fs";

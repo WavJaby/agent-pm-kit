@@ -1,6 +1,6 @@
 ---
 name: project-docs
-description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (memory / report / plan / papers / reference / archive; item state as ledger rows written by `docs_state.py rec`, derived by `docs_state.py show`), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as one `.note` file per source file under docs/.agent/hidden-note/ (Python, Java, Rust, C, JavaScript), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED report.'
+description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (report / plan / papers / reference / archive; item state as ledger rows written by `docs_state.py rec`, derived by `docs_state.py show`), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as one `.note` file per source file under docs/.agent/hidden-note/ (Python, Java, Rust, C, JavaScript), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED report.'
 ---
 
 # Project docs
@@ -22,29 +22,27 @@ Ask in order; the first yes decides. The machine check column names the check th
 
 | # | Test | Home | Machine check |
 |---|---|---|---|
+| 0 | Holds across projects: who the manager is, how to work, a tool or host trap that recurs elsewhere | personal store (rule personal-memory) | `personal.py check` |
 | 1 | Anyone changing this code needs it, and it is true as long as the code is (intent, invariant, derivation of a constant) | code comment / docstring | none (review) |
 | 2 | Dies with one symbol: its measurement, trap, reverted attempt | hidden note (`@@` -> `.note`) | STALE / LOST / STRANDED |
-| 3 | Module design or a decision scoped to one module, still true | module doc `reference/<repo path>/` (decision = one line + archive link) | `module-size`, `module-data`, `module-path` |
-| 4 | Spans modules or projects | `memory/` | `memory-scope` |
+| 3 | Module design or a decision scoped to modules, still true; spanning modules -> their common-ancestor module doc below the root (a dir `README.md` covers its subtree) | module doc `reference/<repo path>/` (decision = one line + archive link) | `module-size`, `module-data`, `module-path` |
+| 4 | Constrains how work is done in this project (process, landing, release, conventions) | private project rule `.agents/rules/<topic>.md` (rule Project rules); one a public contributor must follow: the tracked `AGENTS.md` / `DEVELOPMENT.md` | none (review; changed after the manager's yes) |
 | 5 | Raw data, log, study | `evidence/` beside the plan or module that produced it | `data-table`, `uncovered` |
 | 6 | Open work | id'd item in `plan/<repo path>/` (its state: a ledger row, `rec state`); no module yet -> `report/` | `plan-closed`, `plan-path` |
 | 7 | Done plan, rejected option, history, superseded design | `archive/` mirror | `archive-mirror` |
-| 8 | Request, item state, away decision, dispatch, commit | ledger (tool-written) | `show` anomalies |
-| -- | Constrains how any turn works | project `CLAUDE.md` (outside the order) | -- |
+| 8 | Request and its decision (`rec` item `record`, read by `docs_graph.py around req:<n>`), item state, away decision, dispatch, commit | ledger (tool-written) | `show` anomalies |
 
 The conclusion goes up the order (the comment, or the module doc's decision line), the numbers down (note, evidence), linked.
 
 Plan lifecycle: `plan/<repo path>/` exists only while an item there has an open item state or none yet. Done: the item's implementer updates the module doc (how it works now) and adds its decision line; when the PM lands the plan's last open item, the PM moves the plan doc to `archive/plan/<repo path>/` with its evidence (landing is the PM's). Rejected or obsolete: `rec` `state` `dropped <date> <why>`, then archive. Status is never a file or a doc line: existence = open, item state = the ledger row (`show`).
 
-Recall a memory tool injects (`history` tier, rule personal-memory) loses to `docs/` on a conflict; a recalled fact worth keeping is written to its home above.
+Recall a memory tool injects: rule Decision gate (`history` tier); a recalled fact worth keeping is written to its home above.
 
-A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/memory.md](references/memory.md): what each of `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry bundles more than one fact, the `! RETRACTED` / `! UNKNOWN` markers.
-
-Before editing a project `CLAUDE.md`: [references/claude-md.md](references/claude-md.md).
+A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/retraction.md](references/retraction.md): the `! SUPERSEDED` / `! RETRACTED` / `! UNKNOWN` markers, linked (markers, dependants, an extracted measurement's scope).
 
 ## Location first; `kind` only where the location is silent
 
-The directory says what a document is *about*, and where it already says what it is *for*, that is its kind: `memory/` = `durable-decision`, `report/` = `unscheduled-finding`, a doc directly in `reference/` = `reference`, `papers/<p>/README.md` = `paper-study`, a README carrying the index markers at `.agent/` or directly under a live top dir = `index` (`_project.location_kind`; a deeper README is a working set and writes its own kind). `kind` is written only inside a working set -- `plan/<topic>/`, `reference/<topic>/`, `papers/<p>/` -- where one directory legitimately holds several purposes, and in public docs. **A directory named after a kind is the mistake; a written kind that restates or contradicts its path is the same mistake in the other direction.**
+The directory says what a document is *about*, and where it already says what it is *for*, that is its kind: `report/` = `unscheduled-finding`, a doc directly in `reference/` = `reference`, `papers/<p>/README.md` = `paper-study`, a README carrying the index markers at `.agent/` or directly under a live top dir = `index` (`_project.location_kind`; a deeper README is a working set and writes its own kind). `kind` is written only inside a working set -- `plan/<topic>/`, `reference/<topic>/`, `papers/<p>/` -- where one directory legitimately holds several purposes, and in public docs. **A directory named after a kind is the mistake; a written kind that restates or contradicts its path is the same mistake in the other direction.**
 
 **Retired = under `archive/`**, nothing else: no retired kind, no retired status. `archive/` mirrors the live tree -- a doc's archived path is its live path under `archive/` (`plan/x/s1.md` -> `archive/plan/x/s1.md`, `report/R20.md` -> `archive/report/R20.md`), so archiving and restoring are a prefix added or removed and links inside a moved subtree keep working. An archived doc keeps its kind. `archive/legacy/` holds anything from older layouts, as-is, never re-sorted. Never delete a doc by hand: `rm` leaves inbound links dangling until the Stop drift block catches it. `docs_move.py --archive DOC...` retires private docs and rewrites their inbound links under docs/; CLAUDE.md / AGENTS.md mentions are listed, not rewritten.
 
@@ -62,7 +60,7 @@ one_line: Verifies the quality-layer refactor is byte-identical   # <= 15 words
 status: live                # live | superseded | unknown
 measured: <date>, this host, pre-refactor build   # the number's validity window
 derived_from: plan/backfill/README.md          # where it was extracted from
-superseded_by: M69          # required when status is superseded
+superseded_by: reference/route/README.md          # required when status is superseded
 retires_when: re-measured on a GPU host
 parent: ../README.md        # only where the location default is wrong
 relations:                  # typed edges to other docs; the one list field
@@ -96,7 +94,6 @@ docs/
 ├── reference/<repo path>/  published module docs (public kind, see Visibility)
 └── .agent/             private corpus: gitignored, own local git repo
     ├── README.md       generated index of the sections below
-    ├── memory/    M<n>.md  durable decisions and traps, one entry per file
     ├── report/    R<n>.md  inbox: a finding with no topic yet; `## R<n>` heading (item state: ledger)
     ├── plan/<repo path>/        open work only, absent when closed: id'd items (state in the ledger), + evidence/
     ├── papers/<paper>/      the paper's own source + our reading, + evidence/
@@ -149,7 +146,7 @@ uv run $T/docs_data.py             # regenerate tables between data: markers fro
 uv run $T/docs_move.py             # move a doc or directory + rewrite every reference
 uv run $T/docs_split.py            # cut one document into a file per section
 uv run $T/docs_renumber.py         # renumber a section id + classify every mention
-uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags)
+uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags; --skill DIR rewrites a `.agents/skills/<name>/SKILL.md` listing + description)
 uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
 uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; exits 1 on failure
 ```
@@ -165,7 +162,7 @@ For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_land
   - `--source-root DIR` (repeatable): a package root the corpus cites as its own, else its symbols read as deleted code. `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling` (the file also feeds `docs_links.py check`). Keep the two apart. Documents under `archive/` are exempt from `stale-symbol`, `dangling`, `duplicate-id`, `kind`, `one-line`, `orphan` and `uncovered` (links into them still resolve); documents in an `evidence/` dir from `uncovered` only (found through the doc citing them: one nothing cites is still an `orphan`).
   - `kind`: a private doc whose written `kind` restates or contradicts its path, or is outside the vocabulary (retired names `archive`, `run-evidence`, `working-state` included), or whose `status` is outside `live`/`superseded`/`unknown` (`stale` -> move to `archive/`). Not judged under `archive/`: an archived doc keeps its kind and status as history.
   - `one-line`: a `one_line` over `ONE_LINE_MAX_WORDS` (the limit `docs_frontmatter.py` refuses on write). Existing ones sit in the baseline; fix one when its doc is touched.
-  - `archive-mirror`: a doc under `archive/` outside `legacy/` whose first path part is not a live top-level dir (`memory`, `report`, `plan`, `papers`, `reference`).
+  - `archive-mirror`: a doc under `archive/` outside `legacy/` whose first path part is not a live top-level dir (`report`, `plan`, `papers`, `reference`).
   - `data-table`: a table outside `data:` markers whose body cells (first column excluded) are >= 50 % numbers (`DATA_TABLE_SHARE`, derivation in its docstring). Existing ones sit in the baseline; a new one is reported like any drift finding ([references/adopting.md](references/adopting.md)). Fix: data file + command, then `docs_data.py`.
   - `generated-stale`: an `index:` or `data:` block whose regeneration (the tools' own render, in-process) differs from the doc; a `data:` block `docs_data.py` refuses is its own finding. Archive exempt. Fix: `docs_readme.py --write` / `docs_data.py --write`; no hook auto-writes.
   - `stale-symbol` is **a list to read, not a number to drive to zero** (telemetry keys, third-party APIs). ! Line-scoped: reads only lines containing `.py`, so **a reflow that moves a symbol off its line drops it silently**; never quote a `stale-symbol` delta across a reflowed edit.

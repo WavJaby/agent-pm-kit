@@ -7,7 +7,7 @@ import {
 } from "../chunks/chunk-CE52K5O7.mjs";
 import {
   moduleOn
-} from "../chunks/chunk-LOM3NRG2.mjs";
+} from "../chunks/chunk-I4FF6EUE.mjs";
 import {
   PM,
   addContext,
@@ -16,7 +16,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-HQBNCZ2N.mjs";
+} from "../chunks/chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/lib/language-note.ts
 function main(platform) {

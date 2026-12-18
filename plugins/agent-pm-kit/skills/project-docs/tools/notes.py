@@ -13,7 +13,7 @@ Everything written for the agent -- experiment data, traps, measurements, "tried
 
 **One core, one backend per language.** This file knows symbols, keys, digests and reports; how a language spells a definition or a doc block is a `Backend` in `_lang_<language>.py` (`_lang.py` is the contract). A backend's `parse` names the symbols a note can be filed under.
 
-**The tree mirrors the repository, not one package.** The notes of `src/resonforge/audio/buffer.py` are at `docs/.agent/hidden-note/src/resonforge/audio/buffer.py.note`, of `scripts/.agent/query/run.py` at `docs/.agent/hidden-note/scripts/.agent/query/run.py.note` -- dot intact -- and of `src/main/java/com/x/Foo.java` at `docs/.agent/hidden-note/src/main/java/com/x/Foo.java.note`.
+**The tree mirrors the repository, not one package.** The notes of `src/resonforge/audio/buffer.py` are at `docs/.agent/hidden-note/src/resonforge/audio/buffer.py.note`, of `.agents/skills/query/run.py` at `docs/.agent/hidden-note/.agents/skills/query/run.py.note` -- dot intact -- and of `src/main/java/com/x/Foo.java` at `docs/.agent/hidden-note/src/main/java/com/x/Foo.java.note`.
 A file's key path is that repo-relative path. A note is keyed `<key path>#<symbol>`, the file's own note by the bare key path: the grammar of a doc's code citation (`_lang.note_key`).
 
 **Project and code root.** The project (`PROJECT`) owns the corpus and the notes tree. Its code root (`CODE`, `docs/.agent/.code-root`, else the project itself) is the checkout the corpus cites -- a repository elsewhere, possibly on a WSL share.

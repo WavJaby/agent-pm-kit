@@ -2,9 +2,11 @@
 import {
   canonPath,
   codexHomes,
+  findRoot,
   home,
   hookError,
   layoutOn,
+  mainCheckout,
   projectRoot,
   projectStateRoot,
   stateRoot
@@ -13,26 +15,37 @@ import {
   startDetached
 } from "../chunks/chunk-SS67WRAA.mjs";
 import {
+  t3Thread
+} from "../chunks/chunk-ITP5WI6O.mjs";
+import {
   pluginRoot
 } from "../chunks/chunk-A2FJXY6R.mjs";
+import "../chunks/chunk-CDAUY7SX.mjs";
+import {
+  privateRepos
+} from "../chunks/chunk-HJ7AHEVL.mjs";
+import "../chunks/chunk-HZ6N24BB.mjs";
 import {
   codexStale,
   preSplit,
   rulesSha,
   setUnchanged,
   staleCopies
-} from "../chunks/chunk-3JE7CW5B.mjs";
+} from "../chunks/chunk-UO7YJD4G.mjs";
 import {
   writeFileAtomic
 } from "../chunks/chunk-NJQGUVBG.mjs";
-import "../chunks/chunk-LOM3NRG2.mjs";
+import "../chunks/chunk-I4FF6EUE.mjs";
+import "../chunks/chunk-VOBBBYZD.mjs";
+import "../chunks/chunk-OTSJPZ26.mjs";
 import {
   runTool,
   toolArgv
 } from "../chunks/chunk-NGARETKW.mjs";
+import "../chunks/chunk-RI5HILBO.mjs";
 import {
   candidates
-} from "../chunks/chunk-362XBYTZ.mjs";
+} from "../chunks/chunk-NLPRRUC2.mjs";
 import {
   PM,
   addContext,
@@ -41,7 +54,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-HQBNCZ2N.mjs";
+} from "../chunks/chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/lib/bootstrap.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -129,21 +142,10 @@ function tomlFlat(toml) {
   }
   return out;
 }
-function trustedRoots(flat) {
-  const out = [];
-  for (const [k, v] of Object.entries(flat)) {
-    const m = k.match(/^projects\.(?:'([^']*)'|("(?:[^"\\]|\\.)*"))\.trust_level$/);
-    if (m && v === '"trusted"') out.push(m[1] ?? JSON.parse(m[2]));
-  }
-  return out;
-}
-var norm = (p) => process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p);
-function codexMemoryOn(root, env = process.env) {
-  const proj = tomlFlat(readText(path.join(root, ".codex", "config.toml")));
+function codexMemoryOn(env = process.env) {
   return codexHomes(env).filter((d) => {
     const user = tomlFlat(readText(path.join(d, "config.toml")));
-    const trusted = trustedRoots(user).some((r) => norm(r) === norm(root));
-    return CODEX_KEYS.some((k) => (trusted && proj[k] !== void 0 ? proj[k] : user[k]) === "true");
+    return CODEX_KEYS.some((k) => user[k] === "true");
   });
 }
 function memoryNotice(state, root, pluginRoot2, env = process.env) {
@@ -154,7 +156,7 @@ function memoryNotice(state, root, pluginRoot2, env = process.env) {
   const claude = claudeMemory(root, env);
   const on = claude.filter((c) => c.on).map((c) => c.dir);
   const stored = claude.filter((c) => c.files.length).map((c) => `${c.dir} (${c.files.length} files)`);
-  const codex = codexMemoryOn(root, env);
+  const codex = codexMemoryOn(env);
   if (!on.length && !stored.length && !codex.length) return null;
   const mark = () => {
     const cur = readJson(file) ?? {};
@@ -164,7 +166,7 @@ function memoryNotice(state, root, pluginRoot2, env = process.env) {
   const parts = [
     on.length && `Claude Code auto-memory is on (global) in: ${on.join(", ")}.`,
     stored.length && `Claude memory files of this project: ${stored.join(", ")}.`,
-    codex.length && `Codex memories are on for this project in: ${codex.join(", ")}.`
+    codex.length && `Codex memories are on in: ${codex.join(", ")}.`
   ].filter(Boolean);
   const text = `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} Tell the Manager once, in this turn's closing message: the setup step "Project memory" (\`/agent-pm-kit:setup\`; status: \`uv run --no-project --quiet "${tool}" memory status --project "${root}"\`) turns it off per platform and archives the store into docs/.agent, on their yes. Do not act yourself.`;
   return { text, mark };
@@ -393,6 +395,18 @@ function memory(state, cwd, root) {
   const project = cwd ? projectRoot(path4.resolve(cwd)) : null;
   return project !== null && layoutOn(project) ? memoryNotice(state, projectStateRoot(project), root) : null;
 }
+function t3Registration(cwd) {
+  if (!cwd || !t3Thread()) return null;
+  const checkout = findRoot(cwd, [".git"]);
+  if (!checkout) return null;
+  const main2 = mainCheckout(checkout);
+  const paths = privateRepos(main2).map((repo) => path4.join(main2, repo));
+  if (!paths.length) return null;
+  return { text: [
+    `T3 worktree registration. Compare \`t3_project_read\` \`trackedFolders\` paths with these private repos of the main checkout: ${JSON.stringify(paths)}`,
+    "If every path is registered, continue. If any are missing, ask the Manager to switch this PM thread to Full access for one turn. In that turn call `t3_project_update` with the existing `trackedFolders` plus the missing repos (the field replaces the list), then ask the Manager to switch back to Auto."
+  ].join("\n") };
+}
 var guarded = (fn) => {
   try {
     return fn();
@@ -417,7 +431,7 @@ function main(entryUrl, platform) {
     if (p?.event === "SessionStart" && replyIsRead(platform) && role(p) === PM) {
       const { cwd } = p;
       guarded(() => checkNow(state, root, cwd));
-      const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, cwd), () => memory(state, cwd, root), () => nudge(state, root), () => platformNudge(state, root)].map(guarded).filter((n) => Boolean(n));
+      const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, cwd), () => memory(state, cwd, root), () => nudge(state, root), () => platformNudge(state, root), () => t3Registration(cwd)].map(guarded).filter((n) => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
       if (texts.length) addContext(p, texts.join("\n\n"));
       for (const n of notices) if (n.mark) guarded(n.mark);

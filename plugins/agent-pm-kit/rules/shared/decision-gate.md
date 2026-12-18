@@ -17,21 +17,20 @@
 ## Communication
 
 - Did a measurement change the agreed plan? Say so explicitly. Silence means unchanged.
-- Before proposing, grep the plan and the project `CLAUDE.md` for each item; an item that changes the plan names the decision it overrides and is listed apart, so the manager decides it explicitly: a mixed proposal can silently override earlier decisions.
+- Before proposing, grep the plan and the project rules for each item; an item that changes the plan names the decision it overrides and is listed apart, so the manager decides it explicitly: a mixed proposal can silently override earlier decisions.
 - Correct a wrong framing as soon as it is known -- including one stated earlier in the session, or a number already reported.
 - Time estimates at agent pace, never human-developer pace: expected iterations x one build/test cycle + fetch/clone time + manager-decision waits. The range comes from iteration uncertainty, not code volume. Calibrate against the repo's commit times (`git log --date`).
 
 # Improvement discovery
 
 - Look continuously for architectural simplifications, stronger requirements, better long-term designs and violations of these principles, beyond the file and this turn's goal. Meaningful findings are high priority.
-- Raising an out-of-scope finding is never itself out of scope. Neither fix it silently mid-task nor ignore it: finish the goal, then report it in the end-of-turn summary -- what, where (file/symbol), why it matters -- for the manager to decide.
+- Anything illogical, odd, against a rule, or that you cannot explain -- in a brief, a design, a request (the manager's too), the code or your own draft, in scope or not: do not force it through. Name it (what, where, the rule or the doubt) and raise it for discussion: in the work's path, before building on it (worker: Consult to the PM; PM: the manager when the documents do not settle it); outside it, in the end-of-turn report. Never fix it silently, ignore it or pass it on.
 - Active goal: keep momentum; adopt a clearly superior in-scope design directly when no new authority is needed. No active goal: pause and discuss the finding, benefits, costs, direction.
 - Discuss materially broader implementation before starting it.
 
 # Knowledge layout
 
-- The `agent-pm-kit:project-docs` skill owns the `docs/` layout, what a project `CLAUDE.md` holds, and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, editing a project `CLAUDE.md`, or writing, replacing or deleting a tool.
-- Local by default: `docs/.agent/` is private, `docs/` outside it public (project-docs). The project `CLAUDE.md` and agent-only tools (`scripts/.agent/`) are agent working state, gitignored unless the project says otherwise. Commit agent state only when the manager says to. Anything tracked (code, tests, CI, public tools, public docs) must not depend on a local file: a clone may not have it.
+- The `agent-pm-kit:project-docs` skill owns the `docs/` layout and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, or writing, replacing or deleting a tool. Project rules: rule Project rules.
 - Same fact in two homes -> keep the more specific one, point from the other.
 - Instruction files (rules, skills, references, briefs, prompts) describe the current design only. No transition text ("if it still holds the old X, update it"): existing content is handled by a migration or reported to the user, never by an instruction line.
 - Reference direction is docs -> code, never code -> docs: docs may stay uncommitted, so a comment pointing at them dangles in a clone. A comment stands alone and carries the conclusion or derivation; experiment data, history and full evidence live in docs, which cite the code site by file and function/class name (the durable key a grep over the docs finds), plus line number where useful (it may rot).

@@ -3,7 +3,7 @@ import {
 } from "./chunk-KF2DSYSD.mjs";
 import {
   manifestOf
-} from "./chunk-LOM3NRG2.mjs";
+} from "./chunk-I4FF6EUE.mjs";
 
 // plugins/agent-pm-kit/lib/rules.ts
 import crypto from "node:crypto";
@@ -159,4 +159,4 @@ export {
   NOTE_MAX,
   fitRules
 };
-//# sourceMappingURL=chunk-3JE7CW5B.mjs.map
+//# sourceMappingURL=chunk-UO7YJD4G.mjs.map

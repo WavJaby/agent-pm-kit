@@ -4,7 +4,7 @@ import {
 } from "./chunk-KF2DSYSD.mjs";
 import {
   candidates
-} from "./chunk-362XBYTZ.mjs";
+} from "./chunk-NLPRRUC2.mjs";
 
 // plugins/agent-pm-kit/lib/config.ts
 import fs from "node:fs";
@@ -145,4 +145,4 @@ export {
   storedKey,
   configLine
 };
-//# sourceMappingURL=chunk-IPHYI3TJ.mjs.map
+//# sourceMappingURL=chunk-RI5HILBO.mjs.map

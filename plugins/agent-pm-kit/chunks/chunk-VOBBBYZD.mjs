@@ -6,9 +6,8 @@ import {
   usageLog
 } from "./chunk-KF2DSYSD.mjs";
 import {
-  KIND_LINE,
   capSub
-} from "./chunk-F53IDPRV.mjs";
+} from "./chunk-OTSJPZ26.mjs";
 import {
   toolArgv
 } from "./chunk-NGARETKW.mjs";
@@ -21,16 +20,17 @@ import {
   forFamily,
   localWhen,
   storedKey
-} from "./chunk-IPHYI3TJ.mjs";
+} from "./chunk-RI5HILBO.mjs";
 import {
   PM,
   WORKER,
   addContext,
+  parseBrief,
   readHookEvent,
   replyIsRead,
   role,
   sticky
-} from "./chunk-HQBNCZ2N.mjs";
+} from "./chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/lib/pace.ts
 import { execFile } from "node:child_process";
@@ -45,7 +45,6 @@ var TOOL_TIMEOUT_MS = 8e3;
 var ROW = /^(.+?)(?: \[([^\]]*)\])? (first|open|closed .*?) room (\S+) left (\S+) % time-left (\S+) % used5 (\S+)(?: .*?)? 7d reset (.*?) 5h reset (.*)$/;
 var quietBand = (b) => b === null || b === "" || String(b).startsWith("normal");
 var AGENT_PREFIX = `${NAME}:`;
-var ROLE_LINE = /^Role: (\w+)/m;
 var WRAP = 1;
 var CAP = 2;
 async function main(platform) {
@@ -127,7 +126,8 @@ var platformArgs = (p) => p.platform === "codex" ? ["--platform", "codex"] : [];
 function briefOf(p) {
   if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };
   const text = p.transcript?.firstPrompt() ?? "";
-  return { role: ROLE_LINE.exec(text)?.[1] ?? "implementer", kind: KIND_LINE.exec(text)?.[1] ?? null };
+  const { role: role2, kind } = parseBrief(text);
+  return { role: role2, kind };
 }
 async function ownContext(p, agent, runTool) {
   const args = ["--json", "--cwd", String(p.cwd ?? home()), ...platformArgs(p)];
@@ -270,4 +270,4 @@ export {
   resetPromptState,
   paceBand
 };
-//# sourceMappingURL=chunk-SHITK77X.mjs.map
+//# sourceMappingURL=chunk-VOBBBYZD.mjs.map

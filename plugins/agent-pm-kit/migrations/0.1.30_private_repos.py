@@ -3,7 +3,7 @@
 
 Steps, each only where its state is left:
 1. the two tracked files the kit put there leave the project's index (git rm --cached); .claude/settings.json holding only autoMemoryEnabled: false is deleted (setup `memory off` writes it into the config dir);
-2. scripts/.agent/ -> .agents/skills/: a subdirectory is one skill, the loose files are the skill agent-tools; a skill without SKILL.md gets a stub (name, description, listing);
+2. scripts/.agent/ -> .agents/skills/: a subdirectory is one skill, the loose files are the skill agent-tools; a skill without SKILL.md gets one written by `tool_inventory.py --skill` (description and listing from its tools);
 3. gitignored CLAUDE.md and a hand-written .claude/CLAUDE.md -> .agents/AGENTS.md (file imports re-based); tracked CLAUDE.md = @AGENTS.md, AGENTS.md created when absent;
 4. .gitignore: CLAUDE.md and scripts/.agent/ lines go, /.agents/ and /.claude/ come;
 5. git init + commit of both repos, with the .claude outputs of tools/project_rules.mjs; scripts/.agent/ is deleted last, once its copy reads back from the .agents commit.
@@ -16,7 +16,7 @@ Reads: the project's git state, .gitignore, CLAUDE.md, AGENTS.md, .agents/, .cla
 Writes: apply: those, both private repos and the project's index; refs --write: docs/**, .agents/**, AGENTS.md
 Default: read-only
 """
-import ast, json, os, re, shutil, stat, subprocess, sys
+import json, os, re, shutil, stat, subprocess, sys
 from pathlib import Path
 
 VERSION = "0.1.30"
@@ -149,33 +149,21 @@ def _refusals(root):
     return out
 
 
-def _first_doc_line(path):
-    if path.suffix != ".py":
-        return ""
-    try:
-        doc = ast.get_docstring(ast.parse(path.read_bytes()))
-    except (SyntaxError, ValueError):
-        return ""
-    return (doc or "").strip().split("\n")[0].strip()
-
-
-def _stubs(root):
-    """{SKILL.md destination: text} for every skill the copy creates without one."""
+def _missing_skills(root):
+    """{SKILL.md destination: skill dir} for every skill the copy creates without one; tool_inventory.py --skill writes it (description + listing from the tools)."""
     skills = {}
     for src, dst in _copies(root):
-        skills.setdefault(dst[len(SKILLS_DIR) + 1:].split("/")[0], []).append((src, dst))
-    out = {}
-    for name, files in sorted(skills.items()):
-        skill = f"{SKILLS_DIR}/{name}/SKILL.md"
-        if (root / skill).exists() or any(dst == skill for _, dst in files):
-            continue
-        names = ", ".join(dst[len(SKILLS_DIR) + len(name) + 2:] for _, dst in files)
-        description = re.sub(r'["\\]', "", f"Agent-only project tools: {names}")
-        if len(description) > 200:
-            description = description[:197] + "..."
-        listing = "".join(f"- `{dst}`" + (f" -- {line}" if (line := _first_doc_line(root / src)) else "") + "\n" for src, dst in files)
-        out[skill] = f'---\nname: {name}\ndescription: "{description}"\n---\n\n# {name}\n\nPaths are relative to the project root.\n\n<!-- {NAME}:tools:begin -->\n{listing}<!-- {NAME}:tools:end -->\n'
-    return out
+        skills.setdefault(dst[len(SKILLS_DIR) + 1:].split("/")[0], []).append(dst)
+    return {f"{SKILLS_DIR}/{name}/SKILL.md": f"{SKILLS_DIR}/{name}" for name, files in sorted(skills.items())
+            if not (root / SKILLS_DIR / name / "SKILL.md").exists() and f"{SKILLS_DIR}/{name}/SKILL.md" not in files}
+
+
+def _write_skills(root, skills):
+    tool = PLUGIN / "skills" / "project-docs" / "tools" / "tool_inventory.py"
+    for skill in skills.values():
+        r = subprocess.run([sys.executable, str(tool), "--skill", skill], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode:
+            raise RuntimeError(f"tool_inventory --skill {skill} failed: {(r.stderr or r.stdout).strip()}")
 
 
 def _rebase_imports(root, text, base):
@@ -335,7 +323,7 @@ def plan(root):
         lines.append(f"WARNING: no config dir setting turns Claude auto-memory off in {', '.join(on)}: it is on for this project after this; run `setup.py memory off --platform claude` (the Manager's yes)")
     copies = _copies(root)
     lines += [f"copy {src} -> {dst}" for src, dst in copies]
-    lines += [f"write {skill} (stub)" for skill in _stubs(root)]
+    lines += [f"write {skill} (tool_inventory.py --skill)" for skill in _missing_skills(root)]
     lines += [f"check {src}: resolves paths from __file__, and moves one directory deeper" for src, _ in copies
               if src.endswith(".py") and b"__file__" in (root / src).read_bytes()]
     if copies:
@@ -446,7 +434,7 @@ def apply(root):
     if why:
         raise RuntimeError(f"refused, nothing changed: {'; '.join(why)}")
     report = plan(root)
-    copies, stubs, fresh = _copies(root), _stubs(root), {p: not (root / p / ".git").is_dir() for p in PRIVATE}
+    copies, stubs, fresh = _copies(root), _missing_skills(root), {p: not (root / p / ".git").is_dir() for p in PRIVATE}
     snapshot = _snapshot(root)
     try:
         tracked = _tracked(root, *TRACKED_BY_KIT)
@@ -456,8 +444,7 @@ def apply(root):
         for src, dst in copies:
             (root / dst).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / src, root / dst)
-        for skill, text in stubs.items():
-            write_doc(root / skill, text)
+        _write_skills(root, stubs)
         agents, _ = _agents_text(root)
         moving = [rel for rel, _ in _moves(root)]
         if agents is not None:

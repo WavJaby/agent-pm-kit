@@ -2,12 +2,13 @@
 
 - Turn repeated, high-return command sequences into maintained scripts: diagnostics, queries, validation, data transforms, synchronisation, benchmark orchestration, stable multi-step workflows. High-return = removes recurring command construction, prevents operator error, standardises evidence, or avoids repeated expensive discovery. Not a one-liner, not a one-off. Extend the existing script instead of writing a near-duplicate.
 - Flags for inputs, scope, filters, output detail; concise default output, verbose behind a flag. Mutating or expensive modes are explicit flags; default read-only or dry-run where the workflow permits; mutating modes validate exact targets.
-- Language: one the project's `CLAUDE.md` allows. If it names none, ask before adding a tool in a new language.
+- Language: one the project rules allow. If it names none, ask before adding a tool in a new language.
 - No hand-written tool inventory in an instruction file: it names one command that lists them (`tool_inventory.py`).
 - A rule governing several tools goes where it is read when needed: the docstring of the shared function that defines the quantity; else each tool's own `--help`, repeated verbatim; else a memory or docs file, if it outlives every tool.
-- Agent-only tools (`scripts/.agent/` in a project that uses it) are gitignored and not user-facing. Promote one to tracked code when users, CI or another checkout need it. Keep them thin: domain logic lives in the project package. Never store credentials, or the only copy of evidence, under an ignored tool directory.
-- Before replacing or deleting an agent-only tool, search ignored paths too (`rg --hidden --no-ignore`, or `grep -rn` where `rg` is absent).
-- The project's `CLAUDE.md` names its own `scripts/` layout (for example the `query/`, `runtime/`, `gates/`, `maintenance/` split of `scripts/.agent/`).
+- Agent-only tools are skills in the private `.agents` repo, one dir each (`.agents/skills/<name>/`: scripts + SKILL.md), not user-facing. Promote one to tracked code when users, CI or another checkout need it. Keep them thin: domain logic lives in the project package. Never store credentials, or the only copy of evidence, under `.agents/`: it has no remote.
+- A skill's SKILL.md listing and description are written by `tool_inventory.py --skill <dir>`, never by hand; it names its scripts by root-relative path (`.agents/skills/<name>/x.py`) so the `.claude/skills` copy works.
+- Before replacing or deleting an agent-only tool, search the private repos too: the code repo ignores them (`rg --hidden --no-ignore`, or `grep -rn` where `rg` is absent).
+- The project rules name the project's own `scripts/` and `.agents/skills/` layout.
 
 ## How a runnable tool is written
 

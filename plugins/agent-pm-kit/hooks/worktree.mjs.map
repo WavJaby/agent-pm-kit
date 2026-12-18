@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/hooks/worktree.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json WorktreeCreate `create`, WorktreeRemove `remove`): the code is lib/worktree-set.ts#hookMain.\nimport { hookMain } from \"../lib/worktree-set.ts\";\nimport { platformOf, readHookStdin } from \"../lib/platform/index.ts\";\n\nplatformOf(process.argv);\nconst kind = process.argv[2] ?? \"\";\nlet payload;\ntry {\n  payload = JSON.parse(readHookStdin() || \"{}\");\n  if (payload === null || typeof payload !== \"object\" || Array.isArray(payload)) throw new SyntaxError(\"hook payload is not a JSON object\");\n} catch (e) {\n  console.error(`worktree_set: ${e instanceof Error ? e.message : e}`);\n  process.exit(kind === \"remove\" ? 2 : 1);\n}\nhookMain(kind, payload);\n"],
+  "mappings": ";;;;;;;;;;;;;;;;;AAMA,WAAW,QAAQ,IAAI;AACvB,IAAM,OAAO,QAAQ,KAAK,CAAC,KAAK;AAChC,IAAI;AACJ,IAAI;AACF,YAAU,KAAK,MAAM,cAAc,KAAK,IAAI;AAC5C,MAAI,YAAY,QAAQ,OAAO,YAAY,YAAY,MAAM,QAAQ,OAAO,EAAG,OAAM,IAAI,YAAY,mCAAmC;AAC1I,SAAS,GAAG;AACV,UAAQ,MAAM,iBAAiB,aAAa,QAAQ,EAAE,UAAU,CAAC,EAAE;AACnE,UAAQ,KAAK,SAAS,WAAW,IAAI,CAAC;AACxC;AACA,SAAS,MAAM,OAAO;",
+  "names": []
+}

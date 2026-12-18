@@ -27,6 +27,24 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+// plugins/agent-pm-kit/lib/brief.ts
+var ROLES = ["implementer", "researcher", "designer", "reviewer", "tester"];
+var ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
+var TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m;
+var KIND_LINE = /^Kind: (?!<)(\S+)[ \t\r]*$/m;
+var EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m;
+var NODES_LINE = /^Nodes:[ \t]*(.*)$/m;
+var NODES_SEP = /[\s,]+/;
+function parseBrief(text) {
+  return {
+    role: ROLE_LINE.exec(text)?.[1] ?? "implementer",
+    task: TASK_LINE.exec(text)?.[1] ?? null,
+    kind: KIND_LINE.exec(text)?.[1] ?? null,
+    nodes: NODES_LINE.exec(text)?.[1].split(NODES_SEP).filter(Boolean) ?? [],
+    effort: EFFORT_LINE.exec(text)?.[1] ?? null
+  };
+}
+
 // plugins/agent-pm-kit/lib/sticky.ts
 var PM = "PM";
 var WORKER = "Worker";
@@ -38,10 +56,9 @@ ${note}`;
 }
 var DELEGATED_THREAD = /^thread:delegated-task:/;
 var WRAPPER_HEAD = /^Act as the \S+ sub-agent for this task\.(\r?\n|$)/;
-var ROLE_LINE = /^Role: (implementer|researcher|designer|reviewer|tester)[ \t]*(\r?\n|$)/;
 function isBrief(prompt) {
   const t = prompt.trimStart();
-  return WRAPPER_HEAD.test(t) || ROLE_LINE.test(t);
+  return WRAPPER_HEAD.test(t) || ROLE_LINE.test(t.split("\n", 1)[0]);
 }
 var SENDER_LINE = /^\s*\[T3 Code: the agent in T3 thread "[^"\n]*" sent this message, not the user\.\]\r?\n/;
 function stripSenderHeader(text) {
@@ -1004,6 +1021,11 @@ function platformOf(argv) {
 }
 
 export {
+  ROLE_LINE,
+  KIND_LINE,
+  NODES_LINE,
+  NODES_SEP,
+  parseBrief,
   HOOK_EVENT_NAMES,
   platformAdapter,
   dispatchedPlatform,
@@ -1023,4 +1045,4 @@ export {
   block,
   configDir
 };
-//# sourceMappingURL=chunk-HQBNCZ2N.mjs.map
+//# sourceMappingURL=chunk-EJD3FS4D.mjs.map

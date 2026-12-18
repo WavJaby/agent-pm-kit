@@ -1,5 +1,4 @@
 // plugins/agent-pm-kit/lib/worker-caps.ts
-var KIND_LINE = /^Kind: (?!<)(\S+)[ \t\r]*$/m;
 var CAP_ROWS = [
   ["one_concept", ["mechanical"]],
   ["impl", ["bounded", "unknown", "design", "plan", "review", "test"]],
@@ -11,8 +10,7 @@ function capSub(kind) {
 }
 
 export {
-  KIND_LINE,
   CAP_ROWS,
   capSub
 };
-//# sourceMappingURL=chunk-F53IDPRV.mjs.map
+//# sourceMappingURL=chunk-OTSJPZ26.mjs.map

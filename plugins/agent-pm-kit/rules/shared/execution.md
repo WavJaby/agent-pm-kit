@@ -10,11 +10,16 @@
 
 - Never `pkill -f` or `pgrep -f` a string your own command line contains: it matches the calling shell (kills the caller, or a wait loop never ends). Kill by process name; wait on a completion marker.
 - No `sleep` loops or heartbeats.
+- Background job: one waiter on its result, never a poll. PM: start it, end the turn; its completion wakes the PM (keep-alive wakes: skill `agent-pm-kit:delegation-orchestrator` §6). Worker: wait in the same turn with the wait helper, never end the turn while it runs.
+
+## Reading code
+
+- A known `path#Symbol`: run the intake command on it; issue its `read:` line as your first read of the file: no search for the symbol, no whole-file Read; widen only for what the span and the printed callees do not hold (a caller, a cross-file name), names first.
 
 ## Scratch files
 
 - One home for temporary files: `<checkout root>/.tmp/<task>/` (worker: its brief's `Task:` name; PM: `.tmp/pm/`); in a WSL/VM checkout, that checkout's `.tmp/`; outside any git project, `~/.agent-pm-kit/tmp/<task>/`. Never /tmp, %TEMP%, the repo root or the home dir by hand: files scattered there are never cleaned.
 - `.tmp` is never cited: anything cited later (a measured log, a result) is copied to the docs evidence home before the task ends.
 - Kept out of git by `/.tmp/` in `$(git rev-parse --git-common-dir)/info/exclude` (local, shared by all worktrees), added on first use when missing; never a tracked `.gitignore` line: tracked files must not depend on agent state.
-- Deleted when its task lands or is abandoned, in the same turn as its worktree removal (`git worktree remove` deletes an ignored `.tmp/` with the worktree; one in the main checkout is removed by hand).
+- Deleted when its task lands or is abandoned, in the same turn as its set's removal (`worktree_set remove` deletes an ignored `.tmp/` with the set; one in the main checkout is removed by hand).
 - OS temp dirs only through code that deletes its own (`tempfile.TemporaryDirectory`, `mkdtemp` + cleanup).

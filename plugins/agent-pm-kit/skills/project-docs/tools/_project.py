@@ -62,12 +62,11 @@ UNMANAGED = ("reports", NOTES)
 ARCHIVE = f"{PRIVATE}/archive"
 LEGACY = f"{ARCHIVE}/legacy"
 ONE_LINE_MAX_WORDS = 15  # one_line of a doc (frontmatter) and of a tool (docstring first line): the same listing-row budget
-LIVE_TOPS = ("memory", "report", "plan", "papers", "reference")  # live top-level dirs ARCHIVE may mirror
+LIVE_TOPS = ("report", "plan", "papers", "reference")  # live top-level dirs ARCHIVE may mirror
 KINDS = frozenset({
     "plan",                 # a proposed or in-progress change
     "evidence",             # numbers from an actual run
     "state",                # the current mainline; changes as work advances
-    "durable-decision",     # conclusions, rejected approaches, traps -- true next month; derived under memory/
     "unscheduled-finding",  # identified, deliberately not planned; derived under report/
     "paper-study",          # notes on an external paper; derived for papers/<p>/README.md
     "reference",            # how a code module works now; derived for every doc under reference/ outside evidence/ (module mirror)
@@ -99,8 +98,6 @@ def location_kind(rel: str, text: str = "") -> str | None:
     if len(parts) < 3:
         return None
     top, rest = parts[1], parts[2:]
-    if top == "memory":
-        return "durable-decision"
     if top == "report":
         return "unscheduled-finding"
     if top == "reference" and EVIDENCE_DIR not in rest[:-1]:  # the module mirror (layout v3): every doc outside evidence/ is a module doc
@@ -213,6 +210,7 @@ def corpus_docs(docs: Path) -> list[Path]:
 
 # --- the private corpus on disk: its layout faults and its own repo. One implementation for docs_state.py init and migration 0.1.18_docs_private. ---
 # Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a pre-0.1.18 layout, migration 0.1.18 moves it.
+# `memory`: retired dir name, never legal in public docs/ -- 0.1.18 moves it private, 0.1.32 homes it.
 PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", "HANDOFF.md", "hidden-note", ".project-docs")
 # Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
 PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock", ".hook-log*")
@@ -633,15 +631,15 @@ def package_root(repo: Path) -> Path:
 # Dot-directories are pruned by allow-list, not deny-list. The junk is project-specific and
 # enormous -- measured on one repo: `.venv` 15,516 `.py`, `.uv-python` 1,492, `.backup` 550, out
 # of 28,546 -- so a global tool cannot enumerate what to exclude, but it can enumerate what to
-# include. `.agent` is the house location for agent tools, not a project quirk.
+# include. `.agents` is the house location for agent tools, not a project quirk.
 # `docs/` is pruned because the notes tree lives inside it: mirroring it would mirror itself.
 #
 # In a git work tree the candidate set is what git considers the project -- tracked + untracked-not-ignored -- plus every
-# ignored tree whose own path has a kept dot-dir (`scripts/.agent/` is gitignored by house policy yet is exactly what must be swept).
+# ignored tree whose own path has a kept dot-dir (`.agents/` is a private repo, ignored by the code repo, yet is exactly what must be swept).
 # Name rules alone scanned gitignored data: on one repo 212 of 223 "tools" were copies under `private/` (lab runs, pilots), 33 s a run.
 # An ignored tree is reported collapsed (`private/`), so a `.agent` nested *inside* one is not seen -- the house location is never there.
 # Outside git there is nothing to ask, so the name-rule walk is the whole rule. A .git that git cannot read is a fault, never a walk (_checkout_fault).
-DOT_DIRS_KEPT = {PRIVATE}
+DOT_DIRS_KEPT = {".agents"}
 PRUNED = {"__pycache__", "docs"}
 
 
@@ -1374,7 +1372,7 @@ def frontmatter(text: str) -> dict[str, str | list]:
 # --- leak predicate: one direction, public -> private -------------------------------------
 # A path naming the private half: any path-shaped token with a `.agent/` segment. A link or backtick that
 # resolves under docs/.agent/ necessarily spells the segment, so the literal is the whole test, and it also
-# catches prose (`see .agent/plan/x.md`) and `scripts/.agent/` (agent-only, gitignored by house policy too).
+# catches prose (`see .agent/plan/x.md`).
 _PRIVATE_PATH = re.compile(rf"(?<![\w.-])((?:[\w.-]+/)*{re.escape(PRIVATE)}/[\w./-]*)")
 _SECTION_DEF = re.compile(rf"^{HEADING_HASHES}{HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}", re.M)
 _SECTION_CITE = re.compile(rf"(?<![\w.-])({SECTION_ID_BODY}){SECTION_ID_END}")

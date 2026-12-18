@@ -11,13 +11,13 @@ import {
   audienceRules,
   fitRules,
   preSplit
-} from "../chunks/chunk-3JE7CW5B.mjs";
+} from "../chunks/chunk-UO7YJD4G.mjs";
 import {
   claudeImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "../chunks/chunk-LOM3NRG2.mjs";
+} from "../chunks/chunk-I4FF6EUE.mjs";
 import {
   WORKER,
   addContext,
@@ -25,7 +25,7 @@ import {
   readHookEvent,
   role,
   sticky
-} from "../chunks/chunk-HQBNCZ2N.mjs";
+} from "../chunks/chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/lib/role-rules.ts
 function main(entryUrl, platform) {

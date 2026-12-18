@@ -28,9 +28,9 @@ An earlier draft said "no mutating path at all" for `read-only`, which forced a 
 
 One corpus kept 26 traps inside a 531-line inventory that was loaded on every single turn. Traps are hidden notes on the symbol they concern instead, reached by opening the file, not by listing tools -- that difference is most of the size saved.
 
-### Evidence behind the `memory/` and retraction rules
+### Evidence behind the extraction and retraction rules
 
-Two measurements on one corpus back the rules in `references/memory.md`: every unqualified figure a sweep found in `memory/` had lost its qualifier at extraction, not at writing, and the missing qualifier was still sitting in the source document -- the basis for restating a measurement's date/host/build in the entry itself rather than referencing it. Separately, of 27 hand-written cross-references to a retracted claim, 24 shared no identifier and no measurement at all with the retraction -- the basis for enumerating dependants by hand instead of searching for the retracted term.
+Two measurements on one corpus back the rules in `references/retraction.md`: every unqualified figure a sweep found in extracted entries had lost its qualifier at extraction, not at writing, and the missing qualifier was still sitting in the source document -- the basis for restating a measurement's date/host/build in the entry itself rather than referencing it. Separately, of 27 hand-written cross-references to a retracted claim, 24 shared no identifier and no measurement at all with the retraction -- the basis for enumerating dependants by hand instead of searching for the retracted term.
 
 ## Hidden notes: decisions, measurements, rejected designs
 
@@ -42,7 +42,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 **Keys are qualified names, never line numbers.** A note follows its symbol, not its position. A renamed symbol usually still needs its note, so re-homing it is a decision, not a cleanup (`_lost_notes`, `cmd_stale`).
 
-**One key, the citation's.** `<key path>#<symbol>` (`_lang.note_key`), the form a doc cites code in: a second spelling of the same symbol (a dotted module name) is lossy (`scripts/.agent` and `scripts/agent` meet), cannot tell `a.py` from `a.java`, and needs its own grammar. Paths move; the answer is a rename signal that survives a commit (`_git_renames`), not an id: a stable id would have to live in source, and a content hash changes with every edit.
+**One key, the citation's.** `<key path>#<symbol>` (`_lang.note_key`), the form a doc cites code in: a second spelling of the same symbol (a dotted module name) is lossy (`.agents/x` and `agents/x` meet), cannot tell `a.py` from `a.java`, and needs its own grammar. Paths move; the answer is a rename signal that survives a commit (`_git_renames`), not an id: a stable id would have to live in source, and a content hash changes with every edit.
 
 **`@code/` keeps two trees apart, by repo identity.** A declared code root's checkouts and their worktrees take the reserved prefix; the project's own files keep project-relative keys (`_project.index_key`, `indexKey`). Identity is the git common dir, so a worktree of the code root counts and a clone of it does not. When the code root is another worktree of the project's own repo, that worktree keeps the prefix and the project's checkout stays project-relative.
 

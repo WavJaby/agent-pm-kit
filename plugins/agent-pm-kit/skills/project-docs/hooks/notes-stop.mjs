@@ -26,7 +26,7 @@ import {
   renderHookOutput,
   role,
   sticky
-} from "../../../chunks/chunk-HQBNCZ2N.mjs";
+} from "../../../chunks/chunk-EJD3FS4D.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts
 import { spawnSync } from "node:child_process";
@@ -50,7 +50,7 @@ var DRIFT_CHECKS = [
   "module-size",
   "module-data"
 ];
-var DOT_DIRS_KEPT = /* @__PURE__ */ new Set([DOCS_TABLE.PRIVATE]);
+var DOT_DIRS_KEPT = /* @__PURE__ */ new Set([".agents"]);
 var PRUNED = /* @__PURE__ */ new Set(["__pycache__", "docs"]);
 var GATE_BEGIN = "# >>> project-docs pre-commit >>>";
 var GATE_BLOCK = `# >>> project-docs pre-commit >>>

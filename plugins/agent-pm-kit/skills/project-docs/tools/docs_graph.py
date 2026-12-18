@@ -18,7 +18,7 @@ Edges (from -> to):
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
   cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
-  cites     doc -> request       a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
+  cites     section|doc -> request  a `req:<n>` token in prose or an inline code span, from the innermost id'd section around it, else the doc (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
   folded    request -> request    a duplicate request folded into another (ledger `close` row with `into`; its messages and decisions move to the target)
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
@@ -50,7 +50,7 @@ Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the late
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
 Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first; the words are not in the graph: `around` reads them), `at` (node it concerns), `state` open | closed, `closed_by`
-  (first record citation; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
+  (first record citation, in an archived doc too; `archived`: its `at` node is in an archived doc; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
   `texts` [{ts, text}] the replaced texts of a reword (a later `req` row with the same id: the last text wins);
   a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions; `decided` = the latest of them by ts;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
@@ -321,17 +321,21 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         fields = frontmatter(text)
         body = prose(text.replace("\r\n", "\n"))
         cited = prose(text.replace("\r\n", "\n"), spans=False).split("\n")  # ids are written in backticks: only fences are examples
+        sections = _sections(text.replace("\r\n", "\n").removesuffix("\n").split("\n"))
         for no, line in enumerate(body.split("\n"), 1):
-            if not is_archived(doc):  # history: its citations neither close nor dangle (drift exempts archives the same way)
-                record_ids = set(REQ_RECORD.findall(cited[no - 1]))
-                for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
-                    rid = f"req:{n}"
-                    if rid not in g.nodes:
+            archived = is_archived(doc)  # history: its citations make no edge and dangle nowhere (drift exempts archives the same way), but a `(req:<n>)` record line there stays a closure: archiving a doc must not reopen what it closed
+            record_ids = set(REQ_RECORD.findall(cited[no - 1]))
+            for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
+                rid = f"req:{n}"
+                if rid not in g.nodes:
+                    if not archived:
                         g.findings.append(f"{doc}:{no}: cites `{rid}`: {UNKNOWN_REQUEST}")
-                        continue
-                    g.edge(doc, rid, "cites", line=no)
-                    if n in record_ids and g.nodes[rid]["state"] == "open":
-                        g.node(rid, "request", state="closed", closed_by=doc)
+                    continue
+                if not archived:
+                    sid = _owner(sections, no)  # innermost id'd section around the line: "what does this section link to" (docs_state.owed_lines)
+                    g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rid, "cites", line=no)
+                if n in record_ids and g.nodes[rid]["state"] == "open":
+                    g.node(rid, "request", state="closed", closed_by=doc)
             for m in DOC_LINK.finditer(line):
                 target = resolve_doc(doc, m.group(1), known)
                 if target is None:
@@ -384,6 +388,11 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
                 overrides[doc] = (target, parent)
         elif "parent" in fields:
             g.findings.append(f"{doc}: parent: must be one doc path")
+
+    for n in g.nodes.values():  # a request whose `at` node lives in an archived doc: archiving = the plan is finished -> closed (a record or ledger close above wins)
+        at = g.nodes.get(n.get("at") or "")
+        if n["type"] == "request" and n["state"] == "open" and at and is_archived(at.get("doc", at["id"])):
+            n["state"], n["closed_by"] = "closed", "archived"
 
     # Hierarchy: location, overrides on top; an override that closes a cycle is dropped (finding) and that doc falls back to location.
     location = {d: _location_parent(d, known) for d in known}
@@ -532,14 +541,14 @@ def _judge(code: Path, sha: str, landed: set[str]) -> dict:
 
 
 def _worktree_probe(wt: dict, landed: set[str] | None) -> dict:
-    """wt + merged (HEAD in `landed`: `_reachable` of the default branch's tip, None without one) + dirty (`status --porcelain` not empty, asked in the
-    worktree itself) + born (epoch s the worktree's `.git` file was written: once, by `git worktree add`; None unreadable). One status spawn per worktree."""
+    """wt + merged (HEAD in `landed`) + dirty (includes untracked files, None if unreadable) + born (mtime of `.git`, None if unreadable). One status spawn per worktree."""
     try:
         born = (Path(wt["path"]) / ".git").stat().st_mtime
     except OSError:
         born = None
     merged = landed is not None and bool(wt["head"]) and wt["head"] in landed
-    return {**wt, "merged": merged, "dirty": bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip()), "born": born}
+    status = git(Path(wt["path"]), "status", "--porcelain", "--untracked-files=all")
+    return {**wt, "merged": merged, "dirty": bool(status.strip()) if status is not None else None, "born": born}
 
 
 def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None = None, nodes_only: bool = False) -> dict:
@@ -829,6 +838,8 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
     elif n.get("into"):
         lines.append("split into " + ",".join(s(p) for p in n["into"]))
     lines += [f"fold {s(e['from'])}" for e in inc[nid] if e["type"] == "folded"]
+    if n.get("closed_by") == "archived":
+        lines.append(f"closed by archived: its `at` {s(n['at'])} is in an archived doc")
 
     printed: set[tuple] = set()
     frontier, visited = [nid], {nid}
@@ -1204,13 +1215,6 @@ def modules(g: Graph, code: Path, prefixes: list[str], with_candidates: bool = T
             data_lines.append(f"data {short(g, unit)} -> {m.label}")
     over = [f"overrun {m.label} {chars:,} doc chars > {full.get(m, (0, 0))[0]:,} code chars" for m, chars in sorted(sizes.items(), key=lambda kv: kv[0].label)
             if chars > full.get(m, (0, 0))[0]]
-    memory = []
-    for d in live:
-        if d.startswith(f"{PRIVATE}/memory/"):
-            mods = {v[1] for u, v in mapped.items() if (u == d or u.startswith(d + "#")) and v[0] != "unmapped"}
-            if len(mods) == 1 and next(iter(mods)) != Module(""):
-                memory.append(f"memory {short(g, d)} -> {next(iter(mods)).label}")
-
     map_lines = []
     for unit, (kind, m, mods) in sorted(in_view.items()):
         if kind == "mapped":
@@ -1233,13 +1237,13 @@ def modules(g: Graph, code: Path, prefixes: list[str], with_candidates: bool = T
         + (", ".join(f"{k} {v:,}" for k, v in sorted(excluded.items())) or "none"),
         f"sections: {count('mapped')} mapped, {count('mixed')} mixed (lowest common ancestor), {count('unmapped')} unmapped, of {len(live)} live private doc(s)",
         f"plan items: " + (", ".join(f"{k} {v}" for k, v in sorted(by_state.items())) or "none") + f"; {len(closed)} plan doc(s) closed",
-        f"after migration: {len(over)} size overrun(s), {len(data_lines)} data in reference, {len(memory)} single-module memory, {len(closed)} closed plan(s)",
+        f"after migration: {len(over)} size overrun(s), {len(data_lines)} data in reference, {len(closed)} closed plan(s)",
         f"estimate: mechanical {open_single + len(closed) + len(legacy_ref)} (open items to one module {open_single}, closed plans {len(closed)}, legacy reference docs {len(legacy_ref)}); "
-        f"judgment {len(targets) + count('mixed') + count('unmapped') + len(memory)} (module docs {len(targets)}, mixed {count('mixed')}, unmapped {count('unmapped')}, memory {len(memory)}); "
+        f"judgment {len(targets) + count('mixed') + count('unmapped')} (module docs {len(targets)}, mixed {count('mixed')}, unmapped {count('unmapped')}); "
         "per-item cost unknown until the pilot (S4) measures it: rounds, $ and 7 d quota % not estimated",
         "",
         *(f"module {m.label} {chars:,} chars {n} file(s)" + (" doc" if (DOCS / m.doc).is_file() else "") for m, (chars, n) in sorted(tree.items(), key=lambda kv: (kv[0].dir, kv[0].stem or ""))),
-        "", *map_lines, "", *item_lines, "", *over, *data_lines, *memory, *(f"closed {short(g, d)}" for d in closed),
+        "", *map_lines, "", *item_lines, "", *over, *data_lines, *(f"closed {short(g, d)}" for d in closed),
     ]
     return lines, tree
 
