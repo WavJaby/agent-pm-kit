@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.32] - 2026-12-18
 
 ### Added
 - Migration `0.1.32_memory_retire` (guided, corpus): a project's `docs/.agent/memory/` and `archive/memory/` move to `archive/legacy/memory/` as-is, each entry first homed (module decision line, private rule, hidden note, personal store) by the playbook `skills/setup/references/memory-retire.md` with the manager's approval; a `docs_readme.py --write` step refreshes the indexes.
