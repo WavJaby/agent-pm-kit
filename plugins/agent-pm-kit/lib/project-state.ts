@@ -19,7 +19,7 @@ import { readLedger } from "./dispatch-log.ts";
 import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { pluginRoot } from "./plugin-root.ts";
-import { platformAdapter, readHookEvent, renderHookOutput } from "./platform/index.ts";
+import { platformAdapter, readHookEvent, renderHookOutput, transcriptPlatform } from "./platform/index.ts";
 import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./platform/types.ts";
 
 type EntryPaths = { self: string; docsStatePy: string; contextUsagePy: string };
@@ -212,7 +212,10 @@ export function sessionStart(p: HookEvent, root: string, paths: EntryPaths, runP
   const lead = p.source === "compact"
     ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
     : "Project state for the PM, derived from the docs graph, git and the ledger.";
-  const parts = [lead, `$ docs_state.py show` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ context_usage.py --state` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ["--state", "--cwd", root, ...sid], root)];
+  const ctxArgs = p.platform === "claude"
+    ? ["--state", "--cwd", root, ...sid]
+    : ["--state", "--cwd", root, "--platform", p.platform, ...(p.transcript?.ref ? ["--transcript", p.transcript.ref] : []), ...sid];
+  const parts = [lead, `$ docs_state.py show` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ context_usage.py --state` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ctxArgs, root)];
   if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --session ${p.sessionId ?? "<session id>"} --messages): node "${paths.self}" pending "${p.transcript.ref}"`);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
@@ -242,10 +245,10 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
   if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (an unrecorded key blocks one Stop).`));
 }
 
-function pending(transcript: string | undefined, platform: PlatformName): void {
+function pending(transcript: string | undefined): void {
   if (!transcript) throw new Error("usage: project-state.mjs pending <transcript.jsonl>");
   const a = adoption(process.cwd());
-  if (a) process.stdout.write(unrecorded(platformAdapter(platform).transcriptAt(transcript), a.rows, a.since).map((m) => `${m.key}\n`).join(""));
+  if (a) process.stdout.write(unrecorded(platformAdapter(transcriptPlatform(transcript)).transcriptAt(transcript), a.rows, a.since).map((m) => `${m.key}\n`).join(""));
 }
 
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).
@@ -253,7 +256,7 @@ export function main(entryUrl: string, platform: PlatformName): void {
   const [mode, arg] = process.argv.slice(2);
   try {
     const paths = entryPaths(entryUrl);
-    if (mode === "pending") pending(arg, platform);
+    if (mode === "pending") pending(arg);
     else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readHookEvent(platform), paths);
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {

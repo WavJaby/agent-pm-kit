@@ -617,3 +617,67 @@ process.stdout.write(await pace(claudeEvent(p), "prompt", read));`);
   sessionStart(h, p, "clear");
   assert.match(prompt().out, /pace: action needed/);
 }));
+
+// --- Antigravity PM session: prompt hint, Stop gate, pending CLI, and ledger `msg` rows from a brain fixture
+test("antigravity PM: prompt hint, Stop block, pending CLI (by record keys), and docs_state.py rec writes ledger msg rows", () => withHome((h) => {
+  const convId = "44444444-4444-4444-8444-444444444444";
+  const proj = path.join(h.home, "agy-proj");
+  fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), "layout: off\n");
+  fs.writeFileSync(path.join(proj, "docs", ".agent", ".ledger.jsonl"), `${JSON.stringify({ t: "optin", ts: "2026-12-19T00:00:00Z", session: null })}\n`);
+  const wrap = (inner) => `<t3_code_instructions>\nSynthetic.\n</t3_code_instructions>\n\n<user_request>\n${inner}\n</user_request>`;
+  const agentMsg = wrap('[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\nAgent notice.');
+  const msg1 = wrap("First manager request.");
+  const msg2 = wrap("Second manager request.");
+  const brain = h.write(
+    `.gemini/antigravity-cli/brain/${convId}/.system_generated/logs/transcript_full.jsonl`,
+    [
+      { step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${msg1}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:00Z" },
+      { step_index: 1, type: "SYSTEM_MESSAGE", content: "hook note", created_at: "2026-12-19T01:00:01Z" },
+      { step_index: 2, type: "USER_INPUT", content: `<USER_REQUEST>\n${agentMsg}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:02Z" },
+      { step_index: 4, type: "USER_INPUT", content: `<USER_REQUEST>\n${msg2}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:04Z" },
+      { step_index: 5, type: "PLANNER_RESPONSE", content: "done", input_tokens: 1000, cache_read_tokens: 500, created_at: "2026-12-19T01:00:05Z" },
+    ].map((o) => `${JSON.stringify(o)}\n`).join(""),
+  );
+
+  // prompt hint (PreInvocation invocationNum 0)
+  const pr = h.run(hook("project-state.mjs"), ["prompt"], {
+    platform: "antigravity",
+    input: { hookEventName: "PreInvocation", invocationNum: 0, conversationId: convId, cwd: proj, transcriptPath: brain, lastUserInput: msg2 },
+  });
+  assert.equal(pr.rc, 0, pr.err);
+  assert.match(JSON.parse(pr.out).injectSteps[0].systemMessage.systemMessage, /manager message key 44444444\.00000004:/);
+
+  // pending CLI picks antigravity by record keys without --platform
+  const pend = h.run(hook("project-state.mjs"), ["pending", brain], { cwd: proj, platform: null });
+  assert.equal(pend.rc, 0, pend.err);
+  assert.equal(pend.out, "44444444.00000000\n44444444.00000004\n");
+
+  // Stop gate blocks once with decision: continue naming both unique keys (agent notice excluded)
+  const st = h.run(hook("project-state.mjs"), ["stop"], {
+    platform: "antigravity",
+    input: { hookEventName: "Stop", continuationActive: false, conversationId: convId, cwd: proj, transcriptPath: brain, lastUserInput: msg2 },
+  });
+  assert.equal(st.rc, 0, st.err);
+  const stopOut = JSON.parse(st.out);
+  assert.equal(stopOut.decision, "continue");
+  assert.deepEqual(reasonKeys(st), ["44444444.00000000", "44444444.00000004"]);
+
+  // docs_state.py rec resolves the brain fixture keys and writes ledger `msg` rows
+  const docsStatePy = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+  const rec = spawnSync(
+    process.platform === "win32" ? "python" : "python3",
+    [docsStatePy, "rec"],
+    {
+      cwd: proj,
+      encoding: "utf8",
+      input: JSON.stringify({ msgs: { "44444444.00000000": [{ text: "First manager request" }], "44444444.00000004": null } }),
+      env: { ...process.env, HOME: h.home, USERPROFILE: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, ".claude"), CODEX_HOME: "" },
+    },
+  );
+  assert.equal(rec.status, 0, rec.stderr || rec.stdout);
+  const msgRows = rows(path.join(proj, "docs", ".agent", ".ledger.jsonl")).filter((r) => r.t === "msg");
+  assert.deepEqual(msgRows.map((r) => r.key), ["44444444.00000000", "44444444.00000004"]);
+  assert.equal(h.run(hook("project-state.mjs"), ["pending", brain], { cwd: proj, platform: null }).out, "");
+}));

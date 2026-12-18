@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Antigravity platform adapter tests: fixtures built from A0 probe key sets (synthetic text only, no private content).
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { rows, withHome } from "./harness.mjs";
 
 const AGY_URL = new URL("../lib/platform/antigravity.ts", import.meta.url).href;
@@ -281,7 +283,7 @@ test("render and merge emit injectSteps, overwriteResult (original + note), deny
   assert.match(errs[0].msg, /dropped notice/);
 }));
 
-test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, contextTokens, escalationsSince, and G5 stubs", async () => {
+test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, contextTokens, escalationsSince, and compactState", async () => {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "agy-tx-")));
   const write = (rel, data) => {
     const f = path.join(home, rel);
@@ -312,17 +314,86 @@ test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, contex
     assert.equal(missing.firstPrompt(), undefined);
     assert.equal(missing.lastAssistantText(), undefined);
     assert.equal(contextTokens(path.join(home, "missing.jsonl")), null);
-
-    assert.throws(() => t.managerMessages(), /not built \(G5\)/);
-    assert.throws(() => t.automatedNotices(), /not built \(G5\)/);
-    assert.throws(() => t.promptMessage(undefined, null), /not built \(G5\)/);
-    assert.throws(() => t.completions(), /not built \(G5\)/);
-    assert.throws(() => t.toolUseTime("c1"), /not built \(G5\)/);
-    assert.throws(() => t.compactState("t1"), /not built \(G5\)/);
+    assert.deepEqual(missing.managerMessages(), []);
+    assert.deepEqual(missing.automatedNotices(), []);
+    assert.equal(missing.promptMessage(undefined, null), undefined);
+    assert.deepEqual(missing.completions(), []);
+    assert.equal(missing.toolUseTime("c1"), null);
+    assert.deepEqual(missing.compactState("t1"), { queued: false, boundary: null });
+    assert.deepEqual(t.compactState("t1"), { queued: false, boundary: null });
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("antigravity managerMessages, automatedNotices, promptMessage, completions, and toolUseTime", () => withHome(({ write }) => {
+  const relay1 = "Delegated task t1 (research) in child thread c1 [completed]:\nreport text";
+  const relay2 = "Delegated task t2 (build) in child thread c2 [failed]:\nCONSULT: which slice first?";
+  const tp = write(brainRel(CONV_A), jsonl(
+    { step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${PM_MSG_T3}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:00Z" },
+    { step_index: 1, type: "SYSTEM_MESSAGE", content: "The following system message was injected by a SessionStart hook:\nrules", created_at: "2026-12-19T01:00:01Z" },
+    { step_index: 2, type: "PLANNER_RESPONSE", content: "working", created_at: "2026-12-19T01:00:02Z", tool_calls: [{ id: "call_1", name: "mcp_t3-code_delegate_task", args: {} }, { name: "read_file", args: {} }] },
+    { step_index: 3, type: "ERROR_MESSAGE", content: "notice", created_at: "2026-12-19T01:00:03Z" },
+    { step_index: 4, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap(`${SENDER}${relay1}`)}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:04Z" },
+    { step_index: 5, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap(relay2)}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:05Z" },
+    { step_index: 6, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap(`${SENDER}${relay1}`)}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:06Z" },
+    { step_index: 7, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap("Delegated task broken line")}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:07Z" },
+    { step_index: 10, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap("Ship it.")}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:10Z" },
+  ));
+  const t = transcriptAt(tp);
+  const msgs = t.managerMessages();
+  assert.deepEqual(msgs.map((m) => m.key), ["44444444.00000000", "44444444.0000000a"]);
+  assert.equal(new Set(msgs.map((m) => m.key)).size, msgs.length);
+  for (const m of msgs) assert.match(m.key, MESSAGE_KEY);
+  assert.deepEqual(msgs[0], {
+    key: "44444444.00000000",
+    ts: "2026-12-19T01:00:00Z",
+    text: "Please check the plan for slice G1.",
+    raw: "Please check the plan for slice G1.",
+    parts: { text: "Please check the plan for slice G1.", quotes: [] },
+    steer: false,
+  });
+  assert.deepEqual(t.managerMessages("2026-12-19T01:00:05Z").map((m) => m.key), ["44444444.0000000a"]);
+
+  assert.deepEqual(t.automatedNotices(), [
+    { key: "44444444.00000004", ts: "2026-12-19T01:00:04Z" },
+    { key: "44444444.00000006", ts: "2026-12-19T01:00:06Z" },
+  ]);
+
+  assert.equal(t.promptMessage(undefined, { text: "Ship it.", id: null })?.key, "44444444.0000000a");
+  assert.equal(t.promptMessage(undefined, { text: "Please check the plan for slice G1.", id: null })?.key, "44444444.00000000");
+  assert.equal(t.promptMessage(undefined, { text: "Other text", id: null }), undefined);
+  assert.equal(t.promptMessage(undefined, null), undefined);
+
+  // Latest USER_INPUT is an agent-sent notice whose body matches an earlier manager message -> undefined (never reuse older key).
+  const shadowed = write(brainRel(CONV_B), jsonl(
+    { step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap("ok")}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:00Z" },
+    { step_index: 2, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap(`${SENDER}ok`)}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:02Z" },
+  ));
+  assert.equal(transcriptAt(shadowed).promptMessage(undefined, { text: "ok", id: null }), undefined);
+
+  assert.deepEqual(t.completions(), [{ id: "t1", status: "completed" }, { id: "t2", status: "failed", consult: true }]);
+  assert.equal(t.toolUseTime("call_1"), Date.parse("2026-12-19T01:00:02Z"));
+  assert.equal(t.toolUseTime("call_none"), null);
+  assert.equal(t.toolUseTime(null), null);
+}));
+
+test("lib/transcripts.mjs picks antigravity by record keys (with or without --platform) and rejects unknown platforms", () => withHome(({ home, write }) => {
+  const tp = write(brainRel(CONV_A), jsonl(
+    { step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${PM_MSG_T3}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:00Z" },
+    { step_index: 2, type: "USER_INPUT", content: `<USER_REQUEST>\n${FOLLOWUP_T3}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:02Z" },
+  ));
+  const script = fileURLToPath(new URL("../lib/transcripts.mjs", import.meta.url));
+  for (const args of [[script, "messages", tp], [script, "messages", tp, "--platform", "antigravity"]]) {
+    const r = spawnSync(process.execPath, args, { cwd: home, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepEqual(out.messages.map((m) => m.key), ["44444444.00000000"]);
+    assert.deepEqual(out.notices.map((n) => n.key), ["44444444.00000002"]);
+  }
+  const bad = spawnSync(process.execPath, [script, "messages", tp, "--platform", "nope"], { cwd: home, encoding: "utf8" });
+  assert.equal(bad.status, 2);
+}));
 
 test("antigravity configDir, ruleFiles, replyIsRead", () => withHome(({ exec, home, write }) => {
   assert.equal(replyIsRead({}), true);
