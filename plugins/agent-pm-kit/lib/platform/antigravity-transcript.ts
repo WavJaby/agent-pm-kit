@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT
+// Antigravity JSONL transcript reader (adapter implementation of Transcript; G1 subset, G5 adds message/tool methods).
+import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync } from "node:fs";
+import path, { basename } from "node:path";
+import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
+import { home } from "../paths.ts";
+import { stripSenderHeader } from "../sticky.ts";
+import { stripWinLongPrefix } from "./codex-transcript.ts";
+import type { Transcript } from "./types.ts";
+
+type TranscriptRecord = Record<string, unknown>;
+
+const CHUNK_BYTES = 1 << 16; // I/O chunk for forward firstPrompt scan; no effect on result
+const T3_CLOSE = "</t3_code_instructions>";
+const USER_OPEN = "<user_request>";
+const USER_CLOSE = "</user_request>";
+
+/** Strip Antigravity's outer `<USER_REQUEST>`, T3's instruction/request wrapper, and the leading T3 sender line. Bare prompts pass through trimmed. */
+export function stripT3Wrapper(text: string): string {
+  let s = text.trim();
+  const outer = /^<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>$/.exec(s);
+  if (outer) s = outer[1]!.trim();
+  const t3End = s.indexOf(T3_CLOSE);
+  const from = t3End >= 0 ? t3End + T3_CLOSE.length : 0;
+  const open = s.indexOf(USER_OPEN, from);
+  const close = open >= 0 ? s.lastIndexOf(USER_CLOSE) : -1;
+  if (open >= 0 && close > open && (t3End >= 0 || s.slice(0, open).trim() === "")) {
+    s = s.slice(open + USER_OPEN.length, close);
+  }
+  return stripSenderHeader(s).trim();
+}
+
+/** First 8 chars of conversationId (UUIDv4; transcript basename is always transcript_full.jsonl). */
+export function antigravitySessionKey(ref: string, conversationId?: string): string {
+  if (conversationId) return conversationId.slice(0, 8);
+  const norm = stripWinLongPrefix(ref).replaceAll("\\", "/");
+  const m = /\/brain\/([^/]+)\/\.system_generated\/logs\/[^/]+$/.exec(norm);
+  return (m ? m[1]! : basename(norm, ".jsonl")).slice(0, 8);
+}
+
+/** Headless CLI transcript path for an Antigravity conversation under `<homeDir>/.gemini/antigravity-cli/brain/`. */
+export function cliTranscriptPath(session: string, homeDir: string = home()): string {
+  return path.join(homeDir, ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript_full.jsonl");
+}
+
+function decodeArg(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+/** Commands `agy` ran with `BypassSandbox: true` at or after `started` (ISO string; `created_at` has whole seconds). null = no transcript. */
+export async function escalationsSince(file: string, started: string): Promise<string[] | null> {
+  const clean = stripWinLongPrefix(file);
+  if (!existsSync(clean)) return null;
+  const startedS = Math.floor(Date.parse(started) / 1000);
+  const escalations: string[] = [];
+  const lines = createInterface({ input: createReadStream(clean), crlfDelay: Infinity });
+  for await (const line of lines) {
+    let row: TranscriptRecord;
+    try { row = JSON.parse(line) as TranscriptRecord; } catch { continue; }
+    if (Date.parse(String(row?.created_at)) / 1000 < startedS || !Array.isArray(row?.tool_calls)) continue;
+    for (const call of row.tool_calls as Array<{ name?: string; args?: Record<string, unknown> }>) {
+      if (call?.name !== "run_command" || decodeArg(call.args?.BypassSandbox) !== true) continue;
+      escalations.push(String(decodeArg(call.args?.CommandLine) ?? JSON.stringify(call.args)));
+    }
+  }
+  return escalations;
+}
+
+/** First `USER_INPUT` record in an Antigravity transcript, T3 wrapper and sender line stripped; undefined when none or missing. */
+export function firstPrompt(file: string | null | undefined): string | undefined {
+  if (!file) return undefined;
+  const clean = stripWinLongPrefix(file);
+  let fd: number;
+  try { fd = openSync(clean, "r"); } catch { return undefined; } // startup: transcript may not exist yet
+  try {
+    const buf = Buffer.alloc(CHUNK_BYTES);
+    const dec = new StringDecoder("utf8");
+    let rest = "";
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      rest += n ? dec.write(buf.subarray(0, n)) : "\n";
+      const lines = rest.split("\n");
+      rest = lines.pop() as string;
+      for (const l of lines) {
+        if (!l.includes('"USER_INPUT"')) continue;
+        let o: TranscriptRecord;
+        try { o = JSON.parse(l) as TranscriptRecord; } catch { continue; }
+        if (o?.type === "USER_INPUT" && typeof o.content === "string") {
+          const text = stripT3Wrapper(o.content);
+          if (text) return text;
+        }
+      }
+      if (!n) return undefined;
+    }
+  } finally { closeSync(fd); }
+}
+
+function readLinesOrNull(file: string): string[] | null {
+  const clean = stripWinLongPrefix(file);
+  try { return readFileSync(clean, "utf8").split("\n"); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
+}
+
+/** Last non-empty `PLANNER_RESPONSE.content` in an Antigravity transcript, or undefined. */
+export function lastAssistantText(file: string): string | undefined {
+  const lines = readLinesOrNull(file);
+  if (!lines) return undefined;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.includes('"PLANNER_RESPONSE"')) continue;
+    let o: TranscriptRecord;
+    try { o = JSON.parse(line) as TranscriptRecord; } catch { continue; }
+    if (o?.type === "PLANNER_RESPONSE" && typeof o.content === "string") {
+      const t = o.content.trim();
+      if (t) return t;
+    }
+  }
+  return undefined;
+}
+
+/** Prompt token count (`input_tokens + cache_read_tokens`) of the last `PLANNER_RESPONSE` carrying token counts, or null. */
+export function contextTokens(file: string): number | null {
+  const lines = readLinesOrNull(file);
+  if (!lines) return null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.includes('"PLANNER_RESPONSE"')) continue;
+    let o: TranscriptRecord;
+    try { o = JSON.parse(line) as TranscriptRecord; } catch { continue; }
+    if (o?.type !== "PLANNER_RESPONSE") continue;
+    const hasIn = typeof o.input_tokens === "number";
+    const hasCache = typeof o.cache_read_tokens === "number";
+    if (hasIn || hasCache) return (hasIn ? (o.input_tokens as number) : 0) + (hasCache ? (o.cache_read_tokens as number) : 0);
+  }
+  return null;
+}
+
+function notBuilt(method: string): never {
+  throw new Error(`antigravity transcript.${method} is not built (G5)`);
+}
+
+/** Antigravity Transcript handle for one transcript path. fallbackPrompt = current `lastUserInput` before the transcript holds a `USER_INPUT`. */
+export function antigravityTranscript(ref: string, fallbackPrompt?: string, conversationId?: string): Transcript {
+  const cleanRef = stripWinLongPrefix(ref);
+  return {
+    ref: cleanRef,
+    sessionKey: antigravitySessionKey(cleanRef, conversationId),
+    firstPrompt: () => {
+      const fromFile = firstPrompt(cleanRef);
+      if (fromFile !== undefined) return fromFile;
+      if (fallbackPrompt === undefined) return undefined;
+      return stripT3Wrapper(fallbackPrompt) || undefined;
+    },
+    managerMessages: () => notBuilt("managerMessages"),
+    automatedNotices: () => notBuilt("automatedNotices"),
+    promptMessage: () => notBuilt("promptMessage"),
+    completions: () => notBuilt("completions"),
+    toolUseTime: () => notBuilt("toolUseTime"),
+    lastAssistantText: () => lastAssistantText(cleanRef),
+    compactState: () => notBuilt("compactState"),
+  };
+}

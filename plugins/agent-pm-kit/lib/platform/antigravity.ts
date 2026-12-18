@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: MIT
+import fs from "node:fs";
+import path from "node:path";
+import { hookError } from "../hook-errors.ts";
+import { home } from "../paths.ts";
+import { antigravityTranscript, stripT3Wrapper } from "./antigravity-transcript.ts";
+import { hostPath, resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
+import type { DispatchedPlatform, HookEvent, HookEventName, HookOutput, ToolKind, Transcript } from "./types.ts";
+
+// dispatch-native is empty (S2 K2 decision 3). T3 MCP tools arrive both direct (`mcp_t3-code_<tool>`) and wrapped (`call_mcp_tool` -> `ServerName: "t3-code"`).
+// `call_mcp_tool` sits in every T3 kind so hook-run's matcher translation forwards it; toolKind inspects its args.
+export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
+  "dispatch-native": [],
+  "dispatch-t3": ["mcp_t3-code_delegate_task", "call_mcp_tool"],
+  "cancel-t3": ["mcp_t3-code_task_cancel", "call_mcp_tool"],
+  "pending-t3": ["mcp_t3-code_t3_pending_request", "call_mcp_tool"],
+  "send-t3": ["mcp_t3-code_t3_thread_send", "call_mcp_tool"],
+  read: ["read_file", "run_command"],
+  edit: ["edit_file", "write_file"],
+};
+
+const T3_TOOL_KIND: Readonly<Record<string, ToolKind>> = {
+  delegate_task: "dispatch-t3",
+  task_cancel: "cancel-t3",
+  t3_pending_request: "pending-t3",
+  t3_thread_send: "send-t3",
+};
+
+const TOOL_KIND = new Map<string, ToolKind>(
+  (Object.entries(tools) as [ToolKind, readonly string[]][])
+    .flatMap(([kind, names]) => names.filter((n) => n !== "call_mcp_tool").map((name): [string, ToolKind] => [name, kind])),
+);
+
+export interface AntigravityToolCall {
+  readonly id?: string;
+  readonly name?: string;
+  readonly args?: unknown;
+}
+
+// Keys observed across A0 probe rows (SessionStart, PreInvocation, PostInvocation, PreToolUse, PostToolUse, Stop).
+export interface AntigravityHookInput {
+  readonly hookEventName?: string;
+  readonly conversationId?: string;
+  readonly rootConversationId?: string;
+  readonly cwd?: string;
+  readonly workspacePaths?: readonly string[];
+  readonly transcriptPath?: string;
+  readonly artifactDirectoryPath?: string;
+  readonly modelName?: string;
+  readonly lastUserInput?: string;
+  readonly invocationNum?: number;
+  readonly initialNumSteps?: number;
+  readonly stepIdx?: number;
+  readonly toolCall?: AntigravityToolCall;
+  readonly result?: unknown;
+  readonly error?: unknown;
+  readonly executionNum?: number;
+  readonly terminationReason?: string;
+  readonly fullyIdle?: boolean;
+  readonly continuationActive?: boolean;
+}
+
+function toolKind(name: string | undefined, args: unknown): ToolKind | null {
+  if (!name) return null;
+  if (name === "call_mcp_tool") {
+    const a = args as { ServerName?: unknown; ToolName?: unknown; Arguments?: unknown } | null | undefined;
+    if (a?.ServerName !== "t3-code") return null;
+    if (typeof a.ToolName === "string" && a.ToolName in T3_TOOL_KIND) return T3_TOOL_KIND[a.ToolName]!;
+    if (a.ToolName === "tool_call") {
+      let inner: unknown = a.Arguments;
+      if (typeof inner === "string") {
+        try { inner = JSON.parse(inner); } catch { return null; }
+      }
+      const target = (inner as { name?: unknown } | null | undefined)?.name;
+      return typeof target === "string" && target in T3_TOOL_KIND ? T3_TOOL_KIND[target]! : null;
+    }
+    return null;
+  }
+  return TOOL_KIND.get(name) ?? null;
+}
+
+const FILE_PATH_TOOLS = new Set(["read_file", "edit_file", "write_file"]);
+
+// PreToolUse has no context field on Antigravity, so notes-context paths emit on PostToolUse only (delivered via overwriteResult).
+function touchedPaths(p: AntigravityHookInput): string[] {
+  if (p.hookEventName !== "PostToolUse" || !p.toolCall?.name) return [];
+  const name = p.toolCall.name;
+  const args = (p.toolCall.args ?? {}) as { Path?: unknown; CommandLine?: unknown };
+  if (FILE_PATH_TOOLS.has(name)) {
+    const direct = hostPath(args.Path);
+    if (direct !== undefined && path.isAbsolute(direct)) return [direct];
+    const cwd = usableCwd(p.cwd);
+    const resolved = cwd === undefined ? undefined : resolveIn(cwd, args.Path);
+    return resolved === undefined ? [] : [resolved];
+  }
+  if (name === "run_command") {
+    const cwd = usableCwd(p.cwd);
+    return cwd === undefined ? [] : shellFiles(args.CommandLine, cwd);
+  }
+  return [];
+}
+
+function mapEventName(platformEvent: string | undefined, invocationNum: unknown): HookEventName | undefined {
+  switch (platformEvent) {
+    case "SessionStart": return "SessionStart";
+    case "PreInvocation": return invocationNum === 0 ? "UserPromptSubmit" : undefined;
+    case "PreToolUse": return "PreToolUse";
+    case "PostToolUse": return "PostToolUse";
+    case "Stop": return "Stop";
+    default: return undefined;
+  }
+}
+
+/** Map an Antigravity hook event name + payload to a core HookEventName, or null when nothing runs. */
+export function eventOf(platformEvent: string, payload: Record<string, unknown>): { event: HookEventName; payload: Record<string, unknown> } | null {
+  const mapped = mapEventName(platformEvent, payload.invocationNum);
+  if (!mapped) return null;
+  return { event: mapped, payload: payload.hookEventName == null ? { ...payload, hookEventName: platformEvent } : payload };
+}
+
+export function readEvent(stdin: string): HookEvent {
+  const parsed: unknown = JSON.parse(stdin || "{}");
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new SyntaxError("Expected a JSON object for Antigravity hook input");
+  }
+  const p = parsed as AntigravityHookInput;
+  const event = mapEventName(p.hookEventName, p.invocationNum);
+  // Stop also carries `error: ""`, so check toolCall or result (not error).
+  const hasTool = p.toolCall != null || p.result !== undefined;
+  const tc = p.toolCall;
+  return {
+    platform: "antigravity",
+    event,
+    sessionId: p.conversationId ?? null,
+    cwd: p.cwd ?? null,
+    source: event === "SessionStart" ? "startup" : null,
+    prompt: p.lastUserInput == null ? null : { text: stripT3Wrapper(p.lastUserInput), id: null },
+    tool: hasTool ? { name: tc?.name ?? null, kind: toolKind(tc?.name, tc?.args), input: tc?.args, response: p.result, useId: tc?.id ?? null, paths: touchedPaths(p) } : null,
+    // Subagents (rootConversationId != conversationId) are workers only when their prompt holds a brief; setting subagent.id would force Worker unconditionally in sticky.role.
+    subagent: null,
+    stopActive: Boolean(p.continuationActive),
+    lastAssistantText: null,
+    transcript: p.transcriptPath == null ? null : antigravityTranscript(p.transcriptPath, p.lastUserInput, p.conversationId),
+    model: typeof p.modelName === "string" ? p.modelName : null,
+  };
+}
+
+export function render(output: HookOutput): string {
+  switch (output.kind) {
+    case "text": return output.text;
+    case "context":
+      return output.event === "PostToolUse"
+        ? JSON.stringify({ overwriteResult: output.text })
+        : JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: output.text } }] });
+    case "block": return JSON.stringify({ decision: "continue", reason: output.reason });
+    case "deny": return JSON.stringify({ decision: "deny", reason: output.reason });
+    case "notice": return JSON.stringify({ injectSteps: [{ errorMessage: { userMessage: output.message } }] });
+  }
+}
+
+/**
+ * Merge child hook outputs (in hooks.json order) into one Antigravity output for `event`.
+ * SessionStart / UserPromptSubmit emit `injectSteps`; PostToolUse emits `overwriteResult` = original `payload.result` + blank line + note (A0 Q4: overwriteResult replaces the result).
+ * Notices on non-injectable events are dropped and recorded via hookError.
+ */
+export function merge(outputs: string[], event: HookEventName, payload?: Record<string, unknown>): string {
+  let blocked = false;
+  const reasons: string[] = [];
+  const denials: string[] = [];
+  const notices: string[] = [];
+  const contexts: string[] = [];
+  const texts: string[] = [];
+
+  for (const raw of outputs) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(trimmed); } catch {
+      texts.push(trimmed);
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      texts.push(trimmed);
+      continue;
+    }
+    const o = parsed as Record<string, unknown>;
+    if (o.decision === "continue") {
+      blocked = true;
+      if (typeof o.reason === "string" && o.reason) reasons.push(o.reason);
+    } else if (o.decision === "deny") {
+      if (typeof o.reason === "string" && o.reason) denials.push(o.reason);
+    }
+    if (typeof o.overwriteResult === "string" && o.overwriteResult) {
+      contexts.push(o.overwriteResult);
+    }
+    if (Array.isArray(o.injectSteps)) {
+      for (const step of o.injectSteps) {
+        if (step === null || typeof step !== "object") continue;
+        const s = step as Record<string, unknown>;
+        const sys = (s.systemMessage as { systemMessage?: unknown } | undefined)?.systemMessage;
+        if (typeof sys === "string" && sys) contexts.push(sys);
+        const err = (s.errorMessage as { userMessage?: unknown } | undefined)?.userMessage;
+        if (typeof err === "string" && err) notices.push(err);
+      }
+    }
+  }
+
+  const allContexts = [...contexts, ...texts];
+  const injectable = event === "SessionStart" || event === "UserPromptSubmit";
+  if (notices.length > 0 && !injectable) {
+    hookError("antigravity:merge", new Error(`dropped notice on non-injectable event ${event}: ${notices.join("; ")}`));
+  }
+
+  const out: Record<string, unknown> = {};
+  if (blocked) {
+    out.decision = "continue";
+    out.reason = reasons.join("\n\n");
+  } else if (denials.length > 0) {
+    out.decision = "deny";
+    out.reason = denials.join("\n\n");
+  }
+
+  if (event === "PostToolUse" && allContexts.length > 0) {
+    const orig = typeof payload?.result === "string" ? payload.result : "";
+    const note = allContexts.join("\n\n");
+    out.overwriteResult = orig ? `${orig}\n\n${note}` : note;
+  } else if (injectable) {
+    const steps: Record<string, unknown>[] = [];
+    if (allContexts.length > 0) steps.push({ systemMessage: { systemMessage: allContexts.join("\n\n") } });
+    if (notices.length > 0) steps.push({ errorMessage: { userMessage: notices.join("\n") } });
+    if (steps.length > 0) out.injectSteps = steps;
+  }
+
+  return Object.keys(out).length === 0 ? "" : JSON.stringify(out);
+}
+
+/** Antigravity knows the role at SessionStart (`lastUserInput`), so no startup deferral is needed. */
+export function startPayload(_payload: Record<string, unknown>): Record<string, unknown> | null {
+  return null;
+}
+
+/** True on Antigravity; headless CLI env detection is not probed. */
+export function replyIsRead(_env: NodeJS.ProcessEnv = process.env): boolean {
+  return true;
+}
+
+/** Antigravity global config dir: `~/.gemini/config`. */
+export function configDir(_env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(home(), ".gemini", "config");
+}
+
+const PROJECT_MDS = ["AGENTS.md", path.join(".agents", "AGENTS.md"), "GEMINI.md"];
+
+/** Antigravity user and project instruction files for cwd (project: outermost first, user excluded). */
+export function ruleFiles(cwd: string, env: NodeJS.ProcessEnv = process.env): { user: string; project: readonly string[] } {
+  const user = path.resolve(configDir(env), "AGENTS.md");
+  const project: string[] = [];
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    project.unshift(...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => path.resolve(f) !== user && fs.statSync(f, { throwIfNoEntry: false })?.isFile()));
+    if (path.dirname(d) === d) return { user, project };
+  }
+}
+
+export function transcriptAt(ref: string): Transcript {
+  return antigravityTranscript(ref);
+}
+
+/** Antigravity delivers `lastUserInput` on SessionStart, so startup is not deferred. */
+export const deferStartup = false;
+
+/** Antigravity loads workspace `.agents/rules/` and `AGENTS.md` natively (A0 Q9). */
+export const projectRulesByHook = false;
+
+// Compile-time check that this module satisfies DispatchedPlatform.
+export const adapter: DispatchedPlatform = { deferStartup, projectRulesByHook, readEvent, eventOf, render, tools, merge, startPayload, replyIsRead, configDir, ruleFiles, transcriptAt };

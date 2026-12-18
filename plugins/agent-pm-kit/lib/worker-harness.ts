@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { effective } from "./config.ts";
+import { cliTranscriptPath, escalationsSince } from "./platform/antigravity-transcript.ts";
 import { findExecutable } from "./which.ts";
 
 export const SKILL = "delegation-orchestrator";
@@ -203,28 +204,9 @@ function agyBaseArgs(run: HarnessRun): string[] {
   ];
 }
 
-/** Commands agy ran outside its sandbox. The event stream drops BypassSandbox; agy's own transcript keeps it, with each argument JSON-encoded. null = no transcript. */
+/** Commands agy ran outside its sandbox (delegates to the Antigravity transcript reader). null = no transcript. */
 async function readAgyEscalations(session: string | null, started: string): Promise<string[] | null> {
-  if (!session) return null;
-  const file = path.join(os.homedir(), ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript_full.jsonl");
-  if (!fs.existsSync(file)) return null;
-  const decode = (value: unknown): unknown => {
-    if (typeof value !== "string") return value;
-    try { return JSON.parse(value); } catch { return value; }
-  };
-  const startedS = Math.floor(Date.parse(started) / 1000); // created_at has no milliseconds
-  const escalations: string[] = [];
-  const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
-  for await (const line of lines) {
-    let row: Record<string, unknown>;
-    try { row = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
-    if (Date.parse(String(row?.created_at)) / 1000 < startedS || !Array.isArray(row?.tool_calls)) continue;
-    for (const call of row.tool_calls as Array<{ name?: string; args?: Record<string, unknown> }>) {
-      if (call?.name !== "run_command" || decode(call.args?.BypassSandbox) !== true) continue;
-      escalations.push(String(decode(call.args?.CommandLine) ?? JSON.stringify(call.args)));
-    }
-  }
-  return escalations;
+  return session ? escalationsSince(cliTranscriptPath(session), started) : null;
 }
 
 async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutcome> {

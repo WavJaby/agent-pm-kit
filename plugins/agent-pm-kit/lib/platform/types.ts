@@ -102,6 +102,7 @@ export interface DispatchedPlatform extends Platform {
   readonly deferStartup?: boolean;
   // no file of the platform's own carries private project rules: lib/project-rules.ts injects them at SessionStart
   readonly projectRulesByHook?: boolean;
-  merge(outputs: string[], event: HookEventName): string;
+  eventOf?(platformEvent: string, payload: Record<string, unknown>): { event: HookEventName; payload: Record<string, unknown> } | null;
+  merge(outputs: string[], event: HookEventName, payload?: Record<string, unknown>): string;
   startPayload(payload: Record<string, unknown>): Record<string, unknown> | null;
 }

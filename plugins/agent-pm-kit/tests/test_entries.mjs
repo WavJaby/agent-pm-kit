@@ -46,7 +46,7 @@ test("transcript_path reads and JSONL transcript parsing stay in platform adapte
   const transcriptMarker = /"compact_boundary"|"queued_command"|"tool_use"|"assistant"|\bisSidechain\b|\bisCompactSummary\b|transcript_full\.jsonl|rollout-|\bpromptText\b|\binputRecords\b|\btranscriptRecords\b/;
   const parsesTranscriptJsonl = (src) => /\bJSON\.parse\b/.test(src) && transcriptMarker.test(src);
   const transcriptClis = new Set([
-    "lib/worker-harness.ts", // headless worker CLI reads Codex rollout-*.jsonl and agy transcript_full.jsonl (out of S1 scope)
+    "lib/worker-harness.ts", // headless worker CLI reads Codex rollout-*.jsonl (out of S1 scope)
   ]);
   const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
     .filter((file) => {
@@ -152,8 +152,8 @@ test("hook entry without a platform logs one hook error and exits 0", () => with
   assert.match(errors[0].msg, /missing --platform/);
 }));
 
-test("unknown or unbuilt hook platforms log one hook error and exit 0", () => {
-  for (const platform of ["other", "antigravity"]) withHome(({ home, state, run }) => {
+test("unknown hook platforms log one hook error and exit 0", () => {
+  for (const platform of ["other"]) withHome(({ home, state, run }) => {
     const r = run(hook("bootstrap.mjs"), ["--platform", platform], { input: startPayload(home) });
     assert.equal(r.rc, 0, r.err);
     assert.equal(rows(path.join(state, "hook-errors.log")).length, 1);
