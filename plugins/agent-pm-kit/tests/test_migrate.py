@@ -3205,6 +3205,15 @@ class FastProbes(unittest.TestCase):
         with mock.patch.object(m22, "_open_requests", return_value=set()) as graph:
             self.assertFalse(m22.pending(root))
             graph.assert_called_once()
+        m33 = load_mig("0.1.33_req_record_retire")
+        with mock.patch("subprocess.run", side_effect=AssertionError("must not spawn subprocess")):
+            self.assertTrue(m33.pending(root))
+            self.assertEqual(m33.plan(root), ["docs/.agent/.ledger.jsonl: close req:2 -- migrated: cited as (req:2) in .agent/note.md"])
+        with open(os.path.join(docs, ".ledger.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": "commit", "node": "req:2", "sha": "0" * 40}) + "\n")
+        with mock.patch.object(m33, "_open_requests", return_value=set()) as graph:
+            self.assertFalse(m33.pending(root))
+            graph.assert_called_once()
         m20 = load_mig("0.1.20_personal_memory")
         p = m20._personal()
         mem = os.path.join(root, ".claude", "projects", "p1", "memory")
@@ -3772,6 +3781,103 @@ class MemoryRetire(unittest.TestCase):
         self.assertTrue(os.path.isfile(MEM_PLAYBOOK_PATH))
         self.assertEqual(self.r("docs/.agent/memory/M1.md"), text)
         self.assertIn(MEM_ID, self.listed())  # the guided entry stays pending until its playbook moves the entries
+
+
+REQ_RETIRE_ID = "0.1.33_req_record_retire"
+
+
+class ReqRecordRetire(unittest.TestCase):
+    """The shipped 0.1.33_req_record_retire through migrate.py: closes requests cited only via `(req:<n>)` in live or archived docs; skips bare citations, fenced blocks, already-closed rows, landed commits, and archived `at` docs; keeps unmerged commits."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="mig-req-retire-")
+        self.p = os.path.join(self.tmp, "proj")
+        os.makedirs(self.p)
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_TERMINAL_PROMPT": "0"}
+        for args in (("init", "-q", "-b", "main"), ("config", "user.name", "t"), ("config", "user.email", "t@example.invalid")):
+            subprocess.run(["git", *args], cwd=self.p, env=self.env, check=True)
+        self.w("README.md", "# demo\n")
+        subprocess.run(["git", "add", "README.md"], cwd=self.p, env=self.env, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=self.p, env=self.env, check=True)
+        self.main_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.p, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "checkout", "-q", "-b", "feat"], cwd=self.p, env=self.env, check=True)
+        self.w("feat.txt", "x\n")
+        subprocess.run(["git", "add", "feat.txt"], cwd=self.p, env=self.env, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "feat"], cwd=self.p, env=self.env, check=True)
+        self.feat_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.p, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=self.p, env=self.env, check=True)
+        self.w("docs/.agent/.project-docs", "")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def w(self, rel, text):
+        f = os.path.join(self.p, *rel.split("/"))
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout), r.stderr
+
+    def close_rows(self):
+        path = os.path.join(self.p, "docs", ".agent", ".ledger.jsonl")
+        with open(path, encoding="utf-8") as fh:
+            return [json.loads(ln) for ln in fh if ln.strip() and json.loads(ln).get("t") == "close"]
+
+    def test_closes_only_parenthesized_open_requests_and_is_idempotent(self):
+        rows = [
+            {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
+            {"t": "req", "id": "req:1", "text": "live recorded"},
+            {"t": "req", "id": "req:2", "text": "archived recorded"},
+            {"t": "req", "id": "req:3", "text": "bare only"},
+            {"t": "req", "id": "req:4", "text": "already closed"},
+            {"t": "close", "node": "req:4", "reason": "done"},
+            {"t": "req", "id": "req:5", "text": "landed commit"},
+            {"t": "commit", "node": "req:5", "sha": self.main_sha},
+            {"t": "req", "id": "req:6", "text": "unmerged commit"},
+            {"t": "commit", "node": "req:6", "sha": self.feat_sha},
+            {"t": "req", "id": "req:7", "text": "archived at", "at": ".agent/archive/plan/old.md#A1"},
+            {"t": "req", "id": "req:8", "text": "fenced only"},
+            {"t": "req", "id": "req:9", "text": "uncited"},
+        ]
+        self.w("docs/.agent/.ledger.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+        self.w("docs/.agent/plan/live.md", "---\nkind: plan\nstatus: live\n---\n# Live\n\n- done (req:1)\n- bare req:3\n- already (req:4)\n- landed (req:5)\n- unmerged (req:6)\n- archived-at (req:7)\n\n```\n(req:8)\n```\n")
+        self.w("docs/.agent/archive/plan/old.md", "---\nkind: plan\n---\n# Old\n\n## A1 Archived\n- kept (req:2)\n")
+        # decline 0.1.22 so only 0.1.33 runs and bare req:3 is left to verify 0.1.33 skips bare citations
+        rc, _, err = self.mig("decline", "0.1.22_req_citations")
+        self.assertEqual(rc, 0, err)
+        rc, listed, err = self.mig("list")
+        self.assertEqual(rc, 0, err)
+        self.assertIn(REQ_RETIRE_ID, [m["id"] for m in listed])
+        rc, plans, err = self.mig("plan", REQ_RETIRE_ID)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(plans[0]["lines"], [
+            "docs/.agent/.ledger.jsonl: close req:2 -- migrated: cited as (req:2) in .agent/archive/plan/old.md",
+            "docs/.agent/.ledger.jsonl: close req:1 -- migrated: cited as (req:1) in .agent/plan/live.md",
+            "docs/.agent/.ledger.jsonl: close req:6 -- migrated: cited as (req:6) in .agent/plan/live.md",
+        ])
+        rc, out, err = self.mig("apply", REQ_RETIRE_ID)
+        self.assertEqual(rc, 0, err)
+        self.assertIn(REQ_RETIRE_ID, out["applied"])
+        migrated = [(r["node"], r["reason"], r["session"]) for r in self.close_rows() if r.get("node") != "req:4"]
+        self.assertEqual(migrated, [
+            ("req:2", "migrated: cited as (req:2) in .agent/archive/plan/old.md", None),
+            ("req:1", "migrated: cited as (req:1) in .agent/plan/live.md", None),
+            ("req:6", "migrated: cited as (req:6) in .agent/plan/live.md", None),
+        ])
+        # rerun is a no-op
+        ledger_path = os.path.join(self.p, "docs", ".agent", ".ledger.jsonl")
+        with open(ledger_path, "rb") as fh:
+            before = fh.read()
+        rc, out2, err = self.mig("apply", REQ_RETIRE_ID)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out2.get("applied", []), [])
+        with open(ledger_path, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        rc, listed2, err = self.mig("list")
+        self.assertNotIn(REQ_RETIRE_ID, [m["id"] for m in listed2])
 
 
 if __name__ == "__main__":

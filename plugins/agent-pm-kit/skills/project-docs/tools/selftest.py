@@ -2275,6 +2275,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
         "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
         "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),
         "0.1.25_fold_decisions.py": (plugin / "migrations" / "0.1.25_fold_decisions.py", {"msg", "close"}),
+        "0.1.33_req_record_retire.py": (plugin / "migrations" / "0.1.33_req_record_retire.py", {"close"}),
     }
     found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
     doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]
@@ -2397,7 +2398,7 @@ def docs_around_words_leg(tmp: Path) -> None:
 
 
 def docs_request_leg(tmp: Path) -> None:
-    """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
+    """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by landing, implementer anomaly."""
     print("\nrec: requests, item state, commits, ledger lock, request nodes")
     root = tmp / "req-proj"
     topic = root / "docs" / PRIVATE / "plan" / "topic"
@@ -2495,7 +2496,7 @@ def docs_request_leg(tmp: Path) -> None:
         f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger", f"{PRIVATE}/plan/topic/q.md:3: cites `req:88`: no such request in the ledger"], str(g["findings"]))
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
     check("around a request node: kind column and the citing section", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P}#D6 L14" in p.stdout, p.stdout + p.stderr)
-    # a request at a section of an archived doc is closed (closed_by archived); one closed by a record line in a doc that was then archived stays closed; a live `at` stays open
+    # a request at a section of an archived doc is closed (closed_by archived); a `(req:<n>)` line in an archived doc no longer closes it; a live `at` stays open
     old_md = topic.parents[1] / "archive" / "plan" / "topic" / "old.md"
     old_md.write_text(old_md.read_text(encoding="utf-8") + "\nrecorded (req:91)\n", encoding="utf-8")
     before_rows = ledger.read_bytes()
@@ -2503,8 +2504,8 @@ def docs_request_leg(tmp: Path) -> None:
         for rid, at in (("req:90", f"{PRIVATE}/archive/plan/topic/old.md#A1"), ("req:91", None), ("req:92", N + "#D6")):
             f.write(json.dumps({"t": "req", "id": rid, "msg": "a1b2c3d4.00000099", "text": "archive probe", **({"at": at} if at else {})}) + "\n")
     arch = {n["id"]: (n["state"], n.get("closed_by")) for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] if n["id"] in ("req:90", "req:91", "req:92")}
-    check("graph: request `at` an archived doc -> closed by archived; closed by a record in an archived doc stays closed; live `at` open", arch == {
-        "req:90": ("closed", "archived"), "req:91": ("closed", f"{PRIVATE}/archive/plan/topic/old.md"), "req:92": ("open", None)}, str(arch))
+    check("graph: request `at` an archived doc -> closed by archived; `(req:91)` in an archived doc stays open; live `at` open", arch == {
+        "req:90": ("closed", "archived"), "req:91": ("open", None), "req:92": ("open", None)}, str(arch))
     p = tool("docs_graph.py", "around", "req:90", cwd=root)
     check("around an archived-closed request shows why", "archived" in p.stdout, p.stdout + p.stderr)
     ledger.write_bytes(before_rows)
@@ -2658,8 +2659,8 @@ def docs_request_leg(tmp: Path) -> None:
 
 
 def docs_request_policy_leg(tmp: Path) -> None:
-    """Bare request mentions stay references, record citations close, request decisions leave their parent open, and done closes need evidence."""
-    print("\nrequest policy: references, record citations, parent decisions, close evidence")
+    """Bare and parenthesized request mentions stay references, request decisions leave their parent open, and done closes need evidence."""
+    print("\nrequest policy: references, parent decisions, close evidence")
     root = tmp / "request-policy-proj"
     new_project(root)
     private = root / "docs" / PRIVATE
@@ -2695,8 +2696,10 @@ def docs_request_policy_leg(tmp: Path) -> None:
 
     p = rec({"msgs": {"policy01.00000002": [{"text": "second request"}]}})
     plan.write_text("---\nkind: plan\nstatus: live\n---\n# P\n\n## S1 Main\nManual record (req:2).\n", encoding="utf-8")
-    request = next(n for n in graph()["nodes"] if n["id"] == "req:2")
-    check("handwritten `(req:2)` record closes the request", p.returncode == 0 and request["state"] == "closed" and request["closed_by"].endswith("/plan/p.md") and "req:2" not in requests(), str(request))
+    state = graph()
+    request = next(n for n in state["nodes"] if n["id"] == "req:2")
+    check("handwritten `(req:2)` adds a cites edge and leaves the request open", p.returncode == 0 and request["state"] == "open" and "request req:2 open" in requests()
+          and any(e["from"].endswith("/plan/p.md#S1") and e["to"] == "req:2" and e["type"] == "cites" for e in state["edges"]), str(request))
 
     p = rec({"msgs": {"policy01.00000003": [{"text": "parent request"}]}})
     p2 = rec({"msgs": {"policy01.00000004": [{"ref": "req:3", "record": "accepted"}]}})
@@ -2950,7 +2953,7 @@ def docs_show_leg(tmp: Path) -> None:
     for sid, title, body in (("S1", "First", "State: queued"), ("S2", "Second", "State: queued"), ("S10", "Tenth", "State: queued"), ("S3", "Held", "State: held waiting for X"),
                              ("S4", "Ask", "State: ask which option?"), ("S5", "Manager", "State: manager approve the merge"), ("S8", "Landed", "State: queued"),
                              ("S9", "Held with commit", "State: held review owed"), ("S11", "Review", "body"), ("S12", "Gone", "body"), ("S13", "Thirteenth", "State: queued"),
-                             ("D1", "Decision", "! AWAY 2026-12-01: chose A -- manager away -- test\nCites (req:3) and `req:99`.")):  # (req:n) closes; a bare `req:n` only references
+                             ("D1", "Decision", "! AWAY 2026-12-01: chose A -- manager away -- test\nCites (req:3) and `req:99`.")):  # citations are references only; req:3 is closed by a ledger row below
         plan_lines += [f"## {sid} {title}", body, ""]
     (agent / P).write_text("\n".join(plan_lines), encoding="utf-8")
     cite_line = "\n".join(plan_lines).split("\n").index("Cites (req:3) and `req:99`.") + 1
@@ -2972,7 +2975,8 @@ def docs_show_leg(tmp: Path) -> None:
         {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
         {"t": "req", "id": "req:1", "text": "review me", "msg": "a1b2c3d4.00000001"},
         {"t": "req", "id": "req:2", "text": "open one", "msg": "a1b2c3d4.00000001", "at": f"{N}#D1"},
-        {"t": "req", "id": "req:3", "text": "closed by citation", "msg": "a1b2c3d4.00000001"},
+        {"t": "req", "id": "req:3", "text": "closed by ledger", "msg": "a1b2c3d4.00000001"},
+        {"t": "close", "node": "req:3", "reason": "done"},
         {"t": "msg", "key": "a1b2c3d4.00000001", "reqs": ["req:1", "req:2", "req:3"]},
         {"t": "dispatch", "id": "agent-run", "role": "implementer", "nodes": [f"{P}#S2"], "task": "build thing", "model": "sonnet"},
         {"t": "dispatch", "id": "agent-nonode", "task": "no nodes"},
@@ -4043,7 +4047,7 @@ def req_citation_migration_leg(tmp: Path) -> None:
           [(r["node"], r["reason"], r["session"]) for r in got] == [("req:1", "migrated: cited as req:1 in notes/a.md", None)], str(got))
     graph = json.loads(tool("docs_graph.py", "json", cwd=repo).stdout)
     state = {n["id"]: n.get("state") for n in graph["nodes"] if n.get("type") == "request"}
-    check("graph: req:1 closed, the uncited req:2 open, the recorded req:3 closed", state == {"req:1": "closed", "req:2": "open", "req:3": "closed"}, str(state))
+    check("graph: req:1 closed by 0.1.22, the uncited req:2 open, the parenthesized req:3 stays open until 0.1.33 runs", state == {"req:1": "closed", "req:2": "open", "req:3": "open"}, str(state))
     before = ledger.read_bytes()
     rc, out = migrate(repo, "apply", REQ_MIG)
     check("a second apply writes nothing and nothing is pending", rc == 0 and ledger.read_bytes() == before and migrate(repo, "plan", REQ_MIG)[1][0]["lines"] == [], str(out))

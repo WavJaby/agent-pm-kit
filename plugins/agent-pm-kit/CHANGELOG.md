@@ -2,6 +2,17 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+- Migration `0.1.33_req_record_retire` (project): appends a ledger `close` row (`migrated: cited as (req:<n>) in <doc>`) for every open request previously closed only by a parenthesized `(req:<n>)` line in a live or archived doc, so retiring doc-citation closure reopens nothing.
+
+### Changed
+- Retired doc-citation closure of requests (req:380): removed `REQ_RECORD` and its closure path in `docs_graph.py`. Bare `req:<n>` and parenthesized `(req:<n>)` citations in docs are both reference edges only; only ledger rows (`close`, fold, split, or a landed commit) or an archived `at` doc close a request. Updated `docs_state.py` help, `_project.py`, and `delegation-orchestrator` §7.
+
+### Action needed
+- Projects with requests closed only by `(req:<n>)` doc lines: run `migrate.py apply 0.1.33_req_record_retire` when session start offers it so those requests stay closed.
+
 ## [0.1.32] - 2026-12-18
 
 ### Added

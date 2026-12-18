@@ -18,7 +18,7 @@ Edges (from -> to):
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
   cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
-  cites     section|doc -> request  a `req:<n>` token in prose or an inline code span, from the innermost id'd section around it, else the doc (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
+  cites     section|doc -> request  a `req:<n>` token in prose or an inline code span, from the innermost id'd section around it, else the doc (fenced blocks and archive docs excluded); bare and parenthesized forms add reference edges only and never close a request
   folded    request -> request    a duplicate request folded into another (ledger `close` row with `into`; its messages and decisions move to the target)
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
@@ -50,7 +50,7 @@ Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the late
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
 Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first; the words are not in the graph: `around` reads them), `at` (node it concerns), `state` open | closed, `closed_by`
-  (first record citation, in an archived doc too; `archived`: its `at` node is in an archived doc; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
+  (`archived`: its `at` node is in an archived doc; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
   `texts` [{ts, text}] the replaced texts of a reword (a later `req` row with the same id: the last text wins);
   a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions; `decided` = the latest of them by ts;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
@@ -107,7 +107,6 @@ from _project import (
     RELATION_RESERVED as RESERVED,
     RELATION_TYPE,
     REQ_ID,
-    REQ_RECORD,
     SECTION_ID_BODY,
     SECTION_ID_END,
     doc_kind,
@@ -278,7 +277,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
             g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip())
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
-    for row in read_ledger(ledger_path(DOCS)):  # manager requests: ledger `req` rows are their only home; open until a fold, a split, a doc cites `(req:<n>)` or their commit lands (`close_by_landing`)
+    for row in read_ledger(ledger_path(DOCS)):  # manager requests: ledger `req` rows are their only home; open until a fold, a split, a `close` row, an archived `at` doc, or their commit lands (`close_by_landing`)
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
             g.node(row["id"], "request", text=row.get("text"), msgs=[row["msg"]] if row.get("msg") else None, at=(lookup(g, at) or at) if at else None, state="open")
@@ -322,20 +321,16 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         body = prose(text.replace("\r\n", "\n"))
         cited = prose(text.replace("\r\n", "\n"), spans=False).split("\n")  # ids are written in backticks: only fences are examples
         sections = _sections(text.replace("\r\n", "\n").removesuffix("\n").split("\n"))
+        archived = is_archived(doc)  # history: its citations make no edge and dangle nowhere (drift exempts archives the same way)
         for no, line in enumerate(body.split("\n"), 1):
-            archived = is_archived(doc)  # history: its citations make no edge and dangle nowhere (drift exempts archives the same way), but a `(req:<n>)` record line there stays a closure: archiving a doc must not reopen what it closed
-            record_ids = set(REQ_RECORD.findall(cited[no - 1]))
-            for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
-                rid = f"req:{n}"
-                if rid not in g.nodes:
-                    if not archived:
+            if not archived:
+                for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
+                    rid = f"req:{n}"
+                    if rid not in g.nodes:
                         g.findings.append(f"{doc}:{no}: cites `{rid}`: {UNKNOWN_REQUEST}")
-                    continue
-                if not archived:
+                        continue
                     sid = _owner(sections, no)  # innermost id'd section around the line: "what does this section link to" (docs_state.owed_lines)
                     g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rid, "cites", line=no)
-                if n in record_ids and g.nodes[rid]["state"] == "open":
-                    g.node(rid, "request", state="closed", closed_by=doc)
             for m in DOC_LINK.finditer(line):
                 target = resolve_doc(doc, m.group(1), known)
                 if target is None:
@@ -389,7 +384,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         elif "parent" in fields:
             g.findings.append(f"{doc}: parent: must be one doc path")
 
-    for n in g.nodes.values():  # a request whose `at` node lives in an archived doc: archiving = the plan is finished -> closed (a record or ledger close above wins)
+    for n in g.nodes.values():  # a request whose `at` node lives in an archived doc: archiving = the plan is finished -> closed (a ledger close above wins)
         at = g.nodes.get(n.get("at") or "")
         if n["type"] == "request" and n["state"] == "open" and at and is_archived(at.get("doc", at["id"])):
             n["state"], n["closed_by"] = "closed", "archived"
