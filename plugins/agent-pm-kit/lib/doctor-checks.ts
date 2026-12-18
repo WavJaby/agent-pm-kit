@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NODE_MIN } from "./node-guard.ts";
-import { codexHomes, docsPaths, findRoot, home, mainCheckout } from "./paths.ts";
+import { NAME, antigravityHomes, codexHomes, docsPaths, findRoot, home, mainCheckout } from "./paths.ts";
 import { generate } from "./project-rules.ts";
 import { replyLanguageOf } from "./options.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -56,6 +56,7 @@ const CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the C
 const trustFix: Fix = { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" };
 const hooksCodexStaticFix: Fix = { kind: "offer", action: `Run setup.py backup --platform codex, then setup.py hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
 const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
+const hooksAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py hooks --platform antigravity.", owner: "agent-pm-kit" };
 const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
 const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.py install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
@@ -658,6 +659,38 @@ const runRulesAntigravity = needsUv(async (ctx) => {
   return classifyRulesAntigravity(result, ctx);
 });
 
+export type AntigravityHome = { home: string; hooks: Record<string, unknown> | null };
+
+/** Own `agent-pm-kit` key (setup.json platforms."antigravity-hooks" {home: def}) present and enabled in each Antigravity home's config/hooks.json (~/.gemini and every T3 Code instance). */
+export function classifyAntigravityHooks(recorded: Record<string, unknown> | null, homes: readonly AntigravityHome[]): Outcome {
+  if (!homes.length) return { status: "not tested", reason: "no Antigravity home" };
+  const fold = (p: string): string => { const n = path.resolve(p).replace(/\\/g, "/"); return process.platform === "win32" ? n.toLowerCase() : n; };
+  const rec = new Map(Object.entries(recorded ?? {}).map(([h, def]) => [fold(h), def]));
+  const missing: string[] = [], drifted: string[] = [], disabled: string[] = [], unset: string[] = [];
+  for (const h of homes) {
+    const own = rec.get(fold(h.home));
+    if (!own) { unset.push(h.home); continue; }
+    const file = path.join(h.home, "config", "hooks.json");
+    const cur = h.hooks && typeof h.hooks === "object" && !Array.isArray(h.hooks) ? (h.hooks as Record<string, unknown>)[NAME] : undefined;
+    if (cur === undefined) { missing.push(file); continue; }
+    if (cur && typeof cur === "object" && !Array.isArray(cur) && (cur as Record<string, unknown>).enabled === false) { disabled.push(file); continue; }
+    if (!isDeepStrictEqual(cur, own)) drifted.push(file);
+  }
+  const detail = { missing, drifted, disabled, not_installed: unset };
+  if (missing.length) return { status: "fail", reason: `${missing.length} Antigravity hooks.json missing the ${NAME} key`, detail, fix: hooksAgyStaticFix };
+  if (drifted.length) return { status: "warn", reason: `${drifted.length} Antigravity hooks.json ${NAME} key differs from setup's record`, detail, fix: hooksAgyStaticFix };
+  if (disabled.length) return { status: "warn", reason: `${disabled.length} Antigravity hooks.json has ${NAME} disabled`, detail, fix: hooksAgyStaticFix };
+  if (unset.length === homes.length) return { status: "warn", reason: "Antigravity hooks not installed", detail, fix: hooksAgyStaticFix };
+  if (unset.length) return { status: "warn", reason: `Antigravity hooks not installed in ${unset.join(", ")}`, detail, fix: hooksAgyStaticFix };
+  return { status: "pass", reason: "hooks present" };
+}
+
+async function runHooksAntigravity(ctx: Ctx): Promise<Outcome> {
+  const homes = antigravityHomes().map((h) => ({ home: h, hooks: readJsonFile(path.join(h, "config", "hooks.json")) }));
+  const platforms = readJsonFile(path.join(ctx.state, "setup.json"))?.platforms as Record<string, unknown> | undefined;
+  return classifyAntigravityHooks((platforms?.["antigravity-hooks"] as Record<string, unknown> | undefined) ?? null, homes);
+}
+
 export function classifyConfigLinks(out: RunOutput, hasManifest: boolean, ctx?: FixCtx): Outcome {
   const refusal = migrationRefusal(out, ctx);
   if (refusal) return refusal;
@@ -1068,6 +1101,10 @@ const CORE_CHECKS: Check[] = [
   {
     id: "rules-antigravity", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
     symptoms: ["rules-not-followed"], fix: rulesAgyStaticFix, run: runRulesAntigravity,
+  },
+  {
+    id: "hooks-antigravity", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "session-note-missing"], fix: hooksAgyStaticFix, run: runHooksAntigravity,
   },
   {
     id: "config-links", group: "links", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,

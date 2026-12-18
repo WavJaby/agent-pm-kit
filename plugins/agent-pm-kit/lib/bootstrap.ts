@@ -16,7 +16,7 @@ import { hookError } from "./hook-errors.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { memoryNotice } from "./memory.ts";
 import { checkNow, deliverNotice } from "./migrations.ts";
-import { canonPath, findRoot, home, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
+import { NAME, canonPath, findRoot, home, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot, t3AntigravityInstances } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { t3Thread } from "./project-state.ts";
@@ -83,33 +83,43 @@ function syncRules(state: string, root: string): boolean {
 const PLATFORM_NAME: Record<string, string> = { antigravity: "Antigravity", codex: "Codex" };
 
 /** T3 Code instances without the config/rules.json entry for ~/.gemini/config/rules (= setup.py t3_status "missing" / "conflict"; one with its own config/rules/ is left out). */
-function t3Lacking(): string[] {
-  const base = path.join(home(), ".t3", "userdata", "providers", "antigravity");
+function t3RulesLacking(instances: readonly { id: string; dir: string }[]): string[] {
   const key = (p: string): string => (process.platform === "win32" ? canonPath(p).toLowerCase() : canonPath(p));
   const want = key(path.join(home(), ".gemini", "config", "rules"));
-  let ids: string[] = [];
-  try { ids = fs.readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { }
-  return ids.filter((id) => {
-    const cfg = path.join(base, id, "config");
+  return instances.filter(({ dir }) => {
+    const cfg = path.join(dir, "config");
     if (fs.existsSync(path.join(cfg, "rules"))) return false;
     const { entries } = readJson(path.join(cfg, "rules.json"));
     return !(Array.isArray(entries) && entries.some((e: any) => typeof e?.path === "string" && key(e.path) === want));
-  });
+  }).map(({ id }) => id);
 }
 
-/** Platform rules stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, and each Codex home whose override inputs changed but that sync cannot regenerate (codexStale blocked), and each T3 Antigravity instance lacking the rules entry. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
+/** T3 Code instances without an enabled agent-pm-kit key in config/hooks.json. */
+function t3HooksLacking(instances: readonly { id: string; dir: string }[]): string[] {
+  return instances.filter(({ dir }) => {
+    const own = readJson(path.join(dir, "config", "hooks.json"))?.[NAME];
+    return !(own && typeof own === "object" && !Array.isArray(own) && own.enabled !== false);
+  }).map(({ id }) => id);
+}
+
+/** Platform rules or hooks stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, each Codex home whose override inputs changed but that sync cannot regenerate (codexStale blocked), and each T3 Antigravity instance lacking the rules entry or hooks key. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
 function platformNudge(state: string, root: string): Notice | null {
   const done = readJson(path.join(state, "setup.json"));
   if (rulesSplitPending(state, done)) return null;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const mark = path.join(state, "platform-nudged");
   const details = new Set<string>();
+  const t3 = t3AntigravityInstances();
   for (const [p, name] of Object.entries(PLATFORM_NAME)) {
     const rec = done.platforms?.[p];
     if (rec?.choice !== "import") continue;
     if (rec.rules_sha !== shipped && !setUnchanged(root, done)) details.add(`${name}: rules written from an earlier rule set`); // texts only: syncRules applies them
     if (p === "codex" && codexStale(state, done).blocked.length) details.add(`${name}: AGENTS.override.md is missing or not setup's, and its inputs changed`);
-    if (p === "antigravity") for (const id of t3Lacking()) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
+    if (p === "antigravity") for (const id of t3RulesLacking(t3)) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
+  }
+  const agyHooks = done.platforms?.["antigravity-hooks"];
+  if (agyHooks && typeof agyHooks === "object" && Object.keys(agyHooks).length) {
+    for (const id of t3HooksLacking(t3)) details.add(`Antigravity: T3 Code instance ${id.slice(0, 8)} does not have the agent-pm-kit hooks`);
   }
   const list = [...details].join("; ");
   const digest = list ? createHash("sha256").update(list).digest("hex") : "";

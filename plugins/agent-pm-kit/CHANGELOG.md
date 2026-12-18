@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- Antigravity hooks: `setup.py hooks --platform antigravity [--remove]` writes the `agent-pm-kit` key (SessionStart, PreInvocation, PreToolUse, PostToolUse, Stop -> `node "<state>/launch.mjs" hook <Event> --platform antigravity`, foreign keys untouched) into `~/.gemini/config/hooks.json` and every T3 Code Antigravity instance's `config/hooks.json`, recording them in `setup.json`; bootstrap nudges when a new T3 instance lacks the hooks, and doctor row `hooks-antigravity` checks each home.
 - Migration `0.1.33_req_record_retire` (project): appends a ledger `close` row (`migrated: cited as (req:<n>) in <doc>`) for every open request previously closed only by a parenthesized `(req:<n>)` line in a live or archived doc, so retiring doc-citation closure reopens nothing.
 
 ### Changed

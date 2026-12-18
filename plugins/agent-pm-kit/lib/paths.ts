@@ -33,6 +33,23 @@ export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
   return [...out.values()];
 }
 
+/** T3 Code Antigravity provider instances (~/.t3/userdata/providers/antigravity/<id>), sorted by id. */
+export function t3AntigravityInstances(): { id: string; dir: string }[] {
+  const base = path.join(home(), ".t3", "userdata", "providers", "antigravity");
+  try {
+    return readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => ({ id: d.name, dir: path.join(base, d.name) })).sort((a, b) => a.id.localeCompare(b.id));
+  } catch {
+    return [];
+  }
+}
+
+/** Antigravity homes that carry config/hooks.json: ~/.gemini (when present) plus each T3 Code Antigravity instance. */
+export function antigravityHomes(): string[] {
+  const global = path.join(home(), ".gemini");
+  const hasDir = (p: string): boolean => { try { return statSync(p).isDirectory(); } catch { return false; } };
+  return [...(hasDir(global) ? [global] : []), ...t3AntigravityInstances().map((i) => i.dir)];
+}
+
 // Docs layout, the JS half of _project.py's table. Values are docs-relative posix paths: docs/ is the corpus root, docs/.agent/ the private half (its own local git repo).
 // test_parity.py compares the whole object: a key added here needs its Python name in _project.py. PUBLIC_KINDS is sorted for that comparison.
 const PRIVATE = ".agent";

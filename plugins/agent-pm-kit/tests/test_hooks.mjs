@@ -623,6 +623,29 @@ test("bootstrap: an imported Antigravity record nudges for a T3 instance lacking
   assert.equal(ctx(), ""); // once
 }));
 
+test("bootstrap: recorded Antigravity hooks nudge for a T3 instance lacking the agent-pm-kit hook key", () => withHome(({ home, state, run, write }) => {
+  const ctx = () => {
+    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+    assert.equal(r.rc, 0, r.err);
+    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+  };
+  const shipped = rulesSha(PLUGIN, []);
+  const inst = ".t3/userdata/providers/antigravity";
+  write(`.${NAME}/setup.json`, {
+    version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: [],
+    platforms: { "antigravity-hooks": { [path.join(home, ".gemini")]: { SessionStart: [] } } },
+  });
+  ctx();
+  joinMigrate(state, home);
+  write(`${inst}/aaaa00000001/config/hooks.json`, { "other-hook": {}, [NAME]: { SessionStart: [] } });
+  assert.equal(ctx(), ""); // has agent-pm-kit key
+  write(`${inst}/bbbb00000002/config/hooks.json`, { "other-hook": {} });
+  const text = ctx();
+  assert.match(text, /Antigravity: T3 Code instance bbbb0000 does not have the agent-pm-kit hooks/);
+  assert.doesNotMatch(text, /aaaa0000/);
+  assert.equal(ctx(), ""); // once
+}));
+
 // A fake plugin root holding only what the launcher table reaches, so each runner is exercised without S3/S5/S10 files.
 function fakeRoot(home) {
   const r = path.join(home, "fake-root");

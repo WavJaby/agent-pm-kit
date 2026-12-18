@@ -15,6 +15,7 @@ import {
   classifyPersonalStore,
   classifyReplyLanguage,
   classifyRoutingOffer,
+  classifyAntigravityHooks,
   classifyRulesAntigravity,
   classifyCodexHooks,
   codexHookHash,
@@ -277,6 +278,7 @@ test("registry order: migrations follows hook-errors, the other checks follow in
     "rules-codex",
     "hooks-codex",
     "rules-antigravity",
+    "hooks-antigravity",
     "config-links",
     "scheduled-jobs",
     "personal-store",
@@ -542,6 +544,56 @@ test("classifyCodexHooks: a changed command under a stored hash warns modified; 
   assert.deepEqual(legacy.detail.unverifiable, [`${file} Stop`]);
 });
 
+test("classifyAntigravityHooks: not tested, pass beside foreign keys, missing fail, drifted/disabled/unset warn", () => {
+  const globalHome = path.resolve("/fake/gemini");
+  const t3Home = path.resolve("/fake/t3/aaaa00000001");
+  const gFile = path.join(globalHome, "config", "hooks.json");
+  const tFile = path.join(t3Home, "config", "hooks.json");
+  const def = {
+    SessionStart: [{ type: "command", command: 'node "/s/launch.mjs" hook SessionStart --platform antigravity', timeout: 140 }],
+    PreToolUse: [{ matcher: "", hooks: [{ type: "command", command: 'node "/s/launch.mjs" hook PreToolUse --platform antigravity', timeout: 140 }] }],
+  };
+  const rec = { [globalHome]: def, [t3Home]: def };
+  assert.equal(classifyAntigravityHooks(rec, []).status, "not tested");
+  assert.equal(classifyAntigravityHooks(rec, [
+    { home: globalHome, hooks: { "foreign-hook": { SessionStart: [] }, "agent-pm-kit": def } },
+    { home: t3Home, hooks: { "agent-pm-kit": def } },
+  ]).status, "pass");
+  const missing = classifyAntigravityHooks(rec, [
+    { home: globalHome, hooks: { "foreign-hook": {} } },
+    { home: t3Home, hooks: { "agent-pm-kit": def } },
+  ]);
+  assert.equal(missing.status, "fail");
+  assert.deepEqual(missing.detail.missing, [gFile]);
+  const drifted = classifyAntigravityHooks(rec, [
+    { home: globalHome, hooks: { "agent-pm-kit": { SessionStart: [] } } },
+    { home: t3Home, hooks: { "agent-pm-kit": def } },
+  ]);
+  assert.equal(drifted.status, "warn");
+  assert.deepEqual(drifted.detail.drifted, [gFile]);
+  const disabled = classifyAntigravityHooks(rec, [
+    { home: globalHome, hooks: { "agent-pm-kit": { ...def, enabled: false } } },
+    { home: t3Home, hooks: { "agent-pm-kit": def } },
+  ]);
+  assert.equal(disabled.status, "warn");
+  assert.deepEqual(disabled.detail.disabled, [gFile]);
+  const none = classifyAntigravityHooks(null, [{ home: globalHome, hooks: null }]);
+  assert.equal(none.status, "warn");
+  assert.equal(none.reason, "Antigravity hooks not installed");
+  assert.match(none.fix.action, /setup\.py hooks --platform antigravity/);
+  const partial = classifyAntigravityHooks({ [globalHome]: def }, [
+    { home: globalHome, hooks: { "agent-pm-kit": def } },
+    { home: t3Home, hooks: null },
+  ]);
+  assert.equal(partial.status, "warn");
+  assert.deepEqual(partial.detail.not_installed, [t3Home]);
+  assert.match(partial.reason, /not installed in/);
+  assert.equal(classifyAntigravityHooks(rec, [
+    { home: globalHome, hooks: { "agent-pm-kit": def } },
+    { home: t3Home, hooks: null },
+  ]).detail.missing[0], tFile);
+});
+
 test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), warn, fail conflict, unparseable", () => {
   const absent = classifyRulesAntigravity({ status: 0, stdout: JSON.stringify({ present: false }), stderr: "" }, FAKE_CTX);
   assert.equal(absent.status, "not tested");
@@ -787,7 +839,7 @@ test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
 });
 
 test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () => withHome(({ run }) => {
-  const ids = ["migrations", "rules-claude", "rules-codex", "rules-antigravity", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
+  const ids = ["migrations", "rules-claude", "rules-codex", "rules-antigravity", "hooks-antigravity", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
   const result = run(ENTRY, ["--check", ids.join(",")]);
   assert.equal(result.rc, 0, result.err);
   const byId = new Map(JSON.parse(result.out).checks.map((row) => [row.id, row]));
@@ -796,6 +848,7 @@ test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () =
   assert.equal(byId.get("rules-claude").reason, "setup not run");
   assert.equal(byId.get("rules-codex").status, "not tested");
   assert.equal(byId.get("rules-antigravity").status, "not tested");
+  assert.equal(byId.get("hooks-antigravity").status, "not tested");
   assert.equal(byId.get("config-links").status, "pass");
   assert.equal(byId.get("config-links").reason, "one config dir");
   assert.ok(byId.get("scheduled-jobs").status === "pass" || byId.get("scheduled-jobs").status === "warn", JSON.stringify(byId.get("scheduled-jobs")));

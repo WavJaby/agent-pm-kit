@@ -36,9 +36,13 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
   compare lists `older_pm_kit` sections of the user's files (match same | differs); apply refuses while a `same` one is loaded; drop-old removes them (+ --sections named differs ones) on the user's yes.
   A file at setup's path that setup did not write = conflict, rc 1, nothing changed; a failed write puts every file of that apply back. backup --platform saves every file setup may write; `restore DIR` undoes.
-`hooks --platform codex [--remove]`: per Codex home, appends one group per dispatcher event (SessionStart UserPromptSubmit PreToolUse PostToolUse PreCompact Stop) at the end of that event's list in <home>/hooks.json,
-  command `node "<state>/launch.mjs" hook <Event> --platform codex`, timeout CODEX_HOOK_TIMEOUT; foreign groups and their positions unchanged; idempotent; records them in setup.json platforms."codex-hooks";
-  --remove deletes only recorded groups. Backup first. Never writes config.toml [hooks.state]: the user trusts the 6 hooks once (output "next": Codex CLI /hooks or the app's Settings > Hooks).
+`hooks --platform codex|antigravity [--remove]`:
+  codex: per Codex home, appends one group per dispatcher event (SessionStart UserPromptSubmit PreToolUse PostToolUse PreCompact Stop) at the end of that event's list in <home>/hooks.json,
+    command `node "<state>/launch.mjs" hook <Event> --platform codex`, timeout HOOK_TIMEOUT; foreign groups and their positions unchanged; idempotent; records them in setup.json platforms."codex-hooks";
+    --remove deletes only recorded groups. Backup first. Never writes config.toml [hooks.state]: the user trusts the 6 hooks once (output "next": Codex CLI /hooks or the app's Settings > Hooks).
+  antigravity: per Antigravity home (~/.gemini when present, plus every T3 Code instance), writes the named `agent-pm-kit` key (SessionStart PreInvocation PreToolUse PostToolUse Stop,
+    command `node "<state>/launch.mjs" hook <Event> --platform antigravity`, timeout HOOK_TIMEOUT, matcher "" on tool events) into <home>/config/hooks.json; foreign keys untouched; idempotent;
+    records them in setup.json platforms."antigravity-hooks"; --remove deletes only the recorded `agent-pm-kit` key. Backup first.
 `own-rules scan`: read-only JSON, one row per section of the person's global instruction files on every target (Claude config dirs, Codex homes, Antigravity; kit files and the generated override excluded):
   {key "<platform>:<path>#<title>", platform, paths (hard-linked names), title, sha, text, recorded, state new | changed | answered (setup.json "own_rules"), twins (same text), rivals (same title, other text), signals}.
 `language [TAG]`: writes <state>/options.json reply_language, the one source every platform's hooks and tools read (other keys kept); no TAG shows it; TAG a BCP-47 tag (en, zh-TW), "" = none.
@@ -62,7 +66,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 
 Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--writable-root; state-notes also creates <state>/state-notes/),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json (hooks)}, <t3 instance>/config/{rules.json,hooks.json (hooks)}, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--writable-root; state-notes also creates <state>/state-notes/),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
@@ -1501,9 +1505,9 @@ def platform_remove(plat):
 # `<hooks file>:<event_snake>:<group i>:<handler j>` in config.toml [hooks.state] -> command + timeout fixed, groups only appended (an insert shifts a foreign group's i
 # and drops its trust); plugin updates never re-ask. [hooks.state] is the user's consent: never written here.
 CODEX_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop")
-CODEX_HOOK_ENTRY_MAX = 130  # largest per-entry timeout in hooks/hooks.json (Stop entries) = the dispatcher's own outer bound (hook-run.ts outerTimeoutSec); selftest checks it
-CODEX_HOOK_START = 10  # node start + dispatcher load + merge around the parallel entries: P6 measured hooks <= 3 ms inside node, node start unmeasured -> the smallest entry timeout in hooks.json as margin
-CODEX_HOOK_TIMEOUT = CODEX_HOOK_ENTRY_MAX + CODEX_HOOK_START  # seconds; a change re-asks trust for all 6 groups
+HOOK_ENTRY_MAX = 130  # largest per-entry timeout in hooks/hooks.json (Stop entries) = the dispatcher's own outer bound (hook-run.ts outerTimeoutSec); selftest checks it
+HOOK_START = 10  # node start + dispatcher load + merge around the parallel entries: P6 measured hooks <= 3 ms inside node, node start unmeasured -> the smallest entry timeout in hooks.json as margin
+HOOK_TIMEOUT = HOOK_ENTRY_MAX + HOOK_START  # seconds; shared by Codex and Antigravity dispatcher hooks (on Codex, a change re-asks trust for all 6 groups)
 # Past a handler's additionalContextLimit Codex writes its additionalContext to a temp file and gives the model a truncated preview (unset = 2,500; 0 = never; codex-rs/hooks/src/output_spill.rs).
 # hooks.json key `additionalContextLimit`: codex-rs/protocol/src/hooks.rs HookHandlerConfig::Command; tokens = UTF-8 bytes / 4 (codex-rs/utils/string/src/truncate.rs approx_token_count).
 # The dispatcher merges every entry of an event into one output -> one limit holds them all. Measured PM first-prompt note, every rule module, full ledger: 3,665 tokens English, 5,958 Chinese; a live run 4,327.
@@ -1512,11 +1516,13 @@ CODEX_HOOK_TIMEOUT = CODEX_HOOK_ENTRY_MAX + CODEX_HOOK_START  # seconds; a chang
 CODEX_CONTEXT_LIMIT = 12_000
 CODEX_CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")  # the events that emit additionalContext; on PreCompact / Stop Codex warns and ignores the key (hooks/src/engine/discovery.rs)
 CODEX_TRUST_STEP = "trust the agent-pm-kit hooks once per Codex home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks"
+AGY_HOOK_EVENTS = ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
+AGY_TOOL_EVENTS = ("PreToolUse", "PostToolUse")  # matcher groups; non-tool events hold handler lists directly
 
 
 def codex_hook_group(event):
     state = state_root().replace("\\", "/")
-    handler = {"type": "command", "command": f'node "{state}/launch.mjs" hook {event} --platform codex', "timeout": CODEX_HOOK_TIMEOUT}
+    handler = {"type": "command", "command": f'node "{state}/launch.mjs" hook {event} --platform codex', "timeout": HOOK_TIMEOUT}
     if event in CODEX_CONTEXT_EVENTS:
         handler["additionalContextLimit"] = CODEX_CONTEXT_LIMIT
     return {"hooks": [handler]}
@@ -1583,10 +1589,84 @@ def codex_hooks(remove=False):
     return out
 
 
+def agy_hook_homes():
+    """Antigravity homes that carry config/hooks.json: ~/.gemini (when present, for agy CLI/App/IDE) plus every T3 Code instance (T3 reads only its instance file)."""
+    return ([gemini_dir()] if os.path.isdir(gemini_dir()) else []) + t3_instances()
+
+
+def agy_hooks_file(h):
+    return os.path.join(h, "config", "hooks.json")
+
+
+def agy_hook_def():
+    state = state_root().replace("\\", "/")
+    out = {}
+    for ev in AGY_HOOK_EVENTS:
+        handler = {"type": "command", "command": f'node "{state}/launch.mjs" hook {ev} --platform antigravity', "timeout": HOOK_TIMEOUT}
+        out[ev] = [{"matcher": "", "hooks": [handler]}] if ev in AGY_TOOL_EVENTS else [handler]
+    return out
+
+
+def agy_hooks(remove=False):
+    """`hooks --platform antigravity [--remove]`: writes the named `agent-pm-kit` key into each home's config/hooks.json (~/.gemini and every T3 instance), keeping foreign keys untouched;
+    records each home's definition in setup.json platforms."antigravity-hooks" {home: def}. --remove deletes only the recorded key (and removes an empty file).
+    Unparseable JSON, non-object JSON, or an unrecorded `agent-pm-kit` key = conflict, that home untouched. Backup first; `restore DIR` undoes."""
+    homes = agy_hook_homes()
+    if not homes:
+        return {"present": False}
+    rec = dict(platforms_record().get("antigravity-hooks") or {})
+    out = {"backup": backup_files([agy_hooks_file(h) for h in homes]), "homes": [], "conflicts": []}
+    want = None if remove else agy_hook_def()
+    for h in homes:
+        p = agy_hooks_file(h)
+        key = os.path.abspath(h)
+        raw = read_bytes(p)
+        try:
+            doc = json.loads(raw.decode("utf-8-sig")) if raw and raw.strip() else {}
+            if not isinstance(doc, dict):
+                raise ValueError("hooks.json is not a JSON object")
+        except ValueError as e:
+            out["conflicts"].append({"path": p, "status": "conflict", "error": str(e)[:200]})
+            continue
+        old = rec.get(key)
+        row = {"home": h, "file": p, "status": "absent"}
+        if remove:
+            if old is not None and doc.get(NAME) == old:
+                del doc[NAME]
+                row["status"] = "removed"
+                if doc:
+                    write_bytes(p, (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+                elif os.path.exists(p):
+                    os.remove(p)
+            rec.pop(key, None)
+        elif doc.get(NAME) == want:
+            row["status"] = "same"
+            rec[key] = want
+        elif NAME not in doc:
+            doc[NAME] = want
+            row["status"] = "added"
+            rec[key] = want
+            write_bytes(p, (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        elif old is not None and doc.get(NAME) == old:
+            doc[NAME] = want
+            row["status"] = "replaced"
+            rec[key] = want
+            write_bytes(p, (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        else:
+            out["conflicts"].append({"path": p, "status": "conflict", "error": f"{NAME} key exists and was not written by setup"})
+            continue
+        out["homes"].append(row)
+    if remove:
+        for k in [k for k in rec if not os.path.exists(agy_hooks_file(k))]:
+            rec.pop(k, None)
+    save_platform("antigravity-hooks", rec or None)
+    return out
+
+
 def platform_targets(plat):
     """-> every path setup may write for plat: what backup --platform saves."""
     if plat == "antigravity":
-        return user_files(plat) + list(agy_paths().values()) + [t3_manifest(d) for d in t3_instances()]
+        return user_files(plat) + list(agy_paths().values()) + [t3_manifest(d) for d in t3_instances()] + [agy_hooks_file(h) for h in agy_hook_homes()]
     return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"), codex_hooks_file(h))]
 
 
@@ -2634,7 +2714,7 @@ def codex_hooks_selftest(ok, run):
     events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"]  # spec (plan S2 H1), written out
     with open(os.path.join(PLUGIN_ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
         touts = [x["timeout"] for gs in json.load(f)["hooks"].values() for g in gs for x in g["hooks"] if "timeout" in x]
-    ok(CODEX_HOOK_ENTRY_MAX == max(touts) and CODEX_HOOK_START == min(touts), f"codex hooks: timeout constants drifted from hooks/hooks.json {sorted(set(touts))}")
+    ok(HOOK_ENTRY_MAX == max(touts) and HOOK_START == min(touts), f"codex hooks: timeout constants drifted from hooks/hooks.json {sorted(set(touts))}")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         ok(run(h, "hooks", "--platform", "codex") == {"present": False}, "codex hooks absent: not present")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
@@ -2682,6 +2762,54 @@ def codex_hooks_selftest(ok, run):
         write_bytes(p, b"{not json")
         c = run(h, "hooks", "--platform", "codex", rc=1)
         ok(read_bytes(p) == b"{not json" and c["conflicts"][0]["path"] == p, f"codex hooks: conflict {c}")
+
+
+def agy_hooks_selftest(ok, run):
+    """hooks --platform antigravity on temp ~/.gemini + temp T3 instance: absent; write both beside foreign keys; rerun idempotent; update replaces in place; --remove deletes only ours; conflicts untouched."""
+    events = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"]  # spec (plan S3 H3), written out
+    tool_events = {"PreToolUse", "PostToolUse"}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        ok(run(h, "hooks", "--platform", "antigravity") == {"present": False}, "agy hooks absent: not present")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        g_home = os.path.join(h, ".gemini")
+        t3_home = os.path.join(h, ".t3", "userdata", "providers", "antigravity", "aaaa00000001")
+        os.makedirs(os.path.join(g_home, "config"))
+        os.makedirs(os.path.join(t3_home, "config"))
+        gp, tp = os.path.join(g_home, "config", "hooks.json"), os.path.join(t3_home, "config", "hooks.json")
+        foreign_g = {"other-hook": {"SessionStart": [{"type": "command", "command": "other-cmd"}]}}
+        write_bytes(gp, json.dumps(foreign_g).encode())
+        a = run(h, "hooks", "--platform", "antigravity")
+        state = os.path.join(h, f".{NAME}").replace("\\", "/")
+        def want_ev(ev):
+            hd = {"type": "command", "command": f'node "{state}/launch.mjs" hook {ev} --platform antigravity', "timeout": HOOK_TIMEOUT}
+            return [{"matcher": "", "hooks": [hd]}] if ev in tool_events else [hd]
+        want = {ev: want_ev(ev) for ev in events}
+        ok(os.path.isdir(a.get("backup", "")) and [r["status"] for r in a["homes"]] == ["added", "added"], f"agy hooks add: {a}")
+        ok(read_json(gp) == {**foreign_g, NAME: want} and read_json(tp) == {NAME: want}, f"agy hooks files: {read_json(gp)} {read_json(tp)}")
+        rec = read_json(os.path.join(h, f".{NAME}", "setup.json"))["platforms"]["antigravity-hooks"]
+        ok(rec == {os.path.abspath(g_home): want, os.path.abspath(t3_home): want}, f"agy hooks record: {rec}")
+        b1, b2 = read_bytes(gp), read_bytes(tp)
+        idem = run(h, "hooks", "--platform", "antigravity")
+        ok([r["status"] for r in idem["homes"]] == ["same", "same"] and read_bytes(gp) == b1 and read_bytes(tp) == b2, f"agy hooks rerun: {idem}")
+        # simulated older recorded definition -> replaced in place, foreign key kept
+        old = {ev: [{**g, "hooks": [{**g["hooks"][0], "timeout": 30}]}] if ev in tool_events else [{**g, "timeout": 30}] for ev, [g] in want.items()}
+        rp = os.path.join(h, f".{NAME}", "setup.json")
+        s = read_json(rp)
+        write_bytes(gp, json.dumps({**foreign_g, NAME: old}).encode())
+        s["platforms"]["antigravity-hooks"][os.path.abspath(g_home)] = old
+        write_bytes(rp, json.dumps(s).encode())
+        upd = run(h, "hooks", "--platform", "antigravity")
+        ok([r["status"] for r in upd["homes"]] == ["replaced", "same"] and read_json(gp) == {**foreign_g, NAME: want}, f"agy hooks replace: {upd}")
+        # --remove deletes only ours: foreign key kept in global, empty T3 file removed, record cleared
+        rem = run(h, "hooks", "--platform", "antigravity", "--remove")
+        ok([r["status"] for r in rem["homes"]] == ["removed", "removed"] and read_json(gp) == foreign_g and not os.path.exists(tp), f"agy hooks remove: {rem}")
+        ok("antigravity-hooks" not in (read_json(rp).get("platforms") or {}), "agy hooks remove: record kept")
+        # conflicts: unparseable JSON + unrecorded agent-pm-kit key left untouched
+        write_bytes(gp, b"{not json")
+        unrec = {NAME: {"SessionStart": [{"type": "command", "command": "custom"}]}}
+        write_bytes(tp, json.dumps(unrec).encode())
+        c = run(h, "hooks", "--platform", "antigravity", rc=1)
+        ok(read_bytes(gp) == b"{not json" and read_json(tp) == unrec and {x["path"] for x in c["conflicts"]} == {gp, tp}, f"agy hooks conflicts: {c}")
 
 
 def modules_selftest(ok, run):
@@ -3423,6 +3551,7 @@ def selftest():
     rules_link_selftest(ok, run)
     platforms_selftest(ok, run)
     codex_hooks_selftest(ok, run)
+    agy_hooks_selftest(ok, run)
     personal_selftest(ok, run)
     modules_selftest(ok, run)
     group_selftest(ok, run)
@@ -3435,7 +3564,7 @@ def selftest():
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex hooks, personal store, own-rules scan")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex and Antigravity hooks, personal store, own-rules scan")
     return 1 if fails else 0
 
 
@@ -3499,7 +3628,7 @@ def main():
     ap.add_argument("--fail-write", action="append", default=[], help=argparse.SUPPRESS)  # selftest: a write to this path raises (restore path)
     ap.add_argument("--project", help="memory: the project's main checkout root (default: cwd)")
     ap.add_argument("--files", default="", help="memory delete: comma-separated files from `memory list`")
-    ap.add_argument("--remove", action="store_true", help="hooks --platform codex: delete only the groups setup recorded")
+    ap.add_argument("--remove", action="store_true", help="hooks --platform codex|antigravity: delete only the hooks setup recorded")
     ap.add_argument("--selftest", action="store_true", help="fixture homes in temp dirs; never touches the real config dir")
     a = ap.parse_args()
     if a.selftest:
@@ -3516,9 +3645,9 @@ def main():
     if a.remove and a.mode != "hooks":
         ap.error("--remove goes with hooks")
     if a.mode == "hooks":
-        if a.platform != "codex":
-            ap.error("hooks needs --platform codex (Claude and Antigravity load the plugin's own hooks)")
-        out = codex_hooks(a.remove)
+        if a.platform not in ("codex", "antigravity"):
+            ap.error("hooks needs --platform codex or --platform antigravity (Claude loads the plugin's own hooks)")
+        out = codex_hooks(a.remove) if a.platform == "codex" else agy_hooks(a.remove)
         emit(out)
         return 1 if out.get("conflicts") else 0
     if a.platform != "claude" and a.mode in ("backup", "compare", "apply", "remove", "settings", "drop-old"):
