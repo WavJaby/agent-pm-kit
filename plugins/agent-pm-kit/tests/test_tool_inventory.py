@@ -118,6 +118,29 @@ class SkillInventory(unittest.TestCase):
             (skill / "SKILL.md").write_text(text.replace(text.split("\n")[2], "description:"), encoding="utf-8")
             self.assertIn("no frontmatter description", self.run_tool(root, "--check").stdout)
 
+    def test_check_reads_agents_instruction_files_and_skips_generated_claude(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            root = Path(d)
+            tools = root / "plugins" / "agent-pm-kit" / "skills" / "project-docs" / "tools"
+            tools.mkdir(parents=True)
+            for name in TOOL_FILES:
+                shutil.copy2(TOOLS / name, tools / name)
+            shared = root / "plugins" / "agent-pm-kit" / "skills" / "delegation-orchestrator" / "scripts"
+            shared.mkdir(parents=True)
+            shutil.copy2(PATHS, shared / "_paths.py")
+            (root / ".agents" / "rules").mkdir(parents=True)
+            (root / ".agents" / "AGENTS.md").write_text("## Script inventory\nSupports --ghost-agents.\n", encoding="utf-8")
+            (root / ".agents" / "rules" / "r.md").write_text("## Script inventory\nSupports --ghost-rule.\n", encoding="utf-8")
+            (root / ".claude").mkdir(parents=True)
+            (root / ".claude" / "CLAUDE.md").write_text("## Script inventory\nSupports --ghost-generated.\n", encoding="utf-8")
+            _git(root, "init", "-q")
+
+            checked = self.run_tool(root, "--check")
+            self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+            self.assertIn(".agents/AGENTS.md: `--ghost-agents`", checked.stdout)
+            self.assertIn(".agents/rules/r.md: `--ghost-rule`", checked.stdout)
+            self.assertNotIn("--ghost-generated", checked.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

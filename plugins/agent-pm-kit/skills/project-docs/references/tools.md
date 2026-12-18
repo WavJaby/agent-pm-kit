@@ -47,7 +47,7 @@ Enforced by `tool_inventory.py --check`, which exits 1 on: no docstring, a first
 
 ### A flag the instruction file names and no tool has
 
-`--check` also reads the project's `CLAUDE.md` / `AGENTS.md` and reports every `--flag` inside its **Script inventory** section that no tool defines. A phantom flag reads as a check that runs.
+`--check` also reads the project's instruction files (root `CLAUDE.md` / `AGENTS.md`, `.agents/AGENTS.md`, `.agents/rules/*.md`; generated `.claude/CLAUDE.md` excluded) and reports every `--flag` inside any **Script inventory** section that no tool defines. A phantom flag reads as a check that runs.
 
 No hand-kept exception list; instead:
 

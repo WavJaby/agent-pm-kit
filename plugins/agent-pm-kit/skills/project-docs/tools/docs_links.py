@@ -19,7 +19,7 @@ Each citation resolves to one state:
   LINE        `path#12`: line citation, refused -- cite `path#Symbol`
 
 A mention whose path never existed is silent (a plan names files not yet built). Default doc set: every live doc (not under `archive/`, `status` not
-done/superseded) + `CLAUDE.md` / `AGENTS.md`; docs named on the command line are checked regardless of status.
+done/superseded) + project instruction files (root `CLAUDE.md` / `AGENTS.md`, `.agents/AGENTS.md`, `.agents/rules/*.md`; generated `.claude/CLAUDE.md` excluded); docs named on the command line are checked regardless of status.
 
 `code_at: <sha>` (frontmatter) = the code commit the doc was last reviewed against. `affirm DOC` sets it to HEAD (or `--at REV`) only when every
 citation then resolves OK and no cited path has uncommitted changes: a doc is never ahead of the code it describes.
@@ -45,7 +45,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, is_archived, repo_root
+from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, instruction_files, is_archived, repo_root
 from docs_drift import _docs
 
 if TYPE_CHECKING:
@@ -92,7 +92,7 @@ def citations(path: Path, text: str) -> list[Citation]:
 
 
 def default_docs() -> list[Path]:
-    return [p for p in [*_docs(), *(ROOT / n for n in ("CLAUDE.md", "AGENTS.md"))] if p.is_file() and live(p, p.read_text(encoding="utf-8", errors="ignore"))]
+    return [p for p in [*_docs(), *instruction_files(ROOT)] if p.is_file() and live(p, p.read_text(encoding="utf-8", errors="ignore"))]
 
 
 def named_doc(name: str) -> Path:
@@ -331,7 +331,7 @@ def main() -> int:
     parser.add_argument("--code-root", metavar="DIR", help=f"code checkout the docs cite (default: docs/{CODE_ROOT} or the project root)")
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("check", help="resolve citations; exit 1 when any is not OK")
-    c.add_argument("docs", nargs="*", help="docs to check (path, docs-relative or root-relative); default: every live doc + CLAUDE.md/AGENTS.md")
+    c.add_argument("docs", nargs="*", help="docs to check (path, docs-relative or root-relative); default: every live doc + project instruction files")
     c.add_argument("--since", metavar="BASE", help="only paths changed in BASE..work tree; BASE is also the baseline of docs without code_at")
     c.add_argument("--json", action="store_true", help="every row as JSON (for the docs graph)")
     c.add_argument("--all", action="store_true", help="print OK rows too")

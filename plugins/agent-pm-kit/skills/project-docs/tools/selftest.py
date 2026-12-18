@@ -1430,7 +1430,10 @@ def migration_tools_leg(tmp: Path) -> None:
     put(f"docs/{a}/report/R27.md", "---\none_line: r27\n---\n\n## R27 x\n")
     put(f"docs/{a}/plan/z/a.md", "---\nkind: plan\none_line: za\n---\n")
     put("CLAUDE.md", "Inbox `docs/.agent/report/R27.md`.\n")
-    script = put("scripts/importer.py", "\"\"\"Imports `docs/.agent/report/R27.md` from the old layout, on purpose.\"\"\"\n")
+    agents_md = put(".agents/AGENTS.md", "Inbox `docs/.agent/report/R27.md`.\n")
+    agents_rule = put(".agents/rules/inbox.md", "---\ntrigger: always_on\n---\n\nInbox `docs/.agent/report/R27.md`.\n")
+    gen_claude = put(".claude/CLAUDE.md", "Generated `docs/.agent/report/R27.md`.\n")
+    script = put(".agents/skills/importer/importer.py", "\"\"\"Imports `docs/.agent/report/R27.md` from the old layout, on purpose.\"\"\"\n")
     rows = [{"t": "dispatch", "id": "d", "nodes": ["report/R27.md#R27", "plan/t/m1.md"]}, {"t": "commit", "node": "report/R27.md#R27", "sha": "0" * 40},
             {"t": "commit", "node": "docs/.agent/report/R27.md", "sha": "1" * 40}]
     ledger = agent / ".ledger.jsonl"
@@ -1440,13 +1443,26 @@ def migration_tools_leg(tmp: Path) -> None:
     check("docs_move: bare and docs/ ledger nodes follow the move in their own form", got == [
         {**rows[0], "nodes": ["archive/report/R27.md#R27", "plan/t/m1.md"]}, {**rows[1], "node": "archive/report/R27.md#R27"},
         {**rows[2], "node": "docs/.agent/archive/report/R27.md"}], str(got) + p.stdout + p.stderr)
-    check("docs_move: a script outside docs/ is listed, not rewritten; CLAUDE.md naming a doc moved into archive/ is listed, not rewritten",
-          "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and "scripts/importer.py: 1 reference(s), not rewritten" in p.stdout
+    check("docs_move: a script under .agents/skills/ is listed, not rewritten; instruction files naming an archived doc are listed, not rewritten; .claude/CLAUDE.md excluded",
+          "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and ".agents/skills/importer/importer.py: 1 reference(s), not rewritten" in p.stdout
           and "CLAUDE.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
-          and (root / "CLAUDE.md").read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n", p.stdout + p.stderr)
+          and ".agents/AGENTS.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
+          and ".agents/rules/inbox.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
+          and ".claude/CLAUDE.md" not in p.stdout and "docs/.agent/report/R27.md" in gen_claude.read_text(encoding="utf-8")
+          and (root / "CLAUDE.md").read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n"
+          and agents_md.read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n"
+          and "docs/.agent/report/R27.md" in agents_rule.read_text(encoding="utf-8"), p.stdout + p.stderr)
     put("CLAUDE.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
+    put(".agents/AGENTS.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
+    put(".agents/rules/inbox.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
+    put(".claude/CLAUDE.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
     p = tool("docs_move.py", "--write", f"{a}/plan/t/m2.md", f"{a}/plan/u/m2.md", cwd=root)
-    check("docs_move: a move that retires nothing still rewrites CLAUDE.md", "`docs/.agent/plan/u/m2.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8"), p.stdout + p.stderr)
+    check("docs_move: a move that retires nothing rewrites root and .agents instruction files, never .claude/CLAUDE.md",
+          "`docs/.agent/plan/u/m2.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8")
+          and "`docs/.agent/plan/u/m2.md`" in agents_md.read_text(encoding="utf-8")
+          and "`docs/.agent/plan/u/m2.md`" in agents_rule.read_text(encoding="utf-8")
+          and "`docs/.agent/plan/t/m2.md`" in gen_claude.read_text(encoding="utf-8")
+          and ".claude/CLAUDE.md" not in p.stdout, p.stdout + p.stderr)
     arc = agent / "archive"
     d = tool("docs_drift.py", "--only", "orphan", "--only", "uncovered", cwd=root)
     check("docs_move --archive: no archive README created; archive/ is exempt from orphan and uncovered",
@@ -1700,6 +1716,15 @@ def docs_links_leg(tmp: Path) -> None:
     (plan_dir.parent / "archive" / "plan" / "old.md").write_text("---\nkind: plan\n---\n\n`src/gone.c`\n", encoding="utf-8")  # archived = path, not a field
     out, _rc = links("check")
     check("default set skips a done plan and an archive", "p.md" in out and "done.md" not in out and "old.md" not in out, out)
+
+    (root / ".agents" / "rules").mkdir(parents=True)
+    (root / ".agents" / "AGENTS.md").write_text("Uses `src/gone.c`.\n", encoding="utf-8")
+    (root / ".agents" / "rules" / "r.md").write_text("Uses `src/gone.h`.\n", encoding="utf-8")
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "CLAUDE.md").write_text("Uses `src/gone.c`.\n", encoding="utf-8")
+    out, _rc = links("check")
+    check("default set includes .agents/AGENTS.md and .agents/rules/*.md, skips .claude/CLAUDE.md",
+          ".agents/AGENTS.md" in out and ".agents/rules/r.md" in out and ".claude/CLAUDE.md" not in out, out)
 
     elsewhere = tmp / "links-code"
     elsewhere.mkdir()

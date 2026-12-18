@@ -55,6 +55,28 @@ CODE_PREFIX = "@code"
 # and none is prose anyone maintains here. Prefixes, so `reports/x` and `.agent/hidden-note/x` both match.
 UNMANAGED = ("reports", NOTES)
 
+# Private project-rules repo layout (mirrors lib/project-rules.ts). `.claude/CLAUDE.md` is generated from `.agents/` and never listed.
+AGENTS_DIR = ".agents"
+AGENTS_RULES = f"{AGENTS_DIR}/rules"
+AGENTS_SKILLS = f"{AGENTS_DIR}/skills"
+INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", f"{AGENTS_DIR}/AGENTS.md")
+
+
+def is_instruction_file(rel: str) -> bool:
+    """True when repo-relative posix `rel` is an editable project instruction file (root CLAUDE.md/AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md; never generated .claude/CLAUDE.md)."""
+    if rel in INSTRUCTION_FILES:
+        return True
+    return rel.startswith(AGENTS_RULES + "/") and rel.endswith(".md") and "/" not in rel[len(AGENTS_RULES) + 1:]
+
+
+def instruction_files(root: Path) -> list[Path]:
+    """Existing editable project instruction files under `root` (root CLAUDE.md/AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md; generated .claude/CLAUDE.md excluded). Reads disk directly: .agents is a nested git repo invisible to git ls-files."""
+    out = [root / name for name in INSTRUCTION_FILES if (root / name).is_file()]
+    rules = root / AGENTS_RULES
+    if rules.is_dir():
+        out.extend(sorted(p for p in rules.iterdir() if p.is_file() and p.name.endswith(".md")))
+    return out
+
 
 # --- kind and retirement: location first ---------------------------------------------------
 # Retired = under ARCHIVE, nothing else (no `kind: archive`, no `status: stale`). ARCHIVE mirrors the live tree: archived path = live path

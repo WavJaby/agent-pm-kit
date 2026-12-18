@@ -11,7 +11,7 @@ One rule for every reference, any suffix, inbound or outbound: resolve the token
 
 Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail), or -- anywhere in the text, backticked or bare -- an absolute path under this project's root (`E:/Proj/docs/plan/x.md`, its backslash form, its JSON-escaped double-backslash form; drive case-insensitive on Windows): its part below the root is mapped like a root-relative token (it must exist before the move) and respelled with the root prefix and separators as written. A path into another project or through another spelling of the root (`/mnt/e/...`, `/e/...`, a symlinked or 8.3 form) is never touched. A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A doc under `docs/.agent/archive/` is a verbatim copy: only tokens whose target moves are rewritten there.
 
-Rewritten: .md / .json under docs/ and the root CLAUDE.md / AGENTS.md (`rewritable`). A match anywhere else scanned (scripts/, code, .txt, the project's own docs) is listed for a hand check, never rewritten. Exception: when a doc moves into archive/, CLAUDE.md / AGENTS.md are listed, not rewritten -- a project rule naming the retired doc would otherwise name history as current (the manager decides its new text; drift `dangling` keeps it visible).
+Rewritten: .md / .json under docs/ and the project instruction files (root CLAUDE.md / AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md; generated .claude/CLAUDE.md excluded) (`rewritable`). A match anywhere else scanned (scripts/, .agents/skills/, code, .txt, the project's own docs) is listed for a hand check, never rewritten. Exception: when a doc moves into archive/, instruction files are listed, not rewritten -- a project rule naming the retired doc would otherwise name history as current (the manager decides its new text; drift `dangling` keeps it visible).
 Every README with index markers on the parent chains of the old and the new paths is regenerated after the move (`docs_readme.refresh`); none is created (archive/ is exempt from `uncovered` and `orphan`).
 Own docs (`_project.own_roots`, declared in docs/.agent/.external-roots) are read-only: a pair moving into or out of one is refused. Line endings are kept per file.
 
@@ -41,12 +41,11 @@ import re
 import sys
 from pathlib import Path
 
-from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, is_archived, is_own, ledger_path, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
+from _project import AGENTS_SKILLS, ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, instruction_files, is_archived, is_instruction_file, is_own, ledger_path, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
 import _paths  # noqa: E402  _project put its directory on sys.path; the one atomic replace (retries a transient Windows hold)
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
-INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
-SCAN = ("docs", "scripts", *INSTRUCTION_FILES)
+SCAN = ("docs", "scripts", AGENTS_SKILLS)
 SUFFIXES = {".md", ".py", ".json", ".txt"}
 LINK = re.compile(r"(\]\()([^)\s]+)(\))")
 SPAN = re.compile(r"(`)([^`\n]+)(`)")
@@ -55,7 +54,7 @@ EXTERNAL = re.compile(r"[a-z][a-z0-9+.-]*:|#|/|<")  # URL, in-page anchor, absol
 
 
 def _files(root: Path) -> list[Path]:
-    out: list[Path] = []
+    out: list[Path] = instruction_files(root)
     for entry in SCAN:
         target = root / entry
         if target.is_file():
@@ -75,10 +74,9 @@ def _read(path: Path) -> tuple[str, str] | None:
 
 
 def rewritable(rel: str) -> bool:
-    """Repo-relative file a mover may rewrite: a .md / .json under docs/, or the root CLAUDE.md / AGENTS.md (they cite the corpus as docs do).
-    Everything else that matches (scripts, code, .txt anywhere) is listed, never rewritten: a script that names an old path on purpose (an importer
-    of the old layout) was silently repointed once, and code cannot be told apart from prose about the corpus."""
-    return rel in INSTRUCTION_FILES or (rel.startswith("docs/") and posixpath.splitext(rel)[1] in {".md", ".json"})
+    """Repo-relative file a mover may rewrite: a .md / .json under docs/, or an editable project instruction file (root CLAUDE.md / AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md).
+    Everything else that matches (scripts, .agents/skills/, code, .txt anywhere) is listed, never rewritten: a script that names an old path on purpose (an importer of the old layout) was silently repointed once, and code cannot be told apart from prose about the corpus."""
+    return is_instruction_file(rel) or (rel.startswith("docs/") and posixpath.splitext(rel)[1] in {".md", ".json"})
 
 
 @functools.lru_cache(maxsize=8)
@@ -367,7 +365,7 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
         new, count = _rewrite(found[0], posixpath.dirname(rel), posixpath.dirname(moves.after(rel)), moves, archive=archive)
         if not count:
             continue
-        if retiring and rel in INSTRUCTION_FILES:
+        if retiring and is_instruction_file(rel):
             listed.append(f"{rel}: {count} reference(s), not rewritten -- a project rule naming a doc moved into archive/: the manager decides its new text")
         elif rewritable(rel) and not (rel.startswith("docs/") and is_own(rel[len("docs/"):], own)):  # own docs: listed, never rewritten
             edits[citing] = (new, found[1])
