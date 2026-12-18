@@ -118,8 +118,8 @@ export async function wrapUp(p: HookEvent, runTool: ToolReader = run): Promise<s
 }
 
 /** {role, kind} of a Worker payload: a native agent's role from its agent_type, kind null (its payload carries the parent's transcript); else the first prompt's `Role:` (default implementer) and `Kind:` lines. */
-/** context_usage.py reads a Codex rollout for a Codex payload; Claude is its default format. */
-const platformArgs = (p: HookEvent): string[] => (p.platform === "codex" ? ["--platform", "codex"] : []);
+/** context_usage.py defaults to Claude; non-Claude platforms (Codex, Antigravity) pass `--platform <name>`. */
+const platformArgs = (p: HookEvent): string[] => (p.platform === "claude" ? [] : ["--platform", p.platform]);
 
 function briefOf(p: HookEvent): { role: string; kind: string | null } {
   if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };

@@ -1014,3 +1014,78 @@ test("notes-context: docs/.agent without the marker, or with `layout: off` -> no
     assert.equal(fs.existsSync(log), false, String(marker));
   }
 }));
+
+const AGY_CONV = "44444444-4444-4444-8444-444444444444";
+const agyT3Wrap = (inner) => `<t3_code_instructions>\nSynthetic instructions.\n</t3_code_instructions>\n\n<user_request>\n${inner}\n</user_request><runtime_info>Synthetic runtime.</runtime_info>`;
+
+test("antigravity SessionStart worker row yields role-rules + session-note (same worker text as Claude, default cap row) and no PM project state; PM row gets pluginRootLine", () => withHome((h) => {
+  const { home, state, run, write } = h;
+  installSplit(h, { keep: Object.keys(SPLIT_SET), rules_sha: rulesSha(PLUGIN), platforms: { antigravity: { choice: "import" } } });
+  const proj = path.join(home, "proj");
+  write("proj/docs/.agent/.project-docs", "");
+  const launcher = path.join(state, "launch.mjs");
+  fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
+  fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
+  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
+
+  const brief = `[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\nAct as the implementer sub-agent for this task.\n\nRole: implementer\nTask: synthetic-g4\nKind: bounded\n`;
+  const wrapped = agyT3Wrap(brief);
+  const tp = write(`.t3/userdata/providers/antigravity/inst-a/antigravity-acp/brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`,
+    JSON.stringify({ type: "USER_INPUT", content: `<USER_REQUEST>\n${wrapped}\n</USER_REQUEST>` }) + "\n");
+  const workerPayload = { hookEventName: "SessionStart", conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: proj, transcriptPath: tp, lastUserInput: wrapped, modelName: "gemini-4-neon-low" };
+
+  // End-to-end dispatcher on a SessionStart worker row in an opted-in project.
+  const ss = run(launcher, ["hook", "SessionStart", "--platform", "antigravity"], { input: workerPayload, cwd: proj, platform: null });
+  assert.equal(ss.rc, 0, ss.err);
+  const steps = JSON.parse(ss.out).injectSteps ?? [];
+  const text = steps.map((s) => s.systemMessage?.systemMessage ?? "").join("\n");
+  assert.match(text, /\[hook:role-rules -> Worker; not from the Manager\]/);
+  for (const n of WORKER_CORE) assert.ok(text.includes(ruleText(`worker/${n}.md`)), n);
+  assert.match(text, /\[hook:session-note -> Worker; not from the Manager\]/);
+  assert.match(text, /Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker\./);
+  assert.match(text, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\):/);
+  assert.match(text, /^Intake command: uv run --quiet /m);
+  assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.py show/);
+
+  // Direct session-note on an Antigravity PM row emits pluginRootLine for antigravity and no worker note.
+  const pmPayload = { ...workerPayload, lastUserInput: agyT3Wrap("Plan the release."), transcriptPath: path.join(home, "missing.jsonl") };
+  const pmNote = run(hook("session-note.mjs"), ["--platform", "antigravity"], { input: pmPayload, cwd: proj, platform: null });
+  assert.equal(pmNote.rc, 0, pmNote.err);
+  const pmText = JSON.parse(pmNote.out).injectSteps[0].systemMessage.systemMessage;
+  assert.match(pmText, /Plugin root for "\$\{CLAUDE_PLUGIN_ROOT\}" in skill and reference text \(antigravity does not expand it\): /);
+  assert.doesNotMatch(pmText, /Follow your brief/);
+
+  // Declined on Antigravity -> role-rules silent.
+  installSplit(h, { platforms: { antigravity: { choice: "skip" } } });
+  const declined = run(hook("role-rules.mjs"), ["--platform", "antigravity"], { input: workerPayload, cwd: proj, platform: null });
+  assert.equal(declined.rc, 0, declined.err);
+  assert.equal(declined.out, "");
+}));
+
+test("pace on Antigravity passes --platform antigravity in wrapUp (default cap row) and measure (--state)", () => withHome(({ home, write, run }) => {
+  const brief = "Role: implementer\nTask: synthetic-g4\nKind: bounded\n";
+  const tp = write(`.gemini/antigravity-cli/brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`,
+    JSON.stringify({ type: "USER_INPUT", content: brief }) + "\n");
+  write(`.${NAME}/usage-log.jsonl`, "{}\n");
+  const script = write("agy-pace.mjs", `
+import { pace, wrapUp } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { readEvent } from ${JSON.stringify(new URL("../lib/platform/antigravity.ts", import.meta.url).href)};
+const workerEv = readEvent(JSON.stringify({ hookEventName: "PostToolUse", conversationId: ${JSON.stringify(AGY_CONV)}, cwd: ${JSON.stringify(home)}, transcriptPath: ${JSON.stringify(tp)}, lastUserInput: ${JSON.stringify(brief)}, modelName: "gemini-4-neon-low", toolCall: { id: "c1", name: "read_file", args: {} }, result: "ok" }));
+let workerArgs = null;
+const wrapText = await wrapUp(workerEv, async (name, args) => { workerArgs = [name, ...args]; return JSON.stringify({ tokens: 220_000, model: "gemini-4-neon-low", extend: null }); });
+const pmEv = readEvent(JSON.stringify({ hookEventName: "PreInvocation", invocationNum: 0, conversationId: ${JSON.stringify(AGY_CONV)}, cwd: ${JSON.stringify(home)}, transcriptPath: ${JSON.stringify(tp)}, lastUserInput: "Check status.", modelName: "gemini-4-neon-low" }));
+let pmArgs = null;
+const pmText = await pace(pmEv, "prompt", async (name, args) => {
+  if (name === "context_usage.py") { pmArgs = [name, ...args]; return "parent 44444444 ctx 420K (written 0m ago) band: 400K: stop: run check"; }
+  return "";
+});
+process.stdout.write(JSON.stringify({ workerArgs, wrapText, pmArgs, pmText }));
+`);
+  const r = run(script);
+  assert.equal(r.rc, 0, r.err);
+  const got = JSON.parse(r.out);
+  assert.deepEqual(got.workerArgs, ["context_usage.py", "--json", "--cwd", home, "--platform", "antigravity", "--transcript", tp]);
+  assert.match(got.wrapText, /Context 220K, past 70 % of your 300K impl soft cap \(gemini-4-neon-low\)/);
+  assert.deepEqual(got.pmArgs, ["context_usage.py", "--state", "--cwd", home, "--platform", "antigravity", "--transcript", tp]);
+  assert.match(got.pmText, /ctx 420K, band: 400K: stop: run check/);
+}));

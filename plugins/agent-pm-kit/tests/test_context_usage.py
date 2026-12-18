@@ -590,5 +590,108 @@ class CodexRollouts(unittest.TestCase):
         self.assertEqual(json.loads(self.ctx("--json", "--session", CX))["extend"], 200)
 
 
+AGY_T3 = "44444444-4444-4444-8444-444444444444"  # lint_public allowed synthetic UUIDs
+AGY_CLI = "55555555-5555-4555-8555-555555555555"
+AGY_OLD = "66666666-6666-4666-8666-666666666666"
+AGY_MODEL = "gemini-4-neon-low"
+
+
+def agy_planner_row(t, inp, cache, model=AGY_MODEL):
+    return {"type": "PLANNER_RESPONSE", "created_at": codex_stamp(t), "model": model, "input_tokens": inp, "cache_read_tokens": cache, "output_tokens": 200, "content": "ok"}
+
+
+class AntigravityBrains(unittest.TestCase):
+    """--platform antigravity on synthetic T3 and CLI brain fixtures under a temp HOME (never reads the real home)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ctx-agy-test-")
+        self.home = os.path.join(self.tmp, "home")
+        self.cwd = os.path.join(self.tmp, "work", "proj")
+        os.makedirs(self.cwd)
+        self.t3_path = os.path.join(self.home, ".t3", "userdata", "providers", "antigravity", "inst-a", "antigravity-acp", "brain", AGY_T3, ".system_generated", "logs", "transcript_full.jsonl")
+        self.cli_path = os.path.join(self.home, ".gemini", "antigravity-cli", "brain", AGY_CLI, ".system_generated", "logs", "transcript_full.jsonl")
+        self.write_brain(self.t3_path, 150_000)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_brain(self, path, tokens, model=AGY_MODEL):
+        """Brain ending in a PLANNER_RESPONSE without token counts (skipped), so the last one with counts is read."""
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        now = time.time()
+        rows = [
+            {"type": "USER_INPUT", "created_at": codex_stamp(now - 300), "content": "Role: implementer\nTask: synthetic-g4"},
+            agy_planner_row(now - 200, 30_000, 50_000, model=model),
+            agy_planner_row(now - 100, 40_000, tokens - 40_000, model=model),
+            {"type": "PLANNER_RESPONSE", "created_at": codex_stamp(now - 50), "model": model, "content": "no counts"},
+        ]
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def run_ctx(self, *args):
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID")}
+        env.update(HOME=self.home, USERPROFILE=self.home)
+        return subprocess.run([sys.executable, CTX, "--platform", "antigravity", "--cwd", self.cwd, *args], env=env, capture_output=True, text=True, encoding="utf-8")
+
+    def ctx(self, *args):
+        r = self.run_ctx(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def extend_state(self):
+        with open(os.path.join(self.home, ".agent-pm-kit", "context-extend.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_report_sums_input_and_cache_read_and_skips_countless_rows(self):
+        out = self.ctx("--session", AGY_T3)
+        self.assertIn(f"session {AGY_T3}  model {AGY_MODEL}", out)
+        self.assertIn("context 150,000", out)
+        self.assertIn("verdict: ok", out)
+        self.assertIn("context 150,000", self.ctx("--transcript", self.t3_path))
+
+    def test_json_carries_tokens_model_and_null_window(self):
+        r = json.loads(self.ctx("--json", "--session", AGY_T3))
+        self.assertEqual((r["session"], r["model"], r["tokens"], r["window"], r["pct"], r["extend"], r["compacts"], r["verdict"]),
+                         (AGY_T3, AGY_MODEL, 150_000, None, None, None, [], "ok"))
+
+    def test_state_parent_line_uses_default_bands_and_handles_no_usage(self):
+        lines = self.ctx("--state", "--session", AGY_T3).splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(f"parent {AGY_T3[:8]} ctx 150K (written "), lines[0])
+        self.assertEqual(PACE_RE.search(lines[0]).group(2), "normal")
+        self.write_brain(self.t3_path, 450_000)
+        high = self.ctx("--state", "--session", AGY_T3)
+        self.assertIn("band:", high)
+        self.assertIn("stop:", high)
+        with open(self.t3_path, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "USER_INPUT", "content": "hi"}) + "\n")
+        self.assertIn(f"parent {AGY_T3[:8]}: no main-thread usage in ", self.ctx("--state", "--session", AGY_T3))
+
+    def test_active_lists_t3_and_cli_brains_in_window_only(self):
+        self.write_brain(self.cli_path, 90_000, model="gemini-4-hydrogen-medium")
+        old_path = os.path.join(self.home, ".gemini", "antigravity-cli", "brain", AGY_OLD, ".system_generated", "logs", "transcript_full.jsonl")
+        self.write_brain(old_path, 50_000)
+        os.utime(old_path, (time.time() - 3 * 3600, time.time() - 3 * 3600))
+        out = self.ctx("--active", "60")
+        self.assertIn(f"{AGY_T3[:8]}    150,000", out)
+        self.assertIn(f"{AGY_CLI[:8]}     90,000", out)
+        self.assertNotIn(AGY_OLD[:8], out)
+        rows = json.loads(self.ctx("--active", "60", "--json"))
+        self.assertEqual({r["session"]: r["tokens"] for r in rows}, {AGY_T3: 150_000, AGY_CLI: 90_000})
+
+    def test_extend_sets_checks_and_clears_in_shared_store(self):
+        self.assertEqual(len(self.ctx("--extend", "200", "--session", AGY_T3).splitlines()), 1)
+        self.assertEqual(list(self.extend_state()), [AGY_T3])
+        self.assertEqual(json.loads(self.ctx("--json", "--session", AGY_T3))["extend"], 200)
+        self.assertEqual(PACE_RE.search(self.ctx("--state", "--session", AGY_T3)).group(2), "normal (extended to 200K by the PM)")
+        self.write_brain(self.t3_path, 220_000)
+        self.assertIn("band: 200K: extension 200K reached:", self.ctx("--state", "--session", AGY_T3))
+        r = self.run_ctx("--extend", "220", "--session", AGY_T3)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("is at 220K already", r.stderr)
+        self.ctx("--extend", "off", "--session", AGY_T3)
+        self.assertEqual(self.extend_state(), {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -51,7 +51,7 @@ function projectLine(cwd: string | undefined): string {
 // Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
 
 /** Where a worker note goes; the lines are the same, only these differ (one table, no per-route assembly):
- *  session = SessionStart of a Claude/Codex worker: a Skill tool loads the skills, the rules come from the role-rules hook (own NOTE_MAX budget), CLAUDE.md files load natively.
+ *  session = SessionStart of a Claude/Codex/Antigravity worker: a Skill tool loads the skills, the rules come from the role-rules hook (own NOTE_MAX budget), project instructions load natively.
  *  agent   = SubagentStart of a pm-kit role agent (Skill + Agent off): skills by path, `native` caps, rules inline within the hook limit, read-first rule files when the global set may lack them.
  *  paste   = non-Claude worker (Antigravity paste `--worker-note`, worker_run brief prefix): skills by path, project CLAUDE.md named as read-first, rules inline (no limit) unless the platform's installed copy reaches it. */
 export type NoteRoute = "session" | "agent" | "paste";
@@ -100,7 +100,7 @@ function postCompactLine(cwd: string | null): string {
 }
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.ts CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
- *  Claude, no model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. Other platforms (Codex): no Claude family, the `default` row (defaultCapLine). "" when the caps are off (for the family, or for every family). */
+ *  Claude, no model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. Other platforms (Codex, Antigravity): no Claude family, the `default` row (defaultCapLine). "" when the caps are off (for the family, or for every family). */
 export function capLine(model: string, runtime?: string, platform: PlatformName = "claude"): string {
   const c = effective("delegation-orchestrator");
   const pct = capPct(c);

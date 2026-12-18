@@ -29,6 +29,9 @@ their context cap show up too.
 Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <project>/docs/.agent/.ledger.jsonl,<state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 --platform codex: the same report for a Codex rollout jsonl (--transcript = a hook's transcript_path, or --session under the Codex homes): context = last request's input tokens of its last token_count info, window = model_context_window;
   --active, --state (parent line + band), --json and --extend work (a Codex compaction = a `compacted` record or ContextCompaction item after set); child, worker and quota lines are Claude-only.
+--platform antigravity: the same report for an Antigravity brain transcript (`transcript_full.jsonl` under T3 instances `<home>/.t3/userdata/providers/antigravity/<instance>/antigravity-acp/brain/<id>/.system_generated/logs/` and CLI `<home>/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/`):
+  context = `input_tokens + cache_read_tokens` of the last `PLANNER_RESPONSE` carrying token counts (same keys as `lib/platform/antigravity-transcript.ts#contextTokens`); window is null (no per-model window is measurable, so bands and caps use the `default` row);
+  --active lists brains across both homes; --state (parent line + band), --json and --extend work; child, worker and quota lines are Claude-only.
 
 Default: read-only
 """
@@ -251,10 +254,12 @@ def entry_of(e):
     return None if t is None else (e["k"], t)
 
 
-def compacted_after(path, since, sidechain=False, codex=False):
-    """True when the transcript has a compact_boundary of its own thread newer than epoch since: a compaction ends an extension. Own thread = main-thread records, or with sidechain=True (a native subagent's own file) the sidechain ones; a subagent's compaction never ends its parent's. codex=True: a Codex rollout (codex_compacted_after)."""
-    if codex:
+def compacted_after(path, since, sidechain=False, platform="claude"):
+    """True when the transcript has a compaction of its own thread newer than epoch since: a compaction ends an extension. Own thread = main-thread records, or with sidechain=True (a native subagent's own file) the sidechain ones; a subagent's compaction never ends its parent's. platform='codex': codex_compacted_after; platform='antigravity': False (no compaction record observed)."""
+    if platform == "codex":
         return codex_compacted_after(path, since)
+    if platform == "antigravity":
+        return False
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"compact_boundary"' not in line:
@@ -269,10 +274,10 @@ def compacted_after(path, since, sidechain=False, codex=False):
     return False
 
 
-def extension_of(key, path, sidechain=False, codex=False):
+def extension_of(key, path, sidechain=False, platform="claude"):
     """Thousand tokens of the live extension of key (session id, or agent id with sidechain=True), None when none; void (None) once its transcript at path has a compaction of its own thread newer than set."""
     got = entry_of(_paths.read_json(extend_file()).get(key))
-    return None if got is None or compacted_after(path, got[1], sidechain, codex) else got[0]
+    return None if got is None or compacted_after(path, got[1], sidechain, platform) else got[0]
 
 
 def find_transcript(session):
@@ -290,12 +295,15 @@ def own_transcript(key):
 
 
 def extension_transcript(key):
-    """(path, sidechain, codex) of an extension key: its Claude transcript (own_transcript), else its Codex rollout (codex_path); (None, False, False) when neither."""
+    """(path, sidechain, platform) of an extension key: its Claude transcript (own_transcript), else its Codex rollout (codex_path), else its Antigravity brain (antigravity_path); (None, False, None) when none."""
     t, side = own_transcript(key)
     if t:
-        return t, side, False
+        return t, side, "claude"
     t = codex_path(key)
-    return (t, False, True) if t else (None, False, False)
+    if t:
+        return t, False, "codex"
+    t = antigravity_path(key)
+    return (t, False, "antigravity") if t else (None, False, None)
 
 
 def pruned_extensions():
@@ -305,8 +313,8 @@ def pruned_extensions():
         got = entry_of(e)
         if got is None:
             continue
-        t, side, codex = extension_transcript(key)
-        if not (t and compacted_after(t, got[1], side, codex)):
+        t, side, plat = extension_transcript(key)
+        if not (t and compacted_after(t, got[1], side, plat)):
             out[key] = e
     return out
 
@@ -515,10 +523,12 @@ def refuse(msg):
 
 
 def extend(a, dirs, now):
-    """--extend K|off: store or clear the extension of a PM session or worker (--session: a session or native agent id), else of the PM session --state names; --platform codex: the rollout codex_rollout names, keyed by its session id; prints one line."""
-    side, codex = False, a.platform == "codex"
-    if codex:
+    """--extend K|off: store or clear the extension of a PM session or worker (--session: a session or native agent id), else of the PM session --state names; --platform codex|antigravity: keyed by session/conversation id; prints one line."""
+    side, plat = False, a.platform
+    if plat == "codex":
         path = codex_rollout(a)
+    elif plat == "antigravity":
+        path = antigravity_transcript(a)
     elif a.session:
         path = session_path(dirs, a.session)
         if not path:
@@ -528,8 +538,10 @@ def extend(a, dirs, now):
         path = pm_path(dirs, None, files, kinds)
     if not path:
         sys.exit("no transcript for --extend: pass --session, or no non-worker transcript in the window")
-    if codex:
+    if plat == "codex":
         sid = codex_session(path)
+    elif plat == "antigravity":
+        sid = antigravity_session(path)
     else:
         sid = a.session if side else os.path.splitext(os.path.basename(path))[0]
     entries = pruned_extensions()
@@ -544,8 +556,10 @@ def extend(a, dirs, now):
         k = 0
     if k < 1:
         refuse(f"--extend takes thousand tokens (a whole number above 0) or off, not {a.extend!r}")
-    if codex:
+    if plat == "codex":
         tokens = (codex_measure(path) or {}).get("tokens", 0)
+    elif plat == "antigravity":
+        tokens = (antigravity_measure(path) or {}).get("tokens", 0)
     elif side:
         tokens = (measure(path, True) or {}).get("tokens", 0)
     else:
@@ -596,7 +610,7 @@ def codex_parent_line(path, now):
     if not r:
         return f"parent {codex_session(path)[:8]}: no token_count with info in {path}"
     head = f"parent {r['session'][:8]} ctx {r['tokens'] // 1000}K (written {ago(now, os.path.getmtime(path))} ago)"
-    b = band(r["tokens"], family(r["model"]), t3=t3_thread(), ext=extension_of(r["session"], path, codex=True), session=r["session"])
+    b = band(r["tokens"], family(r["model"]), t3=t3_thread(), ext=extension_of(r["session"], path, platform="codex"), session=r["session"])
     if b is None:
         return head
     at, rule = b
@@ -666,7 +680,7 @@ def codex_main(a):
     r = codex_measure(path)
     if not r:
         sys.exit(f"no token_count with info in {path}")
-    r["extend"], r["compacts"] = extension_of(r["session"], path, codex=True), []
+    r["extend"], r["compacts"] = extension_of(r["session"], path, platform="codex"), []
     r["verdict"] = "compact-now" if r["tokens"] >= a.warn_tokens else "ok"
     if a.json:
         print(json.dumps(r, indent=1))
@@ -676,9 +690,127 @@ def codex_main(a):
     print(f"verdict: {r['verdict']} (warn at {a.warn_tokens:,})")
 
 
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def antigravity_brain_paths():
+    """All Antigravity brain transcripts (`transcript_full.jsonl`) under T3 instances and the headless CLI home."""
+    home = os.path.expanduser("~")
+    pats = (
+        os.path.join(glob.escape(home), ".t3", "userdata", "providers", "antigravity", "*", "antigravity-acp", "brain", "*", ".system_generated", "logs", "transcript_full.jsonl"),
+        os.path.join(glob.escape(home), ".gemini", "antigravity-cli", "brain", "*", ".system_generated", "logs", "transcript_full.jsonl"),
+    )
+    out, seen = [], set()
+    for pat in pats:
+        for p in glob.glob(pat):
+            key = os.path.normcase(os.path.realpath(p))
+            if os.path.isfile(p) and key not in seen:
+                seen.add(key)
+                out.append(p)
+    return out
+
+
+def antigravity_session(path):
+    """Conversation id of an Antigravity brain transcript: `<id>` from `.../brain/<id>/.system_generated/logs/<file>`, else the stem (same regex as antigravity-transcript.ts#antigravitySessionKey)."""
+    norm = win_path(path).replace("\\", "/")
+    m = re.search(r"/brain/([^/]+)/\.system_generated/logs/[^/]+$", norm)
+    return m.group(1) if m else os.path.splitext(os.path.basename(norm))[0]
+
+
+def antigravity_path(session):
+    """The brain transcript for conversation id `session` across T3 and CLI homes; None when absent."""
+    return next((p for p in antigravity_brain_paths() if antigravity_session(p) == session), None)
+
+
+def antigravity_measure(path):
+    """{session, model, at, tokens, window, pct} of an Antigravity brain transcript; None when it has no `PLANNER_RESPONSE` with token counts.
+    Reads only the keys `lib/platform/antigravity-transcript.ts#contextTokens` reads (`type == "PLANNER_RESPONSE"`, `input_tokens + cache_read_tokens`), plus `model` and `created_at` for reporting. window/pct are None (no per-model window is measurable)."""
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - TAIL_BYTES))
+        lines = f.read().decode("utf-8", "replace").splitlines()
+    for line in reversed(lines):
+        if '"PLANNER_RESPONSE"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(o, dict) or o.get("type") != "PLANNER_RESPONSE":
+            continue
+        has_in, has_cache = _is_num(o.get("input_tokens")), _is_num(o.get("cache_read_tokens"))
+        if not (has_in or has_cache):
+            continue
+        tokens = int((o["input_tokens"] if has_in else 0) + (o["cache_read_tokens"] if has_cache else 0))
+        model = o.get("model") if isinstance(o.get("model"), str) else None
+        at = o.get("created_at") if isinstance(o.get("created_at"), str) else None
+        return {"session": antigravity_session(path), "model": model, "at": at, "tokens": tokens, "window": None, "pct": None}
+    return None
+
+
+def antigravity_parent_line(path, now):
+    """--state line for an Antigravity brain transcript, same shape as parent_line (its extension included); no child/worker lines."""
+    r = antigravity_measure(path)
+    if not r:
+        return f"parent {antigravity_session(path)[:8]}: no main-thread usage in {path}"
+    head = f"parent {r['session'][:8]} ctx {r['tokens'] // 1000}K (written {ago(now, os.path.getmtime(path))} ago)"
+    b = band(r["tokens"], family(r["model"]), t3=t3_thread(), ext=extension_of(r["session"], path, platform="antigravity"), session=r["session"])
+    if b is None:
+        return head
+    at, rule = b
+    return f"{head} band: {at // 1000}K: {rule}" if at else f"{head} band: {rule}"
+
+
+def antigravity_transcript(a):
+    """The brain transcript a --platform antigravity call names: --transcript, else --session under T3/CLI homes, else the newest brain; None when none is a file."""
+    if a.transcript:
+        p = win_path(a.transcript)
+    elif a.session:
+        p = antigravity_path(a.session)
+    else:
+        newest = sorted(antigravity_brain_paths(), key=os.path.getmtime, reverse=True)
+        p = newest[0] if newest else None
+    return p if p and os.path.isfile(p) else None
+
+
+def antigravity_main(a):
+    """--platform antigravity: one brain transcript (antigravity_transcript). --active lists brains written in the last MIN minutes; --state prints the parent line; --extend shares the Claude/Codex store keyed by conversation id."""
+    if a.extend is not None:
+        return extend(a, None, time.time())
+    if a.active is not None:
+        cut = time.time() - a.active * 60
+        files = [p for p in antigravity_brain_paths() if os.path.getmtime(p) >= cut]
+        rows = [r for r in (antigravity_measure(p) for p in files) if r]
+        if a.json:
+            print(json.dumps(rows, indent=1))
+        else:
+            for r in sorted(rows, key=lambda r: -r["tokens"]):
+                flag = "  WARN" if r["tokens"] >= a.warn_tokens else ""
+                pct = f"{r['pct']}%" if r["pct"] is not None else "-"
+                print(f"{r['session'][:8]}  {r['tokens']:>9,}  {pct:>6}  {str(r['model'] or '?'):<22}{flag}")
+        return
+    path = antigravity_transcript(a)
+    if not path:
+        sys.exit(f"no Antigravity brain transcript for {a.transcript or a.session or 'the newest session'}")
+    if a.state:
+        print(antigravity_parent_line(path, time.time()))
+        return
+    r = antigravity_measure(path)
+    if not r:
+        sys.exit(f"no PLANNER_RESPONSE token usage in {path}")
+    r["extend"], r["compacts"] = extension_of(r["session"], path, platform="antigravity"), []
+    r["verdict"] = "compact-now" if r["tokens"] >= a.warn_tokens else "ok"
+    if a.json:
+        print(json.dumps(r, indent=1))
+        return
+    print(f"session {r['session']}  model {r['model']}  at {r['at']}")
+    print(f"context {r['tokens']:,}" + (f" / {r['window']:,} = {r['pct']} %" if r["window"] else ""))
+    print(f"verdict: {r['verdict']} (warn at {a.warn_tokens:,})")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--platform", choices=["claude", "codex"], default="claude", help="transcript format: claude (default) or codex (a Codex rollout jsonl; only --transcript / --session / --active / --state / --json / --extend)")
+    ap.add_argument("--platform", choices=["claude", "codex", "antigravity"], default="claude", help="transcript format: claude (default), codex (a Codex rollout jsonl), or antigravity (a brain transcript_full.jsonl); non-Claude supports --transcript / --session / --active / --state / --json / --extend")
     ap.add_argument("--session", help="session id (transcript file stem); default: the newest transcript in the project dir -- check the printed id")
     ap.add_argument("--cwd", default=os.getcwd(), help="project working directory that names the transcript dir, else its nearest ancestor with one (default: current dir)")
     ap.add_argument("--active", type=float, metavar="MIN", help="list every session written in the last MIN minutes instead of one session")
@@ -694,6 +826,8 @@ def main():
         a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000
     if a.platform == "codex":
         return codex_main(a)
+    if a.platform == "antigravity":
+        return antigravity_main(a)
 
     dirs = project_dirs(a.cwd)
     if a.transcript:  # a harness may derive transcript_path from the shell's current cwd: a dir that need not exist -> only its stem counts then

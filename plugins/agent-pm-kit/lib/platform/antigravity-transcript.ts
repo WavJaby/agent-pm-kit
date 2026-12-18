@@ -120,7 +120,7 @@ export function lastAssistantText(file: string): string | undefined {
   return undefined;
 }
 
-/** Prompt token count (`input_tokens + cache_read_tokens`) of the last `PLANNER_RESPONSE` carrying token counts, or null. */
+/** Prompt token count (`input_tokens + cache_read_tokens`) of the last `PLANNER_RESPONSE` carrying token counts, or null. Python twin: `skills/delegation-orchestrator/scripts/context_usage.py#antigravity_measure` reads the same keys. */
 export function contextTokens(file: string): number | null {
   const lines = readLinesOrNull(file);
   if (!lines) return null;
