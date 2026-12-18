@@ -3532,6 +3532,142 @@ class PrivateReposKitLayout(PrivateReposFixture, unittest.TestCase):
         self.assertTrue(self.text(".claude/CLAUDE.md").startswith("<!-- agent-pm-kit:generated "))
 
 
+MEM_ID = "0.1.32_memory_retire"
+MEM_MIGRATION = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{MEM_ID}.py")
+MEM_PLAYBOOK_PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "setup", "references", "memory-retire.md")
+
+
+class MemoryRetire(unittest.TestCase):
+    """The shipped 0.1.32_memory_retire (guided) through the real migrate.py and its move: pending only with an entry or an archive dir, one plan row per entry with its home by rule, apply refuses before anything changes, the move keeps every file and rewrites inbound links."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.p = os.path.join(self.tmp, "proj")
+        os.makedirs(self.p)
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp}
+        self.w("docs/.agent/.project-docs", "")  # layout on: SCOPE corpus is offered
+        self.w("pkg/mod.py", "def f():\n    return 1\n")  # code a memory entry can cite
+        self.w("docs/.agent/reference/pkg/README.md", "# pkg\n")  # the module doc covering pkg/
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def w(self, rel, text):
+        f = os.path.join(self.p, *rel.split("/"))
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def r(self, rel):
+        with open(os.path.join(self.p, *rel.split("/")), encoding="utf-8") as fh:
+            return fh.read()
+
+    def entry(self, key, status="live", one="one line", body="Plain."):
+        self.w(f"docs/.agent/{key}", f"---\none_line: {one}\nstatus: {status}\n---\n\n# {key}\n\n{body}\n")
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def listed(self):
+        return [m["id"] for m in self.mig("list")[1]]
+
+    def rows(self):
+        return self.mig("plan", MEM_ID)[1][0]["lines"][1:]
+
+    def files(self):
+        return sorted(os.path.relpath(os.path.join(d, f), self.p) for d, _, fs in os.walk(self.p) for f in fs)
+
+    def move(self, homes):
+        list_path = os.path.join(self.tmp, "list.json")  # the decision list is scratch, outside the project
+        with open(list_path, "w", encoding="utf-8") as fh:
+            json.dump(homes, fh)
+        return subprocess.run([sys.executable, "-I", MEM_MIGRATION, self.p, list_path], capture_output=True, text=True, env=self.env)
+
+    def test_pending_only_with_an_entry_or_an_archive_dir(self):
+        self.assertNotIn(MEM_ID, self.listed())
+        self.w("docs/.agent/memory/README.md", "# memory\n")  # the index alone holds no entry
+        self.assertNotIn(MEM_ID, self.listed())
+        self.entry("memory/M1.md")
+        self.assertIn(MEM_ID, self.listed())
+        self.assertEqual(self.mig("plan", MEM_ID)[1][0]["lines"][0].split(" (")[0], "follow skills/setup/references/memory-retire.md")
+
+    def test_an_archive_dir_alone_is_pending(self):
+        self.w("docs/.agent/archive/memory/README.md", "# old\n")
+        self.assertIn(MEM_ID, self.listed())
+
+    def test_plan_gives_one_row_per_entry_with_its_home_by_rule_and_writes_nothing(self):
+        self.entry("memory/M1.md", one="cites the code", body="The rule lives in `pkg/mod.py`.")
+        self.entry("memory/M2.md", status="superseded", body="Old.")
+        self.entry("memory/M3.md", body="Decided in req:7.")
+        self.entry("memory/M4.md", body="Nothing linked.")
+        before = self.files()
+        rows = self.rows()
+        self.assertEqual([r.split(" | ")[0] for r in rows], ["memory/M1.md", "memory/M2.md", "memory/M3.md", "memory/M4.md"])
+        self.assertIn("module docs/.agent/reference/pkg/README.md", rows[0])  # rules 2-3: the covering module doc
+        self.assertTrue(rows[1].endswith("| archive"))  # rule 1: superseded
+        self.assertIn("req:7", rows[2])
+        self.assertTrue(rows[2].endswith("module, on the linked request (rule 4)"))
+        self.assertTrue(rows[3].endswith("(rule 5)"))
+        self.assertEqual(self.files(), before)
+
+    def test_a_ledger_row_naming_the_entry_links_its_request(self):
+        self.entry("memory/M5.md", body="Plain.")
+        self.w("docs/.agent/.ledger.jsonl", '{"t": "close", "node": "req:9", "reason": "landed, memory/M5", "ts": "2026-12-12T18:11:51.828Z"}\n')
+        self.assertIn("| req:9 |", self.rows()[0])
+
+    def test_apply_refuses_a_missing_home_or_target_and_changes_nothing(self):
+        self.entry("memory/M1.md")
+        self.entry("memory/M2.md")
+        before = self.files()
+        r = self.move({"memory/M1.md": {"home": "archive", "to": None}})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("memory/M2.md: no home", r.stderr)
+        r = self.move({"memory/M1.md": {"home": "rule", "to": ".agents/rules/x.md"}, "memory/M2.md": {"home": "archive", "to": None}})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("rule target '.agents/rules/x.md' is not a file", r.stderr)
+        r = self.move({"memory/M1.md": {"home": "tbd", "to": None}, "memory/M2.md": {"home": "archive", "to": None}})
+        self.assertIn("home 'tbd' is not one of", r.stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_apply_refuses_an_existing_legacy_target(self):
+        self.entry("memory/M1.md")
+        self.w("docs/.agent/archive/legacy/memory/M1.md", "kept\n")
+        before = self.files()
+        r = self.move({"memory/M1.md": {"home": "archive", "to": None}})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("already exist", r.stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_apply_moves_both_dirs_as_is_and_rewrites_inbound_links(self):
+        self.entry("memory/M1.md", body="Plain.")
+        self.w("docs/.agent/memory/README.md", "# memory\n")
+        self.w("docs/.agent/archive/memory/M9.md", "# M9\n")  # an older archived entry: kept apart under archive/legacy/memory/archive/
+        self.w("docs/.agent/plan/a.md", "# A\n\nSee [M1](../memory/M1.md).\n")
+        self.w("docs/.agent/.ledger.jsonl", '{"t": "close", "node": "req:9", "reason": "landed"}\n')
+        ledger = self.r("docs/.agent/.ledger.jsonl")
+        r = self.move({"memory/M1.md": {"home": "module", "to": "docs/.agent/reference/pkg/README.md"}, "archive/memory/M9.md": {"home": "archive", "to": None}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["moved"], 3)  # M1, memory/README.md, M9
+        self.assertFalse(os.path.exists(os.path.join(self.p, "docs", ".agent", "memory")))
+        self.assertFalse(os.path.exists(os.path.join(self.p, "docs", ".agent", "archive", "memory")))
+        self.assertTrue(self.r("docs/.agent/archive/legacy/memory/M1.md").startswith("---"))
+        self.assertTrue(self.r("docs/.agent/archive/legacy/memory/README.md").startswith("# memory"))
+        self.assertEqual(self.r("docs/.agent/archive/legacy/memory/archive/M9.md"), "# M9\n")
+        self.assertIn("[M1](../archive/legacy/memory/M1.md)", self.r("docs/.agent/plan/a.md"))  # inbound link follows the move
+        self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ledger)  # no ledger write
+        self.assertNotIn(MEM_ID, self.listed())  # nothing left to home: no longer pending
+
+    def test_apply_prints_the_playbook_and_leaves_the_entries_alone(self):
+        self.entry("memory/M1.md")
+        text = self.r("docs/.agent/memory/M1.md")
+        code, out = self.mig("apply", MEM_ID)  # earlier pending script migrations of this fixture may run too: only the guided entry is judged here
+        self.assertEqual((code, out["guided"]), (0, [{"id": MEM_ID, "playbook": MEM_PLAYBOOK_PATH}]))
+        self.assertTrue(os.path.isfile(MEM_PLAYBOOK_PATH))
+        self.assertEqual(self.r("docs/.agent/memory/M1.md"), text)
+        self.assertIn(MEM_ID, self.listed())  # the guided entry stays pending until its playbook moves the entries
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:  # `test_migrate.py <Class[.test]> ...`: plain unittest, what each child runs
         unittest.main()
