@@ -98,11 +98,17 @@ export interface Platform {
   transcriptAt(ref: string): Transcript;
 }
 
+export interface MappedHookEvent {
+  readonly event: HookEventName;
+  readonly payload: Record<string, unknown>;
+}
+
 export interface DispatchedPlatform extends Platform {
-  readonly deferStartup?: boolean;
   // no file of the platform's own carries private project rules: lib/project-rules.ts injects them at SessionStart
   readonly projectRulesByHook?: boolean;
-  eventOf?(platformEvent: string, payload: Record<string, unknown>): { event: HookEventName; payload: Record<string, unknown> } | null;
+  // platform PreToolUse has no context field: move edit-only PreToolUse groups to PostToolUse
+  readonly editHooksAtPostToolUse?: boolean;
+  // map platform event + payload to core HookEventName(s) to run in order ([] = known no-op, null = unknown event)
+  eventOf(platformEvent: string, payload: Record<string, unknown>): readonly MappedHookEvent[] | null;
   merge(outputs: string[], event: HookEventName, payload?: Record<string, unknown>): string;
-  startPayload(payload: Record<string, unknown>): Record<string, unknown> | null;
 }

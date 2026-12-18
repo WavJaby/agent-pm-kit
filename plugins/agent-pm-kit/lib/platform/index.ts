@@ -14,7 +14,7 @@ export function platformAdapter(platform: PlatformName): Platform {
 
 export function dispatchedPlatform(platform: PlatformName): DispatchedPlatform | null {
   const a = adapters[platform];
-  if (!a || !("merge" in a) || !("startPayload" in a)) return null;
+  if (!a || !("merge" in a) || !("eventOf" in a)) return null;
   return a as DispatchedPlatform;
 }
 

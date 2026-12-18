@@ -8,6 +8,7 @@ import path from "node:path";
 import { PLUGIN, SID, currentRecord, hook, rows, withHome } from "./harness.mjs";
 import { loadHooksConfig, outerTimeoutSec, platformEntries, runEntry, selectEntries, translateToolMatcher } from "../lib/hook-run.ts";
 import { rulesSha } from "../lib/rules.ts";
+import { adapter as antigravityAdapter, tools as agyTools } from "../lib/platform/antigravity.ts";
 import { adapter as codexAdapter, tools as codexTools } from "../lib/platform/codex.ts";
 import { tools as claudeTools } from "../lib/platform/claude.ts";
 
@@ -348,6 +349,7 @@ test("hooks/run.mjs logs one hook error and exits 0 on invalid event, non-dispat
   for (const [args, input, pattern] of [
     [["--platform", "codex"], "{}", /missing hook event/],
     [["BogusEvent", "--platform", "codex"], "{}", /unknown hook event/],
+    [["BogusEvent", "--platform", "antigravity"], "{}", /unknown hook event/],
     [["UserPromptSubmit", "--platform", "claude"], "{}", /does not use the hook dispatcher/],
     [["UserPromptSubmit", "--platform", "codex"], "{bad", /JSON/i],
   ]) {
@@ -361,3 +363,105 @@ test("hooks/run.mjs logs one hook error and exits 0 on invalid event, non-dispat
     });
   }
 });
+
+const AGY_CONV = "44444444-4444-4444-8444-444444444444";
+const agyT3Wrap = (inner) => `<t3_code_instructions>\nSynthetic instructions.\n</t3_code_instructions>\n\n<user_request>\n${inner}\n</user_request><runtime_info>Synthetic runtime.</runtime_info><workspace_folders>\n- /synthetic\n</workspace_folders>`;
+const AGY_WORKER_BRIEF = agyT3Wrap(WORKER_BRIEF);
+
+function installAgyLauncher(home, state, pluginDir = PLUGIN) {
+  fs.mkdirSync(state, { recursive: true });
+  const launcher = path.join(state, "launch.mjs");
+  fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
+  fs.writeFileSync(path.join(state, "root"), pluginDir + "\n");
+  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
+  fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "import", installed: ["shared/roles", "worker/worker"], keep: ["shared/roles", "worker/worker"], rules_sha: rulesSha(PLUGIN), platforms: { antigravity: { choice: "import" } } }));
+  fs.mkdirSync(path.join(state, "rules", "shared"), { recursive: true });
+  fs.mkdirSync(path.join(state, "rules", "worker"), { recursive: true });
+  fs.writeFileSync(path.join(state, "rules", "worker", "worker.md"), "# Worker\nSynthetic worker rule text.\n");
+  return launcher;
+}
+
+test("Antigravity selectEntries and platformEntries map PreInvocation and relocate edit group to PostToolUse", () => withHome(({ home, write }) => {
+  const config = loadHooksConfig(PLUGIN);
+  const tp = write(`brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`, jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${AGY_WORKER_BRIEF}\n</USER_REQUEST>` }));
+  const base = { conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, transcriptPath: tp, lastUserInput: AGY_WORKER_BRIEF, modelName: "gemini-4-neon-low" };
+
+  // PreInvocation: invocationNum 0 runs UPS entries; invocationNum 1 and PostInvocation run nothing.
+  const pi0 = { ...base, hookEventName: "PreInvocation", invocationNum: 0 };
+  assert.deepEqual(
+    selectEntries(config, "PreInvocation", pi0, JSON.stringify(pi0), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label),
+    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs"],
+  );
+  const pi1 = { ...base, hookEventName: "PreInvocation", invocationNum: 1 };
+  assert.deepEqual(selectEntries(config, "PreInvocation", pi1, JSON.stringify(pi1), antigravityAdapter, "antigravity", PLUGIN), []);
+  const postInv = { ...base, hookEventName: "PostInvocation", invocationNum: 0 };
+  assert.deepEqual(selectEntries(config, "PostInvocation", postInv, JSON.stringify(postInv), antigravityAdapter, "antigravity", PLUGIN), []);
+
+  // Edit group relocated from PreToolUse to PostToolUse.
+  const preEdit = { ...base, hookEventName: "PreToolUse", toolCall: { id: "c1", name: "edit_file", args: { Path: path.join(home, "a.ts") } } };
+  assert.deepEqual(selectEntries(config, "PreToolUse", preEdit, JSON.stringify(preEdit), antigravityAdapter, "antigravity", PLUGIN), []);
+  const preDispatch = { ...base, hookEventName: "PreToolUse", toolCall: { id: "c2", name: "mcp_t3-code_delegate_task", args: {} } };
+  assert.deepEqual(selectEntries(config, "PreToolUse", preDispatch, JSON.stringify(preDispatch), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["dispatch-log.mjs"]);
+
+  const postEdit = { ...base, hookEventName: "PostToolUse", result: "Edited file.", toolCall: { id: "c3", name: "edit_file", args: { Path: path.join(home, "a.ts") } } };
+  assert.deepEqual(selectEntries(config, "PostToolUse", postEdit, JSON.stringify(postEdit), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
+  const postWrite = { ...base, hookEventName: "PostToolUse", result: "Created file.", toolCall: { id: "c4", name: "write_file", args: { Path: path.join(home, "b.ts") } } };
+  assert.deepEqual(selectEntries(config, "PostToolUse", postWrite, JSON.stringify(postWrite), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
+  const postRead = { ...base, hookEventName: "PostToolUse", result: "contents", toolCall: { id: "c5", name: "read_file", args: { Path: path.join(home, "a.ts") } } };
+  assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
+
+  const entries = platformEntries(config, "antigravity");
+  assert.deepEqual(entries.PreToolUse.map((h) => path.basename(h.args[0])), ["dispatch-log.mjs"]);
+  assert.deepEqual(entries.PostToolUse.map((h) => path.basename(h.args[0])), ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs", "notes-context.mjs"]);
+  assert.ok(agyTools.edit.includes("edit_file") && agyTools.edit.includes("write_file"));
+}));
+
+test("end-to-end launch.mjs hook --platform antigravity: SessionStart worker rules, PreInvocation(1) empty, and single-hook PostToolUse preserves original result", () => withHome(({ home, state, run, write }) => {
+  const launcher = installAgyLauncher(home, state);
+  const tp = write(`brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`, jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${AGY_WORKER_BRIEF}\n</USER_REQUEST>` }));
+  const base = { conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, transcriptPath: tp, lastUserInput: AGY_WORKER_BRIEF, modelName: "gemini-4-neon-low" };
+
+  // SessionStart on a worker row -> one injectSteps object containing worker rules.
+  const ss = run(launcher, ["hook", "SessionStart", "--platform", "antigravity"], {
+    input: { ...base, hookEventName: "SessionStart" },
+    cwd: home,
+    platform: null,
+  });
+  assert.equal(ss.rc, 0, ss.err);
+  const ssOut = JSON.parse(ss.out);
+  assert.ok(Array.isArray(ssOut.injectSteps) && ssOut.injectSteps.length >= 1);
+  const sysText = ssOut.injectSteps.map((s) => s.systemMessage?.systemMessage ?? "").join("\n");
+  assert.match(sysText, /\[hook:role-rules -> Worker; not from the Manager\]/);
+  assert.match(sysText, /Synthetic worker rule text\./);
+
+  // PreInvocation invocationNum 1 -> empty stdout, no hook errors.
+  const pi1 = run(launcher, ["hook", "PreInvocation", "--platform", "antigravity"], {
+    input: { ...base, hookEventName: "PreInvocation", invocationNum: 1 },
+    cwd: home,
+    platform: null,
+  });
+  assert.equal(pi1.rc, 0, pi1.err);
+  assert.equal(pi1.out, "");
+  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+
+  // Single-hook PostToolUse routes through adapter.merge(outputs, event, payload), so overwriteResult = original result + note, never the note alone.
+  const fakePlugin = path.join(home, "fake-plugin");
+  write("fake-plugin/.claude-plugin/plugin.json", "{}");
+  const singleHook = write("fake-plugin/hooks/single-note.mjs", 'process.stdout.write(JSON.stringify({ overwriteResult: "SINGLE-HOOK-NOTE" }));\n');
+  write("fake-plugin/hooks/hooks.json", JSON.stringify({
+    hooks: {
+      PostToolUse: [{ hooks: [{ type: "command", command: "node", args: [singleHook, "--platform", "claude"], timeout: 10 }] }],
+    },
+  }));
+  // Copy hooks/run.mjs (and point fakePlugin's run.mjs to real lib/hook-run.ts) via a thin wrapper so launch.mjs invokes the real dispatcher against fakePlugin's hooks.json.
+  write("fake-plugin/hooks/run.mjs", `import { main } from ${JSON.stringify(new URL("../lib/hook-run.ts", import.meta.url).href)};\nimport { platformOf } from ${JSON.stringify(new URL("../lib/platform/index.ts", import.meta.url).href)};\nconst p = platformOf(process.argv);\nawait main(import.meta.url, p, process.argv.slice(2));\n`);
+  const fakeLauncher = installAgyLauncher(home, state, fakePlugin);
+
+  const post = run(fakeLauncher, ["hook", "PostToolUse", "--platform", "antigravity"], {
+    input: { ...base, hookEventName: "PostToolUse", result: "ORIGINAL-TOOL-OUTPUT", error: "", toolCall: { id: "c1", name: "read_file", args: { Path: path.join(home, "a.ts") } } },
+    cwd: home,
+    platform: null,
+  });
+  assert.equal(post.rc, 0, post.err);
+  assert.deepEqual(JSON.parse(post.out), { overwriteResult: "ORIGINAL-TOOL-OUTPUT\n\nSINGLE-HOOK-NOTE" });
+}));

@@ -5,7 +5,7 @@ import { hookError } from "../hook-errors.ts";
 import { home } from "../paths.ts";
 import { antigravityTranscript, stripT3Wrapper } from "./antigravity-transcript.ts";
 import { hostPath, resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
-import type { DispatchedPlatform, HookEvent, HookEventName, HookOutput, ToolKind, Transcript } from "./types.ts";
+import type { DispatchedPlatform, HookEvent, HookEventName, HookOutput, MappedHookEvent, ToolKind, Transcript } from "./types.ts";
 
 // dispatch-native is empty (S2 K2 decision 3). T3 MCP tools arrive both direct (`mcp_t3-code_<tool>`) and wrapped (`call_mcp_tool` -> `ServerName: "t3-code"`).
 // `call_mcp_tool` sits in every T3 kind so hook-run's matcher translation forwards it; toolKind inspects its args.
@@ -111,11 +111,19 @@ function mapEventName(platformEvent: string | undefined, invocationNum: unknown)
   }
 }
 
-/** Map an Antigravity hook event name + payload to a core HookEventName, or null when nothing runs. */
-export function eventOf(platformEvent: string, payload: Record<string, unknown>): { event: HookEventName; payload: Record<string, unknown> } | null {
+const KNOWN_EVENTS = new Set(["SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"]);
+
+/**
+ * Map an Antigravity hook event name + payload to the core HookEventName(s) to run.
+ * PreInvocation with invocationNum !== 0 and PostInvocation are known no-op events ([]).
+ * Unknown event names return null.
+ */
+export function eventOf(platformEvent: string, payload: Record<string, unknown>): readonly MappedHookEvent[] | null {
+  if (!KNOWN_EVENTS.has(platformEvent)) return null;
   const mapped = mapEventName(platformEvent, payload.invocationNum);
-  if (!mapped) return null;
-  return { event: mapped, payload: payload.hookEventName == null ? { ...payload, hookEventName: platformEvent } : payload };
+  if (!mapped) return [];
+  const normalized = payload.hookEventName == null ? { ...payload, hookEventName: platformEvent } : payload;
+  return [{ event: mapped, payload: normalized }];
 }
 
 export function readEvent(stdin: string): HookEvent {
@@ -160,8 +168,8 @@ export function render(output: HookOutput): string {
 
 /**
  * Merge child hook outputs (in hooks.json order) into one Antigravity output for `event`.
- * SessionStart / UserPromptSubmit emit `injectSteps`; PostToolUse emits `overwriteResult` = original `payload.result` + blank line + note (A0 Q4: overwriteResult replaces the result).
- * Notices on non-injectable events are dropped and recorded via hookError.
+ * SessionStart and UserPromptSubmit (PreInvocation invocationNum 0) emit `injectSteps`; PostToolUse emits `overwriteResult` = original `payload.result` + blank line + note (overwriteResult replaces the tool result rather than appending).
+ * Evidence for notices: live probe confirmed `injectSteps` `errorMessage.userMessage` lands as an ERROR_MESSAGE transcript step and renders in T3 at PreInvocation, and Antigravity's hook schema accepts `injectSteps` on SessionStart and PreInvocation only (not PreToolUse, PostToolUse, or Stop), so notices emit on SessionStart and UserPromptSubmit and are dropped + logged via hookError on other events.
  */
 export function merge(outputs: string[], event: HookEventName, payload?: Record<string, unknown>): string {
   let blocked = false;
@@ -234,11 +242,6 @@ export function merge(outputs: string[], event: HookEventName, payload?: Record<
   return Object.keys(out).length === 0 ? "" : JSON.stringify(out);
 }
 
-/** Antigravity knows the role at SessionStart (`lastUserInput`), so no startup deferral is needed. */
-export function startPayload(_payload: Record<string, unknown>): Record<string, unknown> | null {
-  return null;
-}
-
 /** True on Antigravity; headless CLI env detection is not probed. */
 export function replyIsRead(_env: NodeJS.ProcessEnv = process.env): boolean {
   return true;
@@ -265,11 +268,11 @@ export function transcriptAt(ref: string): Transcript {
   return antigravityTranscript(ref);
 }
 
-/** Antigravity delivers `lastUserInput` on SessionStart, so startup is not deferred. */
-export const deferStartup = false;
+/** Antigravity PreToolUse has no context field, so edit-only PreToolUse hook groups run at PostToolUse (delivered via overwriteResult). */
+export const editHooksAtPostToolUse = true;
 
-/** Antigravity loads workspace `.agents/rules/` and `AGENTS.md` natively (A0 Q9). */
+/** Antigravity loads workspace `.agents/rules/` and `AGENTS.md` natively. */
 export const projectRulesByHook = false;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { deferStartup, projectRulesByHook, readEvent, eventOf, render, tools, merge, startPayload, replyIsRead, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { projectRulesByHook, editHooksAtPostToolUse, readEvent, eventOf, render, tools, merge, replyIsRead, configDir, ruleFiles, transcriptAt };

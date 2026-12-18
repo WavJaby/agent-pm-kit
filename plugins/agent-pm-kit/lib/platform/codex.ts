@@ -4,7 +4,7 @@ import path from "node:path";
 import { home } from "../paths.ts";
 import { codexTranscript, rolloutFirstPrompt, stripWinLongPrefix } from "./codex-transcript.ts";
 import { resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
-import type { DispatchedPlatform, HookEvent, HookEventName, HookOutput, ToolKind, Transcript } from "./types.ts";
+import { HOOK_EVENT_NAMES, type DispatchedPlatform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
 
 // C0 measured T3 MCP prefix `mcp__t3_code_direct__` on delegate_task; cancel/pending/send names follow that prefix (not individually probed in C0).
 // dispatch-native is empty (S2 K2 decision 3). read = Bash: its literal reads reach the notes hook as read paths (touchedPaths); without it hook-run drops the Claude Read group.
@@ -130,7 +130,7 @@ export function render(output: HookOutput): string {
  * Merge child hook outputs (in hooks.json order) into one Codex output for `event`: contexts joined, any block blocks and any deny denies (reasons joined), notices joined.
  * Merged hookSpecificOutput always carries `event` (deferred SessionStart entries at first UserPromptSubmit emit hookEventName: UserPromptSubmit).
  */
-export function merge(outputs: string[], event: HookEventName): string {
+export function merge(outputs: string[], event: HookEventName, _payload?: Record<string, unknown>): string {
   let blocked = false;
   const reasons: string[] = [];
   const denials: string[] = [];
@@ -196,14 +196,25 @@ export function merge(outputs: string[], event: HookEventName): string {
 }
 
 /**
- * Codex startup deferral (S2 H1, C0 P1): role is first known at the first UserPromptSubmit (rollout has no UserMessage yet).
- * Returns a rewritten SessionStart(startup) payload for that first prompt, else null.
+ * Map a Codex hook event + payload to the core HookEventName(s) to run in order.
+ * SessionStart(startup) is deferred because role is first known at the first UserPromptSubmit (rollout has no UserMessage yet): startup returns [], and that first UserPromptSubmit prepends a rewritten SessionStart(startup).
+ * Unknown event names return null.
  */
-export function startPayload(payload: Record<string, unknown>): Record<string, unknown> | null {
-  if (payload.hook_event_name !== "UserPromptSubmit") return null;
-  if (typeof payload.transcript_path !== "string" || !payload.transcript_path) return null;
-  if (rolloutFirstPrompt(stripWinLongPrefix(payload.transcript_path)) !== undefined) return null;
-  return { ...payload, hook_event_name: "SessionStart", source: "startup" };
+export function eventOf(platformEvent: string, payload: Record<string, unknown>): readonly MappedHookEvent[] | null {
+  if (!HOOK_EVENT_NAMES.includes(platformEvent as HookEventName)) return null;
+  const event = platformEvent as HookEventName;
+  const normalized = payload.hook_event_name == null ? { ...payload, hook_event_name: event } : payload;
+  if (event === "SessionStart" && normalized.source === "startup") return [];
+  if (event === "UserPromptSubmit") {
+    const tp = normalized.transcript_path;
+    if (typeof tp === "string" && tp && rolloutFirstPrompt(stripWinLongPrefix(tp)) === undefined) {
+      return [
+        { event: "SessionStart", payload: { ...normalized, hook_event_name: "SessionStart", source: "startup" } },
+        { event: "UserPromptSubmit", payload: normalized },
+      ];
+    }
+  }
+  return [{ event, payload: normalized }];
 }
 
 /** True on Codex; non-interactive CLI env detection is unverified (C0 P5: no Codex CLI on host). */
@@ -237,11 +248,8 @@ export function transcriptAt(ref: string): Transcript {
   return codexTranscript(ref);
 }
 
-/** Codex defers SessionStart(startup) to the session's first UserPromptSubmit because the role is first known there (S2 H1). */
-export const deferStartup = true;
-
 /** Codex reads no .agents rule file and its AGENTS.md path holds only the public ones: project rules arrive by SessionStart hook. */
 export const projectRulesByHook = true;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { deferStartup, projectRulesByHook, readEvent, render, tools, merge, startPayload, replyIsRead, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { projectRulesByHook, readEvent, eventOf, render, tools, merge, replyIsRead, configDir, ruleFiles, transcriptAt };

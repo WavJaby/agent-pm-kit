@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PLUGIN, SID, withHome } from "./harness.mjs";
 import { platformAdapter } from "../lib/platform/index.ts";
-import { configDir, merge, readEvent, render, replyIsRead, ruleFiles, startPayload, tools as codexTools, transcriptAt } from "../lib/platform/codex.ts";
+import { configDir, eventOf, merge, readEvent, render, replyIsRead, ruleFiles, tools as codexTools, transcriptAt } from "../lib/platform/codex.ts";
 import { codexSessionKey, stripWinLongPrefix } from "../lib/platform/codex-transcript.ts";
 import { MESSAGE_KEY, PM, WORKER, role } from "../lib/sticky.ts";
 
@@ -309,12 +309,14 @@ test("first-prompt Worker role on UPS row 1 (no UserMessage yet) is kept on UPS 
   assert.equal(ev1.transcript?.firstPrompt(), "Act as the test sub-agent for this task.\n\nRole: tester\nTask: synthetic-task");
   assert.equal(role(ev1, {}), WORKER);
 
-  // startPayload rewrites row 1 to SessionStart(startup) while preserving prompt so role() still sees Worker.
-  const rewritten = startPayload(row1Payload);
-  assert.notEqual(rewritten, null);
-  assert.equal(rewritten.hook_event_name, "SessionStart");
-  assert.equal(rewritten.source, "startup");
-  assert.equal(role(readEvent(JSON.stringify(rewritten)), {}), WORKER);
+  // eventOf prepends a rewritten SessionStart(startup) on row 1 while preserving prompt so role() still sees Worker.
+  const mapped1 = eventOf("UserPromptSubmit", row1Payload);
+  assert.equal(mapped1?.length, 2);
+  assert.equal(mapped1[0].event, "SessionStart");
+  assert.equal(mapped1[0].payload.hook_event_name, "SessionStart");
+  assert.equal(mapped1[0].payload.source, "startup");
+  assert.equal(mapped1[1].event, "UserPromptSubmit");
+  assert.equal(role(readEvent(JSON.stringify(mapped1[0].payload)), {}), WORKER);
 
   // Row 2: rollout now holds row 1's UserMessage; transcript_path arrives with \\?\ prefix; prompt has no Role: line.
   write(ROLLOUT_NAME_A, jsonl(
@@ -328,10 +330,14 @@ test("first-prompt Worker role on UPS row 1 (no UserMessage yet) is kept on UPS 
   assert.equal(ev2.transcript?.firstPrompt(), "Act as the test sub-agent for this task.\n\nRole: tester\nTask: synthetic-task");
   assert.equal(role(ev2, {}), WORKER);
 
-  // startPayload returns null on row 2 (rollout already has a UserMessage) and on non-UPS events.
-  assert.equal(startPayload(row2Payload), null);
-  assert.equal(startPayload(sessionStartRow(home, rollout)), null);
-  assert.equal(startPayload(stopRow(home, rollout, false, "done")), null);
+  // eventOf returns only UserPromptSubmit on row 2 (rollout already has a UserMessage), [] on SessionStart(startup), and identity on Stop.
+  const mapped2 = eventOf("UserPromptSubmit", row2Payload);
+  assert.equal(mapped2?.length, 1);
+  assert.equal(mapped2[0].event, "UserPromptSubmit");
+  assert.deepEqual(eventOf("SessionStart", sessionStartRow(home, rollout)), []);
+  const mappedStop = eventOf("Stop", stopRow(home, rollout, false, "done"));
+  assert.equal(mappedStop?.length, 1);
+  assert.equal(mappedStop[0].event, "Stop");
 }));
 
 test("PM session stays PM on row 1 and row 2", () => withHome(({ home, write }) => {

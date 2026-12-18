@@ -9,7 +9,7 @@ import { rows, withHome } from "./harness.mjs";
 
 const AGY_URL = new URL("../lib/platform/antigravity.ts", import.meta.url).href;
 import { dispatchedPlatform, platformAdapter } from "../lib/platform/index.ts";
-import { configDir, deferStartup, eventOf, merge, projectRulesByHook, readEvent, render, replyIsRead, ruleFiles, startPayload, tools as agyTools, transcriptAt } from "../lib/platform/antigravity.ts";
+import { configDir, editHooksAtPostToolUse, eventOf, merge, projectRulesByHook, readEvent, render, replyIsRead, ruleFiles, tools as agyTools, transcriptAt } from "../lib/platform/antigravity.ts";
 import { antigravitySessionKey, cliTranscriptPath, contextTokens, escalationsSince, stripT3Wrapper } from "../lib/platform/antigravity-transcript.ts";
 import { MESSAGE_KEY, PM, WORKER, role } from "../lib/sticky.ts";
 
@@ -90,9 +90,9 @@ test("antigravity adapter is registered in platform/index.ts as a DispatchedPlat
   assert.ok(d);
   assert.equal(d.merge, merge);
   assert.equal(d.eventOf, eventOf);
-  assert.equal(deferStartup, false);
+  assert.equal(editHooksAtPostToolUse, true);
   assert.equal(projectRulesByHook, false);
-  assert.equal(startPayload({ hookEventName: "SessionStart" }), null);
+  assert.equal("startPayload" in d, false);
 });
 
 test("readEvent parses every A0 probe event shape", () => withHome(({ home, write }) => {
@@ -174,14 +174,14 @@ test("readEvent accepts empty stdin, rejects malformed JSON, and classifies dire
 
 test("eventOf maps Antigravity events to core HookEventName", () => {
   const ss = eventOf("SessionStart", { conversationId: CONV_A });
-  assert.deepEqual(ss, { event: "SessionStart", payload: { conversationId: CONV_A, hookEventName: "SessionStart" } });
-  assert.equal(eventOf("PreInvocation", { hookEventName: "PreInvocation", invocationNum: 0 })?.event, "UserPromptSubmit");
-  assert.equal(eventOf("PreInvocation", { hookEventName: "PreInvocation", invocationNum: 1 }), null);
-  assert.equal(eventOf("PreInvocation", { hookEventName: "PreInvocation" }), null);
-  assert.equal(eventOf("PostInvocation", { hookEventName: "PostInvocation", invocationNum: 0 }), null);
-  assert.equal(eventOf("PreToolUse", { hookEventName: "PreToolUse" })?.event, "PreToolUse");
-  assert.equal(eventOf("PostToolUse", { hookEventName: "PostToolUse" })?.event, "PostToolUse");
-  assert.equal(eventOf("Stop", { hookEventName: "Stop" })?.event, "Stop");
+  assert.deepEqual(ss, [{ event: "SessionStart", payload: { conversationId: CONV_A, hookEventName: "SessionStart" } }]);
+  assert.equal(eventOf("PreInvocation", { hookEventName: "PreInvocation", invocationNum: 0 })?.[0]?.event, "UserPromptSubmit");
+  assert.deepEqual(eventOf("PreInvocation", { hookEventName: "PreInvocation", invocationNum: 1 }), []);
+  assert.deepEqual(eventOf("PreInvocation", { hookEventName: "PreInvocation" }), []);
+  assert.deepEqual(eventOf("PostInvocation", { hookEventName: "PostInvocation", invocationNum: 0 }), []);
+  assert.equal(eventOf("PreToolUse", { hookEventName: "PreToolUse" })?.[0]?.event, "PreToolUse");
+  assert.equal(eventOf("PostToolUse", { hookEventName: "PostToolUse" })?.[0]?.event, "PostToolUse");
+  assert.equal(eventOf("Stop", { hookEventName: "Stop" })?.[0]?.event, "Stop");
   assert.equal(eventOf("Unknown", {}), null);
 });
 
@@ -247,6 +247,17 @@ test("render and merge emit injectSteps, overwriteResult (original + note), deny
     injectSteps: [
       { systemMessage: { systemMessage: "rules\n\nnote" } },
       { errorMessage: { userMessage: "warn 1\nwarn 2" } },
+    ],
+  });
+
+  const mergedPromptNotice = JSON.parse(merge([
+    render({ kind: "context", event: "UserPromptSubmit", text: "reminder" }),
+    render({ kind: "notice", message: "prompt notice" }),
+  ], "UserPromptSubmit"));
+  assert.deepEqual(mergedPromptNotice, {
+    injectSteps: [
+      { systemMessage: { systemMessage: "reminder" } },
+      { errorMessage: { userMessage: "prompt notice" } },
     ],
   });
 
