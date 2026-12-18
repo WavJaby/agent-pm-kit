@@ -28,9 +28,9 @@ An earlier draft said "no mutating path at all" for `read-only`, which forced a 
 
 One corpus kept 26 traps inside a 531-line inventory that was loaded on every single turn. Traps are hidden notes on the symbol they concern instead, reached by opening the file, not by listing tools -- that difference is most of the size saved.
 
-### Evidence behind the `memory/` and retraction rules
+### Evidence behind the extraction and retraction rules
 
-Two measurements on one corpus back the rules in `references/memory.md`: every unqualified figure a sweep found in `memory/` had lost its qualifier at extraction, not at writing, and the missing qualifier was still sitting in the source document -- the basis for restating a measurement's date/host/build in the entry itself rather than referencing it. Separately, of 27 hand-written cross-references to a retracted claim, 24 shared no identifier and no measurement at all with the retraction -- the basis for enumerating dependants by hand instead of searching for the retracted term.
+Two measurements on one corpus back the rules in `references/retraction.md`: every unqualified figure a sweep found in extracted entries had lost its qualifier at extraction, not at writing, and the missing qualifier was still sitting in the source document -- the basis for restating a measurement's date/host/build in the entry itself rather than referencing it. Separately, of 27 hand-written cross-references to a retracted claim, 24 shared no identifier and no measurement at all with the retraction -- the basis for enumerating dependants by hand instead of searching for the retracted term.
 
 ## Hidden notes: decisions, measurements, rejected designs
 

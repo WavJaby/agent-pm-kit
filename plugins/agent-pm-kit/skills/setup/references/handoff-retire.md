@@ -23,19 +23,19 @@ The project's own documentation system (a docs site, an ADR folder, a wiki expor
 
 | HANDOFF item | Becomes | How |
 |---|---|---|
-| decision | plan or memory entry, `<date> [user]` | edit the plan section, or `memory/M<n>.md` |
+| decision | plan section or request, `<date> [user]` | edit the plan section, or the request's `record` (`rec`) |
 | manager request not yet acted on | open request | `rec` `msgs` list under the key of a post-opt-in message (step 2), no `at` (an open request has none; `at` needs `record`); asked before opt-in: no key, carry it as state `queued` on its item (`rec` `state`) |
 | open question | state `ask <question; options at X>` on the item | `rec` `state`; no fitting item -> `report/R<n>.md` |
 | action owed by the manager | state `manager <action>` | `rec` `state` |
 | follow-up | an item in its subsystem's plan (state `queued` / `ask`); no topic yet -> `report/R<n>.md` (kind from the path), `## R<n>` heading + its state row | one item or file each |
-| trap, precedent | `memory/M<n>.md`, or a hidden note when it concerns one symbol | per project-docs |
+| trap, precedent | hidden note (one symbol), module doc, or `.agents/rules` (process) | per project-docs |
 | machine, app, line facts | `reference/` | settled facts only |
 | held or unmerged branch | ledger `commit` row | `rec` `commits`: item (or `req:<n>`) -> the branch head sha; add state `held <why>` when the item says why |
 | running worker, worktree, unpushed commit | dropped | only after `show` lists it (group `running` / `git`); if not, it is an anomaly to fix first |
 | `Owner:` (several PMs on one docs tree) | `owner: <name>` line in `docs/.agent/.project-docs` | by hand |
 | `Stamp:`, older entries, `Next:`, `Current stretch` | stay in the file, moved to `archive/legacy/` in step 6 | `Next:` is derived (`show` group `next`); manager-away decisions on the frontier become `rec` `away` rows on the claim's node (`what -- why -- evidence`). A `Stamp:` without a doc pointer stays in `archive/legacy/`, never dropped: it may be the only record of a result |
 
-   A row copied into another doc keeps paths written relative to HANDOFF's directory; respell them with `uv run $T/docs_move.py --copied-from .agent/HANDOFF.md <each doc that received rows> --write` (dry run first). A new doc made by hand (a `report/R<n>.md`, a `memory/M<n>.md`) is listed by `uv run $T/docs_readme.py --write`; a directory that had no README (a first `report/`) needs one with index markers (`<!-- index:begin -->` / `<!-- index:end -->`) first, which nothing creates for you.
+   A row copied into another doc keeps paths written relative to HANDOFF's directory; respell them with `uv run $T/docs_move.py --copied-from .agent/HANDOFF.md <each doc that received rows> --write` (dry run first). A new doc made by hand (a `report/R<n>.md`) is listed by `uv run $T/docs_readme.py --write`; a directory that had no README (a first `report/`) needs one with index markers (`<!-- index:begin -->` / `<!-- index:end -->`) first, which nothing creates for you.
 
 4. Plan slices kept as table rows get an id'd heading each (`### S3 ...`) and a state (`rec` `state`: `queued` / `held <blocker>` / `ask <question>` / `manager <action>` / `dropped <date> <why>`); the hand-kept Status table goes once `docs_state.py show --plan <doc>` reproduces it. Batch the state writes into one `rec` call:
 
@@ -62,7 +62,7 @@ EOF
       `one_line`, after the kind map (on a large corpus the bulk of option a's judgment): the docs `docs_drift.py --only one-line` lists (over the limit) and those `docs_drift.legacy_docs` gives as `no one_line`. Mechanical first: a candidate per doc = the existing `one_line` cut at its first separator (` -- `, `;`, `: `, ` (`) or, with none, the doc's H1 title, kept only within the word limit. Then the judged residue: read each candidate against the doc's title and first paragraph and keep it only where it states the whole doc; else write one (a trial found ~7 of 18 mechanical ones too thin: a slug, an id, a bare topic word). One map, one `docs_frontmatter.py --write`.
    2. Existing `archive/` content from older layouts -> `archive/legacy/`, as-is, never re-sorted (`docs_move.py` with explicit OLD NEW pairs; `archive-mirror` lists what is left).
    3. `report/`, each R<n> by what it is: a problem of one subsystem -> an id'd item in that subsystem's plan (state `queued` accepted, `ask <do it?>` not yet); an action owed by the manager -> state `manager <action>` / `ask <question>` on the item that needs it, no file; a study -> conclusion to `reference/<topic>/`, raw material to the working set's `evidence/`; no topic yet -> stays in `report/` with its state row; closed -> `docs_move.py --archive` (to `archive/report/`), the closing commit or decision cited in it.
-   4. `memory/` entries about one subsystem -> that subsystem's `reference/<topic>/` or its plan's decisions section; `memory/` keeps the cross-cutting ones.
+   4. a leftover `memory/`: migration 0.1.32.
    5. A hand-typed table of measured values -> a `data:` block (`docs_data.py --write`), only where its evidence file already exists; no data file is reconstructed from a table.
    6. `docs_graph.py candidates` (size, growth since the `one_line` last changed; `unmeasurable` = no history to judge growth): read each nominated doc and judge whether its `one_line` still states the whole content; if not, split at a real seam as in step 7.3, or rewrite the `one_line` where the content is one proposition. List the accepted splits in the report for the manager, apply only the approved list. Merges have no nominator (link overlap measured 0 real); one found while reading is listed the same way.
    Gate, once for the step: `docs_drift.py` finding count by category unchanged except the categories this step drains (`kind`, `one-line`, `archive-mirror`, `data-table`), `docs_state.py show` the same items (anchors may change).

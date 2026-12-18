@@ -3538,7 +3538,7 @@ MEM_PLAYBOOK_PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills
 
 
 class MemoryRetire(unittest.TestCase):
-    """The shipped 0.1.32_memory_retire (guided) through the real migrate.py and its move: pending only with an entry or an archive dir, one plan row per entry with its home by rule, apply refuses before anything changes, the move keeps every file and rewrites inbound links."""
+    """The shipped 0.1.32_memory_retire (guided) through the real migrate.py and its move: pending with any file under memory/ or archive/memory/, one plan row per entry with its home by rule, apply refuses before anything changes, the move keeps every file and rewrites inbound links."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -3584,9 +3584,12 @@ class MemoryRetire(unittest.TestCase):
             json.dump(homes, fh)
         return subprocess.run([sys.executable, "-I", MEM_MIGRATION, self.p, list_path], capture_output=True, text=True, env=self.env)
 
-    def test_pending_only_with_an_entry_or_an_archive_dir(self):
+    def test_pending_with_any_file_under_memory_or_archive_memory(self):
         self.assertNotIn(MEM_ID, self.listed())
-        self.w("docs/.agent/memory/README.md", "# memory\n")  # the index alone holds no entry
+        self.w("docs/.agent/memory/README.md", "# memory\n")  # the index alone is pending too: it moves with the dir
+        self.assertIn(MEM_ID, self.listed())
+        self.assertEqual(self.rows(), [])  # ... with no entry to home
+        os.remove(os.path.join(self.p, "docs", ".agent", "memory", "README.md"))
         self.assertNotIn(MEM_ID, self.listed())
         self.entry("memory/M1.md")
         self.assertIn(MEM_ID, self.listed())
@@ -3657,6 +3660,19 @@ class MemoryRetire(unittest.TestCase):
         self.assertIn("[M1](../archive/legacy/memory/M1.md)", self.r("docs/.agent/plan/a.md"))  # inbound link follows the move
         self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ledger)  # no ledger write
         self.assertNotIn(MEM_ID, self.listed())  # nothing left to home: no longer pending
+
+    def test_a_readme_only_memory_moves_with_an_empty_list_and_readme_write_refreshes_the_index(self):
+        self.w("docs/.agent/memory/README.md", "# memory\n")
+        self.w("docs/.agent/README.md", "---\none_line: root\n---\n\n# agent\n\n<!-- index:begin -->\n| memory/ | stale |\n<!-- index:end -->\n")
+        r = self.move({})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["moved"], 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.p, "docs", ".agent", "archive", "legacy", "memory", "README.md")))
+        self.assertNotIn(MEM_ID, self.listed())
+        readme = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "project-docs", "tools", "docs_readme.py")
+        done = subprocess.run([sys.executable, readme, "--write"], capture_output=True, text=True, cwd=self.p, env=self.env)  # the playbook's refresh step
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("memory/", self.r("docs/.agent/README.md"))
 
     def test_apply_prints_the_playbook_and_leaves_the_entries_alone(self):
         self.entry("memory/M1.md")

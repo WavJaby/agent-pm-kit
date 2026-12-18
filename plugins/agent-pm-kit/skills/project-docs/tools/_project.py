@@ -62,12 +62,11 @@ UNMANAGED = ("reports", NOTES)
 ARCHIVE = f"{PRIVATE}/archive"
 LEGACY = f"{ARCHIVE}/legacy"
 ONE_LINE_MAX_WORDS = 15  # one_line of a doc (frontmatter) and of a tool (docstring first line): the same listing-row budget
-LIVE_TOPS = ("memory", "report", "plan", "papers", "reference")  # live top-level dirs ARCHIVE may mirror
+LIVE_TOPS = ("report", "plan", "papers", "reference")  # live top-level dirs ARCHIVE may mirror
 KINDS = frozenset({
     "plan",                 # a proposed or in-progress change
     "evidence",             # numbers from an actual run
     "state",                # the current mainline; changes as work advances
-    "durable-decision",     # conclusions, rejected approaches, traps -- true next month; derived under memory/
     "unscheduled-finding",  # identified, deliberately not planned; derived under report/
     "paper-study",          # notes on an external paper; derived for papers/<p>/README.md
     "reference",            # how a code module works now; derived for every doc under reference/ outside evidence/ (module mirror)
@@ -99,8 +98,6 @@ def location_kind(rel: str, text: str = "") -> str | None:
     if len(parts) < 3:
         return None
     top, rest = parts[1], parts[2:]
-    if top == "memory":
-        return "durable-decision"
     if top == "report":
         return "unscheduled-finding"
     if top == "reference" and EVIDENCE_DIR not in rest[:-1]:  # the module mirror (layout v3): every doc outside evidence/ is a module doc
@@ -213,6 +210,7 @@ def corpus_docs(docs: Path) -> list[Path]:
 
 # --- the private corpus on disk: its layout faults and its own repo. One implementation for docs_state.py init and migration 0.1.18_docs_private. ---
 # Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a pre-0.1.18 layout, migration 0.1.18 moves it.
+# `memory`: retired dir name, never legal in public docs/ -- 0.1.18 moves it private, 0.1.32 homes it.
 PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", "HANDOFF.md", "hidden-note", ".project-docs")
 # Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
 PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock", ".hook-log*")

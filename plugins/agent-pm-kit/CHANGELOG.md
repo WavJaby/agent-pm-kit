@@ -5,8 +5,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- Migration `0.1.32_memory_retire` (guided, corpus): a project's `docs/.agent/memory/` and `archive/memory/` move to `archive/legacy/memory/` as-is, each entry first homed (module decision line, private rule, hidden note, personal store) by the playbook `skills/setup/references/memory-retire.md` with the manager's approval; a `docs_readme.py --write` step refreshes the indexes.
 
 ### Changed
+- The `memory/` kind is retired: project-docs "Where a fact goes" is the one fact-home table (row 0 personal store, row 4 private project rules, row 8 the request's decision record); the `durable-decision` kind, the `memory-scope` drift check and the `candidates` memory lines are gone; `references/memory.md` is now `references/retraction.md`; decision-gate, personal-memory and delegation-orchestrator point at the table and at the requests' decision records (`docs_graph.py around req:<n>`); `personal.py migrate` writes the `project` home to `report/R<n>.md`.
 - Claude native worktrees (`--worktree`, a subagent with `isolation: worktree`, `EnterWorktree`) are made by the plugin's `WorktreeCreate` hook (`hooks/worktree.mjs create` -> `worktree_set create <name>`): a worktree set with the private repos as members and the `.worktreeinclude` files copied; a session's `WorktreeRemove` commits the set and keeps it (exit 2), so only `worktree_set remove` removes one; Claude fires no `WorktreeRemove` for a subagent's worktree
 - `setup.py memory off --platform codex` writes the three memory keys into each Codex home's global `config.toml` (per machine, every project); it no longer writes the project `.codex/config.toml` or a `[projects.'<root>'] trust_level` entry, and status, doctor notice and `lib/memory.ts` judge the global keys. Migration `0.1.31_codex_memory_global` removes the project files setup wrote earlier and forgets the trust-entry record (the entries stay in config.toml).
 - Antigravity memory rule names both native mechanisms, Knowledge Items and `memory_write` / `MEMORY.md`; the migration rewrites the rule file setup wrote earlier.
@@ -24,6 +26,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `docs_state.py show`: a dispatch that has a report row (handed back or ended) no longer gets an anomaly line when a context node of its brief stops resolving (renamed symbol, moved file); these lines flooded the session-start injection and evicted the request/held/next groups. The missing-commit check of a handed-back implementer stays.
 
 ### Action needed
+- A project with `docs/.agent/memory/`: session start offers migration `0.1.32_memory_retire`; the PM follows its playbook and the manager approves the list of homes before anything moves.
 
 ## [0.1.30] - 2026-12-17
 

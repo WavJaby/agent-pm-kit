@@ -328,7 +328,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
         return is_own(cand, own) and (DOCS / cand).is_file()
 
     # `CLAUDE.md` and `AGENTS.md` are scanned too, and they earn it: the corpus split
-    # `PROJECT_MEMORY.md` and `REPORT.md` into `memory/` and `report/`, and **eight** references
+    # `PROJECT_MEMORY.md` and `REPORT.md` into topic docs, and **eight** references
     # in `CLAUDE.md` still pointed at the two files that no longer exist -- including contract
     # R6's only citation. Nothing reported them, because this check saw `docs/` alone while the
     # orphan check counted `CLAUDE.md` as a referrer. A document every turn reads is the last
@@ -974,26 +974,6 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None)
     return [f"{rel}: candidate -- read it, then archive it (docs_move.py --archive) or record its open work as a state row" for rel in plan_candidates(*state) if rel in rels]
 
 
-def check_memory_scope(paths: list[Path]) -> list[str]:
-    """A live memory/ entry whose code citations all fall in one module (the most specific live module doc covering each; the root README, which
-    covers everything, does not count). Its home is that module's doc as a decision line + archive link (I3 test 3), not memory/."""
-    from docs_links import citations
-
-    modules = list(_module_docs(paths).values())
-    out = []
-    for p in paths:
-        rel = _live_private(p)
-        if not rel or not rel.startswith(f"{PRIVATE}/memory/"):
-            continue
-        homes = set()
-        for c in citations(p, _text(p)):
-            covering = [m for m in modules if (m.dir or m.stem) and m.covers(c.path)]
-            homes.add(max(covering, key=lambda m: (m.dir.count("/") + bool(m.dir), m.stem is not None)).doc if covering else None)
-        if len(homes) == 1 and None not in homes:
-            out.append(f"{rel}: every code citation is in one module -- home it in {homes.pop()} as a decision line")
-    return out
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -1041,7 +1021,6 @@ def main() -> int:
         "module-path": lambda: check_module_path(paths),
         "plan-closed": lambda: check_plan_closed(paths),
         "plan-path": lambda: check_plan_path(paths),
-        "memory-scope": lambda: check_memory_scope(paths),
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)

@@ -6,7 +6,7 @@ Notes for the agent live in `docs/.agent/hidden-note/`, one `.note` file per ann
 
 ## Which tree a fact goes in
 
-- Where a fact goes: the I3 table in [SKILL.md](../SKILL.md), "Where a fact goes". Hidden notes hold its row 2: a number, a measurement, a failed attempt, a trap (dies with one symbol).
+- Where a fact goes: the table in [SKILL.md](../SKILL.md), "Where a fact goes". Hidden notes hold its row 2: a number, a measurement, a failed attempt, a trap (dies with one symbol).
 
 Keep the conclusion in source ("window must be >= 4096"), the evidence in the note ("2048 drifts 3 cents"). Never restate the signature or what the code plainly does. Do not go looking for notes: the read hook delivers them. Use `query <substring>` only to search across files for a half-remembered symptom.
 

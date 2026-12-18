@@ -17,7 +17,7 @@ that. Every field below fails that test in the other direction: it cannot be rec
 the document's own text, which is why it has to be written.
 
 `kind` and `one_line` are the original two: a document's job, and what it is for. Neither
-decays. `kind` is written only where the path does not already state it (`_project.location_kind`: memory/, report/, top-level
+decays. `kind` is written only where the path does not already state it (`_project.location_kind`: report/, top-level
 reference/ docs, papers/<p>/README.md, index READMEs at .agent/ or directly under a live top dir, and their archive/ mirrors derive it); a written kind the path contradicts or
 restates is refused -- a field that can disagree with its own path is a second name for one fact.
 

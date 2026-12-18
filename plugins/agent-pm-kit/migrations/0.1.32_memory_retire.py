@@ -3,7 +3,7 @@
 
 Guided (KIND = "guided"): the homes are judged by the PM and approved by the manager, skills/setup/references/memory-retire.md; migrate.py `apply` prints its path and changes nothing.
 The move is run by that playbook after every home is written: `python -I <this file> <project root> <list.json>`.
-pending: docs/.agent/memory/ holds a .md besides README.md, or docs/.agent/archive/memory/ exists.
+pending: docs/.agent/memory/ or docs/.agent/archive/memory/ holds any file (a lone README.md too: it moves with the dir; the decision list is then empty).
 plan: one row per entry: status, one_line, code citations and the module doc covering them, linked requests, inbound links, proposed home (playbook rules 1-5).
 move: refuses before anything changes unless the list gives every entry a home and every non-archive target exists; then docs_move (inbound links rewritten); no deletion, no ledger write. Changes stay uncommitted in docs/.agent.
 """
@@ -43,7 +43,7 @@ def _entries(root):
 
 
 def pending(root):
-    return bool(_entries(root)) or Path(root, "docs", ARC).is_dir()
+    return bool(_files(root, MEM) or _files(root, ARC))
 
 
 def _modules(root):
