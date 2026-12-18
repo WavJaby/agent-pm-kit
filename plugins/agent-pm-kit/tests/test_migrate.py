@@ -3542,7 +3542,7 @@ class PrivateReposKitLayout(PrivateReposFixture, unittest.TestCase):
 
 
 class PrivateReposNonGit(PrivateReposFixture, unittest.TestCase):
-    """Non-git roots (ATL-like corpus project, AutoWriter-like non-corpus project), exclusions, and non-git rollback."""
+    """Non-git roots (a corpus project, a non-corpus project), exclusions, and non-git rollback."""
 
     def _assert_clean_private(self, *repos):
         for repo in repos:
@@ -3557,7 +3557,7 @@ class PrivateReposNonGit(PrivateReposFixture, unittest.TestCase):
         self.put(".agents/deny.py", "pass\n")
         self.put(".claude/CLAUDE.md", "hand-written claude note\n")
         self.put("scripts/.agent/helper.py", '"""Helper tool."""\n')
-        self.put("CLAUDE.md", "# ATL\n")
+        self.put("CLAUDE.md", "# proj\n")
         self.assertTrue(self.listed())
         lines = "\n".join(self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"])
         for want in (
@@ -3575,7 +3575,7 @@ class PrivateReposNonGit(PrivateReposFixture, unittest.TestCase):
         self.assertNotIn("refuse:", lines)
         self.assertEqual(self.mig("apply", PRIVATE_REPOS_ID), {"applied": [PRIVATE_REPOS_ID]})
         self._assert_clean_private(".agents", ".claude")
-        self.assertEqual(self.text("CLAUDE.md"), "# ATL\n")
+        self.assertEqual(self.text("CLAUDE.md"), "# proj\n")
         self.assertEqual(self.text(".agents/AGENTS.md"), "hand-written claude note\n")
         self.assertTrue(self.text(".claude/CLAUDE.md").startswith("<!-- agent-pm-kit:generated "))
         self.assertFalse(self.exists("scripts/.agent") or self.exists(".gitignore"))
