@@ -9,6 +9,7 @@ Steps, each only where its state is left:
 5. git init + commit of both repos, with the .claude outputs of tools/project_rules.mjs; scripts/.agent/ is deleted last, once its copy reads back from the .agents commit.
 Changes to tracked files stay uncommitted. Refused before any change: other tracked files under .agents/ or .claude/, a foreign repo there, other settings in .claude/settings.json, Claude auto-memory on in a config dir while .claude/settings.json is what turns it off, a skill name already taken.
 A failure before the deletion restores the files and the index. A pre-existing private repo keeps a commit already made.
+A host folder that is not a git repo: git-only steps (git rm --cached, foreign-tracked check, .gitignore rewrite, index snapshot, ignore verification) are skipped and named in plan; root CLAUDE.md stays untouched (warned if lacking @AGENTS.md); the rest runs.
 
 References to scripts/.agent/ are rewritten on request only: `uv run --no-project --quiet <this file> refs PROJECT [--write]` (without --write: the list).
 
@@ -20,7 +21,7 @@ import json, os, re, shutil, stat, subprocess, sys
 from pathlib import Path
 
 VERSION = "0.1.30"
-SCOPE = "corpus"
+SCOPE = "project"
 SUMMARY = "Make .agents/ and .claude/ private git repos, move scripts/.agent/ into .agents/skills/ and a gitignored CLAUDE.md into .agents/AGENTS.md (tracked CLAUDE.md = @AGENTS.md)."
 WHILE_PENDING = "worker worktree sets carry none of this project's private rules, skills or agent tools."
 
@@ -29,7 +30,7 @@ for _d in (PLUGIN / "skills" / "delegation-orchestrator" / "scripts", PLUGIN / "
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 from _paths import NAME, config_dirs, read_json  # noqa: E402
-from _project import read_doc, write_doc  # noqa: E402
+from _project import layout_on, read_doc, write_doc  # noqa: E402
 
 TOOLS_DIR = "scripts/.agent"
 SKILLS_DIR = ".agents/skills"
@@ -51,10 +52,19 @@ def _git(root, *args, check=True):
     return r
 
 
-def _main_checkout(root):
-    """root is the top of a git work tree (private repos derive from it) and not the home directory, whose .claude is a config dir."""
-    top = _git(root, "rev-parse", "--show-toplevel", check=False).stdout.strip() if root.is_dir() else ""
-    return bool(top) and os.path.samefile(top, root) and os.path.normcase(os.path.realpath(root)) != os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+def _is_home(root):
+    return os.path.normcase(os.path.realpath(root)) == os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+
+
+def _git_state(root):
+    """-> (eligible_root, is_git_root): existing dir, not the home directory (whose .claude is a config dir), and either outside git or the top of its work tree."""
+    if not root.is_dir() or _is_home(root):
+        return False, False
+    top = _git(root, "rev-parse", "--show-toplevel", check=False).stdout.strip()
+    if not top:
+        return True, False
+    is_top = os.path.samefile(top, root)
+    return is_top, is_top
 
 
 def _linked(p):
@@ -96,20 +106,32 @@ def _gitignore(root):
     return read_doc(f) if f.is_file() else ("", "\n")
 
 
+def _pending(root, is_git):
+    if _walk(root / TOOLS_DIR)[0] or any((root / p).is_dir() and not (root / p / ".git").is_dir() for p in PRIVATE):
+        return True
+    if is_git and any(line.strip() in DROP_LINES for line in _gitignore(root)[0].split("\n")):
+        return True
+    if layout_on(root / "docs"):
+        if any(not (root / p / ".git").is_dir() for p in PRIVATE):
+            return True
+        if is_git and any(not _ignored(root, f"{p}/") for p in PRIVATE):
+            return True
+    return False
+
+
 def pending(root):
     root = Path(root)
-    if not _main_checkout(root):
-        return False
-    if _walk(root / TOOLS_DIR)[0] or any(not (root / p / ".git").is_dir() for p in PRIVATE):
-        return True
-    return any(line.strip() in DROP_LINES for line in _gitignore(root)[0].split("\n")) or any(not _ignored(root, f"{p}/") for p in PRIVATE)
+    ok, is_git = _git_state(root)
+    return ok and _pending(root, is_git)
 
 
-def _refusals(root):
+def _refusals(root, is_git=None):
     """Every reason not to touch this project; [] = go."""
     out = []
-    if not _main_checkout(root):
-        return [f"{root} is not the top of a git work tree (or is the home directory)"]
+    if is_git is None:
+        ok, is_git = _git_state(root)
+        if not ok:
+            return [f"{root} is not a directory, is the home directory, or is a subdirectory of a git work tree"]
     for p in (*PRIVATE, TOOLS_DIR):
         top = root / p
         if _linked(top) or (top.exists() and not top.is_dir()):
@@ -119,9 +141,10 @@ def _refusals(root):
     configs = {os.path.normcase(os.path.realpath(d)) for d in config_dirs(os.path.expanduser("~"))}
     if os.path.normcase(os.path.realpath(root / ".claude")) in configs:
         out.append(".claude is a Claude config dir")
-    foreign = [f for f in _tracked(root, *PRIVATE) if f not in TRACKED_BY_KIT]
-    if foreign:
-        out.append(f"tracked files under .agents/ or .claude/ (the project's own; a private repo would untrack them): {', '.join(foreign)}")
+    if is_git:
+        foreign = [f for f in _tracked(root, *PRIVATE) if f not in TRACKED_BY_KIT]
+        if foreign:
+            out.append(f"tracked files under .agents/ or .claude/ (the project's own; a private repo would untrack them): {', '.join(foreign)}")
     for p in PRIVATE:
         git = root / p / ".git"
         if git.is_file():
@@ -197,16 +220,16 @@ def _rebase_imports(root, text, base):
     return "\n".join(out)
 
 
-def _moves(root):
+def _moves(root, is_git=True):
     """Instruction files whose text goes into .agents/AGENTS.md: [(relative path, text)]."""
     out = []
     for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
         f = root / rel
         if not f.is_file():
             continue
-        text = read_doc(f)[0].lstrip("﻿")
+        text = read_doc(f)[0].lstrip("\ufeff")
         if rel == "CLAUDE.md":
-            private = not _tracked(root, rel) and _ignored(root, rel) and text.strip() != IMPORT
+            private = is_git and not _tracked(root, rel) and _ignored(root, rel) and text.strip() != IMPORT
         else:
             private = not text.startswith(GENERATED)
         if private:
@@ -214,12 +237,12 @@ def _moves(root):
     return out
 
 
-def _agents_text(root):
+def _agents_text(root, is_git=True):
     """-> (new .agents/AGENTS.md text or None when nothing moves, [(source, first line, last line, headings)])."""
     f = root / ".agents" / "AGENTS.md"
     text = read_doc(f)[0].strip("\n") if f.is_file() else ""
     ranges, moved = [], False
-    for rel, source in _moves(root):
+    for rel, source in _moves(root, is_git):
         moved = True
         body = _rebase_imports(root, source, (root / rel).parent).strip("\n")
         if not body or body in text:
@@ -310,12 +333,19 @@ def references(root, write=False):
 
 def plan(root):
     root = Path(root).resolve()
-    if not pending(root):
+    ok, is_git = _git_state(root)
+    if not ok or not _pending(root, is_git):
         return []
-    why = _refusals(root)
+    why = _refusals(root, is_git)
     if why:
         return [f"refuse: {w}" for w in why]
-    lines = [f"git rm --cached {f} (stays on disk; uncommitted)" for f in _tracked(root, *TRACKED_BY_KIT)]
+    if is_git:
+        lines = [f"git rm --cached {f} (stays on disk; uncommitted)" for f in _tracked(root, *TRACKED_BY_KIT)]
+    else:
+        lines = [
+            "skip git rm --cached (root is not a git repo)",
+            "skip foreign-tracked file check under .agents/ and .claude/ (root is not a git repo)",
+        ]
     if (root / SETTINGS).is_file():
         lines.append(f"delete {SETTINGS} (only autoMemoryEnabled: false)")
     on = _memory_on()
@@ -330,28 +360,35 @@ def plan(root):
         lines.append(f"delete {TOOLS_DIR}/ once the copy is committed in .agents")
     if (root / "docs" / ".agent" / "hidden-note" / TOOLS_DIR).is_dir():
         lines.append(f"hidden notes under docs/.agent/hidden-note/{TOOLS_DIR}/ are keyed by the old paths: move them by hand")
-    agents, ranges = _agents_text(root)
-    moving = [rel for rel, _ in _moves(root)]
+    agents, ranges = _agents_text(root, is_git)
+    moving = [rel for rel, _ in _moves(root, is_git)]
     lines += [f"move the text of {rel} -> .agents/AGENTS.md" for rel in moving]
     lines += [f".agents/AGENTS.md lines {a}-{b} come from {rel}" + (f" (sections: {'; '.join(heads)})" if heads else "") + ": move what is public into AGENTS.md" for rel, a, b, heads in ranges]
+    suffix = " (uncommitted)" if is_git else ""
     if "CLAUDE.md" in moving or not (root / "CLAUDE.md").exists():
-        lines.append(f"write CLAUDE.md = {IMPORT} (uncommitted)")
+        lines.append(f"write CLAUDE.md = {IMPORT}{suffix}")
     lines += _public_claude(root, moving)
     if not (root / "AGENTS.md").exists():
-        lines.append("create AGENTS.md (title line, uncommitted)")
+        lines.append(f"create AGENTS.md (title line{', uncommitted' if is_git else ''})")
     if (root / "AGENTS.override.md").exists():
         lines.append("AGENTS.override.md: Codex reads it instead of AGENTS.md; not touched")
-    _, _, dropped, added = _new_gitignore(root)
-    changes = [f"{verb} {', '.join(found)}" for verb, found in (("drop", dropped), ("add", added)) if found]
-    if changes:
-        lines.append(f".gitignore (uncommitted): {'; '.join(changes)}")
+    if is_git:
+        _, _, dropped, added = _new_gitignore(root)
+        changes = [f"{verb} {', '.join(found)}" for verb, found in (("drop", dropped), ("add", added)) if found]
+        if changes:
+            lines.append(f".gitignore (uncommitted): {'; '.join(changes)}")
+    else:
+        lines.append("skip .gitignore update (root is not a git repo)")
     lines += [f"{'commit in' if (root / p / '.git').is_dir() else 'git init + commit'} {p} (no remote; .gitignore: {', '.join(PRIVATE[p])})" for p in PRIVATE]
     lines.append("generate .claude/CLAUDE.md and .claude/skills copies from .agents (tools/project_rules.mjs), committed in .claude")
     found = references(root)
     if found:
         lines.append(f"{len(found)} line(s) name {TOOLS_DIR}/, not rewritten by apply: `uv run --no-project --quiet \"{Path(__file__).resolve()}\" refs \"{root}\" [--write]`")
         lines += [f"  {r}" for r in found]
-    lines.append("commit the project's uncommitted changes before making a worktree set: a set sees only committed ignore rules")
+    if is_git:
+        lines.append("commit the project's uncommitted changes before making a worktree set: a set sees only committed ignore rules")
+    else:
+        lines.append("skip ignore verification and worktree-set commit reminder (root is not a git repo)")
     return lines
 
 
@@ -363,9 +400,11 @@ def _remove_tree(path):
         shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": writable})
 
 
-def _snapshot(root):
-    index = root / _git(root, "rev-parse", "--git-path", "index").stdout.strip()
-    files = {f: f.read_bytes() if f.is_file() else None for f in (root / ".gitignore", root / "CLAUDE.md", root / "AGENTS.md", index)}
+def _snapshot(root, is_git=True):
+    paths = [root / "CLAUDE.md", root / "AGENTS.md"]
+    if is_git:
+        paths += [root / ".gitignore", root / _git(root, "rev-parse", "--git-path", "index").stdout.strip()]
+    files = {f: f.read_bytes() if f.is_file() else None for f in paths}
     repos = {}
     for p in PRIVATE:
         top = root / p
@@ -428,16 +467,17 @@ def _commit(repo, fresh, paths):
 
 def apply(root):
     root = Path(root).resolve()
-    if not pending(root):
+    ok, is_git = _git_state(root)
+    if not ok or not _pending(root, is_git):
         return
-    why = _refusals(root)
+    why = _refusals(root, is_git)
     if why:
         raise RuntimeError(f"refused, nothing changed: {'; '.join(why)}")
     report = plan(root)
     copies, stubs, fresh = _copies(root), _missing_skills(root), {p: not (root / p / ".git").is_dir() for p in PRIVATE}
-    snapshot = _snapshot(root)
+    snapshot = _snapshot(root, is_git)
     try:
-        tracked = _tracked(root, *TRACKED_BY_KIT)
+        tracked = _tracked(root, *TRACKED_BY_KIT) if is_git else []
         if tracked:
             _git(root, "rm", "-q", "--cached", "--", *tracked)
         (root / SETTINGS).unlink(missing_ok=True)
@@ -445,8 +485,8 @@ def apply(root):
             (root / dst).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / src, root / dst)
         _write_skills(root, stubs)
-        agents, _ = _agents_text(root)
-        moving = [rel for rel, _ in _moves(root)]
+        agents, _ = _agents_text(root, is_git)
+        moving = [rel for rel, _ in _moves(root, is_git)]
         if agents is not None:
             write_doc(root / ".agents" / "AGENTS.md", agents)
         if ".claude/CLAUDE.md" in moving:
@@ -455,9 +495,10 @@ def apply(root):
             write_doc(root / "CLAUDE.md", f"{IMPORT}\n")
         if not (root / "AGENTS.md").exists():
             write_doc(root / "AGENTS.md", f"# {root.name}\n")
-        ignore, nl, _, _ = _new_gitignore(root)
-        if ignore is not None:
-            write_doc(root / ".gitignore", ignore, nl)
+        if is_git:
+            ignore, nl, _, _ = _new_gitignore(root)
+            if ignore is not None:
+                write_doc(root / ".gitignore", ignore, nl)
         for p, lines in PRIVATE.items():
             own = root / p / ".gitignore"
             text, own_nl = read_doc(own) if own.is_file() else ("", "\n")
@@ -472,9 +513,10 @@ def apply(root):
         _commit(root / ".agents", fresh[".agents"], [dst[len(".agents/"):] for _, dst in copies] + [s[len(".agents/"):] for s in stubs]
                 + ["AGENTS.md", ".gitignore", TRACKED_BY_KIT[0][len(".agents/"):]])
         _commit(root / ".claude", fresh[".claude"], [p[len(".claude/"):] for p in (*rules["written"], *rules["removed"])] + [".gitignore", "CLAUDE.md"])
-        for p in PRIVATE:
-            if not _ignored(root, f"{p}/"):
-                raise RuntimeError(f"verify failed: {p}/ is not ignored (a `!` line or another ignore file overrides .gitignore)")
+        if is_git:
+            for p in PRIVATE:
+                if not _ignored(root, f"{p}/"):
+                    raise RuntimeError(f"verify failed: {p}/ is not ignored (a `!` line or another ignore file overrides .gitignore)")
         for src, dst in copies:
             committed = _git(root / ".agents", "rev-parse", "--verify", "--quiet", f"HEAD:{dst[len('.agents/'):]}", check=False).stdout.strip()
             if committed != _git(root / ".agents", "hash-object", f"--path={dst[len('.agents/'):]}", str(root / src)).stdout.strip():

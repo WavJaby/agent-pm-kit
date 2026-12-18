@@ -983,7 +983,7 @@ class NotesStore(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.p = os.path.join(self.tmp, "proj")
-        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp}
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
         self.FILES = {**self.FILES, "docs/.agent/.project-docs": ""}  # the layout marker: corpus migrations are offered only where layout is on
         for rel, text in self.FILES.items():
             f = os.path.join(self.p, *rel.split("/"))
@@ -3315,7 +3315,7 @@ class CodexMemoryGlobalMigration(unittest.TestCase):
     def mig(self, *args):
         env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
         env.update({"HOME": self.home, "USERPROFILE": self.home})
-        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.proj], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--scope", "global", "--project", self.proj], capture_output=True, text=True, env=env)
         return r.returncode, json.loads(r.stdout)
 
     def record(self, **platforms):
@@ -3532,6 +3532,96 @@ class PrivateReposKitLayout(PrivateReposFixture, unittest.TestCase):
         self.assertTrue(self.text(".claude/CLAUDE.md").startswith("<!-- agent-pm-kit:generated "))
 
 
+class PrivateReposNonGit(PrivateReposFixture, unittest.TestCase):
+    """Non-git roots (ATL-like corpus project, AutoWriter-like non-corpus project), exclusions, and non-git rollback."""
+
+    def _assert_clean_private(self, *repos):
+        for repo in repos:
+            self.assertEqual((self.git("remote", at=repo), self.git("status", "--porcelain", at=repo)), ("", ""), repo)
+
+    def test_atl_shape_non_git_with_corpus_and_claude_md(self):
+        self.put("docs/.agent/.project-docs", "")
+        self.put("docs/.agent/.ledger.jsonl", '{"t": "optin", "ts": "2026-01-01T00:00:00Z"}\n')
+        self.git("init", "-q", "-b", "main", at="docs/.agent")
+        self.git("add", "-A", at="docs/.agent")
+        self.git("commit", "-q", "-m", "docs", at="docs/.agent")
+        self.put(".agents/deny.py", "pass\n")
+        self.put(".claude/CLAUDE.md", "hand-written claude note\n")
+        self.put("scripts/.agent/helper.py", '"""Helper tool."""\n')
+        self.put("CLAUDE.md", "# ATL\n")
+        self.assertTrue(self.listed())
+        lines = "\n".join(self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"])
+        for want in (
+            "skip git rm --cached (root is not a git repo)",
+            "skip foreign-tracked file check under .agents/ and .claude/ (root is not a git repo)",
+            "skip .gitignore update (root is not a git repo)",
+            "skip ignore verification and worktree-set commit reminder (root is not a git repo)",
+            "CLAUDE.md is public text",
+            "copy scripts/.agent/helper.py -> .agents/skills/agent-tools/helper.py",
+            "move the text of .claude/CLAUDE.md -> .agents/AGENTS.md",
+            "git init + commit .agents",
+            "git init + commit .claude",
+        ):
+            self.assertIn(want, lines)
+        self.assertNotIn("refuse:", lines)
+        self.assertEqual(self.mig("apply", PRIVATE_REPOS_ID), {"applied": [PRIVATE_REPOS_ID]})
+        self._assert_clean_private(".agents", ".claude")
+        self.assertEqual(self.text("CLAUDE.md"), "# ATL\n")
+        self.assertEqual(self.text(".agents/AGENTS.md"), "hand-written claude note\n")
+        self.assertTrue(self.text(".claude/CLAUDE.md").startswith("<!-- agent-pm-kit:generated "))
+        self.assertFalse(self.exists("scripts/.agent") or self.exists(".gitignore"))
+        self.assertTrue(self.exists(".agents/skills/agent-tools/helper.py") and self.exists(".agents/skills/agent-tools/SKILL.md"))
+        self.assertFalse(self.listed())
+
+    def test_autowriter_shape_non_git_without_corpus_or_claude(self):
+        self.put(".agents/skills/existing/SKILL.md", "---\nname: existing\ndescription: keep\n---\n")
+        self.put("scripts/.agent/run.py", '"""Run lecture flow."""\nimport argparse\nif __name__ == "__main__":\n    argparse.ArgumentParser().add_argument("--in")\n')
+        self.put(".gitignore", "*.pyc\n")
+        self.assertTrue(self.listed())
+        lines = "\n".join(self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"])
+        for want in (
+            "skip git rm --cached (root is not a git repo)",
+            "skip .gitignore update (root is not a git repo)",
+            "copy scripts/.agent/run.py -> .agents/skills/agent-tools/run.py",
+            "write .agents/skills/agent-tools/SKILL.md",
+            "git init + commit .agents",
+            "git init + commit .claude",
+        ):
+            self.assertIn(want, lines)
+        self.assertEqual(self.mig("apply", PRIVATE_REPOS_ID), {"applied": [PRIVATE_REPOS_ID]})
+        self._assert_clean_private(".agents", ".claude")
+        self.assertEqual(self.text(".gitignore"), "*.pyc\n")
+        self.assertFalse(self.exists("scripts/.agent"))
+        self.assertIn(".agents/skills/agent-tools/run.py", self.text(".agents/skills/agent-tools/SKILL.md"))
+        self.assertEqual((self.text("CLAUDE.md"), self.text("AGENTS.md")), ("@AGENTS.md\n", "# proj\n"))
+        self.assertFalse(self.listed())
+
+    def test_exclusions_home_unrelated_and_git_subdir(self):
+        home_ids = [m["id"] for m in json.loads(self.run_in([sys.executable, "-I", TOOL, "list", "--project", self.home]))]
+        self.assertNotIn(PRIVATE_REPOS_ID, home_ids)
+        self.assertFalse(self.listed())
+        self.git("init", "-q", "-b", "main")
+        self.put(".gitignore", "*.log\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-q", "-m", "init")
+        self.assertFalse(self.listed())
+        self.put("sub/.agents/note.txt", "x\n")
+        sub_ids = [m["id"] for m in json.loads(self.run_in([sys.executable, "-I", TOOL, "list", "--project", os.path.join(self.proj, "sub")]))]
+        self.assertNotIn(PRIVATE_REPOS_ID, sub_ids)
+
+    def test_non_git_apply_failure_restores_without_index(self):
+        self.put(".agents/skills/existing/SKILL.md", "---\nname: existing\ndescription: keep\n---\n")
+        self.put("scripts/.agent/run.py", '"""Run."""\n')
+        spec = importlib.util.spec_from_file_location("apk_private_repos_ng", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{PRIVATE_REPOS_ID}.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(m, "_project_rules", side_effect=RuntimeError("boom")):
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                m.apply(self.proj)
+        self.assertTrue(self.exists("scripts/.agent/run.py"))
+        self.assertFalse(any(self.exists(p) for p in (".agents/.git", ".claude", ".agents/skills/agent-tools", "CLAUDE.md", "AGENTS.md")))
+
+
 MEM_ID = "0.1.32_memory_retire"
 MEM_MIGRATION = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{MEM_ID}.py")
 MEM_PLAYBOOK_PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "setup", "references", "memory-retire.md")
@@ -3544,7 +3634,7 @@ class MemoryRetire(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.p = os.path.join(self.tmp, "proj")
         os.makedirs(self.p)
-        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp}
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
         self.w("docs/.agent/.project-docs", "")  # layout on: SCOPE corpus is offered
         self.w("pkg/mod.py", "def f():\n    return 1\n")  # code a memory entry can cite
         self.w("docs/.agent/reference/pkg/README.md", "# pkg\n")  # the module doc covering pkg/

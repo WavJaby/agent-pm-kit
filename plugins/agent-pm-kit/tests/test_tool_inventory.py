@@ -141,6 +141,19 @@ class SkillInventory(unittest.TestCase):
             self.assertIn(".agents/rules/r.md: `--ghost-rule`", checked.stdout)
             self.assertNotIn("--ghost-generated", checked.stdout)
 
+    def test_skill_without_project_root_uses_cwd(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            root = Path(d)
+            skill = root / ".agents" / "skills" / "demo"
+            skill.mkdir(parents=True)
+            _tool(skill / "helper.py", declared=True, purpose="Demo helper.")
+            tool = TOOLS / "tool_inventory.py"
+            ran = subprocess.run([sys.executable, os.fspath(tool), "--skill", ".agents/skills/demo"], cwd=root, capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertIn(".agents/skills/demo/helper.py", (skill / "SKILL.md").read_text(encoding="utf-8"))
+            no_skill = subprocess.run([sys.executable, os.fspath(tool)], cwd=root, capture_output=True, text=True)
+            self.assertNotEqual(no_skill.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
