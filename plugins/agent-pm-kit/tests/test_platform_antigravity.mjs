@@ -13,9 +13,9 @@ import { configDir, deferStartup, eventOf, merge, projectRulesByHook, readEvent,
 import { antigravitySessionKey, cliTranscriptPath, contextTokens, escalationsSince, stripT3Wrapper } from "../lib/platform/antigravity-transcript.ts";
 import { MESSAGE_KEY, PM, WORKER, role } from "../lib/sticky.ts";
 
-const CONV_A = "aaaa1111-1111-4111-8111-111111111111";
-const CONV_B = "bbbb2222-2222-4222-8222-222222222222";
-const SUB_A = "cccc3333-3333-4333-8333-333333333333";
+const CONV_A = "44444444-4444-4444-8444-444444444444";
+const CONV_B = "55555555-5555-4555-8555-555555555555";
+const SUB_A = "66666666-6666-4666-8666-666666666666";
 
 const SENDER = '[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\n';
 const t3Wrap = (inner) => `<t3_code_instructions>\nSynthetic instructions.\n</t3_code_instructions>\n\n<user_request>\n${inner}\n</user_request><runtime_info>Synthetic runtime.</runtime_info><workspace_folders>\n- /synthetic\n</workspace_folders>`;
@@ -112,7 +112,7 @@ test("readEvent parses every A0 probe event shape", () => withHome(({ home, writ
   assert.equal(ss.stopActive, false);
   assert.equal(ss.lastAssistantText, null);
   assert.equal(ss.transcript?.ref, tp);
-  assert.equal(ss.transcript?.sessionKey, "aaaa1111");
+  assert.equal(ss.transcript?.sessionKey, "44444444");
 
   const pi0 = readEvent(JSON.stringify(preInvocationRow(home, tp, WORKER_BRIEF_T3, 0)));
   assert.equal(pi0.event, "UserPromptSubmit");
@@ -286,8 +286,8 @@ test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, contex
       { step_index: 3, type: "PLANNER_RESPONSE", input_tokens: 300, cache_read_tokens: 3500, created_at: "2026-12-19T01:00:10Z", tool_calls: [{ name: "run_command", args: { CommandLine: '"echo new"', BypassSandbox: "true" } }, { name: "run_command", args: { CommandLine: '"echo safe"' } }] },
     ));
     const t = transcriptAt(tp);
-    assert.equal(t.sessionKey, "aaaa1111");
-    assert.equal(antigravitySessionKey(tp), "aaaa1111");
+    assert.equal(t.sessionKey, "44444444");
+    assert.equal(antigravitySessionKey(tp), "44444444");
     assert.match(`${t.sessionKey}.1234abcd`, MESSAGE_KEY);
     assert.equal(t.firstPrompt(), "Please check the plan for slice G1.");
     assert.equal(t.lastAssistantText(), "first reply"); // skips tool-only PLANNER_RESPONSE without content
