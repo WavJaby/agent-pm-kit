@@ -10,10 +10,10 @@
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "./hook-errors.ts";
-import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "./paths.ts";
+import { DOCS_TABLE, docsPaths, optInAt, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { runTool } from "./run-tool.mjs";
 import { readLedger } from "./dispatch-log.ts";
 import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
@@ -25,11 +25,11 @@ import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./plat
 type EntryPaths = { self: string; docsStatePy: string; contextUsagePy: string };
 
 function entryPaths(entryUrl: string): EntryPaths {
-  const root = pluginRoot(entryUrl);
+  const tools = pluginTools(pluginRoot(entryUrl));
   return {
-    self: fileURLToPath(entryUrl),
-    docsStatePy: join(root, "skills", "project-docs", "tools", "docs_state.py"),
-    contextUsagePy: join(root, "skills", "delegation-orchestrator", "scripts", "context_usage.py"),
+    self: fileURLToPath(entryUrl).split(sep).join("/"),
+    docsStatePy: tools.docsStatePy,
+    contextUsagePy: tools.contextUsagePy,
   };
 }
 // Each tool's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap; the two timeouts sum under hooks.json's 45 s.
@@ -37,9 +37,10 @@ const TOOL_TIMEOUT_MS = 20_000;
 const SESSION_BLOCK_DIFF_LIMIT = 0.7;
 const SESSION_BLOCK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // Expiry costs one full block; this bounds disk use without changing correctness.
 // PreCompact stdout becomes summary instructions (10,000-character cap per hook).
-const GUIDANCE =
-  "PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by `docs_state.py show` and from the session by `context_usage.py --state`, and re-injected after this compaction by the SessionStart hook; no file carries it. " +
-  "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
+function guidance(paths: EntryPaths): string {
+  return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${uvRun(paths.docsStatePy, "show")}\` and from the session by \`${uvRun(paths.contextUsagePy, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `
+    + "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
+}
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
 const REC_SHAPE = '{"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "new"?: "<why>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}';
 
@@ -74,9 +75,9 @@ function firstBlocks<T extends { key: string }>(missing: T[]): T[] {
 }
 
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
-export function blockReason(missing: ReturnType<typeof unrecorded>): string {
+export function blockReason(missing: ReturnType<typeof unrecorded>, docsStatePy: string): string {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
-  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
+  return `unrecorded manager messages: ${list}. Record them now with one \`${uvRun(docsStatePy, "rec")}\` call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
 }
 
 // Stop gate, T3 PM session (context_usage.t3_thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one lib/pace.ts stored (context_usage's own text; no python here).
@@ -92,7 +93,7 @@ export function t3Thread(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** The Stop gate's block reason for a T3 PM session at the land or stop band with no /compact queued since the last compaction; "" when silent: not T3, no transcript or measure, another band, the measure older than the last compaction, queued, or blocked before for this band and compaction. */
-export function compactBlock(p: HookEvent, env: NodeJS.ProcessEnv = process.env): string {
+export function compactBlock(p: HookEvent, contextUsagePy: string, env: NodeJS.ProcessEnv = process.env): string {
   const thread = t3Thread(env);
   if (!thread || !p.transcript?.ref) return "";
   const m = paceBand(p.sessionId!);
@@ -100,7 +101,7 @@ export function compactBlock(p: HookEvent, env: NodeJS.ProcessEnv = process.env)
   const { queued, boundary } = p.transcript.compactState(thread);
   if (queued || (boundary && boundary.epoch > m.t)) return "";
   if (!firstBlocks([{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
-  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`context_usage.py --extend K --session ${p.sessionId}\` (K in thousand tokens), stating the size and reason.`;
+  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`${uvRun(contextUsagePy, `--extend K --session ${p.sessionId}`)}\` (K in thousand tokens), stating the size and reason.`;
 }
 
 /** Projects already asked (I6), keyed by repo root; in the plugin state root, never in the project. Value {v, date}; a bare date string = asked with the pre-I6 text. */
@@ -120,7 +121,7 @@ export function offerText(dispatchFirst: boolean, docsStatePy: string): string {
   const full = `full: request ledger and item state plus project-docs (a private docs corpus in \`docs/.agent/\`, drift checks, hidden notes; optional pre-commit gate)`;
   const disp = "dispatch-only: request ledger, item state and the Stop gate only, in `docs/.agent/` (git-ignored, no Markdown); your `docs/` and docs tooling are never read as ours or written";
   const [a, b] = dispatchFirst ? [`${disp} (recommended: this project keeps its own docs)`, full] : [`${full} (recommended)`, disp];
-  const cmd = (o: string) => (o === full ? `\`uv run "${docsStatePy}" init\` (+ \`--gate\` on a yes to the gate)` : `\`uv run "${docsStatePy}" init --layout off\``);
+  const cmd = (o: string) => (o === full ? `\`${uvRun(docsStatePy, "init")}\` (+ \`--gate\` on a yes to the gate)` : `\`${uvRun(docsStatePy, "init --layout off")}\``);
   return "agent-pm-kit: this project has no project state yet (no `docs/.agent/.project-docs`), so no request ledger, item state or Stop gate on unrecorded messages runs here. "
     + `The manager picks one; ask in this turn's closing message: (1) ${a}; (2) ${b}; (3) neither. On (1): ${cmd(dispatchFirst ? disp : full)}; on (2): ${cmd(dispatchFirst ? full : disp)}. `
     + "Nothing is created without the answer. Asked once per project.";
@@ -215,8 +216,8 @@ export function sessionStart(p: HookEvent, root: string, paths: EntryPaths, runP
   const ctxArgs = p.platform === "claude"
     ? ["--state", "--cwd", root, ...sid]
     : ["--state", "--cwd", root, "--platform", p.platform, ...(p.transcript?.ref ? ["--transcript", p.transcript.ref] : []), ...sid];
-  const parts = [lead, `$ docs_state.py show` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ context_usage.py --state` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ctxArgs, root)];
-  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --session ${p.sessionId ?? "<session id>"} --messages): node "${paths.self}" pending "${p.transcript.ref}"`);
+  const parts = [lead, `$ ${uvRun(paths.docsStatePy, "show")}` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ ${uvRun(paths.contextUsagePy, "--state")}` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ctxArgs, root)];
+  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId ?? "<session id>"} --messages`)}\`): node "${paths.self}" pending "${p.transcript.ref}"`);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 
@@ -226,13 +227,13 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
     const root = storeRoot(p.cwd);
     if (root === null) return;
     if (mode === "session-start") addContext({ platform: p.platform, event: "SessionStart" }, sessionStart(p, root, paths));
-    else process.stdout.write(renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, GUIDANCE) }));
+    else process.stdout.write(renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, guidance(paths)) }));
     return;
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
     const fresh = a ? firstBlocks(unrecorded(p.transcript, a.rows, a.since)) : [];
-    const reasons = [compactBlock(p), fresh.length ? blockReason(fresh) : ""].filter(Boolean);
+    const reasons = [compactBlock(p, paths.contextUsagePy), fresh.length ? blockReason(fresh, paths.docsStatePy) : ""].filter(Boolean);
     if (reasons.length) block(p, reasons.join(" "));
     return;
   }
@@ -242,7 +243,7 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
     return;
   }
   const m = p.transcript?.promptMessage(a.since, p.prompt);
-  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (an unrecorded key blocks one Stop).`));
+  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with \`${uvRun(paths.docsStatePy, "rec")}\` in this turn (an unrecorded key blocks one Stop).`));
 }
 
 function pending(transcript: string | undefined): void {

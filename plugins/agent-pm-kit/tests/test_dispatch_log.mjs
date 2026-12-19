@@ -209,7 +209,7 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   assert.ok(out.additionalContext.startsWith("[hook:dispatch-log -> PM"), out.additionalContext);
   // The fixture plan has no open item (no state row), so docs_drift marks every section legacy: the reminder names exactly the legacy nodes the brief names.
   assert.ok(out.additionalContext.includes("Incremental docs migration is on") && out.additionalContext.includes("Legacy among its nodes: plan/x.md#S1, plan/x.md#S2. ")
-    && out.additionalContext.includes("docs_state.py show --filter migration"), out.additionalContext);
+    && /`uv run --quiet "[^"]*docs_state\.py" show --filter migration`/.test(out.additionalContext), out.additionalContext);
   assert.equal(p.ledger().length, 1); // the dispatch row is written as without the flag
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a\n# migration: incremental\n"); // commented out = off
   assert.equal(postTool(h, p, input).out, "");
@@ -435,7 +435,7 @@ test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
   assert.equal(r.rc, 0, r.err);
   const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
-  assert.ok(text.includes("Every dispatch names the PICK line's model") && text.includes("route.py rank bounded") && text.includes("It ran on claude-haiku-5-5"), text);
+  assert.ok(text.includes("Every dispatch names the PICK line's model") && /`uv run --quiet "[^"]*route\.py" rank bounded`/.test(text) && text.includes("It ran on claude-haiku-5-5"), text);
   assert.equal(rows(ROUTING(h))[0].reason, "use this selected cell");
   assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief, model: "opus" } }).out, "");
   assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } }).out, "");
@@ -444,7 +444,7 @@ test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note
 test("dispatch-log modelReminder: delegate_task with Kind: and no target.model -> the note; target.model named -> \"\"; a Kind-less brief -> \"\"", () => {
   const task = "Role: tester\nTask: t2\nKind: test\n\nbody";
   const call = (target, t = task) => ({ tool_name: "mcp__t3-code__delegate_task", tool_input: { task: t, target } });
-  assert.ok(modelReminder(claudeEvent(call({ providerInstanceId: "codex-1", options: {} }))).includes("route.py rank test"));
+  assert.match(modelReminder(claudeEvent(call({ providerInstanceId: "codex-1", options: {} }))), /`uv run --quiet "[^"]*route\.py" rank test`/);
   assert.equal(modelReminder(claudeEvent(call({ providerInstanceId: "codex-1", model: "gpt-x", options: {} }))), "");
   assert.equal(modelReminder(claudeEvent(call({ options: {} }, "Role: tester\nTask: t2\n\nbody"))), "");
 });

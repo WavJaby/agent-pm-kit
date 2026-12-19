@@ -5,7 +5,7 @@ import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-
 import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
-import { NAME, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "./paths.ts";
+import { NAME, hookErrorLog, layoutOn, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
@@ -140,10 +140,10 @@ export function isDispatchOnly(cwd: string | null | undefined): boolean {
 
 /** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. Dispatch-only: the ids are req:<n>, code path and docs/ ids, all run through intake. */
 function intakeLine(root: string, dispatch = false): string {
-  const tool = path.join(root, "skills", "project-docs", "tools", "docs_graph.py").split(path.sep).join("/");
+  const cmd = uvRun(pluginTools(root).docsGraphPy, "around <id>");
   return dispatch
-    ? `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`
-    : `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+    ? `Intake command: ${cmd}, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`
+    : `Intake command: ${cmd}, once per id on your brief's Nodes: line.`;
 }
 
 /** One line for the hook errors since the last session start, "" when none. Moves the mark when it reports. Never throws: a broken log is noted on stderr; a mark that cannot be written leaves the rows to be reported again. */
