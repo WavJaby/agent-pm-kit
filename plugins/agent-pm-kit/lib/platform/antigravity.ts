@@ -102,7 +102,7 @@ function touchedPaths(p: AntigravityHookInput): string[] {
   const args = (p.toolCall.args ?? {}) as { Path?: unknown; CommandLine?: unknown };
   if (FILE_PATH_TOOLS.has(name)) {
     const direct = hostPath(args.Path);
-    if (direct !== undefined && path.isAbsolute(direct)) return [direct];
+    if (direct !== undefined && path.isAbsolute(direct)) return [path.resolve(direct)];
     const cwd = usableCwd(p.cwd);
     const resolved = cwd === undefined ? undefined : resolveIn(cwd, args.Path);
     return resolved === undefined ? [] : [resolved];
