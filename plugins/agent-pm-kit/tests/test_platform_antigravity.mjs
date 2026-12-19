@@ -7,9 +7,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { rows, withHome } from "./harness.mjs";
+import { PLUGIN, currentRecord, rows, withHome } from "./harness.mjs";
 
 const AGY_URL = new URL("../lib/platform/antigravity.ts", import.meta.url).href;
+const NOTES_HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");
+const NOTE_A = "NOTE-A-7731: hop below window/4 misses transients.";
+const NOTE_B = "NOTE-B-4417: 3 chosen because 4 overflowed the buffer.";
+const NOTE_C = "NOTE-C-2290: spaced name.";
 import { dispatchedPlatform, platformAdapter } from "../lib/platform/index.ts";
 import { configDir, editHooksAtPostToolUse, eventOf, merge, projectRulesByHook, readEvent, render, replyIsRead, ruleFiles, tools as agyTools, transcriptAt } from "../lib/platform/antigravity.ts";
 import { antigravitySessionKey, cliTranscriptPath, contextTokens, escalationsSince, stripT3Wrapper } from "../lib/platform/antigravity-transcript.ts";
@@ -408,4 +412,163 @@ test("antigravity configDir, ruleFiles, replyIsRead", () => withHome(({ exec, ho
   assert.equal(rf.user, path.resolve(home, ".gemini", "config", "AGENTS.md"));
   assert.equal(rf.project.includes(rf.user), false);
   assert.deepEqual(rf.project.slice(-3), [rootMd, dotMd, subGemini]);
+}));
+
+function notesProject(h) {
+  h.write("host/docs/.agent/.project-docs", "");
+  h.write("host/docs/.agent/hidden-note/.notes-index.json", {
+    "src/a.py": { "Picker.analyse": NOTE_A },
+    "src/b.java": { "Retry.MAX": NOTE_B },
+    "src/spaced name.py": { "Spaced.run": NOTE_C },
+  });
+  for (const f of ["src/a.py", "src/b.java", "src/plain.py", "src/spaced name.py", "src/sub/x.py", "docs/.agent/plan/x.md"]) {
+    h.write(`host/${f}`, "x = 1\n");
+  }
+  return path.join(h.home, "host");
+}
+
+function agyNotes(h, row) {
+  const r = h.run(NOTES_HOOK, [], { platform: "antigravity", input: row });
+  assert.equal(r.rc, 0, r.err);
+  if (r.out === "") return "";
+  const out = JSON.parse(r.out);
+  assert.equal(typeof out.overwriteResult, "string", r.out);
+  return out.overwriteResult;
+}
+
+function installAgyLauncher(home, state) {
+  fs.mkdirSync(state, { recursive: true });
+  const launcher = path.join(state, "launch.mjs");
+  fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
+  fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
+  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
+  fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "skip", platforms: { antigravity: { choice: "skip" } } }));
+  return launcher;
+}
+
+test("notes-context on Antigravity: read_file, edit_file, write_file, and run_command literal reads emit overwriteResult and log .hook-log rows", () => withHome((h) => {
+  const cwd = notesProject(h);
+  const tp = h.write(brainRel(CONV_A), jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${WORKER_BRIEF_T3}\n</USER_REQUEST>` }));
+  const fileA = path.join(cwd, "src", "a.py");
+  const fileB = path.join(cwd, "src", "b.java");
+  const filePlain = path.join(cwd, "src", "plain.py");
+  const fileSpaced = path.join(cwd, "src", "spaced name.py");
+  const docMd = path.join(cwd, "docs", ".agent", "plan", "x.md");
+  const hits = (row, wants, unwanted = []) => {
+    const text = agyNotes(h, row);
+    for (const w of wants) assert.ok(text.includes(w), `missing ${w}: ${text.slice(0, 160)}`);
+    for (const u of unwanted) assert.ok(!text.includes(u), `unwanted ${u}: ${text.slice(0, 160)}`);
+    return text;
+  };
+  const none = (row) => assert.equal(agyNotes(h, row), "", JSON.stringify(row).slice(0, 160));
+
+  // File tools: read_file, edit_file, write_file (absolute, forward-slash / .., relative, spaced, /mnt/ on Windows).
+  hits(postToolRow(cwd, tp, "read_file", { Path: fileA }, "x = 1"), [NOTE_A], [NOTE_B]);
+  hits(postToolRow(cwd, tp, "read_file", { Path: fileA.replace(/\\/g, "/") }, "x = 1"), [NOTE_A]);
+  hits(postToolRow(cwd, tp, "read_file", { Path: `${cwd}/src/sub/../a.py` }, "x = 1"), [NOTE_A]);
+  hits(postToolRow(cwd, tp, "edit_file", { Path: fileB }, "Edited file."), [NOTE_B], [NOTE_A]);
+  hits(postToolRow(cwd, tp, "write_file", { Path: "src/a.py" }, "Created file."), [NOTE_A]);
+  hits(postToolRow(cwd, tp, "read_file", { Path: fileSpaced }, "x = 1"), [NOTE_C]);
+  if (process.platform === "win32") {
+    hits(postToolRow(cwd, tp, "read_file", { Path: `/mnt/${cwd[0].toLowerCase()}${cwd.slice(2).replace(/\\/g, "/")}/src/a.py` }, "x = 1"), [NOTE_A]);
+    none(postToolRow(cwd, tp, "read_file", { Path: "/srv/other-repo/src/a.py" }, "x = 1"));
+  }
+  // Absolute Path without cwd still resolves the file's own project; relative Path without usable cwd stays silent.
+  const { cwd: _dropCwd, ...noCwdAbs } = postToolRow(cwd, tp, "read_file", { Path: fileA }, "x = 1");
+  hits(noCwdAbs, [NOTE_A]);
+  const { cwd: _dropCwdRel, ...noCwdRel } = postToolRow(cwd, tp, "write_file", { Path: "src/a.py" }, "ok");
+  none(noCwdRel);
+  none({ ...postToolRow(cwd, tp, "write_file", { Path: "src/a.py" }, "ok"), cwd: "src" });
+
+  // Corpus .md edit logs outcome "doc" (edit_file / write_file); read_file on .md logs nothing.
+  none(postToolRow(cwd, tp, "edit_file", { Path: docMd }, "Edited file."));
+  none(postToolRow(cwd, tp, "read_file", { Path: docMd }, "x = 1"));
+
+  // run_command literal reads via shell-reads.ts.
+  const sh = (CommandLine) => postToolRow(cwd, tp, "run_command", { CommandLine }, "fixture");
+  hits(sh("Get-Content -LiteralPath 'src/a.py'"), [NOTE_A]);
+  hits(sh("cat src/b.java"), [NOTE_B]);
+  hits(sh("sed -n '1,80p' src/a.py"), [NOTE_A]);
+  hits(sh("rg -n -- Picker src/a.py"), [NOTE_A]);
+  hits(sh("rg -n src/b.java src/a.py"), [NOTE_A], [NOTE_B]);
+  hits(sh("Get-Content -LiteralPath 'src/spaced name.py'"), [NOTE_C]);
+  for (const cmd of [
+    "cat src/a.py | cat",
+    "cat src/a.py; cat src/b.java",
+    "cat src/a.py > out.txt",
+    "cat src/*.py",
+    "Get-Content -Raw src/a.py",
+    "Get-Content src/sub",
+    "cat src/plain.py",
+  ]) none(sh(cmd));
+  const { cwd: _dropShCwd, ...noCwdSh } = sh("cat src/a.py");
+  none(noCwdSh);
+
+  // Pairing and non-Antigravity tool names: PreToolUse, Stop, unannotated file, and retired/other-platform tools stay silent.
+  none(preToolRow(cwd, tp, "read_file", { Path: fileA }));
+  none(preToolRow(cwd, tp, "edit_file", { Path: fileB }));
+  none(preToolRow(cwd, tp, "write_file", { Path: fileA }));
+  none(preToolRow(cwd, tp, "run_command", { CommandLine: "cat src/a.py" }));
+  none(postToolRow(cwd, tp, "read_file", { Path: filePlain }, "x = 1"));
+  for (const name of ["Read", "Edit", "Write", "Bash", "view_file", "write_to_file", "replace_file_content"]) {
+    none(postToolRow(cwd, tp, name, { Path: fileA, file_path: fileA, CommandLine: "cat src/a.py" }, "ok"));
+  }
+  const malformed = h.run(NOTES_HOOK, [], { platform: "antigravity", input: '{"hookEventName":"PostToolUse",' });
+  assert.equal(malformed.rc, 0, malformed.err);
+  assert.equal(malformed.out, "");
+
+  // .hook-log records the Antigravity tool names and outcomes (including doc row on edit_file only).
+  const log = rows(path.join(cwd, "docs", ".agent", ".hook-log"));
+  assert.ok(log.some((r) => r.tool === "read_file" && r.event === "PostToolUse" && r.outcome === "hit" && r.file === fileA));
+  assert.ok(log.some((r) => r.tool === "edit_file" && r.event === "PostToolUse" && r.outcome === "hit" && r.file === fileB));
+  assert.ok(log.some((r) => r.tool === "write_file" && r.event === "PostToolUse" && r.outcome === "hit" && r.file === fileA));
+  assert.ok(log.some((r) => r.tool === "run_command" && r.event === "PostToolUse" && r.outcome === "hit" && r.file === fileA));
+  assert.deepEqual(log.filter((r) => r.file === docMd).map((r) => [r.tool, r.outcome]), [["edit_file", "doc"]]);
+}));
+
+test("end-to-end launch.mjs hook PostToolUse --platform antigravity: Read note after read_file and edit note after first edit_file via overwriteResult (original + note)", () => withHome((h) => {
+  const launcher = installAgyLauncher(h.home, h.state);
+  const cwd = notesProject(h);
+  const tp = h.write(brainRel(CONV_A), jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${WORKER_BRIEF_T3}\n</USER_REQUEST>` }));
+  const fileA = path.join(cwd, "src", "a.py");
+  const fileB = path.join(cwd, "src", "b.java");
+  const filePlain = path.join(cwd, "src", "plain.py");
+  const dispatch = (event, row) => {
+    const r = h.run(launcher, ["hook", event, "--platform", "antigravity"], { input: row, cwd, platform: null });
+    assert.equal(r.rc, 0, r.err);
+    return r.out;
+  };
+
+  // PreToolUse emits nothing for read_file or edit_file (no context field before a tool on Antigravity).
+  assert.equal(dispatch("PreToolUse", preToolRow(cwd, tp, "read_file", { Path: fileA })), "");
+  assert.equal(dispatch("PreToolUse", preToolRow(cwd, tp, "edit_file", { Path: fileB })), "");
+
+  // PostToolUse read_file -> overwriteResult = original tool result + blank line + Read note.
+  const origRead = "Showing lines 1-1 of 1\n1: x = 1";
+  const readOut = JSON.parse(dispatch("PostToolUse", postToolRow(cwd, tp, "read_file", { Path: fileA }, origRead)));
+  assert.ok(readOut.overwriteResult.startsWith(`${origRead}\n\n`), readOut.overwriteResult);
+  assert.match(readOut.overwriteResult, /\[hook:notes-context -> Worker; not from the Manager\]/);
+  assert.ok(readOut.overwriteResult.includes(NOTE_A), readOut.overwriteResult);
+
+  // First PostToolUse edit_file -> overwriteResult = original result + blank line + edit note.
+  const origEdit = "Edited file.";
+  const editOut = JSON.parse(dispatch("PostToolUse", postToolRow(cwd, tp, "edit_file", { Path: fileB }, origEdit)));
+  assert.ok(editOut.overwriteResult.startsWith(`${origEdit}\n\n`), editOut.overwriteResult);
+  assert.match(editOut.overwriteResult, /\[hook:notes-context -> Worker; not from the Manager\]/);
+  assert.ok(editOut.overwriteResult.includes(NOTE_B), editOut.overwriteResult);
+
+  // PostToolUse write_file and run_command literal read also append notes to original result.
+  const writeOut = JSON.parse(dispatch("PostToolUse", postToolRow(cwd, tp, "write_file", { Path: fileA }, "Created file.")));
+  assert.ok(writeOut.overwriteResult.startsWith("Created file.\n\n"), writeOut.overwriteResult);
+  assert.ok(writeOut.overwriteResult.includes(NOTE_A), writeOut.overwriteResult);
+
+  const origCmd = "Command exited with code 0.\n\nCommand output:\nx = 1\n";
+  const cmdOut = JSON.parse(dispatch("PostToolUse", postToolRow(cwd, tp, "run_command", { CommandLine: "cat src/a.py" }, origCmd)));
+  assert.ok(cmdOut.overwriteResult.startsWith(`${origCmd}\n\n`), cmdOut.overwriteResult);
+  assert.ok(cmdOut.overwriteResult.includes(NOTE_A), cmdOut.overwriteResult);
+
+  // Non-literal run_command and unannotated read_file leave stdout empty (original result untouched).
+  assert.equal(dispatch("PostToolUse", postToolRow(cwd, tp, "run_command", { CommandLine: "cat src/a.py | cat" }, origCmd)), "");
+  assert.equal(dispatch("PostToolUse", postToolRow(cwd, tp, "read_file", { Path: filePlain }, origRead)), "");
+  assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
 }));
