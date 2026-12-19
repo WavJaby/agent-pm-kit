@@ -371,8 +371,30 @@ test("antigravity managerMessages, automatedNotices, promptMessage, completions,
 
   assert.deepEqual(t.automatedNotices(), [
     { key: "44444444.00000004", ts: "2026-12-19T01:00:04Z" },
+    { key: "44444444.00000005", ts: "2026-12-19T01:00:05Z" },
     { key: "44444444.00000006", ts: "2026-12-19T01:00:06Z" },
   ]);
+
+  // Real T3 completion wake shape: <USER_REQUEST> without <t3_code_instructions> or sender line, followed by <ADDITIONAL_METADATA>.
+  const taskId = "node:delegated-task:command%3Amcp%3A11111111-1111-4111-8111-111111111111%3Adelegate-task%3A22222222-2222-4222-8222-222222222222";
+  const childThread = "thread:delegated-task:command%3Amcp%3A11111111-1111-4111-8111-111111111111%3Adelegate-task%3A22222222-2222-4222-8222-222222222222";
+  const wakeBody = `Delegated task ${taskId} (Synthetic task title) in child thread ${childThread} [completed]:\nDone and committed.\n\nStatus: done`;
+  const wakeContent = `<USER_REQUEST>\n${wakeBody}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-19T18:49:21+08:00.\n</ADDITIONAL_METADATA>`;
+  const metaMsgContent = `<USER_REQUEST>\nFollow up without wrapper.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-19T18:50:00+08:00.\n</ADDITIONAL_METADATA>`;
+  const wakeTp = write(brainRel(CONV_B), jsonl(
+    { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-19T10:40:00Z", content: `<USER_REQUEST>\n${PM_MSG_T3}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-19T18:40:00+08:00.\n</ADDITIONAL_METADATA>` },
+    { step_index: 36, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-19T10:49:21Z", content: wakeContent },
+    { step_index: 40, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-19T10:50:00Z", content: metaMsgContent },
+  ));
+  const wt = transcriptAt(wakeTp);
+  assert.deepEqual(wt.managerMessages().map((m) => [m.key, m.text]), [
+    ["55555555.00000000", "Please check the plan for slice G1."],
+    ["55555555.00000028", "Follow up without wrapper."],
+  ]);
+  assert.deepEqual(wt.automatedNotices(), [{ key: "55555555.00000024", ts: "2026-12-19T10:49:21Z" }]);
+  assert.deepEqual(wt.completions(), [{ id: taskId, status: "completed" }]);
+  assert.equal(wt.promptMessage(undefined, { text: wakeBody, id: null }), undefined);
+  assert.equal(wt.promptMessage(undefined, { text: wakeContent, id: null }), undefined);
 
   assert.equal(t.promptMessage(undefined, { text: "Ship it.", id: null })?.key, "44444444.0000000a");
   assert.equal(t.promptMessage(undefined, { text: "Please check the plan for slice G1.", id: null })?.key, "44444444.00000000");
