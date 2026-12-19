@@ -489,6 +489,54 @@ test("notes-stop: a doc the PM wrote last (after a live worker) and a doc no ses
   assert.match(contextOf(promptRun(h.run, h.home, { prompt_id: "p2" })), /bash-missing\.md/);
 }));
 
+test("notes-stop: Antigravity PostToolUse edit holds the file while PostToolUse read does not; Codex PreToolUse apply_patch still holds", async () => {
+  const { heldFiles } = await import(pathToFileURL(CORE).href);
+  withHome((h) => {
+    corpus(h.write, true);
+    const proj = path.join(h.home, "proj");
+    h.write("proj/src/mod.py", "def f():\n    return 1\n");
+    assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds
+    const agySid = "44444444-4444-4444-8444-444444444444";
+    const codexSid = "55555555-5555-4555-8555-555555555555";
+    const agyTranscript = h.write("agy-worker.jsonl", `${JSON.stringify({ type: "USER_INPUT", content: "Role: implementer\nTask: test\n" })}\n`);
+    const codexTranscript = h.write("codex-worker.jsonl", "{}\n");
+    const agyLog = (name, rel) => h.run(CONTEXT, [], {
+      platform: "antigravity",
+      input: { hookEventName: "PostToolUse", conversationId: agySid, transcriptPath: agyTranscript, cwd: proj, toolCall: { name, args: { Path: path.join(proj, rel) } } },
+    });
+    assert.equal(agyLog("edit_file", ALPHA_REL).rc, 0);
+    assert.equal(agyLog("read_file", "src/mod.py").rc, 0);
+    fs.appendFileSync(path.join(proj, "docs", ".agent", ".hook-log"),
+      `${JSON.stringify({ session: agySid, transcript: agyTranscript, event: "PostToolUse", tool: "read_file", file: path.join(proj, "docs/.agent/plan/README.md") })}\n`);
+    assert.equal(h.run(CONTEXT, [], {
+      platform: "codex",
+      input: { hook_event_name: "PreToolUse", session_id: codexSid, transcript_path: codexTranscript, cwd: proj, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: docs/.agent/README.md\n*** End Patch" } },
+    }).rc, 0);
+
+    const held = heldFiles(proj, SID);
+    assert.equal(held.has(ALPHA_REL), true, "Antigravity PostToolUse edit_file is held");
+    assert.equal(held.has("docs/.agent/README.md"), true, "Codex PreToolUse apply_patch is held");
+    assert.equal(held.has("src/mod.py"), false, "Antigravity PostToolUse read_file on code is not held");
+    assert.equal(held.has("docs/.agent/plan/README.md"), false, "Antigravity PostToolUse read_file on doc is not held");
+
+    h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
+    h.write("proj/docs/.agent/plan/README.md", "# Plans\n\n- alpha.md\n[gone](read-not-held.md)\n");
+    const pm = promptRun(h.run, h.home);
+    assert.equal(pm.rc, 0, pm.err);
+    assert.match(contextOf(pm), /read-not-held\.md/); // read-only file is not held
+    assert.doesNotMatch(pm.out, /new-missing\.md/); // edited file stays held for the Antigravity worker
+
+    const agyStop = h.run(HOOK, [], {
+      platform: "antigravity",
+      input: { hookEventName: "Stop", conversationId: agySid, transcriptPath: agyTranscript, cwd: proj, continuationActive: false },
+    });
+    assert.equal(agyStop.rc, 0, agyStop.err);
+    const out = JSON.parse(agyStop.out);
+    assert.equal(out.decision, "continue", agyStop.out);
+    assert.match(out.reason, /new-missing\.md/);
+  });
+});
+
 test("notes-stop: ACTIVE_SECS equals context_usage.py ACTIVE_SECS", async () => {
   const { ACTIVE_SECS } = await import(pathToFileURL(CORE).href);
   const py = fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py"), "utf8");

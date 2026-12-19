@@ -27,7 +27,7 @@ import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
-import type { HookEvent, PlatformName } from "../../../lib/platform/types.ts";
+import { PLATFORM_NAMES, type HookEvent, type PlatformName } from "../../../lib/platform/types.ts";
 
 type ContextOutcome = { kind: "context"; message: string };
 type NoticeOutcome = { kind: "notice"; message: string };
@@ -220,10 +220,12 @@ function markedFiles(root: string): string[] {
   return codeFiles(root).filter((p) => hasMarker(join(root, p)));
 }
 
-// Edit/Write/MultiEdit rows of the notes-context log (docs/.agent/.hook-log), oldest first. Both generations: a rotation can split one session's rows.
+const ALL_EDIT_TOOLS: ReadonlySet<string> = new Set(PLATFORM_NAMES.flatMap((p) => platformTools(p).edit));
+const ALL_EDIT_MARKERS: readonly string[] = [...ALL_EDIT_TOOLS].map((t) => JSON.stringify(t));
+
+// Edit-tool rows of the notes-context log (docs/.agent/.hook-log), oldest first. Both generations: a rotation can split one session's rows.
 // keep: a substring test before the parse (most rows are Reads, or another session's).
-function editRows(root: string, platform: PlatformName, keep: (line: string) => boolean): EditLogRow[] {
-  const editTools = new Set(platformTools(platform).edit);
+function editRows(root: string, editTools: ReadonlySet<string>, keep: (line: string) => boolean): EditLogRow[] {
   const rows: EditLogRow[] = [];
   const log = docsPaths(root).hookLog;
   for (const name of [`${log}.1`, log]) {
@@ -250,7 +252,7 @@ function editRows(root: string, platform: PlatformName, keep: (line: string) => 
 // Code-root files (P-c): never swept. A walk of a code root is a UNC walk (841 files ~11 s, A§1), and the only code-root markers this session can have
 // written sit in its own Edit/Write targets, which the outcome log names.
 function sessionEdits(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
-  return new Set<string>(editRows(root, platform, (l) => l.includes(sid as string)).filter((r) => r.session === sid).map((r) => r.file));
+  return new Set<string>(editRows(root, new Set(platformTools(platform).edit), (l) => l.includes(sid as string)).filter((r) => r.session === sid).map((r) => r.file));
 }
 
 // Root-relative paths this session wrote (Edit/Write targets under root; a worktree session's corpus edits land in its own docs/.agent member).
@@ -265,12 +267,13 @@ export const ACTIVE_SECS = 600;
 const liveAt = (transcript: string, now: number): boolean => { try { return now - statSync(transcript).mtimeMs < ACTIVE_SECS * 1000; } catch { return false; } };
 
 // Root-relative paths (`docs/.agent/plan/x.md`, `src/m.py`) whose latest logged writer is another live session: their drift findings and one_line
-// reminders are that session's, delivered at its own Stop. A row without session or transcript (older rows), a writer gone quiet, and a file no
-// session logged (a Bash write) stay with whoever stops.
-function heldFiles(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
+// reminders are that session's, delivered at its own Stop. Filtered by all platforms' edit tools (not by event name: Antigravity logs edits at PostToolUse,
+// and a stopping session may share a corpus with a live writer on another platform). A row without session or transcript (older rows), a writer gone quiet,
+// and a file no session logged (a Bash write) stay with whoever stops.
+export function heldFiles(root: string, sid: string | null | undefined): Set<string> {
   const base = `${canonPath(root)}/`;
   const latest = new Map<string, EditLogRow>();
-  for (const row of editRows(root, platform, (l) => l.includes('"PreToolUse"'))) {
+  for (const row of editRows(root, ALL_EDIT_TOOLS, (l) => ALL_EDIT_MARKERS.some((m) => l.includes(m)))) {
     const f = typeof row.file === "string" ? canonPath(row.file) : "";
     if (f.startsWith(base)) latest.set(f.slice(base.length), row);
   }
@@ -378,7 +381,7 @@ export function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { 
   let held: Set<string> | undefined, own: Set<string> | undefined;
   const ctx: StopContext = {
     prefix: statePrefix, prompt: mode === "prompt", worker: !pm,
-    held: () => (held ??= heldFiles(root, ev.sessionId, ev.platform)), own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
+    held: () => (held ??= heldFiles(root, ev.sessionId)), own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
   };
   if (mode === "prompt") {
     const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
