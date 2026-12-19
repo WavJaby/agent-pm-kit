@@ -7,6 +7,7 @@ import { resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
 import { HOOK_EVENT_NAMES, PLATFORM_SESSION_ENV, type DispatchedPlatform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
 
 export const sessionEnv = PLATFORM_SESSION_ENV.codex;
+export const sandboxed = true;
 
 // C0 measured T3 MCP prefix `mcp__t3_code_direct__` on delegate_task; cancel/pending/send names follow that prefix (not individually probed in C0).
 // dispatch-native is empty (S2 K2 decision 3). read = Bash: its literal reads reach the notes hook as read paths (touchedPaths); without it hook-run drops the Claude Read group.
@@ -254,4 +255,4 @@ export function transcriptAt(ref: string): Transcript {
 export const projectRulesByHook = true;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { projectRulesByHook, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { projectRulesByHook, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt };
