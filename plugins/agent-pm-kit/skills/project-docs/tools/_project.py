@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -1171,16 +1171,20 @@ UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the 
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # reference match searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; inline code counts (docs write ids in backticks)
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = lib/sticky.ts MESSAGE_KEY (tests/test_parity.py)
 
-# Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.ts is the twin (tests/test_parity.py holds both to one fixture).
-SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # set by Claude Code in the Bash tool environment
-SEAT_UNKNOWN = f"seat: unknown (no {SESSION_ENV})"  # `rec` prints it on stderr when the env is unset: its rows then keep the message keys' 8-char prefix
+# Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its session id. Rows store the full session id; seat() derives the seat on read. lib/seat.ts is the twin (tests/test_parity.py holds both to one fixture).
+SESSION_ENVS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID")  # ordered per-platform shell session env vars (= lib/platform/index.ts SESSION_ENVS; tests/test_parity.py)
+SEAT_UNKNOWN = f"seat: unknown (no {', '.join(SESSION_ENVS)})"  # `rec` prints it on stderr when all are unset: its rows then keep the message keys' 8-char prefix
 SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")  # fullmatch; an 8-char key prefix is no session id: a legacy row has no seat
 T3_DELEGATED = "thread:delegated-task:"  # = quota_lib.T3_DELEGATED_PREFIX: a delegated child's T3 thread is no seat
 
 
-def own_session() -> str | None:
-    """The writer's full session id; None when unset (the caller keeps the legacy 8-char stamp)."""
-    return os.environ.get(SESSION_ENV) or None
+def own_session(env: Mapping[str, str] | None = None) -> str | None:
+    """The writer's full session id from the first non-empty SESSION_ENVS var; None when all are unset (the caller keeps the legacy 8-char stamp)."""
+    src = os.environ if env is None else env
+    for name in SESSION_ENVS:
+        if val := src.get(name):
+            return val
+    return None
 
 
 def seat(session: str | None, log: str | None = None) -> str | None:

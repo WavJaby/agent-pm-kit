@@ -216,6 +216,8 @@ async function fixture(body) {
   delete env.CLAUDE_CONFIG_DIR;
   delete env.AGENT_PM_KIT_WORKER;
   delete env.T3CODE_THREAD_ID;
+  delete env.CODEX_THREAD_ID;
+  delete env.ANTIGRAVITY_CONVERSATION_ID;
   const clients = new Map();
   const cli = (args, { cwd = project, mode = "clean", extra = {}, input, entry = ENTRY } = {}) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [entry, ...args], {
@@ -1265,4 +1267,23 @@ test("claude-code: argv, child env, unchanged brief, account lookup, resume, rou
   assert.equal((await f.wait(rResSess.id)).code, 0);
   await f.join(rResSess);
   assert.equal(f.result(rResSess.id).session, "claude-res-only");
+}));
+
+test("dispatch_session falls back to ANTIGRAVITY_CONVERSATION_ID when CLAUDE_CODE_SESSION_ID is unset", () => fixture(async (f) => {
+  const agyPmSession = "11111111-1111-4111-8111-111111111111";
+  const agyEnv = { CLAUDE_CODE_SESSION_ID: "", ANTIGRAVITY_CONVERSATION_ID: agyPmSession };
+  f.putBrief("agy-pm-dispatch");
+  const r1 = await f.start([], { mode: "clean", extra: agyEnv });
+  assert.equal(r1.dispatch_session, agyPmSession);
+  assert.equal((await f.wait(r1.id)).code, 0);
+  await f.join(r1);
+  const dispatchRow = rows(f.ledger).find((r) => r.t === "dispatch" && r.id === r1.id);
+  assert.equal(dispatchRow.session, agyPmSession);
+
+  const cont = await f.cli(["continue", r1.id, "follow up"], { mode: "clean", extra: agyEnv });
+  assert.equal(cont.code, 0, cont.err);
+  assert.equal((await f.wait(r1.id)).code, 0);
+  const r2 = f.run(`${r1.id}.2`);
+  await f.join(r2);
+  assert.equal(r2.dispatch_session, agyPmSession);
 }));

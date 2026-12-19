@@ -6,9 +6,20 @@ import * as antigravity from "./antigravity.ts";
 import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
 import { stripWinLongPrefix } from "./codex-transcript.ts";
-import { PLATFORM_NAMES, type DispatchedPlatform, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
+import { PLATFORM_NAMES, SESSION_ENVS, type DispatchedPlatform, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
 
 const adapters: Record<PlatformName, Platform> = { claude, codex, antigravity };
+
+export { SESSION_ENVS };
+
+/** Caller's own full session id from the first non-empty `SESSION_ENVS` var, or null when all are unset. */
+export function ownSession(env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const key of SESSION_ENVS) {
+    const value = env[key];
+    if (value) return value;
+  }
+  return null;
+}
 
 export function platformAdapter(platform: PlatformName): Platform {
   return adapters[platform]!;

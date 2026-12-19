@@ -31,7 +31,6 @@ test("CLAUDE_ env reads stay in platform adapters and allowlisted Claude-specifi
   const claudeEnvModules = new Set([
     "lib/account-core.ts", // Claude account discovery
     "lib/memory.ts", // Claude auto-memory report
-    "lib/worker-run.ts", // headless worker dispatch_session (out of S1 scope)
   ]);
   const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
     .filter((file) => !file.startsWith("lib/platform/") && !claudeEnvModules.has(file) && readsClaudeEnv.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));

@@ -37,7 +37,7 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from _project import MSG_KEY, NOTES, ONE_LINE_MAX_WORDS, PRIVATE, SEAT_UNKNOWN, SESSION_ENV, brief_nodes, dispatch_nodes, private_refs
+from _project import MSG_KEY, NOTES, ONE_LINE_MAX_WORDS, PRIVATE, SEAT_UNKNOWN, SESSION_ENVS, brief_nodes, dispatch_nodes, own_session, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS.parents[1] / "delegation-orchestrator" / "scripts"))
@@ -73,7 +73,7 @@ def seed_test_messages(stdin: str | None, env: dict | None) -> None:
     home = (env or {}).get("USERPROFILE") or (env or {}).get("HOME") or os.environ.get("USERPROFILE") or os.environ.get("HOME")
     if not home:
         return
-    session = (env or {}).get(SESSION_ENV) or os.environ.get(SESSION_ENV) or ""
+    session = own_session(env) or own_session() or ""
     root = Path(home) / ".claude" / "projects" / "selftest"
     grouped: dict[Path, list[tuple[str, str]]] = {}
     for key in messages:
@@ -2237,28 +2237,35 @@ def runner_leg(root: Path, gs: dict) -> None:
 
 
 def seat_leg(tmp: Path) -> None:
-    """Seat gate: `docs_state.py rec` stamps every row's `session` with the full id of CLAUDE_CODE_SESSION_ID, whichever message key it records; unset -> rows keep the 8-char prefix of their key and one `seat: unknown` line goes to stderr."""
+    """Seat gate: `docs_state.py rec` stamps every row's `session` with the full id of the first set SESSION_ENVS var (Claude, Codex, Antigravity), whichever message key it records; all unset -> rows keep the 8-char prefix of their key and one `seat: unknown` line goes to stderr."""
     print("\nseat: rec stamps the writer's full session id; unset -> legacy stamp + one `seat: unknown` line")
     root = tmp / "seat-proj"
     (root / "docs" / PRIVATE).mkdir(parents=True)
     new_project(root)
     (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
-    full = "0e69b4ff-1111-4222-8333-444455556666"
-    unset = {k: v for k, v in os.environ.items() if k != SESSION_ENV}
+    claude_id = "0e69b4ff-1111-4222-8333-444455556666"
+    agy_id = "11111111-1111-4111-8111-111111111111"
+    codex_id = "22222222-2222-4222-8222-222222222222"
+    unset = {k: v for k, v in os.environ.items() if k not in SESSION_ENVS}
 
     def rec(env: dict, payload: object) -> subprocess.CompletedProcess:
         return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload), env=env)
 
-    p = rec({**unset, SESSION_ENV: full}, {"msgs": {"a1b2c3d4.00000001": [{"text": "first"}]}})
-    check("seat: rec with the env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
+    p = rec({**unset, "CLAUDE_CODE_SESSION_ID": claude_id}, {"msgs": {"a1b2c3d4.00000001": [{"text": "first"}]}})
+    check("seat: rec with Claude env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
+    p = rec({**unset, "ANTIGRAVITY_CONVERSATION_ID": agy_id}, {"msgs": {"11111111.00000001": None}})
+    check("seat: rec with Antigravity env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
+    p = rec({**unset, "CODEX_THREAD_ID": codex_id}, {"msgs": {"22222222.00000001": None}})
+    check("seat: rec with Codex env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
     p = rec(unset, {"msgs": {"b1b2c3d4.00000002": None}})
-    check("seat: rec without the env -> exit 0, one seat line", p.returncode == 0 and p.stderr.count(SEAT_UNKNOWN) == 1, p.stderr)
-    p = rec({**unset, SESSION_ENV: full}, {"msgs": {"e5e5e5e5.00000005": None}})
+    check("seat: rec without any session env -> exit 0, one seat line", p.returncode == 0 and p.stderr.count(SEAT_UNKNOWN) == 1, p.stderr)
+    p = rec({**unset, "CLAUDE_CODE_SESSION_ID": claude_id}, {"msgs": {"e5e5e5e5.00000005": None}})
     check("seat: a key of another session id is stamped with the writer's id", p.returncode == 0, p.stderr)
     got = [(r["t"], r["session"], r.get("key")) for r in [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]]
     check("seat: rows carry the env's full id; without it the key's 8-char prefix; msg keys keep 8 chars",
-          got == [("req", full, None), ("msg", full, "a1b2c3d4.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", full, "e5e5e5e5.00000005")], str(got))
+          got == [("req", claude_id, None), ("msg", claude_id, "a1b2c3d4.00000001"), ("msg", agy_id, "11111111.00000001"),
+                  ("msg", codex_id, "22222222.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", claude_id, "e5e5e5e5.00000005")], str(got))
 
 
 def docs_message_gate_leg(tmp: Path) -> None:
@@ -2727,7 +2734,7 @@ def docs_similar_leg(tmp: Path) -> None:
     ledger = private / ".ledger.jsonl"
     ledger.write_text(json.dumps({"t": "optin", "ts": "2026-12-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")
     session = "simtest0-session"  # recency candidates read this session's rows; the key prefix matches it, so the seeded transcript is its own
-    env = {**os.environ, SESSION_ENV: session}
+    env = {**{k: v for k, v in os.environ.items() if k not in SESSION_ENVS}, SESSION_ENVS[0]: session}
     cjk = "\u8d26\u672c\u8bf7\u6c42\u8bf4\u660e\u6587\u6863"  # 账本请求说明文档 (the ledger request note doc)
 
     def rec(payload: object) -> subprocess.CompletedProcess:
@@ -5163,5 +5170,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
-    os.environ.pop(SESSION_ENV, None)  # the legs pin the legacy stamp; seat_leg sets the env for its own calls
+    for k in SESSION_ENVS:
+        os.environ.pop(k, None)  # the legs pin the legacy stamp; seat_leg sets the env for its own calls
     sys.exit(main())

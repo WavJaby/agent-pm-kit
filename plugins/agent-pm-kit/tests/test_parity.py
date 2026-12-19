@@ -4,7 +4,7 @@
 # ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
+Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
@@ -241,6 +241,24 @@ class Parity(unittest.TestCase):
             got = [_project.seat(s, log) for s in sessions] + [_project.seat(PLAIN, absent)]
         self.assertEqual(got, want)
         self.assertEqual(node, want)
+
+    def test_session_envs_equal(self):
+        # lib/platform/index.ts SESSION_ENVS / ownSession and _project.py SESSION_ENVS / own_session share one ordered list of per-platform shell session env vars
+        url = "file:///" + os.path.join(ROOT, "lib", "platform", "index.ts").replace("\\", "/").lstrip("/")
+        cases = [
+            {},
+            {"CLAUDE_CODE_SESSION_ID": "0e69b4ff-1111-4222-8333-444455556666"},
+            {"CODEX_THREAD_ID": "22222222-2222-4222-8222-222222222222"},
+            {"ANTIGRAVITY_CONVERSATION_ID": "11111111-1111-4111-8111-111111111111"},
+            {"CLAUDE_CODE_SESSION_ID": "", "ANTIGRAVITY_CONVERSATION_ID": "11111111-1111-4111-8111-111111111111"},
+            {"CODEX_THREAD_ID": "22222222-2222-4222-8222-222222222222", "ANTIGRAVITY_CONVERSATION_ID": "11111111-1111-4111-8111-111111111111"},
+            {"CLAUDE_CODE_SESSION_ID": "0e69b4ff-1111-4222-8333-444455556666", "CODEX_THREAD_ID": "22222222-2222-4222-8222-222222222222"},
+        ]
+        node = run([shutil.which("node"), "--input-type=module", "-e",
+                    f"import {{ SESSION_ENVS, ownSession }} from {json.dumps(url)}; const cs = {json.dumps(cases)}; console.log(JSON.stringify([SESSION_ENVS, cs.map((e) => ownSession(e))]))"], ROOT)
+        sys.path.insert(0, PROJECT_DOCS_TOOLS)
+        import _project
+        self.assertEqual(node, [list(_project.SESSION_ENVS), [_project.own_session(e) for e in cases]])
 
     def test_layer_gates_equal(self):
         # dispatch-only I1: hooks (lib/paths.ts stateOn, layoutOn, LAYOUT_LINE) and tools (_project.state_on, layout_on, LAYOUT_LINE) read one marker + one key.

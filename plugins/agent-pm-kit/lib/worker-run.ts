@@ -12,6 +12,7 @@ import { record } from "./dispatch-log.ts";
 import { hookError } from "./hook-errors.ts";
 import { acquire, alive, locked, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
+import { ownSession } from "./platform/index.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
 import { killProcessTree } from "./run-tool.mjs";
@@ -395,7 +396,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
     id, project, harness: validHarness, model, effort, role, task, worktree: null, branch: null, base: null,
     network: values.network ?? false, launcher_pid: process.pid, launcher_started: launcherStarted,
     supervisor_pid: null, supervisor_started: null, child_pid: null, child_started: null,
-    started: new Date().toISOString(), dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null, executable,
+    started: new Date().toISOString(), dispatch_session: ownSession(), executable,
     ...(account ? { account } : {}),
   };
   let dispatched = false;
@@ -523,7 +524,7 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
       effort: firstRun.effort, role: firstRun.role, task: firstRun.task, worktree: firstRun.worktree,
       branch: firstRun.branch, base, member_bases: memberBases, network: firstRun.network, launcher_pid: process.pid, launcher_started: launcherStarted,
       supervisor_pid: null, supervisor_started: null, child_pid: null, child_started: null, started: new Date().toISOString(),
-      dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? firstRun.dispatch_session ?? null,
+      dispatch_session: ownSession() ?? firstRun.dispatch_session ?? null,
       executable, resume_session: session,
       ...(firstRun.account ? { account: firstRun.account } : {}),
     };

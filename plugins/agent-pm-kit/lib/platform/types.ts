@@ -2,6 +2,16 @@ export const PLATFORM_NAMES = ["claude", "codex", "antigravity"] as const;
 
 export type PlatformName = (typeof PLATFORM_NAMES)[number];
 
+/** Per-platform shell session env var name (held equal to `_project.SESSION_ENVS` by `tests/test_parity.py`). */
+export const PLATFORM_SESSION_ENV: Readonly<Record<PlatformName, string>> = {
+  claude: "CLAUDE_CODE_SESSION_ID", // set by Claude Code in the Bash tool environment
+  codex: "CODEX_THREAD_ID", // injected by Codex into shell tool env (openai/codex codex-rs/core/src/exec_env.rs `CODEX_THREAD_ID_ENV_VAR`; matches hook `session_id: ThreadId`)
+  antigravity: "ANTIGRAVITY_CONVERSATION_ID", // set by Antigravity in `run_command` env to the full UUIDv4 `conversationId`
+};
+
+/** Ordered per-platform shell session env vars (= `_project.SESSION_ENVS`, held equal by `tests/test_parity.py`). */
+export const SESSION_ENVS: readonly string[] = PLATFORM_NAMES.map((p) => PLATFORM_SESSION_ENV[p]);
+
 export const HOOK_EVENT_NAMES = ["SessionStart", "SubagentStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"] as const;
 
 export type HookEventName = (typeof HOOK_EVENT_NAMES)[number];
@@ -92,6 +102,7 @@ export interface Platform {
   readEvent(stdin: string): HookEvent;
   render(output: HookOutput): string;
   readonly tools: Readonly<Record<ToolKind, readonly string[]>>;
+  readonly sessionEnv: string;
   replyIsRead(env?: NodeJS.ProcessEnv): boolean;
   configDir(env?: NodeJS.ProcessEnv): string;
   ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };

@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { home } from "../paths.ts";
 import { claudeTranscript } from "./claude-transcript.ts";
-import type { HookEvent, HookEventName, HookOutput, ToolKind, Transcript } from "./types.ts";
+import { PLATFORM_SESSION_ENV, type HookEvent, type HookEventName, type HookOutput, type ToolKind, type Transcript } from "./types.ts";
+
+export const sessionEnv = PLATFORM_SESSION_ENV.claude;
 
 export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
   "dispatch-native": ["Agent"],
