@@ -1270,6 +1270,7 @@ test("claude-code: argv, child env, unchanged brief, account lookup, resume, rou
 }));
 
 test("dispatch_session falls back to ANTIGRAVITY_CONVERSATION_ID when CLAUDE_CODE_SESSION_ID is unset", () => fixture(async (f) => {
+  await f.enable();
   const agyPmSession = "11111111-1111-4111-8111-111111111111";
   const agyEnv = { CLAUDE_CODE_SESSION_ID: "", ANTIGRAVITY_CONVERSATION_ID: agyPmSession };
   f.putBrief("agy-pm-dispatch");
