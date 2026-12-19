@@ -22,6 +22,7 @@ const WORKER_NOTE = {
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
 };
 const AGENT_HEAD = "pm-kit worker agent: the Skill and Agent tools are off. ";
+const SANDBOX_LINE = "Sandbox: commands that read or write outside your worktree -- the intake command (main checkout + its ledger), `uv` (its cache), `git` (the common git dir in the main checkout) -- need your platform's sandbox-exit request (rules section Reach); make it, never skip the command.";
 // Plugin agent types (agents/<role>.md) start with this; any other subagent gets nothing here.
 const AGENT_PREFIX = `${NAME}:`;
 
@@ -54,7 +55,7 @@ function projectLine(cwd: string | undefined): string {
 export type NoteRoute = "session" | "agent" | "paste";
 export type NoteCtx = { route: NoteRoute; cwd: string | null | undefined; root: string; platform: PlatformName; model?: string };
 
-/** The worker start note, for every route: docs rule, project CLAUDE.md, caps, intake command, then the rules its global set lacks (workerRules). root = plugin root. */
+/** The worker start note, for every route: docs rule, project CLAUDE.md, caps, intake command, sandbox-exit line (sandboxed platforms), then the rules its global set lacks (workerRules). root = plugin root. */
 export function workerNote({ route, cwd, root, platform, model }: NoteCtx): string {
   const dispatch = isDispatchOnly(cwd);
   const docs = route === "session" ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : (route === "agent" ? AGENT_HEAD : "") + docsRuleLine(root, dispatch);
@@ -65,7 +66,8 @@ export function workerNote({ route, cwd, root, platform, model }: NoteCtx): stri
   const reached = route === "session" ? true : rulesReached(route, platform, state, record);
   const files = route === "agent" && reached ? nativeRuleFiles(root, state, record, (n) => moduleOn(n)) : [];
   const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
-  const lines = [docs, route === "paste" ? projectLine(cwd ?? undefined) : "", fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  const sandbox = platformAdapter(platform).sandboxed ? SANDBOX_LINE : "";
+  const lines = [docs, route === "paste" ? projectLine(cwd ?? undefined) : "", fallback, caps, intakeLine(root, dispatch), sandbox].filter(Boolean).join("\n");
   if (route === "session") return lines;
   const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
   if (!rules.length) return lines;
