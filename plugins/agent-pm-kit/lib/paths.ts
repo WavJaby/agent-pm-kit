@@ -22,15 +22,23 @@ export function pluginTools(root: string) {
     docsStatePy: at("skills", "project-docs", "tools", "docs_state.py"),
     docsGraphPy: at("skills", "project-docs", "tools", "docs_graph.py"),
     docsDriftPy: at("skills", "project-docs", "tools", "docs_drift.py"),
+    docsMovePy: at("skills", "project-docs", "tools", "docs_move.py"),
     contextUsagePy: at("skills", "delegation-orchestrator", "scripts", "context_usage.py"),
     routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
+    quotaStatusPy: at("skills", "delegation-orchestrator", "scripts", "quota_status.py"),
     configPy: at("tools", "config.py"),
+    personalPy: at("tools", "personal.py"),
+    worktreeSetMjs: at("tools", "worktree_set.mjs"),
+    projectRulesMjs: at("tools", "project_rules.mjs"),
     projectStateMjs: at("hooks", "project-state.mjs"),
   };
 }
 
 /** Runnable `uv run --no-project --quiet "<script>" [args]` command string for hook text shown to an agent on any platform (`--no-project` skips any project pyproject.toml). */
 export const uvRun = (script: string, args = ""): string => (args ? `uv run --no-project --quiet "${script}" ${args}` : `uv run --no-project --quiet "${script}"`);
+
+/** Runnable `node "<script>" [args]` command string for hook text shown to an agent on any platform. */
+export const nodeRun = (script: string, args = ""): string => (args ? `node "${script}" ${args}` : `node "${script}"`);
 
 // Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json (another tool's dir on the prefix is no home);
 // existing dirs only, deduplicated. Twin: _paths.codex_homes; tests/test_parity.py holds them equal. Name match and dedup ignore case on Windows, as Python's glob / normcase do.

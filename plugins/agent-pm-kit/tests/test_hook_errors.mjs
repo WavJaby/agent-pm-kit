@@ -77,6 +77,6 @@ test("hook error: a log that cannot be read does not break session-note; the fai
   fs.mkdirSync(path.join(state, "hook-errors.log"), { recursive: true }); // a directory where the log file belongs
   const r = run(hook("session-note.mjs"), [], { input: startPayload(home) });
   assert.equal(r.rc, 0);
-  assert.equal(r.out, ""); // no hook-error line, no config line: the PM note is empty
+  assert.doesNotMatch(context(r), /Hook errors/); // no hook-error line: Kit tools block stays intact
   assert.match(r.err, /^session-note:errors hook: E[A-Z]+: .* \(ignored; log not written\)$/m);
 }));

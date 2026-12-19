@@ -55,7 +55,7 @@ test("last-stop: epoch seconds per session; ids that are not a UUID write nothin
   assert.deepEqual(fs.readdirSync(path.join(state, "last-stop")), [SID]);
 }));
 
-test("session-note: PM by default (no note of its own: silent with default config and no hook errors), Worker for a subagent or a brief, English header", () => withHome(({ home, run, write }) => {
+test("session-note: PM by default (Kit tools block, no worker note), Worker for a subagent or a brief, English header", () => withHome(({ home, run, write }) => {
   const ctx = (input, extraEnv) => {
     const r = run(hook("session-note.mjs"), [], { input, extraEnv });
     assert.equal(r.rc, 0);
@@ -63,13 +63,14 @@ test("session-note: PM by default (no note of its own: silent with default confi
     assert.equal(o.hookEventName, "SessionStart");
     return o.additionalContext;
   };
-  const pm = run(hook("session-note.mjs"), [], { input: startPayload(home) });
-  assert.equal(pm.rc, 0);
-  assert.equal(pm.out, "");
+  const pm = ctx(startPayload(home));
+  assert.match(pm, /-> PM;/);
+  assert.match(pm, /^Kit tools:\n/m);
+  assert.doesNotMatch(pm, /Follow your brief/);
   assert.match(ctx(startPayload(home, "startup", { agent_id: "a1" })), /-> Worker;/);
   assert.match(ctx(startPayload(home), { T3CODE_THREAD_ID: "thread:delegated-task:x" }), /-> Worker;/);
   assert.match(ctx(startPayload(home), { AGENT_PM_KIT_WORKER: "run-1" }), /-> Worker;/);
-  assert.equal(run(hook("session-note.mjs"), [], { input: startPayload(home), extraEnv: { AGENT_PM_KIT_WORKER: "" } }).out, "");
+  assert.match(ctx(startPayload(home), { AGENT_PM_KIT_WORKER: "" }), /-> PM;/);
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Role: implementer\nTask: x" } }) + "\n");
   assert.match(ctx(startPayload(home, "compact")), /-> Worker;/);
   assert.doesNotMatch(ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
@@ -89,7 +90,7 @@ test("session-note: Worker notes (SessionStart, SubagentStart) carry one intake 
   const lines = (input) => JSON.parse(run(hook("session-note.mjs"), [], { input }).out).hookSpecificOutput.additionalContext.split("\n");
   assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l === intake).length, 1);
   assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l === intake).length, 1);
-  assert.equal(run(hook("session-note.mjs"), [], { input: startPayload(home) }).out, ""); // PM: no note, so no intake line
+  assert.equal(lines(startPayload(home)).filter((l) => l.startsWith("Intake command:")).length, 0); // PM: no intake line
 }));
 
 test("session-note dispatch-only (state store on, layout: off): a Worker gets no project-docs, no @@ notes, intake for req: ids only; a full project keeps the project-docs line and the per-id intake", () => withHome(({ home, run, write }) => {
@@ -336,7 +337,8 @@ test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: 
     assert.equal(isBrief(t), false, t);
   const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer for this repo and tell me what is wrong with it." } }) + "\n");
-  assert.equal(who(), "[hook:session-note -> PM; not from the Manager]\nAfter this compaction the skill bodies are not reloaded: re-invoke skill `agent-pm-kit:delegation-orchestrator` before the next dispatch or docs write."); // PM after a compaction: the skill re-invocation line, nothing else
+  assert.match(who(), /^\[hook:session-note -> PM; not from the Manager\]\n/);
+  assert.match(who(), /\nAfter this compaction the skill bodies are not reloaded: re-invoke skill `agent-pm-kit:delegation-orchestrator` before the next dispatch or docs write\.$/); // PM after a compaction: Kit tools + skill re-invocation line
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer sub-agent for this task.\n\nRole: reviewer\nTask: x" } }) + "\n");
   assert.match(who(), /-> Worker;/);
 }));
@@ -1047,13 +1049,29 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
   assert.match(text, /^Intake command: uv run --no-project --quiet /m);
   assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.py show/);
 
-  // Direct session-note on an Antigravity PM row emits pluginRootLine for antigravity and no worker note.
+  // Direct session-note on an Antigravity PM row emits pluginRootLine + Kit tools for antigravity and no worker note.
   const pmPayload = { ...workerPayload, lastUserInput: agyT3Wrap("Plan the release."), transcriptPath: path.join(home, "missing.jsonl") };
   const pmNote = run(hook("session-note.mjs"), ["--platform", "antigravity"], { input: pmPayload, cwd: proj, platform: null });
   assert.equal(pmNote.rc, 0, pmNote.err);
   const pmText = JSON.parse(pmNote.out).injectSteps[0].systemMessage.systemMessage;
   assert.match(pmText, /Plugin root for "\$\{CLAUDE_PLUGIN_ROOT\}" in skill and reference text \(antigravity does not expand it\): /);
+  assert.match(pmText, /^Kit tools:\n/m);
   assert.doesNotMatch(pmText, /Follow your brief/);
+  assert.doesNotMatch(text, /^Kit tools:/m);
+
+  // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
+  const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
+  const expectedNames = ["worktree_set", "project_rules", "personal.py", "config.py", "docs_state.py", "docs_graph.py", "docs_drift.py", "docs_move.py", "route.py", "quota_status.py", "context_usage.py"];
+  for (const [label, noteText] of [["claude", claudePm], ["antigravity", pmText]]) {
+    const toolLines = noteText.split("\n").filter((l) => /^- [\w.]+: (node|uv run --no-project --quiet) "[^"]+"$/.test(l));
+    assert.deepEqual(toolLines.map((l) => l.slice(2, l.indexOf(":"))), expectedNames, label);
+    for (const l of toolLines) {
+      const m = /^- ([\w.]+): (node|uv run --no-project --quiet) "([^"]+)"$/.exec(l);
+      assert.ok(m, `${label}: ${l}`);
+      assert.equal(m[2], m[3].endsWith(".mjs") ? "node" : "uv run --no-project --quiet", `${label}: ${l}`);
+      assert.ok(fs.existsSync(m[3]), `${label} missing built tool: ${m[3]}`);
+    }
+  }
 
   // Declined on Antigravity -> role-rules silent.
   installSplit(h, { platforms: { antigravity: { choice: "skip" } } });

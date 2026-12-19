@@ -126,15 +126,23 @@ test("linked worktree (real git): projectRoot = the main checkout, from any subd
   same(paths.projectRoot(p("wt/src")), p("main"));
 }));
 
-test("pluginTools + uvRun: forward-slashed tool paths under a plugin root and runnable uv command", () => {
+test("pluginTools + uvRun + nodeRun: forward-slashed tool paths under a plugin root and runnable commands", () => {
   const root = path.join("E:", "plugin-root");
   const t = paths.pluginTools(root);
   assert.equal(t.docsStatePy, "E:/plugin-root/skills/project-docs/tools/docs_state.py");
   assert.equal(t.docsGraphPy, "E:/plugin-root/skills/project-docs/tools/docs_graph.py");
+  assert.equal(t.docsDriftPy, "E:/plugin-root/skills/project-docs/tools/docs_drift.py");
+  assert.equal(t.docsMovePy, "E:/plugin-root/skills/project-docs/tools/docs_move.py");
   assert.equal(t.contextUsagePy, "E:/plugin-root/skills/delegation-orchestrator/scripts/context_usage.py");
   assert.equal(t.routePy, "E:/plugin-root/skills/delegation-orchestrator/scripts/route.py");
+  assert.equal(t.quotaStatusPy, "E:/plugin-root/skills/delegation-orchestrator/scripts/quota_status.py");
   assert.equal(t.configPy, "E:/plugin-root/tools/config.py");
+  assert.equal(t.personalPy, "E:/plugin-root/tools/personal.py");
+  assert.equal(t.worktreeSetMjs, "E:/plugin-root/tools/worktree_set.mjs");
+  assert.equal(t.projectRulesMjs, "E:/plugin-root/tools/project_rules.mjs");
   assert.equal(t.projectStateMjs, "E:/plugin-root/hooks/project-state.mjs");
   assert.equal(paths.uvRun(t.docsStatePy, "rec"), 'uv run --no-project --quiet "E:/plugin-root/skills/project-docs/tools/docs_state.py" rec');
   assert.equal(paths.uvRun(t.docsStatePy), 'uv run --no-project --quiet "E:/plugin-root/skills/project-docs/tools/docs_state.py"');
+  assert.equal(paths.nodeRun(t.worktreeSetMjs, "land wt"), 'node "E:/plugin-root/tools/worktree_set.mjs" land wt');
+  assert.equal(paths.nodeRun(t.worktreeSetMjs), 'node "E:/plugin-root/tools/worktree_set.mjs"');
 });

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
+// SessionStart hook: Worker -> what to load and follow; PM -> Kit tools command prefixes (every platform). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "./config.ts";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
-import { NAME, hookErrorLog, layoutOn, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
+import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
@@ -90,6 +90,25 @@ const kindsOf = (val: (sub: string) => string): string => [...CAP_ROWS.map(([sub
 /** Non-Claude PM: the skill text names scripts as ${CLAUDE_PLUGIN_ROOT}/..., which only Claude expands; this line gives the root to substitute. */
 function pluginRootLine(root: string, platform: PlatformName): string {
   return `Plugin root for "\${CLAUDE_PLUGIN_ROOT}" in skill and reference text (${platform} does not expand it): ${root}.`;
+}
+
+/** Compact runnable command prefixes for the kit tools named by PM/shared rules, one line per tool. */
+function kitToolsBlock(root: string): string {
+  const t = pluginTools(root);
+  const rows: readonly [string, string][] = [
+    ["worktree_set", nodeRun(t.worktreeSetMjs)],
+    ["project_rules", nodeRun(t.projectRulesMjs)],
+    ["personal.py", uvRun(t.personalPy)],
+    ["config.py", uvRun(t.configPy)],
+    ["docs_state.py", uvRun(t.docsStatePy)],
+    ["docs_graph.py", uvRun(t.docsGraphPy)],
+    ["docs_drift.py", uvRun(t.docsDriftPy)],
+    ["docs_move.py", uvRun(t.docsMovePy)],
+    ["route.py", uvRun(t.routePy)],
+    ["quota_status.py", uvRun(t.quotaStatusPy)],
+    ["context_usage.py", uvRun(t.contextUsagePy)],
+  ];
+  return `Kit tools:\n${rows.map(([name, cmd]) => `- ${name}: ${cmd}`).join("\n")}`;
 }
 
 /** SessionStart `compact` for a PM, any project: the skill bodies are not reloaded after a compaction, so the PM re-invokes them before its next dispatch or docs write (project-docs only where docs/.agent exists). */
@@ -181,10 +200,11 @@ export function main(entryUrl: string, platform: PlatformName): void {
           let extra = "";
           try { extra = configLine(); } catch (e) { hookError("session-note:config", e); }
           const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
+          const tools = kitToolsBlock(root);
           // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
           const errors = ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
           const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
-          text = [extra, rootLine, compact, errors].filter(Boolean).join("\n");
+          text = [extra, rootLine, tools, compact, errors].filter(Boolean).join("\n");
         }
         if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
       }

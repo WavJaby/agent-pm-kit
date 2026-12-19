@@ -36,10 +36,10 @@ const inHome = (home, fn) => {
   }
 };
 
-test("session-note PM: no line while every value is default and no account is logged in; then non-default values and policies", () => withHome(({ home, run, write }) => {
+test("session-note PM: no config line while every value is default and no account is logged in; then non-default values and policies", () => withHome(({ home, run, write }) => {
   const start = () => run(hook("session-note.mjs"), [], { input: startPayload(home) });
-  assert.equal(start().out, ""); // the PM has no note line of its own
   const note = () => ctxOf(start());
+  assert.doesNotMatch(note(), /config \(non-default\)|account policies/);
   write(`.agent-pm-kit/${SKILL}/config.json`, { "route.room_min": 0.8, "route.bar": "x", "no.such": 1 });
   write(".claude-work/.claude.json", { oauthAccount: { accountUuid: "uuid-work" } });
   write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
