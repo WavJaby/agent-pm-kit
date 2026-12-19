@@ -44,7 +44,8 @@ export type HarnessOutcome = {
 export type HarnessSpec = {
   supportsNetwork: boolean;
   requiresAccount: boolean;
-  injectsBriefNotes: boolean;
+  injectsWorkerNote: boolean;
+  injectsWorktreeNote: boolean;
   resolveExecutable: () => [string, ...string[]];
   env: (run: HarnessRun) => NodeJS.ProcessEnv;
   startArgs: (dir: string, run: HarnessRun) => string[];
@@ -368,7 +369,8 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
   codex: {
     supportsNetwork: true,
     requiresAccount: false,
-    injectsBriefNotes: true,
+    injectsWorkerNote: true,
+    injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_CODEX", "codex"),
     env: () => ({ ...process.env }),
     startArgs: (dir, run) => [...codexCommonArgs(dir, run), "-C", run.cwd, "-"],
@@ -378,7 +380,8 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
   antigravity: {
     supportsNetwork: false,
     requiresAccount: false,
-    injectsBriefNotes: true,
+    injectsWorkerNote: false,
+    injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_AGY", "agy"),
     env: () => ({ ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
     startArgs: (_dir, run) => agyBaseArgs(run),
@@ -388,7 +391,8 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
   "claude-code": {
     supportsNetwork: false,
     requiresAccount: true,
-    injectsBriefNotes: false,
+    injectsWorkerNote: false,
+    injectsWorktreeNote: false,
     resolveExecutable: () => resolveBin("WORKER_RUN_CLAUDE", "claude", { toolsJson: true }),
     env: claudeEnv,
     startArgs: (_dir, run) => claudeBaseArgs(run),

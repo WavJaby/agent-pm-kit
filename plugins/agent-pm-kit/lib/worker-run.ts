@@ -240,7 +240,7 @@ function claimAttempt(chainId: string, startNum: number): { id: string; dir: str
   }
 }
 
-/** Worker note of a brief-injecting harness (codex, antigravity): session-note's builder, in-process. */
+/** Worker note of a brief-injecting harness (codex): session-note's builder, in-process. */
 function workerNote(root: string, project: string, harness: HarnessName): string {
   return sessionWorkerNote({ route: "paste", cwd: project, root, platform: harness as Exclude<HarnessName, "claude-code"> });
 }
@@ -387,9 +387,11 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   if (values.from !== undefined && !useWorktree) throw new UsageError("--from needs --isolation worktree");
   if (useWorktree) requireStart(project, values.from);
   if (useWorktree) git(project, "check-ref-format", `refs/heads/${task}-1`);
-  const text = spec.injectsBriefNotes
-    ? [workerNote(root, project, validHarness), ...(useWorktree ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n")
-    : brief;
+  const text = [
+    ...(spec.injectsWorkerNote ? [workerNote(root, project, validHarness)] : []),
+    ...(spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : []),
+    brief,
+  ].filter(Boolean).join("\n\n");
   const launcherStarted = selfStart();
   const { id, dir } = claim(project, task);
   const run: Run = {

@@ -99,7 +99,6 @@ export function platformTools(platform: PlatformName): Readonly<Record<ToolKind,
 
 // These entries also expose CLI commands that do not receive hook config.
 const CLI_MODES: Readonly<Record<string, string>> = {
-  "session-note.mjs": "--worker-note",
   "config-links.mjs": "relink",
   "project-state.mjs": "pending",
   "notes-stop.mjs": "--code-files",

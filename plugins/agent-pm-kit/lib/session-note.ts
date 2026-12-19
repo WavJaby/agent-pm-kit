@@ -12,9 +12,6 @@ import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { platformAdapter, readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
-type WorkerPlatform = Exclude<PlatformName, "claude">;
-// Codex gets no paste: its trusted hooks deliver the note and rules (setup writes them; the doctor reports an untrusted home).
-const WORKER_PLATFORMS: readonly WorkerPlatform[] = ["antigravity"];
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
@@ -48,12 +45,12 @@ function projectLine(cwd: string | undefined): string {
   return mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
 }
 
-// Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
+// Probe 2026-12-09 through T3: an imported Codex install reaches it via AGENTS.override.md.
 
 /** Where a worker note goes; the lines are the same, only these differ (one table, no per-route assembly):
  *  session = SessionStart of a Claude/Codex/Antigravity worker: a Skill tool loads the skills, the rules come from the role-rules hook (own NOTE_MAX budget), project instructions load natively.
  *  agent   = SubagentStart of a pm-kit role agent (Skill + Agent off): skills by path, `native` caps, rules inline within the hook limit, read-first rule files when the global set may lack them.
- *  paste   = non-Claude worker (Antigravity paste `--worker-note`, worker_run brief prefix): skills by path, project CLAUDE.md named as read-first, rules inline (no limit) unless the platform's installed copy reaches it. */
+ *  paste   = headless worker brief prefix (worker_run codex): skills by path, project CLAUDE.md named as read-first, rules inline (no limit) unless the platform's installed copy reaches it. */
 export type NoteRoute = "session" | "agent" | "paste";
 export type NoteCtx = { route: NoteRoute; cwd: string | null | undefined; root: string; platform: PlatformName; model?: string };
 
@@ -176,40 +173,29 @@ function errorLine(): string {
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
 
-// `node hooks/session-note.mjs --worker-note --platform antigravity [dir]`: the Antigravity worker paste (SKILL §4); reads no payload.
-// Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
 export function main(entryUrl: string, platform: PlatformName): void {
   const root = pluginRoot(entryUrl);
-  if (process.argv[2] === "--worker-note") {
-    const [flag, platform, dir] = process.argv.slice(3);
-    if (flag === "--platform" && WORKER_PLATFORMS.includes(platform as WorkerPlatform)) process.stdout.write(`${workerNote({ route: "paste", cwd: dir || process.cwd(), root, platform: platform as WorkerPlatform })}\n`);
-    else {
-      process.stdout.write(`usage: session-note.mjs --worker-note --platform ${WORKER_PLATFORMS.join("|")} [project dir]\n`);
-      process.exitCode = 2;
-    }
-  } else {
-    try {
-      const ev = readHookEvent(platform);
-      if (ev.event === "SubagentStart") {
-        if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, workerNote({ route: "agent", cwd: ev.cwd, root, platform: ev.platform })));
-      } else {
-        const r = role(ev);
-        let text: string;
-        if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model ?? undefined });
-        else {
-          let extra = "";
-          try { extra = configLine(); } catch (e) { hookError("session-note:config", e); }
-          const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
-          const tools = kitToolsBlock(root);
-          // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
-          const errors = ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
-          const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
-          text = [extra, rootLine, tools, compact, errors].filter(Boolean).join("\n");
-        }
-        if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
+  try {
+    const ev = readHookEvent(platform);
+    if (ev.event === "SubagentStart") {
+      if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, workerNote({ route: "agent", cwd: ev.cwd, root, platform: ev.platform })));
+    } else {
+      const r = role(ev);
+      let text: string;
+      if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model ?? undefined });
+      else {
+        let extra = "";
+        try { extra = configLine(); } catch (e) { hookError("session-note:config", e); }
+        const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
+        const tools = kitToolsBlock(root);
+        // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
+        const errors = ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
+        const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
+        text = [extra, rootLine, tools, compact, errors].filter(Boolean).join("\n");
       }
-    } catch (e) {
-      hookError("session-note", e);
+      if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
     }
+  } catch (e) {
+    hookError("session-note", e);
   }
 }

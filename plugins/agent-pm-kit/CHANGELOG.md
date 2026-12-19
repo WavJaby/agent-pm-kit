@@ -13,6 +13,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Migration `0.1.33_req_record_retire` (project): appends a ledger `close` row (`migrated: cited as (req:<n>) in <doc>`) for every open request previously closed only by a parenthesized `(req:<n>)` line in a live or archived doc, so retiring doc-citation closure reopens nothing.
 
 ### Changed
+- Antigravity worker briefs carry no paste: T3 and headless (`worker_run`) Antigravity workers get their note and worker rules from the hooks setup installs; `session-note.mjs --worker-note`, `WORKER_PLATFORMS`, `CLI_MODES["session-note.mjs"]`, and `worker_run`'s Antigravity note prefix are removed (headless `codex` keeps its brief prefix).
 - Retired doc-citation closure of requests (req:380): removed `REQ_RECORD` and its closure path in `docs_graph.py`. Bare `req:<n>` and parenthesized `(req:<n>)` citations in docs are both reference edges only; only ledger rows (`close`, fold, split, or a landed commit) or an archived `at` doc close a request. Updated `docs_state.py` help, `_project.py`, and `delegation-orchestrator` §7.
 
 ### Fixed

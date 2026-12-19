@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { acquire, release } from "../lib/lockfile.ts";
 import { killProcessTree } from "../lib/run-tool.mjs";
-import { PLUGIN, hook, loadedMs, rows, withHome } from "./harness.mjs";
+import { PLUGIN, loadedMs, rows, withHome } from "./harness.mjs";
 
 const ENTRY = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "worker_run.mjs");
 const CONFIG = path.join(PLUGIN, "tools", "config.py");
@@ -792,14 +792,13 @@ test("antigravity start checks config hint, refuses --network, passes argv/stdin
   assert.equal(f.git("worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
 
   const body = f.putBrief("agy-ok");
-  const note = f.exec(process.execPath, [hook("session-note.mjs"), "--worker-note", "--platform", "antigravity", f.project]).trimEnd();
   const run = await f.start([], { mode: "change" }, "antigravity");
   const finish = await f.wait(run.id);
   await f.join(run);
   assert.equal(finish.code, 0, finish.err);
   const result = f.result(run.id);
   const dir = f.runDir(run.id);
-  const sent = `${note}\n\nDo not run git commit: the launcher commits your working tree when you end.\n\n${body}`;
+  const sent = `Do not run git commit: the launcher commits your working tree when you end.\n\n${body}`;
   const call = f.agyCalls()[0];
   assert.deepEqual(call.argv, [
     "--input-format", "text", "--output-format", "stream-json",
