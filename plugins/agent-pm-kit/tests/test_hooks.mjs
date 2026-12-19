@@ -85,7 +85,7 @@ test("session-note: a Worker note has no report-language line, module language o
 test("session-note: Worker notes (SessionStart, SubagentStart) carry one intake command line for this install's docs_graph.py under uv run; the PM note has none", () => withHome(({ home, run }) => {
   const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
   assert.ok(fs.existsSync(tool), tool);
-  const intake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+  const intake = `Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
   const lines = (input) => JSON.parse(run(hook("session-note.mjs"), [], { input }).out).hookSpecificOutput.additionalContext.split("\n");
   assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l === intake).length, 1);
   assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l === intake).length, 1);
@@ -107,8 +107,8 @@ test("session-note dispatch-only (state store on, layout: off): a Worker gets no
     return JSON.parse(r.out).hookSpecificOutput.additionalContext;
   };
   const intakeOf = (text) => text.split("\n").filter((l) => l.startsWith("Intake command"));
-  const dispatchIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`;
-  const fullIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+  const dispatchIntake = `Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`;
+  const fullIntake = `Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
   const w = ctx(dispatch, { agent_id: "a1" });
   assert.match(w, /Do not load project-docs/);
   assert.doesNotMatch(w, /delegation-orchestrator/);
@@ -442,10 +442,10 @@ test("session-note --worker-note: the non-Claude paste carries the lines a Claud
   assert.deepEqual([f.rc, d.rc], [0, 0], f.err + d.err);
   assert.ok(f.out.split("\n").some((l) => l.startsWith("Project instructions, not loaded for you") && l.includes(path.join(full, "CLAUDE.md"))), f.out); // the ancestor walk may add the user's own .claude/CLAUDE.md too
   assert.match(f.out, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\): start wrapping up at 70 % of it\. By brief Kind: mechanical -> one_concept 450k; bounded, unknown, design, plan, review, test -> impl 300k; research -> none; tooling or refactor \(your own choice\): tooling 200k\./);
-  assert.ok(f.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), f.out);
+  assert.ok(f.out.includes(`Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), f.out);
   assert.ok(f.out.includes(path.join(PLUGIN, "skills", "project-docs", "SKILL.md")), f.out);
   assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes("write no @@ hidden notes"), d.out);
-  assert.ok(d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
+  assert.ok(d.out.includes(`Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
   // the Claude worker's note (SubagentStart) carries the same docs and intake lines: one source
   const sub = JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: full, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
   const same = f.out.split("\n").filter((l) => /^(Skills by path|Intake command)/.test(l));
@@ -477,7 +477,7 @@ test("session-note --worker-note --platform: worker/ always, shared/ too unless 
     for (const t of own) assert.ok(r.out.includes(t), label);
     for (const t of shared) assert.equal(r.out.includes(t), pasted, label);
     assert.ok(!r.out.includes(ruleText("pm/personal-memory.md")) && !r.out.includes(ruleText("modules/reply-shape.md")), label);
-    assert.ok(r.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), label);
+    assert.ok(r.out.includes(`Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), label);
   }
   write(`.${NAME}/setup.json`, { platforms: { antigravity: { choice: "import" } } });
   const d = paste("antigravity", dispatch);
@@ -500,7 +500,7 @@ test("session-note --worker-note --platform: worker/ always, shared/ too unless 
   o = paste("antigravity").out;
   for (const t of [...own, ruleText("shared/roles.md")]) assert.ok(o.includes(t));
   fs.rmSync(path.join(home, ".claude"), { recursive: true });
-  assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
+  assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes(`Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
   for (const args of [["--worker-note", full], ["--worker-note", "--platform", "claude", full], ["--worker-note", "--platform", "codex", full]]) {
     const r = run(hook("session-note.mjs"), args, { platform: null });
     assert.equal(r.rc, 2, args.join(" "));
@@ -1044,7 +1044,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
   assert.match(text, /\[hook:session-note -> Worker; not from the Manager\]/);
   assert.match(text, /Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker\./);
   assert.match(text, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\):/);
-  assert.match(text, /^Intake command: uv run --quiet /m);
+  assert.match(text, /^Intake command: uv run --no-project --quiet /m);
   assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.py show/);
 
   // Direct session-note on an Antigravity PM row emits pluginRootLine for antigravity and no worker note.

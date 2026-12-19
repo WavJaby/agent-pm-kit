@@ -11,7 +11,7 @@ import { PLUGIN, SOURCE_PLUGIN, hook, startPayload, withHome } from "./harness.m
 
 const SKILL = "delegation-orchestrator";
 const D = JSON.parse(fs.readFileSync(path.join(PLUGIN, "skills", SKILL, "config.defaults.json"), "utf8"));
-const CONFIG_CMD = (root) => `\`uv run --quiet "${path.join(root, "tools", "config.py").split(path.sep).join("/")}" set|accounts\``;
+const CONFIG_CMD = (root) => `\`uv run --no-project --quiet "${path.join(root, "tools", "config.py").split(path.sep).join("/")}" set|accounts\``;
 const key = (uuid) => createHash("sha256").update(uuid).digest("hex").slice(0, 12);
 const ctxOf = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
 const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() / 1000; // local clock -> epoch s: the expectation's own derivation

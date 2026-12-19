@@ -29,8 +29,8 @@ export function pluginTools(root: string) {
   };
 }
 
-/** Runnable `uv run --quiet "<script>" [args]` command string for hook text shown to an agent on any platform. */
-export const uvRun = (script: string, args = ""): string => (args ? `uv run --quiet "${script}" ${args}` : `uv run --quiet "${script}"`);
+/** Runnable `uv run --no-project --quiet "<script>" [args]` command string for hook text shown to an agent on any platform (`--no-project` skips any project pyproject.toml). */
+export const uvRun = (script: string, args = ""): string => (args ? `uv run --no-project --quiet "${script}" ${args}` : `uv run --no-project --quiet "${script}"`);
 
 // Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json (another tool's dir on the prefix is no home);
 // existing dirs only, deduplicated. Twin: _paths.codex_homes; tests/test_parity.py holds them equal. Name match and dedup ignore case on Windows, as Python's glob / normcase do.

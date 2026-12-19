@@ -14,8 +14,8 @@ import { PLUGIN, claudeEvent, hook, rows, withHome } from "./harness.mjs";
 
 const DOCS_STATE = path.join(PLUGIN, "skills", "project-docs", "tools", "docs_state.py").split(path.sep).join("/");
 const CTX_USAGE = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py").split(path.sep).join("/");
-const DOCS_STATE_CMD = (args) => `uv run --quiet "${DOCS_STATE}" ${args}`;
-const CTX_USAGE_CMD = (args) => `uv run --quiet "${CTX_USAGE}" ${args}`;
+const DOCS_STATE_CMD = (args) => `uv run --no-project --quiet "${DOCS_STATE}" ${args}`;
+const CTX_USAGE_CMD = (args) => `uv run --no-project --quiet "${CTX_USAGE}" ${args}`;
 
 const FIX = fileURLToPath(new URL("./fixtures/", import.meta.url));
 const uuid = (head) => `${head}-1111-4222-8333-444455556666`; // synthetic tail, so no full uuid is spelled in the file
@@ -537,7 +537,7 @@ test("project-state prompt: git project, no marker -> the I6 question once, full
   assert.equal(fs.existsSync(askedPath(h)), false);
   const r = ask(h, proj);
   assert.equal(r.rc, 0, r.err);
-  assert.match(ctx(r), /no project state yet.*\(1\) full: .*\(recommended\); \(2\) dispatch-only: .*\(3\) neither\. On \(1\): `uv run --quiet ".*docs_state\.py" init` \(\+ `--gate`.*on \(2\): `uv run --quiet ".*docs_state\.py" init --layout off`.*Asked once per project/s);
+  assert.match(ctx(r), /no project state yet.*\(1\) full: .*\(recommended\); \(2\) dispatch-only: .*\(3\) neither\. On \(1\): `uv run --no-project --quiet ".*docs_state\.py" init` \(\+ `--gate`.*on \(2\): `uv run --no-project --quiet ".*docs_state\.py" init --layout off`.*Asked once per project/s);
   assert.equal(ask(h, proj).out, ""); // asked once
   assert.deepEqual(fs.readdirSync(proj).sort(), before);
   const plain = path.join(h.home, "plain");
@@ -548,7 +548,7 @@ test("project-state prompt: git project, no marker -> the I6 question once, full
 
 test("project-state prompt: own docs (tracked docs/*.md or a docs-site config) -> dispatch-only recommended first", () => withHome((h) => {
   const site = bare(h, "site", { "mkdocs.yml": "site_name: x\n" });
-  assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `uv run --quiet ".*" init --layout off`/s);
+  assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `uv run --no-project --quiet ".*" init --layout off`/s);
   const md = path.join(h.home, "md");
   fs.mkdirSync(path.join(md, "docs"), { recursive: true });
   fs.writeFileSync(path.join(md, "docs", "guide.md"), "# Guide\n");
