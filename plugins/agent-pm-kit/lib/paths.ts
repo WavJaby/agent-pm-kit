@@ -15,6 +15,23 @@ export const usageLog = (): string => path.join(stateRoot(), "usage-log.jsonl");
 export const hookErrorLog = (): string => path.join(stateRoot(), "hook-errors.log");
 export const hookErrorMark = (): string => path.join(stateRoot(), "cache", "hook-errors.mark");
 
+// Plugin tool scripts under a resolved plugin root, forward-slashed so one command string works in PowerShell, Git Bash and POSIX shells.
+export function pluginTools(root: string) {
+  const at = (...parts: string[]): string => path.join(root, ...parts).split(path.sep).join("/");
+  return {
+    docsStatePy: at("skills", "project-docs", "tools", "docs_state.py"),
+    docsGraphPy: at("skills", "project-docs", "tools", "docs_graph.py"),
+    docsDriftPy: at("skills", "project-docs", "tools", "docs_drift.py"),
+    contextUsagePy: at("skills", "delegation-orchestrator", "scripts", "context_usage.py"),
+    routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
+    configPy: at("tools", "config.py"),
+    projectStateMjs: at("hooks", "project-state.mjs"),
+  };
+}
+
+/** Runnable `uv run --no-project --quiet "<script>" [args]` command string for hook text shown to an agent on any platform (`--no-project` skips any project pyproject.toml). */
+export const uvRun = (script: string, args = ""): string => (args ? `uv run --no-project --quiet "${script}" ${args}` : `uv run --no-project --quiet "${script}"`);
+
 // Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json (another tool's dir on the prefix is no home);
 // existing dirs only, deduplicated. Twin: _paths.codex_homes; tests/test_parity.py holds them equal. Name match and dedup ignore case on Windows, as Python's glob / normcase do.
 export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {

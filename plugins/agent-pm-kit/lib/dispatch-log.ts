@@ -26,11 +26,11 @@
 // candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "./hook-errors.ts";
 import { acquire, release } from "./lockfile.ts";
-import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "./paths.ts";
+import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
 import { runTool, runToolBounded } from "./run-tool.mjs";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { readHookEvent } from "./platform/index.ts";
@@ -39,6 +39,7 @@ import { PM, addContext, deny, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
+const TOOLS = pluginTools(resolve(dirname(ROUTE_LOG), "..", "..", ".."));
 const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
 const ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
 const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; brief.ts TASK_LINE remains the route key grammar
@@ -112,7 +113,7 @@ export function modelReminder(p: HookEvent): string {
   const toolInput = p.tool?.input as { model?: unknown; target?: { model?: unknown } } | undefined;
   if (!input || (p.tool?.kind === "dispatch-native" ? toolInput?.model : toolInput?.target?.model)) return "";
   const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`; // Agent: the response's resolvedModel
-  return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
+  return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`${uvRun(TOOLS.routePy, `rank ${input.kind}`)}\`).${ran}`;
 }
 
 /** PM note for a routed brief whose explicit Role: does not fit its Kind:. */
@@ -252,7 +253,7 @@ export function runningDispatches(ledgerRows: any[]): any[] {
 function taskBusy(ledgerRows: any[], task: string | null): string {
   const d = task === null ? undefined : runningDispatches(ledgerRows).findLast((r) => r.task === task);
   if (!d) return "";
-  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with docs_state.py rec close {"${d.id}": "<reason>"}; separate work takes its own Task: name.`;
+  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with \`${uvRun(TOOLS.docsStatePy, `rec close {"${d.id}": "<reason>"}`)}\`; separate work takes its own Task: name.`;
 }
 
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
@@ -342,7 +343,7 @@ export async function briefWarnings(root: string | null, text: string): Promise<
   for (const line of (r.stdout ?? "").split("\n").map((l: string) => l.trim()).filter(Boolean)) {
     if (line.startsWith("work ")) {
       const near = line.includes("; did you mean ") ? line.slice(line.indexOf("; did you mean ")) : "";
-      out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`docs_graph.py around ${first}\`.`);
+      out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`${uvRun(TOOLS.docsGraphPy, `around ${first}`)}\`.`);
     } else {
       out.push(`Nodes context id does not resolve, fix the brief before the worker reads it: ${line}`);
     }
@@ -377,7 +378,7 @@ export async function migrationReminder(root: string, rows: any[], legacy: (root
   }
   return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
     (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
-    "If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (`docs_graph.py around <id>` marks a legacy doc; `docs_state.py show --filter migration` lists all), " +
+    `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${uvRun(TOOLS.docsGraphPy, "around <id>")}\` marks a legacy doc; \`${uvRun(TOOLS.docsStatePy, "show --filter migration")}\` lists all), ` +
     "with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
 }
 

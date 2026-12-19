@@ -10,7 +10,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMMANDS, managerMessages, promptMessage } from "../lib/platform/claude-transcript.ts";
 import { MESSAGE_KEY, SCHEDULED_LINE, T3_HEADER } from "../lib/sticky.ts";
-import { claudeEvent, hook, rows, withHome } from "./harness.mjs";
+import { PLUGIN, claudeEvent, hook, rows, withHome } from "./harness.mjs";
+
+const DOCS_STATE = path.join(PLUGIN, "skills", "project-docs", "tools", "docs_state.py").split(path.sep).join("/");
+const CTX_USAGE = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py").split(path.sep).join("/");
+const DOCS_STATE_CMD = (args) => `uv run --no-project --quiet "${DOCS_STATE}" ${args}`;
+const CTX_USAGE_CMD = (args) => `uv run --no-project --quiet "${CTX_USAGE}" ${args}`;
 
 const FIX = fileURLToPath(new URL("./fixtures/", import.meta.url));
 const uuid = (head) => `${head}-1111-4222-8333-444455556666`; // synthetic tail, so no full uuid is spelled in the file
@@ -229,7 +234,7 @@ test("stop: two unrecorded messages -> block naming both keys, texts and the rec
   assert.equal(r.rc, 0);
   assert.deepEqual(JSON.parse(r.out), {
     decision: "block",
-    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): {"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "new"?: "<why>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}`,
+    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one \`${DOCS_STATE_CMD("rec")}\` call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): {"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "new"?: "<why>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}`,
   });
 }));
 
@@ -391,22 +396,22 @@ test("session-start: full state on reset sources; unchanged resume is one line; 
       assert.equal(ctx, `${STICKY_PM}Project state: unchanged since the previous SessionStart.`);
       continue;
     }
-    assert.ok(ctx.startsWith(`${STICKY_PM}${lead}\n\n$ docs_state.py show\n`), ctx.slice(0, 400));
-    assert.match(ctx, /\n\n\$ context_usage\.py --state\n/);
+    assert.ok(ctx.startsWith(`${STICKY_PM}${lead}\n\n$ ${DOCS_STATE_CMD("show")}\n`), ctx.slice(0, 400));
+    assert.ok(ctx.includes(`\n\n$ ${CTX_USAGE_CMD("--state")}\n`), ctx.slice(0, 600));
     assert.doesNotMatch(ctx, /docs_state (not run|failed)|context_usage (not run|failed)/);
     assert.ok(ctx.endsWith(`pending "${p.transcript}"`), ctx.slice(-300)); // the PM's own transcript: the argument of `pending`
-    assert.ok(ctx.includes(`docs_state.py show --clean --session ${SESSION} --messages`), ctx.slice(-300)); // the check names this session, so routing and hand-backs of other sessions never block it
-    assert.match(ctx, /node "[^"\n]*hooks.project-state\.mjs" pending "/);
+    assert.ok(ctx.includes(`\`${DOCS_STATE_CMD(`show --clean --session ${SESSION} --messages`)}\``), ctx.slice(-300)); // the check names this session, so routing and hand-backs of other sessions never block it
+    assert.match(ctx, /node "[^"\n]*hooks\/project-state\.mjs" pending "/);
   }
   const adopted = project(h, [], {});
-  assert.match(startContext(sessionStart(h, adopted, "startup")), /\n\n\$ docs_state\.py show\n/);
+  assert.ok(startContext(sessionStart(h, adopted, "startup")).includes(`\n\n$ ${DOCS_STATE_CMD("show")}\n`));
 }));
 
 test("session-start: 50 dispatch anomalies are listed uncapped, and once `resolve` rows clear them the injected show block stays under its 6000-char cap", () => withHome((h) => {
   const p = project(h, []); // opt-in row 2026-12-04; the dispatches below are judged (ts after it)
   const ledger = path.join(p.proj, "docs", ".agent", ".ledger.jsonl");
   const dispatches = Array.from({ length: 50 }, (_, i) => ({ t: "dispatch", id: `d-${String(i).padStart(3, "0")}`, role: "researcher", nodes: [`p.md#Q${i}`], task: `task ${i}`, ts: "2026-12-05T00:00:00.000Z" }));
-  const shown = (ctx) => { const c = ctx.replace(/\r\n/g, "\n"); return c.slice(c.indexOf("$ docs_state.py show\n"), c.indexOf("\n\n$ context_usage.py --state\n")); }; // Windows: python's CRLF
+  const shown = (ctx) => { const c = ctx.replace(/\r\n/g, "\n"); return c.slice(c.indexOf(`$ ${DOCS_STATE_CMD("show")}\n`), c.indexOf(`\n\n$ ${CTX_USAGE_CMD("--state")}\n`)); }; // Windows: python's CRLF
   const dispatchBangs = (block) => block.split("\n").filter((l) => l.startsWith("! ") && / dispatch d-\d{3} /.test(l));
   const otherBangs = (block) => block.split("\n").filter((l) => l.startsWith("! ") && !/ dispatch d-\d{3} /.test(l));
   let r = sessionStart(h, p, "startup");
@@ -443,7 +448,7 @@ test("session-start: a tool that fails is named in its block, the other block an
   const r = sessionStart(h, p, "startup", {}, { PATH: "" }); // uv unfindable: both tools fail to start
   assert.equal(r.rc, 0, r.err);
   const ctx = startContext(r);
-  assert.match(ctx, /\$ docs_state\.py show\ndocs_state not run: ENOENT\n\n\$ context_usage\.py --state\ncontext_usage not run: ENOENT\n\nThis session's transcript/);
+  assert.ok(ctx.includes(`$ ${DOCS_STATE_CMD("show")}\ndocs_state not run: ENOENT\n\n$ ${CTX_USAGE_CMD("--state")}\ncontext_usage not run: ENOENT\n\nThis session's transcript`), ctx);
 }));
 
 test("pre-compact: the guidance text for manual and auto in a project with docs/.agent, a plain text block never a decision; a Worker and a project without docs/.agent get nothing", () => withHome((h) => {
@@ -451,7 +456,7 @@ test("pre-compact: the guidance text for manual and auto in a project with docs/
   for (const trigger of ["manual", "auto"]) {
     const r = preCompact(h, p, trigger);
     assert.equal(r.rc, 0, r.err);
-    assert.ok(r.out.startsWith(`${STICKY_PM}PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`docs_state.py show\``), r.out);
+    assert.ok(r.out.startsWith(`${STICKY_PM}PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${DOCS_STATE_CMD("show")}\``), r.out);
     assert.match(r.out, /The summary carries the current conversation thread only/);
     assert.doesNotMatch(r.out, /"decision"|handoff/i);
   }
@@ -466,7 +471,7 @@ test("state gate: docs/.agent without .project-docs -> no session-start block, n
   assert.deepEqual([stop(h, bare).rc, stop(h, bare).out], [0, ""]);
   assert.equal(pending(h, bare, bare.transcript).out, "");
   const off = project(h, LOOP(), { marker: "layout: off\n" });
-  assert.match(startContext(sessionStart(h, off, "startup")), /\$ docs_state\.py show/);
+  assert.ok(startContext(sessionStart(h, off, "startup")).includes(`$ ${DOCS_STATE_CMD("show")}`));
   assert.notEqual(pending(h, off, off.transcript).out, "");
   assert.ok(reasonKeys(stop(h, off)).length > 0);
 }));
@@ -490,6 +495,7 @@ test("Stop gate, T3 PM at the land band: no /compact queued -> one block carryin
   const r = compactStop(h, { band: LAND });
   assert.equal(JSON.parse(r.out).decision, "block");
   assert.ok(JSON.parse(r.out).reason.includes(`threadId ${T3_THREAD}, message \`/compact\``), r.out);
+  assert.ok(JSON.parse(r.out).reason.includes(`\`${CTX_USAGE_CMD(`--extend K --session ${SESSION}`)}\``), r.out);
   assert.equal(compactStop(h, { band: LAND }).out, ""); // blocked once per band per compaction
 }));
 
@@ -531,7 +537,7 @@ test("project-state prompt: git project, no marker -> the I6 question once, full
   assert.equal(fs.existsSync(askedPath(h)), false);
   const r = ask(h, proj);
   assert.equal(r.rc, 0, r.err);
-  assert.match(ctx(r), /no project state yet.*\(1\) full: .*\(recommended\); \(2\) dispatch-only: .*\(3\) neither\. On \(1\): `uv run ".*docs_state\.py" init` \(\+ `--gate`.*on \(2\): `uv run ".*docs_state\.py" init --layout off`.*Asked once per project/s);
+  assert.match(ctx(r), /no project state yet.*\(1\) full: .*\(recommended\); \(2\) dispatch-only: .*\(3\) neither\. On \(1\): `uv run --no-project --quiet ".*docs_state\.py" init` \(\+ `--gate`.*on \(2\): `uv run --no-project --quiet ".*docs_state\.py" init --layout off`.*Asked once per project/s);
   assert.equal(ask(h, proj).out, ""); // asked once
   assert.deepEqual(fs.readdirSync(proj).sort(), before);
   const plain = path.join(h.home, "plain");
@@ -542,7 +548,7 @@ test("project-state prompt: git project, no marker -> the I6 question once, full
 
 test("project-state prompt: own docs (tracked docs/*.md or a docs-site config) -> dispatch-only recommended first", () => withHome((h) => {
   const site = bare(h, "site", { "mkdocs.yml": "site_name: x\n" });
-  assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `uv run ".*" init --layout off`/s);
+  assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `uv run --no-project --quiet ".*" init --layout off`/s);
   const md = path.join(h.home, "md");
   fs.mkdirSync(path.join(md, "docs"), { recursive: true });
   fs.writeFileSync(path.join(md, "docs", "guide.md"), "# Guide\n");
@@ -579,7 +585,7 @@ test("SessionStart resume: small changes emit added/gone lines; large diffs use 
   assert.match(startContext(start("startup", sid)), /old bulk request 0/);
   writeRequests(oldItems.map((r, i) => ({ ...r, text: `new bulk request ${i}` })));
   const large = startContext(start("resume", sid));
-  assert.ok(large.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ docs_state.py show\n`), large.slice(0, 300));
+  assert.ok(large.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ ${DOCS_STATE_CMD("show")}\n`), large.slice(0, 300));
   assert.match(large, /new bulk request 0/);
   assert.doesNotMatch(large, /Project state changes since the previous SessionStart:|old bulk request/);
 }));
@@ -588,7 +594,7 @@ test("SessionStart resume: missing/broken state prints full; stale blocks are cl
   const p = project(h, []), dir = path.join(h.state, "cache", "project-state"), sidMissing = uuid("de5340db"), sidBroken = uuid("de5340dc"), sidStale = uuid("de5340dd"), sidFresh = uuid("de5340de"), unrelated = path.join(dir, "keep.json");
   fs.mkdirSync(dir, { recursive: true });
   const missing = startContext(sessionStart(h, p, "resume", { session_id: sidMissing }));
-  assert.ok(missing.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ docs_state.py show\n`));
+  assert.ok(missing.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ ${DOCS_STATE_CMD("show")}\n`));
   const brokenFile = path.join(dir, `${sidBroken}.json`), staleFile = path.join(dir, `${sidStale}.json`), freshFile = path.join(dir, `${sidFresh}.json`);
   for (const file of [brokenFile, staleFile, freshFile]) fs.writeFileSync(file, file === brokenFile ? "{broken" : JSON.stringify({ block: "old block" }));
   fs.writeFileSync(unrelated, "unrelated");
@@ -596,7 +602,7 @@ test("SessionStart resume: missing/broken state prints full; stale blocks are cl
   fs.utimesSync(staleFile, new Date(0), new Date(0));
   fs.utimesSync(freshFile, new Date(), new Date());
   const broken = startContext(sessionStart(h, p, "resume", { session_id: sidBroken }));
-  assert.ok(broken.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ docs_state.py show\n`));
+  assert.ok(broken.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ ${DOCS_STATE_CMD("show")}\n`));
   assert.deepEqual([fs.existsSync(brokenFile), fs.existsSync(staleFile), fs.existsSync(freshFile), fs.existsSync(unrelated)], [true, false, true, true]);
 }));
 
@@ -647,7 +653,9 @@ test("antigravity PM: prompt hint, Stop block, pending CLI (by record keys), and
     input: { hookEventName: "PreInvocation", invocationNum: 0, conversationId: convId, cwd: proj, transcriptPath: brain, lastUserInput: msg2 },
   });
   assert.equal(pr.rc, 0, pr.err);
-  assert.match(JSON.parse(pr.out).injectSteps[0].systemMessage.systemMessage, /manager message key 44444444\.00000004:/);
+  const prMsg = JSON.parse(pr.out).injectSteps[0].systemMessage.systemMessage;
+  assert.match(prMsg, /manager message key 44444444\.00000004:/);
+  assert.ok(prMsg.includes(`\`${DOCS_STATE_CMD("rec")}\``), prMsg);
 
   // pending CLI picks antigravity by record keys without --platform
   const pend = h.run(hook("project-state.mjs"), ["pending", brain], { cwd: proj, platform: null });

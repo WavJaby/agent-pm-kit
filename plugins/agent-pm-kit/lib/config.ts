@@ -7,9 +7,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { candidates } from "./account-core.ts";
-import { accountsFile, stateRoot } from "./paths.ts";
+import { accountsFile, pluginTools, stateRoot, uvRun } from "./paths.ts";
 
 const SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
+const CONFIG_PY = pluginTools(path.resolve(SKILLS, "..")).configPy;
 const DEFAULTS = "config.defaults.json";
 const nowS = () => Date.now() / 1000;
 
@@ -171,5 +172,5 @@ export function configLine(now = nowS()): string {
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);
   if (tmp.length) out.push(`temporary: ${tmp.join(", ")}`);
   if (accts.length) out.push(`account policies: ${accts.join("; ")}`);
-  return out.length ? `${out.join(". ")}. Change with tools/config.py set|accounts.` : "";
+  return out.length ? `${out.join(". ")}. Change with \`${uvRun(CONFIG_PY, "set|accounts")}\`.` : "";
 }
