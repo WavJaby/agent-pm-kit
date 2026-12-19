@@ -184,3 +184,38 @@ test("lang-check on Codex: a PM's English Stop blocks with zh-TW from <home>/.ag
   assert.match(block.reason, /Rewrite the whole closing message in zh-TW/);
   assert.equal(rows(path.join(state, "lang-check.jsonl"))[0].role, PM);
 }));
+
+test("lang-check on Antigravity: PM English closing from brain transcript returns decision continue once; continuationActive stays silent", () => withHome(({ home, state, run, write }) => {
+  setLang(write, "zh-TW");
+  const convId = "44444444-4444-4444-8444-444444444444";
+  const tp = write(`brain/${convId}/.system_generated/logs/transcript_full.jsonl`, [
+    { step_index: 0, type: "USER_INPUT", content: "Please check the build.", created_at: "2026-12-19T01:00:00Z" },
+    { step_index: 1, type: "PLANNER_RESPONSE", content: EN_CLOSING, created_at: "2026-12-19T01:00:05Z" },
+  ].map((o) => JSON.stringify(o)).join("\n") + "\n");
+  const payload = (continuationActive, executionNum) => ({
+    conversationId: convId,
+    rootConversationId: convId,
+    cwd: home,
+    hookEventName: "Stop",
+    transcriptPath: tp,
+    lastUserInput: "Please check the build.",
+    continuationActive,
+    executionNum,
+    fullyIdle: true,
+    terminationReason: "NO_TOOL_CALL",
+    error: "",
+  });
+  const first = run(hook("lang-check.mjs"), [], { input: payload(false, 0), platform: "antigravity" });
+  assert.equal(first.rc, 0, first.err);
+  const blk = JSON.parse(first.out);
+  assert.equal(blk.decision, "continue");
+  assert.match(blk.reason, /Rewrite the whole closing message in zh-TW/);
+  const logged = rows(path.join(state, "lang-check.jsonl"));
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].role, PM);
+  assert.equal(logged[0].src, "transcript");
+
+  const second = run(hook("lang-check.mjs"), [], { input: payload(true, 1), platform: "antigravity" });
+  assert.equal(second.rc, 0, second.err);
+  assert.equal(second.out, "", "continuationActive: true must not repeat the Stop block");
+}));

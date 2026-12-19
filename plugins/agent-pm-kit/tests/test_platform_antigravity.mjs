@@ -162,8 +162,18 @@ test("readEvent accepts empty stdin, rejects malformed JSON, and classifies dire
   assert.equal(kindOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "delegate_task", Arguments: {} }), "dispatch-t3");
   assert.equal(kindOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "tool_call", Arguments: { name: "task_cancel" } }), "cancel-t3");
   assert.equal(kindOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "tool_call", Arguments: JSON.stringify({ name: "t3_thread_send" }) }), "send-t3");
+  assert.equal(kindOf("mcp_t3-code_tool_call", { name: "delegate_task", arguments: { task: "hi" } }), "dispatch-t3");
+  assert.equal(kindOf("mcp_t3-code_tool_call", { name: "task_cancel", arguments: { taskId: "t1" } }), "cancel-t3");
+  assert.equal(kindOf("mcp_t3-code_tool_call", { name: "tool_search", arguments: {} }), null);
   assert.equal(kindOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "tool_search", Arguments: {} }), null);
   assert.equal(kindOf("call_mcp_tool", { ServerName: "other", ToolName: "delegate_task", Arguments: {} }), null);
+  // Wrapped T3 calls unwrap tool.input to the inner tool arguments.
+  const toolOf = (name, args) => readEvent(JSON.stringify({ hookEventName: "PostToolUse", toolCall: { id: "t1", name, args } })).tool;
+  assert.deepEqual(toolOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "delegate_task", Arguments: { task: "a", mode: "async" } })?.input, { task: "a", mode: "async" });
+  assert.deepEqual(toolOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "delegate_task", Arguments: JSON.stringify({ task: "b" }) })?.input, { task: "b" });
+  assert.deepEqual(toolOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "tool_call", Arguments: { name: "delegate_task", arguments: { task: "c" } } })?.input, { task: "c" });
+  assert.deepEqual(toolOf("call_mcp_tool", { ServerName: "t3-code", ToolName: "tool_call", Arguments: JSON.stringify({ name: "t3_thread_send", arguments: { threadId: "th1", message: "CONSULT-ANSWER: ok" } }) })?.input, { threadId: "th1", message: "CONSULT-ANSWER: ok" });
+  assert.deepEqual(toolOf("mcp_t3-code_tool_call", { name: "task_cancel", arguments: { taskId: "t1", reason: "done" } })?.input, { taskId: "t1", reason: "done" });
   assert.equal(kindOf("read_file"), "read");
   assert.equal(kindOf("run_command"), "read");
   assert.equal(kindOf("edit_file"), "edit");

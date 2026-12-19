@@ -43,6 +43,7 @@ const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hu
 const ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
 const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; brief.ts TASK_LINE remains the route key grammar
 const isConsultTool = (kind: ToolKind | null | undefined): boolean => kind === "pending-t3" || kind === "send-t3"; // a PM answer to a worker's question (answerOf)
+const POST_TOOL_KINDS = new Set<ToolKind>(["dispatch-native", "dispatch-t3", "cancel-t3", "pending-t3", "send-t3"]); // multiplexed tool wrappers (e.g. Antigravity call_mcp_tool) match hook-run by tool name and carry kind: null for unrelated tools
 const CONSULT_ANSWER = "CONSULT-ANSWER:"; // first words of a t3_thread_send answer (rules Worker, Consult / raise)
 const REVIEW_MARK = "[by review]"; // answer prefix: a review worker's answer the PM relayed (routing row by review)
 
@@ -187,8 +188,21 @@ export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: strin
   return [{ t: "dispatch", ...dispatch }, ...rows].map((r) => ({ ...base, ...r })); // JSON.stringify drops the undefined optional fields
 }
 
-/** Text of an MCP tool result: a JSON string under T3 (Claude), a content-block array [{type:"text", text}] in the P0 echo server, {content, structuredContent, isError} on Codex (C0 P2); undefined otherwise. */
-const mcpText = (r: any): any => (typeof r === "string" ? r : Array.isArray(r) ? r[0]?.text : r?.content?.[0]?.text);
+/** Text of an MCP tool result: a JSON string (Claude/Antigravity, plain or stringified content-block array / {content}), a content-block array [{type:"text", text}], or {content, structuredContent, isError} (Codex); undefined otherwise. */
+function mcpText(r: any): any {
+  if (typeof r === "string") {
+    const t = r.trim();
+    if (t.startsWith("[") || t.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(t);
+        const inner = Array.isArray(parsed) ? parsed[0]?.text : parsed?.content?.[0]?.text;
+        if (typeof inner === "string") return inner;
+      } catch { /* return raw string so caller reports the parse error */ }
+    }
+    return r;
+  }
+  return Array.isArray(r) ? r[0]?.text : r?.content?.[0]?.text;
+}
 
 /** The attempt a task id belongs to: a PM answer's fresh task (consult `resumed`) -> the dispatch id it resumes; any other id -> itself. */
 const attemptOf = (ledgerRows: any[], taskId: string): any => ledgerRows.find((r) => r.t === "consult" && r.resumed === taskId)?.id ?? taskId;
@@ -432,6 +446,7 @@ async function runMode(mode: string, platform: PlatformName): Promise<void> {
   const p = readHookEvent(platform);
   if (role(p) !== PM) return;
   if (mode === "pre-tool") {
+    if (p.tool?.kind !== "dispatch-native" && p.tool?.kind !== "dispatch-t3") return;
     const root = projectRoot(p.cwd ?? process.cwd());
     if (root === null || !stateOn(root)) return;
     const ledger = readLedger(docsPaths(root).ledger);
@@ -439,6 +454,7 @@ async function runMode(mode: string, platform: PlatformName): Promise<void> {
     if (busy) deny(p, busy);
     return;
   }
+  if (mode === "post-tool" && (!p.tool?.kind || !POST_TOOL_KINDS.has(p.tool.kind))) return;
   const notes: string[] = []; // PostToolUse additionalContext parts: one output object per run
   try {
     if (mode === "post-tool") {
