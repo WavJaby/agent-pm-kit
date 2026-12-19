@@ -29,7 +29,7 @@ def personal_index():
 
 
 def dir_key(root):
-    """One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = lib/memory.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
+    """One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = lib/paths.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
     return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))
 
 

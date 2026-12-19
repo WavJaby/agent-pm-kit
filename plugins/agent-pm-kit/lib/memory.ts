@@ -5,13 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account-core.ts";
 import { writeFileAtomic } from "./lockfile.ts";
-import { codexHomes } from "./paths.ts";
+import { codexHomes, projectKey } from "./paths.ts";
 
 const readText = (f: string): string => { try { return fs.readFileSync(f, "utf8").replace(/^﻿/, ""); } catch { return ""; } };
 const readJson = (f: string): any => { try { return JSON.parse(readText(f)); } catch { return null; } };
-
-/** Claude Code's dir name for a project under <config>/projects/ (= setup.py project_key). */
-export const projectKey = (root: string): string => path.resolve(root).replace(/[^A-Za-z0-9]/g, "-");
 
 // Project layers Claude Code reads at the checkout it runs in: a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337).
 const PROJECT_SETTINGS = ["settings.json", "settings.local.json"];

@@ -1806,15 +1806,30 @@ def docs_graph_leg(tmp: Path) -> None:
     drift = tool("docs_drift.py", "--only", "graph", cwd=root)
     check("docs_drift --only graph lists the same findings", f"=== graph: {len(g['findings'])} ===" in drift.stdout, drift.stdout + drift.stderr)
 
-    p = tool("docs_graph.py", "around", "plan/topic/a.md", cwd=root)
-    out = p.stdout.splitlines()
+    p_a = tool("docs_graph.py", "around", "plan/topic/a.md", cwd=root)
+    out = p_a.stdout.splitlines()
     check("around: node, up, down, out/in edges, code status, one line each",
           out[0].startswith("node plan/topic/a.md plan ") and out[1] == "up plan/topic/README.md" and "down plan/topic/sub/c.md" in out
           and "1 out link plan/topic/b.md#S1 L11" in out and "1 out relation:extends plan/topic/b.md" in out
-          and any(ln.startswith("code CHANGED src/a.c L11") for ln in out), p.stdout + p.stderr)
-    p = tool("docs_graph.py", "around", "src/a.c", cwd=root)
-    check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
-    check("around a code node: size = file lines", p.stdout.splitlines()[0] == "node src/a.c code 1L", p.stdout + p.stderr)
+          and any(ln.startswith("code CHANGED src/a.c L11") for ln in out), p_a.stdout + p_a.stderr)
+    p_c = tool("docs_graph.py", "around", "src/a.c", cwd=root)
+    check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p_c.stdout, p_c.stdout + p_c.stderr)
+    check("around a code node: size = file lines", p_c.stdout.splitlines()[0] == "node src/a.c code 1L", p_c.stdout + p_c.stderr)
+    (root / "src" / "u.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    p_batch = tool("docs_graph.py", "around", "plan/topic/a.md", "src/a.c", cwd=root)
+    check("around multi-id: blocks in order separated by a blank line, matching single calls",
+          p_batch.returncode == 0 and p_batch.stdout == p_a.stdout.rstrip("\n") + "\n\n" + p_c.stdout, p_batch.stdout + p_batch.stderr)
+    p_be = tool("docs_graph.py", "around", "--best-effort", "plan/topic/a.md", "no/such.md", "src/u.ts#x", "src/a.c", cwd=root)
+    blocks = p_be.stdout.strip().split("\n\n")
+    check("around --best-effort: inline errors for missing + unsupported-symbol ids, later ids still print, exit 0",
+          p_be.returncode == 0 and len(blocks) == 4 and blocks[0] == p_a.stdout.strip()
+          and blocks[1].startswith("error no/such.md:") and blocks[2].startswith("error src/u.ts#x:")
+          and "no language backend" in blocks[2] and blocks[3] == p_c.stdout.strip(), p_be.stdout + p_be.stderr)
+    p_strict = tool("docs_graph.py", "around", "plan/topic/a.md", "no/such.md", cwd=root)
+    p_strict_ts = tool("docs_graph.py", "around", "src/u.ts#x", cwd=root)
+    check("around without --best-effort: missing or unsupported-symbol id still exits non-zero",
+          p_strict.returncode != 0 and p_strict_ts.returncode != 0, p_strict.stderr + p_strict_ts.stderr)
+    (root / "src" / "u.ts").unlink()
     p = tool("docs_graph.py", "around", f"docs/{PRIVATE}/plan/topic/b.md#S1", cwd=root)
     check("around doc#Section: size = L<first>-<end>, its read line, parent = its doc, inbound link", p.stdout.splitlines()[:3] == ["node plan/topic/b.md#S1 section L3-6", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=3 limit=4", "up plan/topic/b.md"]
           and "1 in link plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)

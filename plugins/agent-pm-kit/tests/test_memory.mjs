@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { projectKey, tomlFlat } from "../lib/memory.ts";
-import { NAME } from "../lib/paths.ts";
+import { tomlFlat } from "../lib/memory.ts";
+import { NAME, projectKey } from "../lib/paths.ts";
 import { currentRecord, hook, startPayload, withHome } from "./harness.mjs";
 
 test("projectKey: every char but [A-Za-z0-9] -> '-'", () => {

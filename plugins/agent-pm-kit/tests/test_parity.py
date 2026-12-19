@@ -48,6 +48,60 @@ class Parity(unittest.TestCase):
             self.assertEqual(node_paths(d), python_paths(d))
             self.assertEqual(node_paths(d)[1], d)
 
+    def test_state_note_path_equal(self):
+        # lib/paths.ts projectKey + stateNotePath = _paths.dir_key + _paths.state_note_path (same output, validation, and worktree -> main checkout key via projectStateRoot)
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            proj = os.path.join(d, "my proj.v1")
+            main = os.path.join(d, "main")
+            wt = os.path.join(d, "wt")
+            custom_state = os.path.join(d, "state")
+            os.makedirs(proj)
+            os.makedirs(main)
+            git = lambda *args, cwd=main: subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+            git("init", "-q")
+            git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            git("commit", "--allow-empty", "-qm", "init")
+            git("worktree", "add", "-q", "-b", "wt-b", wt)
+            try:
+                key_roots = [proj, proj + os.sep, main, wt]
+                valid = [
+                    (proj, "task-1", None),
+                    (proj, "task_2.a", custom_state),
+                    (proj, "t3", ""),
+                    (main, "wt-task", custom_state),
+                ]
+                bad = ["", ".", "..", "a b", "a/b", "a\\b", "a:b", "a*b", "a?b", 'a"b', "a<b", "a>b", "a|b", "a\tb", "a\nb"]
+                js_script = (
+                    f"import * as p from {json.dumps(url)};"
+                    f"const keys = {json.dumps(key_roots)}.map(r => p.projectKey(r));"
+                    f"const valid = {json.dumps(valid)}.map(([r, t, s]) => p.stateNotePath(r, t, s ?? undefined));"
+                    f"const wtPath = p.stateNotePath(p.projectStateRoot({json.dumps(wt)}), 'wt-task', {json.dumps(custom_state)});"
+                    f"const rejected = {json.dumps(bad)}.map(t => {{ try {{ p.stateNotePath({json.dumps(proj)}, t); return false; }} catch {{ return true; }} }});"
+                    "console.log(JSON.stringify({ keys, valid, wtPath, rejected }));"
+                )
+                py_script = (
+                    f"import sys, json; from pathlib import Path; sys.path[:0] = [{SCRIPTS!r}, {PROJECT_DOCS_TOOLS!r}]\n"
+                    "import _paths as p, _project as pr\n"
+                    f"keys = [p.dir_key(r) for r in {key_roots!r}]\n"
+                    f"valid = [p.state_note_path(r, t, s) for r, t, s in {valid!r}]\n"
+                    f"wt_path = p.state_note_path(str(pr.project_state_root(Path({wt!r}))), 'wt-task', {custom_state!r})\n"
+                    f"def rej(t):\n"
+                    f"  try:\n    p.state_note_path({proj!r}, t)\n    return False\n"
+                    f"  except ValueError:\n    return True\n"
+                    f"rejected = [rej(t) for t in {bad!r}]\n"
+                    "print(json.dumps({'keys': keys, 'valid': valid, 'wtPath': wt_path, 'rejected': rejected}))"
+                )
+                js = run([shutil.which("node"), "--input-type=module", "-e", js_script], d)
+                py = run([sys.executable, "-c", py_script], d)
+                self.assertEqual(js, py)
+                self.assertEqual(js["wtPath"], js["valid"][3])
+                self.assertTrue(all(js["rejected"]), js["rejected"])
+            finally:
+                subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=main, capture_output=True)
+
     def test_codex_homes_equal(self):
         url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
         node = [shutil.which("node"), "--input-type=module", "-e", f"import {{ codexHomes }} from {json.dumps(url)}; console.log(JSON.stringify(codexHomes()))"]

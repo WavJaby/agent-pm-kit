@@ -15,6 +15,22 @@ export const usageLog = (): string => path.join(stateRoot(), "usage-log.jsonl");
 export const hookErrorLog = (): string => path.join(stateRoot(), "hook-errors.log");
 export const hookErrorMark = (): string => path.join(stateRoot(), "cache", "hook-errors.mark");
 
+/** One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = _paths.dir_key). */
+export const projectKey = (root: string): string => path.resolve(root).replace(/[^A-Za-z0-9]/g, "-");
+
+/** -> <state>/state-notes: worker state notes, outside every checkout (= _paths.state_notes_dir). */
+export const stateNotesDir = (state?: string): string => path.join(state || stateRoot(), "state-notes");
+
+const BAD_TASK = /[\s\\/<>:"|?*]/;
+
+/** -> <state>/state-notes/<projectKey(root)>/<task>.md (= _paths.state_note_path). root = the project root (linked worktree = its main checkout via projectStateRoot). Throws when task is not a single filename token. */
+export function stateNotePath(root: string, task: string, state?: string): string {
+  if (task === "" || task === "." || task === ".." || BAD_TASK.test(task)) {
+    throw new Error(`task ${JSON.stringify(task)}: want one token usable as a file name`);
+  }
+  return path.join(stateNotesDir(state), projectKey(root), `${task}.md`);
+}
+
 // Plugin tool scripts under a resolved plugin root, forward-slashed so one command string works in PowerShell, Git Bash and POSIX shells.
 export function pluginTools(root: string) {
   const at = (...parts: string[]): string => path.join(root, ...parts).split(path.sep).join("/");

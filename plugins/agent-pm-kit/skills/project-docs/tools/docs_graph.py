@@ -29,7 +29,7 @@ Tolerant: a bad edge (relation or parent target missing, malformed relations ent
 parent cycle) is a finding (`docs_drift.py --only graph`), never a refused load; the edge is dropped (a bad `parent:` falls back to location).
 A link to a missing doc is `docs_drift`'s `dangling`, not repeated here.
 
-around NODE [--depth N]: one line each --
+around NODE [NODE...] [--depth N] [--best-effort]: one line each (blocks separated by a blank line; --best-effort prints inline `error <id>: <reason>` on unresolved ids and exits 0) --
   node <id> <kind> <status> <size>  size: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`
                                   up <parent> (chain, nearest first)       down <child>
   msg <key> <date>                                     a request only: each message linked to it (`<session8>.<record8>`), then its words read from the local transcript: `  | ` text lines,
@@ -1308,13 +1308,51 @@ def drain_next(g: Graph, code: Path, legacy: dict[str, str]) -> tuple[Module, in
     return None if pick is None else (pick[1], legacy_n[pick[1]], churn[pick[1]])
 
 
+def _around_one(g: Graph, code: Path, symbols: Symbols, name: str, depth: int, best_effort: bool) -> list[str]:
+    """One NODE's `around` lines (+ `symbol_intake`); under `best_effort`, unresolved ids return an inline `error <id>: ...` line instead of raising SystemExit."""
+    rel, _, key = name.partition("#")
+    nid = lookup(g, name)
+    uncited = nid is None and (code / rel).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
+    if uncited:
+        nid = code_node(g, code, name, symbols)
+    if nid is None:
+        if best_effort:
+            return [f"error {name}: no node (a doc path, doc#Section, or a cited code path)"]
+        nid = find(g, name)
+    node = g.nodes[nid]
+    if node["type"] == "code" and "#" in nid and "end" not in node:
+        if isinstance(symbols.table(rel), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
+            return [f"`{name}`: {symbols.lookup(rel, key)}", *outline_lines(symbols, rel)]
+        if uncited:
+            g.nodes.pop(nid, None)
+            if g.edges and g.edges[-1].get("from") == nid:
+                g.edges.pop()
+            reason = f"no symbol span ({symbols.lookup(rel, key) or 'no language backend for the file'})"
+            if best_effort:
+                return [f"error {name}: {reason}"]
+            raise SystemExit(f"`{name}`: {reason}")
+    parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
+    marked = [nid]
+    cur, seen = parent_of.get(nid), {nid}
+    while cur and cur not in seen:
+        seen.add(cur)
+        marked.append(cur)
+        cur = parent_of.get(cur)
+    marked += [e["from"] for e in g.edges if e["type"] == "parent" and e["to"] == nid]
+    doc_ids = list({x.partition("#")[0] for x in marked if g.nodes.get(x, {}).get("type") in ("doc", "section")})
+    from docs_drift import legacy_among
+    lines = around(g, nid, depth, legacy_among(doc_ids, graph=g))
+    return [lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--code-root", metavar="DIR", help="code checkout the docs cite (default: as docs_links.py)")
     sub = parser.add_subparsers(dest="command", required=True)
-    a = sub.add_parser("around", help="a node's parent chain, children, neighbours and code status, one line each; a span's read line and same-file callees")
-    a.add_argument("node", help="doc path, doc#Section, or cited code path")
+    a = sub.add_parser("around", help="one or more nodes' parent chain, children, neighbours and code status, one line each; a span's read line and same-file callees")
+    a.add_argument("nodes", nargs="+", metavar="NODE", help="doc path, doc#Section, or cited code path")
     a.add_argument("--depth", type=int, default=1, help="hops of neighbours (default: %(default)s)")
+    a.add_argument("--best-effort", action="store_true", help="print an inline `error <id>: <reason>` for unresolved ids and keep going (exit 0)")
     sub.add_parser("json", help="the whole graph as JSON (schema in the description)")
     p = sub.add_parser("path", help="shortest edge path between two nodes, either direction")
     p.add_argument("a")
@@ -1344,32 +1382,9 @@ def main() -> int:
         print(json.dumps(g.as_json(), indent=1, ensure_ascii=False))
         return 0
     if args.command == "around":
-        rel, _, key = args.node.partition("#")  # not `path`: a local here would shadow the `path` command below
-        nid = lookup(g, args.node)
-        uncited = nid is None and (code / rel).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
-        if uncited:
-            nid = code_node(g, code, args.node, symbols)
-        nid = nid or find(g, args.node)
-        node = g.nodes[nid]
-        if node["type"] == "code" and "#" in nid and "end" not in node:
-            if isinstance(symbols.table(rel), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
-                print(f"`{args.node}`: {symbols.lookup(rel, key)}")
-                print("\n".join(outline_lines(symbols, rel)))
-                return 0
-            if uncited:
-                raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(rel, key) or 'no language backend for the file'})")
-        parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
-        marked = [nid]
-        cur, seen = parent_of.get(nid), {nid}
-        while cur and cur not in seen:
-            seen.add(cur)
-            marked.append(cur)
-            cur = parent_of.get(cur)
-        marked += [e["from"] for e in g.edges if e["type"] == "parent" and e["to"] == nid]
-        doc_ids = list({x.partition("#")[0] for x in marked if g.nodes.get(x, {}).get("type") in ("doc", "section")})
-        from docs_drift import legacy_among
-        lines = around(g, nid, max(1, args.depth), legacy_among(doc_ids, graph=g))
-        print("\n".join([lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]))
+        depth = max(1, args.depth)
+        blocks = ["\n".join(_around_one(g, code, symbols, name, depth, args.best_effort)) for name in args.nodes]
+        print("\n\n".join(blocks))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))
     if steps is None:
