@@ -17,10 +17,10 @@ const T3_CLOSE = "</t3_code_instructions>";
 const USER_OPEN = "<user_request>";
 const USER_CLOSE = "</user_request>";
 
-/** Strip Antigravity's outer `<USER_REQUEST>` and T3's `<t3_code_instructions>` / `<user_request>` envelope, keeping any leading T3 sender line. */
+/** Strip Antigravity's outer `<USER_REQUEST>` (with optional trailing `<ADDITIONAL_METADATA>`) and T3's `<t3_code_instructions>` / `<user_request>` envelope, keeping any leading T3 sender line. */
 function unwrapT3(text: string): string {
   let s = text.trim();
-  const outer = /^<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>$/.exec(s);
+  const outer = /^<USER_REQUEST>\r?\n?([\s\S]*)\r?\n?<\/USER_REQUEST>(?:\s*<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>)?$/.exec(s);
   if (outer) s = outer[1]!.trim();
   const t3End = s.indexOf(T3_CLOSE);
   const from = t3End >= 0 ? t3End + T3_CLOSE.length : 0;
@@ -178,8 +178,15 @@ export function managerMessages(file: string, sinceTs?: string, conversationId?:
   return out;
 }
 
+function parseRelay(inner: string): Completion | null {
+  const body = stripSenderHeader(inner).trim();
+  if (!body.startsWith("Delegated task ")) return null;
+  const { id, status, consult } = relayCompletion(body);
+  return id && status ? (consult ? { id, status, consult } : { id, status }) : null;
+}
+
 /**
- * Automated notices of an Antigravity transcript: [{key, ts}] for each `USER_INPUT` whose T3 sender line names an agent (excluded from `managerMessages`).
+ * Automated notices of an Antigravity transcript: [{key, ts}] for each `USER_INPUT` whose T3 sender line names an agent or whose unwrapped body is a T3 completion relay (`relayCompletion`; excluded from `managerMessages`).
  * key = as `managerMessages` (session 8 + 8-hex `step_index`).
  */
 export function automatedNotices(file: string, conversationId?: string): Notice[] {
@@ -187,7 +194,7 @@ export function automatedNotices(file: string, conversationId?: string): Notice[
   const out: Notice[] = [];
   for (const { o, inner } of userInputs(file)) {
     const tail = stepHex(o.step_index);
-    if (!tail || stripSenderHeader(inner) === inner) continue;
+    if (!tail || (stripSenderHeader(inner) === inner && !parseRelay(inner))) continue;
     out.push({ key: `${session}.${tail}`, ts: typeof o.created_at === "string" ? o.created_at : undefined });
   }
   return out;
@@ -214,12 +221,10 @@ export function completions(file: string): Completion[] {
   const out: Completion[] = [];
   const seen = new Set<string>();
   for (const { inner } of userInputs(file)) {
-    const body = stripSenderHeader(inner).trim();
-    if (!body.startsWith("Delegated task ")) continue;
-    const { id, status, consult } = relayCompletion(body);
-    if (!id || !status || seen.has(`${id} ${status}`)) continue;
-    seen.add(`${id} ${status}`);
-    out.push(consult ? { id, status, consult } : { id, status });
+    const c = parseRelay(inner);
+    if (!c || seen.has(`${c.id} ${c.status}`)) continue;
+    seen.add(`${c.id} ${c.status}`);
+    out.push(c);
   }
   return out;
 }
