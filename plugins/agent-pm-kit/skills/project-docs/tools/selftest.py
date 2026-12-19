@@ -3817,7 +3817,7 @@ def clean_continuation_leg(tmp: Path) -> None:
 
 
 def routing_landing_leg(tmp: Path) -> None:
-    """A landing closes its item's open implementer attempts as done: `rec` `commits` judged landed -> one done row per task; a review hand-back closes nothing; a second rec writes nothing; another item's attempt stays open."""
+    """A landing closes the sole handed-back, non-running implementer attempt on its item as done; a running sibling is skipped silently; two handed-back siblings stay open with `!` instructions; a review hand-back closes nothing; a second rec writes nothing."""
     print("\nrouting: a landing closes its item's attempts as done")
     root = tmp / "landing-proj"
     topic = root / "docs" / PRIVATE / "plan" / "topic"
@@ -3833,6 +3833,7 @@ def routing_landing_leg(tmp: Path) -> None:
         return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
 
     main_sha = commit("base")
+    main_sha2 = commit("second")
     run(["git", "checkout", "-qb", "feat"], root, check=True)
     feat_sha = commit("feat")
     run(["git", "checkout", "-q", "main"], root, check=True)
@@ -3842,13 +3843,18 @@ def routing_landing_leg(tmp: Path) -> None:
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     ledger.write_text("".join(json.dumps(r) + "\n" for r in [
         {"t": "dispatch", "id": "d-a", "task": "land-a", "role": "implementer", "nodes": [f"{P}#S1"]},
-        {"t": "dispatch", "id": "d-b", "task": "land-b", "role": "implementer", "nodes": [f"{P}#S2"]}]), encoding="utf-8")
+        {"t": "report", "id": "d-a", "status": "completed"},
+        {"t": "dispatch", "id": "d-run", "task": "land-run", "role": "implementer", "nodes": [f"{P}#S1"]},  # still running on S1
+        {"t": "dispatch", "id": "d-b", "task": "land-b", "role": "implementer", "nodes": [f"{P}#S2"]},
+        {"t": "report", "id": "d-b", "status": "completed"},
+        {"t": "dispatch", "id": "d-c", "task": "land-c", "role": "implementer", "nodes": [f"{P}#S2"]},
+        {"t": "report", "id": "d-c", "status": "completed"}]), encoding="utf-8")
     here = run(["git", "rev-parse", "--path-format=absolute", "--show-toplevel"], root, check=True).stdout.strip()  # the project key, as routing_audit_leg
     log = Path(os.environ["HOME"]) / ".agent-pm-kit" / "routing" / "log.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     cand = {"model": "haiku", "effort": "max", "harness": "claude-code", "budget": "aaa"}
     dispatch = lambda t, task: {"v": 1, "type": "dispatch", "t": t, "task": task, "kind": "bounded", "chain": [cand], "candidate": cand, "rank": None, "score": None, "best": None, "tie": None, "session": None, "src": "hook", "project": here}  # noqa: E731
-    log.write_text("".join(json.dumps(r) + "\n" for r in [dispatch(1.0, "land-a"), dispatch(2.0, "land-b")]), encoding="utf-8")
+    log.write_text("".join(json.dumps(r) + "\n" for r in [dispatch(1.0, "land-a"), dispatch(2.0, "land-run"), dispatch(3.0, "land-b"), dispatch(4.0, "land-c")]), encoding="utf-8")
 
     def rec(payload: object) -> subprocess.CompletedProcess:
         return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))
@@ -3863,13 +3869,20 @@ def routing_landing_leg(tmp: Path) -> None:
 
     p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})  # a review hand-back: judged review, closes nothing
     check("rec of a review hand-back closes no attempt", p.returncode == 0 and not [ln for ln in p.stdout.splitlines() if "routing" in ln] and done_rows() == [], p.stdout + p.stderr)
-    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # landed on main: land-a's one open attempt closes as done with its candidate
+    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # landed on main: land-a closes, running sibling land-run is skipped silently
     closes = [ln for ln in p.stdout.splitlines() if ln.startswith("x ")]
-    check("rec of the landed commit closes the item's attempt as done", p.returncode == 0 and len(closes) == 1 and closes[0].startswith("x land-a routing closed: done ") and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
+    warns = [ln for ln in p.stdout.splitlines() if ln.startswith("! ") and "routing:" in ln]
+    check("rec of the landed commit closes only the handed-back attempt and skips the running sibling silently", p.returncode == 0 and len(closes) == 1 and closes[0].startswith("x land-a routing closed: done ") and not warns and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
     got = routing()
-    check("the other item's attempt stays open", got == ["routing 1 open attempt(s), this project; oldest: land-b (route.py audit)"], str(got))
-    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # again: nothing open for land-a
+    check("running sibling and other item's attempts stay open", got == ["routing 3 open attempt(s), this project; oldest: land-run, land-b, land-c (route.py audit)"], str(got))
+    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # again: nothing open for land-a, land-run still skipped
     check("a second rec of the landed commit writes no outcome row", p.returncode == 0 and not [ln for ln in p.stdout.splitlines() if ln.startswith("x ")] and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
+    p = rec({"commits": {f"{P}#S2": main_sha2[:7]}})  # two handed-back tasks on S2: close neither, emit `!` instructions for both
+    closes2 = [ln for ln in p.stdout.splitlines() if ln.startswith("x ")]
+    warns2 = [ln for ln in p.stdout.splitlines() if ln.startswith("! ") and "routing:" in ln]
+    check("two handed-back tasks on one item close neither and emit record instructions",
+          p.returncode == 0 and not closes2 and done_rows() == [("land-a", "done", here)]
+          and warns2 == ["! land-b routing: several open tasks: record done or fail --cause", "! land-c routing: several open tasks: record done or fail --cause"], p.stdout + p.stderr)
 
 
 def docs_resolve_leg(tmp: Path) -> None:

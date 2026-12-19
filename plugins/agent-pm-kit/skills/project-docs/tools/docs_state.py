@@ -46,7 +46,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
   away: a manager-away decision pending the manager's review (delegation-orchestrator §8), an `away` row dated today; null = reviewed: clears every marker of the node.
-  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A landed commit closes only one-dispatch implementer attempts as first-time passes; ambiguous or multi-dispatch attempts stay open with record instructions (landing_routes). A review hand-back closes none.
+  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A landed commit closes only the sole handed-back, non-running, one-dispatch implementer attempt on that item as a first-time pass; still-running attempts are skipped silently, and ambiguous (several open tasks or attempts) or multi-dispatch attempts stay open with record instructions (landing_routes). A review hand-back closes none.
   close: ends a running dispatch no completion or cancel will end (a worker lost: thread stopped, session gone): a `report` row status `closed` with the reason. Key = the id `show` prints
     on its `running` line, a unique suffix of a dispatch id (several: refused, candidates named), or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
     `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above. Reasons containing `landed`, `merged`, `released` or `done` need a landed commit row for that request or a live doc reference edge;
@@ -56,7 +56,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" open @<at> [from req:<k>]`, `? req:<n> near req:<c> <score|doc|recent> <open|closed> "<text>"` (up to SHOW_MAX per new request, best first; not on a split part or a `ref`), `~ req:<n> text: "<old>" -> "<new>"` (a reword), `x req:<k> split into req:<a>,req:<b>`, `+ req:<m> decided: <record>` (a `record`, on the request it names), `= req:<m> stays open: close {req:<m>} if answered, state queued if work follows` (a prompt, once per request decided by this call that ends it open with no item state), `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
-`+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason> | req:<k> folded into req:<m>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's implementer attempts), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
+`+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason> | req:<k> folded into req:<m>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's handed-back implementer attempts; still-running skipped), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
 then `owed <req>: <section> landed <sha7>` per open request a section landed by this call cites (`owed_lines`), `open requests: N`, a `!` line per anomaly of the touched nodes, and `owed: N (docs_state.py show --filter owed)` when N > 0 (all `owed` group lines). All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
 and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
@@ -1236,8 +1236,8 @@ def note_state() -> list[tuple[str, str | None]]:
 
 
 def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]) -> list[str]:
-    """Landed commits -> one-dispatch implementer attempts closed as first-time passes (route_log.close_landed). An item's tasks: its implementer Task: names (first dispatch node = item; no role = implementer).
-    gs state `landed` = commit on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: <record instruction>` for open attempts not auto-closed."""
+    """Landed commits -> the sole handed-back, non-running, one-dispatch implementer attempt on each item closed as a first-time pass (route_log.close_landed). An item's eligible tasks: implementer Task: names (first dispatch node = item; no role = implementer) with a hand-back `report` row (`hand_backs`) and no running dispatch (`running_dispatches`); still-running tasks are skipped silently.
+    gs state `landed` = commit on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: <record instruction>` for open handed-back attempts not auto-closed (several open tasks on the item, several open attempts, or multi-dispatch)."""
     landed = [n for n in commits if (gs["nodes"].get(n) or {}).get("state") == "landed"]
     if not landed:
         return []
@@ -1246,10 +1246,15 @@ def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]
         proj = rl.caller_project(None)
     except ValueError:  # no project root above the cwd
         return []
+    handed = hand_backs(rows)
+    running_tasks = {r["task"] for r in running_dispatches(rows).values() if isinstance(r.get("task"), str)}
     out = []
     for node in landed:
         tasks = {r["task"] for r in rows if r.get("t") == "dispatch" and isinstance(r.get("task"), str) and (r.get("role") or "implementer") == "implementer"
+                 and r.get("id") in handed and r["task"] not in running_tasks
                  and (nodes := dispatch_nodes(r)) and (lookup(g, nodes[0]) or nodes[0]) == node}
+        if not tasks:
+            continue
         closed, left = rl.close_landed(proj, tasks)
         out += [f"x {a['task']} routing closed: done {rl.cand_str(a['candidate'])}" for a in closed]
         out += [f"! {task} routing: {instruction}" for task, instruction in left.items()]

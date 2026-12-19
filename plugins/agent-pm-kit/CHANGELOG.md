@@ -16,6 +16,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Retired doc-citation closure of requests (req:380): removed `REQ_RECORD` and its closure path in `docs_graph.py`. Bare `req:<n>` and parenthesized `(req:<n>)` citations in docs are both reference edges only; only ledger rows (`close`, fold, split, or a landed commit) or an archived `at` doc close a request. Updated `docs_state.py` help, `_project.py`, and `delegation-orchestrator` §7.
 
 ### Fixed
+- `docs_state.py landing_routes` + `route_log.py close_landed`: a landed commit now closes only the sole handed-back, non-running, one-dispatch implementer attempt on that item; still-running attempts (no `report` row or a running continuation) are skipped silently, and multiple open handed-back tasks on the same item stay open with `! <task> routing:` record instructions instead of closing all of them.
 - `docs_state.py plan_candidates` (and drift `plan-closed`, req:381): a live plan doc is no longer listed as an archive candidate while it or any descendant (graph `parent` descendants, and for a `README.md` every live doc in its directory subtree) has an open/review item, an open request anchored at it (`at`), or a running dispatch.
 
 ### Action needed

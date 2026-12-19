@@ -683,8 +683,66 @@ class Landing(unittest.TestCase):
                  mock.patch.object(ds, "dispatch_nodes", return_value=["n1"]), \
                  mock.patch.object(ds, "lookup", return_value="n1"):
                 lines = ds.landing_routes(None, {"nodes": {"n1": {"state": "landed"}}},
-                                          [{"t": "dispatch", "task": "t1", "role": "implementer"}], {"n1": "sha"})
+                                          [{"t": "dispatch", "id": "d1", "task": "t1", "role": "implementer"},
+                                           {"t": "report", "id": "d1", "status": "completed"}], {"n1": "sha"})
             self.assertEqual(lines, ["! t1 routing: 2 rounds: record done or fail --cause"])
+
+    def test_several_open_tasks_on_one_item_close_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A),
+                       rl.dispatch_row(2, "t2", "bounded", T, project=self.A)], d)
+            self.assertEqual(rl.close_landed(self.A, {"t1", "t2"}, state=d, t=3.0),
+                             ([], {"t1": "several open tasks: record done or fail --cause", "t2": "several open tasks: record done or fail --cause"}))
+            self.assertEqual(len(rl.read_rows(d)[0]), 2)  # nothing written
+            rl.append([rl.outcome_row(4, "t1", S, "done", project=self.A)], d)  # once t1 is closed, t2 is the sole open task and closes
+            closed, left = rl.close_landed(self.A, {"t1", "t2"}, state=d, t=5.0)
+            self.assertEqual(([a["task"] for a in closed], left), (["t2"], {}))
+
+    def test_landing_routes_skips_running_and_ended_without_handback_and_flags_ambiguous(self):
+        with tempfile.TemporaryDirectory() as d:
+            rl.append([rl.dispatch_row(1, "done-a", "bounded", S, project=self.A),
+                       rl.dispatch_row(2, "run-b", "bounded", T, project=self.A),
+                       rl.dispatch_row(3, "cancel-c", "bounded", S, project=self.A),
+                       rl.dispatch_row(4, "cont-d", "bounded", S, project=self.A)], d)
+            ledger = [
+                {"t": "dispatch", "id": "d1", "task": "done-a", "role": "implementer", "nodes": ["n1"]},
+                {"t": "report", "id": "d1", "status": "completed"},
+                {"t": "dispatch", "id": "d2", "task": "run-b", "role": "implementer", "nodes": ["n1"]},  # still running
+                {"t": "dispatch", "id": "d3", "task": "cancel-c", "role": "implementer", "nodes": ["n1"]},
+                {"t": "report", "id": "d3", "status": "cancelled"},  # ended without hand-back
+                {"t": "dispatch", "id": "d4", "task": "cont-d", "role": "implementer", "nodes": ["n1"]},
+                {"t": "report", "id": "d4", "status": "completed"},
+                {"t": "dispatch", "id": "d5", "task": "cont-d", "role": "implementer", "nodes": ["n1"]},  # running continuation
+            ]
+            orig_close = rl.close_landed
+            with mock.patch.object(ds, "_route_log", return_value=rl), \
+                 mock.patch.object(rl, "caller_project", return_value=self.A), \
+                 mock.patch.object(rl, "close_landed", side_effect=lambda proj, tasks: orig_close(proj, tasks, state=d, t=5.0)), \
+                 mock.patch.object(ds, "lookup", side_effect=lambda _g, n: n):
+                lines = ds.landing_routes(None, {"nodes": {"n1": {"state": "landed"}}}, ledger, {"n1": "sha"})
+            self.assertEqual(lines, [f"x done-a routing closed: done {S}"])
+            self.assertEqual(sorted(a["task"] for a in rl.open_attempts(rl.read_rows(d)[0], self.A)), ["cancel-c", "cont-d", "run-b"])
+
+            # Two handed-back tasks on n2: close neither, emit `!` instructions for both
+            rl.append([rl.dispatch_row(6, "both-a", "bounded", S, project=self.A),
+                       rl.dispatch_row(7, "both-b", "bounded", T, project=self.A)], d)
+            ledger2 = [
+                {"t": "dispatch", "id": "d6", "task": "both-a", "role": "implementer", "nodes": ["n2"]},
+                {"t": "report", "id": "d6", "status": "completed"},
+                {"t": "dispatch", "id": "d7", "task": "both-b", "role": "implementer", "nodes": ["n2"]},
+                {"t": "report", "id": "d7", "status": "completed"},
+            ]
+            with mock.patch.object(ds, "_route_log", return_value=rl), \
+                 mock.patch.object(rl, "caller_project", return_value=self.A), \
+                 mock.patch.object(rl, "close_landed", side_effect=lambda proj, tasks: orig_close(proj, tasks, state=d, t=8.0)), \
+                 mock.patch.object(ds, "lookup", side_effect=lambda _g, n: n):
+                lines2 = ds.landing_routes(None, {"nodes": {"n2": {"state": "landed"}}}, ledger2, {"n2": "sha2"})
+            self.assertEqual(lines2, [
+                "! both-a routing: several open tasks: record done or fail --cause",
+                "! both-b routing: several open tasks: record done or fail --cause",
+            ])
+            self.assertIn("both-a", {a["task"] for a in rl.open_attempts(rl.read_rows(d)[0], self.A)})
+            self.assertIn("both-b", {a["task"] for a in rl.open_attempts(rl.read_rows(d)[0], self.A)})
 
 
 if __name__ == "__main__":
