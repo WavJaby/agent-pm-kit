@@ -31,13 +31,20 @@
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/project-state.mjs", "session-start", "--platform", "claude"], "timeout": 45 }
         ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/intake.mjs", "--platform", "claude"], "timeout": 45 }
+        ]
       }
     ],
     "SubagentStart": [
       {
         "matcher": "agent-pm-kit:.*",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session-note.mjs", "--platform", "claude"], "timeout": 10 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session-note.mjs", "--platform", "claude"], "timeout": 10 },
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/intake.mjs", "--platform", "claude"], "timeout": 45 }
         ]
       }
     ],
@@ -70,7 +77,8 @@
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/language-note.mjs", "--platform", "claude"], "timeout": 10 },
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/pace.mjs", "prompt", "--platform", "claude"], "timeout": 15 },
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/project-state.mjs", "prompt", "--platform", "claude"], "timeout": 10 },
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/project-docs/hooks/notes-stop.mjs", "prompt", "--platform", "claude"], "timeout": 130 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/project-docs/hooks/notes-stop.mjs", "prompt", "--platform", "claude"], "timeout": 130 },
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/intake.mjs", "--platform", "claude"], "timeout": 45 }
         ]
       }
     ],
@@ -104,6 +112,11 @@
         "matcher": "Edit|Write|MultiEdit",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/project-docs/hooks/notes-context.mjs", "--platform", "claude"], "timeout": 130 }
+        ]
+      },
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/intake.mjs", "--platform", "claude"], "timeout": 45 }
         ]
       }
     ],

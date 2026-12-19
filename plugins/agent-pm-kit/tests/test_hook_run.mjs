@@ -136,24 +136,25 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
       ["role-rules.mjs", "--platform"],
       ["project-rules.mjs", "--platform"],
       ["project-state.mjs", "session-start"],
+      ["intake.mjs", "--platform"],
       ["pace.mjs", "prompt"],
       ["project-state.mjs", "prompt"],
       ["notes-stop.mjs", "prompt"],
     ],
   );
-  // First 8 carry rewritten SessionStart(startup) stdin; last 3 carry original UserPromptSubmit stdin; all target --platform codex.
-  for (const e of firstEntries.slice(0, 8)) {
+  // First 9 carry rewritten SessionStart(startup) stdin; last 3 carry original UserPromptSubmit stdin; all target --platform codex.
+  for (const e of firstEntries.slice(0, 9)) {
     const p = JSON.parse(e.stdin);
     assert.equal(p.hook_event_name, "SessionStart");
     assert.equal(p.source, "startup");
     assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
   }
-  for (const e of firstEntries.slice(8)) {
+  for (const e of firstEntries.slice(9)) {
     assert.equal(JSON.parse(e.stdin).hook_event_name, "UserPromptSubmit");
     assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
   }
 
-  // Second UserPromptSubmit (rollout now holds UserMessage) runs only the 4 UPS entries.
+  // Second UserPromptSubmit (rollout now holds UserMessage) runs only the 5 UPS entries.
   write(ROLLOUT_NAME, jsonl(
     { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
     { timestamp: "2026-12-13T11:46:03.500Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "m1", content: [{ type: "text", text: WORKER_BRIEF }] } } },
@@ -162,16 +163,16 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
   const secondEntries = selectEntries(config, "UserPromptSubmit", row2, JSON.stringify(row2), codexAdapter, "codex", PLUGIN);
   assert.deepEqual(
     secondEntries.map((e) => e.label),
-    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs"],
+    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs", "intake.mjs"],
   );
 
-  // Tool event matching after translation: PreToolUse(apply_patch) matches notes-context; PreToolUse(delegate_task) matches dispatch-log; PreToolUse(Bash) matches nothing.
+  // Tool event matching after translation: PreToolUse(apply_patch) matches notes-context + unmatched intake; PreToolUse(delegate_task) matches dispatch-log + intake; PreToolUse(Bash) matches intake only.
   const prePatch = toolPayload("PreToolUse", home, rollout, "apply_patch");
-  assert.deepEqual(selectEntries(config, "PreToolUse", prePatch, JSON.stringify(prePatch), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["notes-context.mjs"]);
+  assert.deepEqual(selectEntries(config, "PreToolUse", prePatch, JSON.stringify(prePatch), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["notes-context.mjs", "intake.mjs"]);
   const preDelegate = toolPayload("PreToolUse", home, rollout, "mcp__t3_code_direct__delegate_task");
-  assert.deepEqual(selectEntries(config, "PreToolUse", preDelegate, JSON.stringify(preDelegate), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["dispatch-log.mjs"]);
+  assert.deepEqual(selectEntries(config, "PreToolUse", preDelegate, JSON.stringify(preDelegate), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["dispatch-log.mjs", "intake.mjs"]);
   const preBash = toolPayload("PreToolUse", home, rollout, "Bash");
-  assert.deepEqual(selectEntries(config, "PreToolUse", preBash, JSON.stringify(preBash), codexAdapter, "codex", PLUGIN), []);
+  assert.deepEqual(selectEntries(config, "PreToolUse", preBash, JSON.stringify(preBash), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["intake.mjs"]);
 
   // PostToolUse(mcp__t3_code_direct__delegate_task) matches pace + dispatch-log; PostToolUse(Bash) matches pace + notes-context; PostToolUse(Read) matches pace only (no Codex tool named Read).
   const postDelegate = toolPayload("PostToolUse", home, rollout, "mcp__t3_code_direct__delegate_task");
@@ -390,18 +391,18 @@ test("Antigravity selectEntries and platformEntries map PreInvocation and reloca
   const pi0 = { ...base, hookEventName: "PreInvocation", invocationNum: 0 };
   assert.deepEqual(
     selectEntries(config, "PreInvocation", pi0, JSON.stringify(pi0), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label),
-    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs"],
+    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs", "intake.mjs"],
   );
   const pi1 = { ...base, hookEventName: "PreInvocation", invocationNum: 1 };
   assert.deepEqual(selectEntries(config, "PreInvocation", pi1, JSON.stringify(pi1), antigravityAdapter, "antigravity", PLUGIN), []);
   const postInv = { ...base, hookEventName: "PostInvocation", invocationNum: 0 };
   assert.deepEqual(selectEntries(config, "PostInvocation", postInv, JSON.stringify(postInv), antigravityAdapter, "antigravity", PLUGIN), []);
 
-  // Edit group relocated from PreToolUse to PostToolUse.
+  // Edit group relocated from PreToolUse to PostToolUse; unmatched intake stays in PreToolUse (fast no-op on non-Claude).
   const preEdit = { ...base, hookEventName: "PreToolUse", toolCall: { id: "c1", name: "edit_file", args: { Path: path.join(home, "a.ts") } } };
-  assert.deepEqual(selectEntries(config, "PreToolUse", preEdit, JSON.stringify(preEdit), antigravityAdapter, "antigravity", PLUGIN), []);
+  assert.deepEqual(selectEntries(config, "PreToolUse", preEdit, JSON.stringify(preEdit), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["intake.mjs"]);
   const preDispatch = { ...base, hookEventName: "PreToolUse", toolCall: { id: "c2", name: "mcp_t3-code_delegate_task", args: {} } };
-  assert.deepEqual(selectEntries(config, "PreToolUse", preDispatch, JSON.stringify(preDispatch), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["dispatch-log.mjs"]);
+  assert.deepEqual(selectEntries(config, "PreToolUse", preDispatch, JSON.stringify(preDispatch), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["dispatch-log.mjs", "intake.mjs"]);
 
   const postEdit = { ...base, hookEventName: "PostToolUse", result: "Edited file.", toolCall: { id: "c3", name: "edit_file", args: { Path: path.join(home, "a.ts") } } };
   assert.deepEqual(selectEntries(config, "PostToolUse", postEdit, JSON.stringify(postEdit), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
@@ -411,7 +412,7 @@ test("Antigravity selectEntries and platformEntries map PreInvocation and reloca
   assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
 
   const entries = platformEntries(config, "antigravity");
-  assert.deepEqual(entries.PreToolUse.map((h) => path.basename(h.args[0])), ["dispatch-log.mjs"]);
+  assert.deepEqual(entries.PreToolUse.map((h) => path.basename(h.args[0])), ["dispatch-log.mjs", "intake.mjs"]);
   assert.deepEqual(entries.PostToolUse.map((h) => path.basename(h.args[0])), ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs", "notes-context.mjs"]);
   assert.ok(agyTools.edit.includes("edit_file") && agyTools.edit.includes("write_file"));
 }));

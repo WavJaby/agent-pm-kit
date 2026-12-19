@@ -10,11 +10,13 @@ import { startDetached } from "./detach-core.ts";
 import { parseBrief } from "./brief.ts";
 import { record } from "./dispatch-log.ts";
 import { hookError } from "./hook-errors.ts";
+import { INTAKE_BODY_MAX, ensureTmpExclude, intakeBlock, seedStateNote } from "./intake.ts";
 import { acquire, alive, locked, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { ownSession } from "./platform/index.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
+import { WORKER, sticky } from "./sticky.ts";
 import { killProcessTree } from "./run-tool.mjs";
 import { configCommand, HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
 import { commit as commitSet, create as createSet, defaultRef, discard, heads } from "./worktree-set.ts";
@@ -240,9 +242,14 @@ function claimAttempt(chainId: string, startNum: number): { id: string; dir: str
   }
 }
 
-/** Worker note of a brief-injecting harness (codex): session-note's builder, in-process. */
-function workerNote(root: string, project: string, harness: HarnessName): string {
-  return sessionWorkerNote({ route: "paste", cwd: project, root, platform: harness as Exclude<HarnessName, "claude-code"> });
+/** Worker note of a brief-injecting harness (codex): session-note's builder + packed intake block (and scratch exclude / state-note seed), in-process. */
+export async function workerNote(root: string, cwd: string, harness: HarnessName, brief = ""): Promise<string> {
+  const base = sessionWorkerNote({ route: "paste", cwd, root, platform: harness as Exclude<HarnessName, "claude-code"> });
+  const { task, nodes } = parseBrief(brief);
+  ensureTmpExclude(cwd);
+  if (task) seedStateNote(cwd, task);
+  const intake = nodes.length ? await intakeBlock({ root, cwd, nodes, task, maxChars: INTAKE_BODY_MAX }) : "";
+  return intake ? `${base}\n\n${sticky("intake", WORKER, intake)}` : base;
 }
 
 function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promise<Termination> } {
@@ -387,11 +394,6 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   if (values.from !== undefined && !useWorktree) throw new UsageError("--from needs --isolation worktree");
   if (useWorktree) requireStart(project, values.from);
   if (useWorktree) git(project, "check-ref-format", `refs/heads/${task}-1`);
-  const text = [
-    ...(spec.injectsWorkerNote ? [workerNote(root, project, validHarness)] : []),
-    ...(spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : []),
-    brief,
-  ].filter(Boolean).join("\n\n");
   const launcherStarted = selfStart();
   const { id, dir } = claim(project, task);
   const run: Run = {
@@ -411,6 +413,11 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
       run.base = base!;
       run.member_bases = members;
     }
+    const text = [
+      ...(spec.injectsWorkerNote ? [await workerNote(root, cwdOf(run), validHarness, brief)] : []),
+      ...(spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : []),
+      brief,
+    ].filter(Boolean).join("\n\n");
     fs.writeFileSync(path.join(dir, "brief.md"), text);
     for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
     const notice = await record("dispatch", {
