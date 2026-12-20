@@ -3542,7 +3542,7 @@ def platforms_selftest(prices):
               "cached tokens counted twice": lambda: check_pspend(in_table(asec, "pspend", "<td>0.00</td>", "<td>0.90</td>"), ag_truth[0], end),
               "a $ total with nothing priced": lambda: check_pspend(re.sub(rf"(<td>{t('ps_total')}</td><td>0</td>(?:<td>–</td>){{3}})<td>–</td>", r"\1<td>0.00</td>", asec), ag_truth[0], end),
               "duplicate turn counted": lambda: check_groups(asec, ag_truth[0] + ag_truth[0][:1], ag_truth[1] + ag_truth[1][:1], end),
-              "kind swapped": lambda: check_groups(in_table(csec, "pkind", f"<td>{t('kind')['subagent']}</td>", f"<td>{t('kind')['main']}</td>"), truth, tags, end),
+              "kind swapped": lambda: check_groups(in_table(csec, "pkind", f"<td>{t('kind')['guardian']}</td>", f"<td>{t('kind')['main']}</td>"), truth, tags, end),  # synthetic codex fixture has delegated + guardian (guardian_review), no subagent row
               "task renamed": lambda: check_groups(in_table(csec, "ptask", "<td>syn-task</td>", "<td>other</td>"), truth, tags, end),
               "session row lost": lambda: check_groups(re.sub(r'(<table class="psess"[^>]*>.*?<tbody>)<tr>.*?</tr>', r"\1", csec, count=1, flags=re.S), truth, tags, end),
               "today wrong": lambda: check_groups(re.sub(r'(class="tile ptoday" data-n=")\d+', r"\g<1>999", csec), truth, tags, end),
