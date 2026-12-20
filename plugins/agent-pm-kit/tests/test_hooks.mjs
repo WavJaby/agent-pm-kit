@@ -83,14 +83,11 @@ test("session-note: a Worker note has no report-language line, module language o
   assert.doesNotMatch(worker(), /in English/);
 }));
 
-test("session-note: Worker notes (SessionStart, SubagentStart) carry one intake command line for this install's docs_graph.py under uv run; the PM note has none", () => withHome(({ home, run }) => {
-  const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
-  assert.ok(fs.existsSync(tool), tool);
-  const intake = `Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+test("session-note: Worker notes (SessionStart, SubagentStart) and PM notes carry no intake command line (intake is delivered by hooks/intake.mjs)", () => withHome(({ home, run }) => {
   const lines = (input) => JSON.parse(run(hook("session-note.mjs"), [], { input }).out).hookSpecificOutput.additionalContext.split("\n");
-  assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l === intake).length, 1);
-  assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l === intake).length, 1);
-  assert.equal(lines(startPayload(home)).filter((l) => l.startsWith("Intake command:")).length, 0); // PM: no intake line
+  assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l.startsWith("Intake command:")).length, 0);
+  assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l.startsWith("Intake command:")).length, 0);
+  assert.equal(lines(startPayload(home)).filter((l) => l.startsWith("Intake command:")).length, 0);
 }));
 
 test("session-note: sandbox-exit line appears on sandboxed platforms (antigravity, codex) and not on claude", () => withHome(({ home, run }) => {
@@ -118,8 +115,7 @@ test("session-note: sandbox-exit line appears on sandboxed platforms (antigravit
   assert.doesNotMatch(claudeText, /sandbox-exit/);
 }));
 
-test("session-note dispatch-only (state store on, layout: off): a Worker gets no project-docs, no @@ notes, intake for req: ids only; a full project keeps the project-docs line and the per-id intake", () => withHome(({ home, run, write }) => {
-  const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
+test("session-note dispatch-only (state store on, layout: off): a Worker gets no project-docs and no @@ notes; a full project keeps the project-docs line", () => withHome(({ home, run, write }) => {
   const project = (name, marker) => {
     write(`${name}/.git/HEAD`, "ref: refs/heads/main\n");
     write(`${name}/docs/.agent/.project-docs`, marker);
@@ -132,26 +128,23 @@ test("session-note dispatch-only (state store on, layout: off): a Worker gets no
     assert.equal(r.rc, 0);
     return JSON.parse(r.out).hookSpecificOutput.additionalContext;
   };
-  const intakeOf = (text) => text.split("\n").filter((l) => l.startsWith("Intake command"));
-  const dispatchIntake = `Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`;
-  const fullIntake = `Intake command: uv run --no-project --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
   const w = ctx(dispatch, { agent_id: "a1" });
   assert.match(w, /Do not load project-docs/);
   assert.doesNotMatch(w, /delegation-orchestrator/);
   assert.doesNotMatch(w, /Load agent-pm-kit:project-docs/);
   assert.match(w, /Write no `@@` hidden notes/);
-  assert.deepEqual(intakeOf(w), [dispatchIntake]);
+  assert.doesNotMatch(w, /^Intake command/m);
   const wf = ctx(full, { agent_id: "a1" });
   assert.match(wf, /Load agent-pm-kit:project-docs only before creating/);
   assert.doesNotMatch(wf, /@@/);
-  assert.deepEqual(intakeOf(wf), [fullIntake]);
+  assert.doesNotMatch(wf, /^Intake command/m);
   const sub = (cwd) => JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
   const sd = sub(dispatch);
   assert.doesNotMatch(sd, /skills[\\/]project-docs[\\/]SKILL\.md/);
   assert.match(sd, /write no @@ hidden notes/);
-  assert.deepEqual(intakeOf(sd), [dispatchIntake]);
+  assert.doesNotMatch(sd, /^Intake command/m);
   assert.match(sub(full), /skills[\\/]project-docs[\\/]SKILL\.md/);
-  assert.deepEqual(intakeOf(sub(full)), [fullIntake]);
+  assert.doesNotMatch(sub(full), /^Intake command/m);
 }));
 
 // Rules fixtures. Expectations are read from the shipped tree by literal file names, never through lib/rules.ts.
@@ -310,7 +303,7 @@ test("pre-split install (migration pending): a worker agent whose config dir loa
   const fallback = c.split("\n").find((line) => line.startsWith("If your loaded instructions lack the Worker section"));
   assert.ok(fallback?.includes(path.join(h.state, "rules", "worker.md")), c);
   assert.ok(fallback?.includes(path.join(h.state, "rules", "git.md")), c);
-  assert.match(c, /^Intake command/m);
+  assert.doesNotMatch(c, /^Intake command/m);
   fs.rmSync(path.join(h.home, ".claude"), { recursive: true });
   c = agentStart(h);
   assert.ok(c.includes(FLAT_WORKER) && c.includes("- old flat commits"), c);
@@ -976,7 +969,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
   assert.match(text, /\[hook:session-note -> Worker; not from the Manager\]/);
   assert.match(text, /Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker\./);
   assert.match(text, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\):/);
-  assert.match(text, /^Intake command: uv run --no-project --quiet /m);
+  assert.doesNotMatch(text, /^Intake command:/m);
   assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.py show/);
 
   // Direct session-note on an Antigravity PM row emits pluginRootLine + Kit tools for antigravity and no worker note.

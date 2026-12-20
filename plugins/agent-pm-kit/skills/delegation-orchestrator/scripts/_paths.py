@@ -34,7 +34,7 @@ def dir_key(root):
 
 
 def state_notes_dir(state=None):
-    """-> <state>/state-notes: worker state notes, outside every checkout so none reaches git. A Codex writable root (setup.py WRITABLE_ROOTS)."""
+    """-> <state>/state-notes: worker state notes, outside every checkout so none reaches git."""
     return os.path.join(state or state_root(), "state-notes")
 
 

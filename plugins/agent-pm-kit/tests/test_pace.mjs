@@ -304,7 +304,7 @@ test("wrapNote: silent below pct; WRAP once at pct of the cap; CAP once at the c
   assert.deepEqual(wrapNote(140_000, 150, 70, "claude-haiku-5-5", 1), { said: 1, text: "" });
   const c = wrapNote(150_000, 150, 70, "claude-haiku-5-5", 1);
   assert.equal(c.said, 2);
-  assert.match(c.text, /^Context 150K reached your 150K impl soft cap \(claude-haiku-5-5\)\. At the cap \(rules section Worker\): commit, write the state note \(done \/ next \/ traps\) at the path the brief names, then stop, or hand back `need <K>K: <reason>` \(K = total context to finish; id \?\) for the PM to extend or decline; never extend yourself; do not run the definition of done\.$/);
+  assert.match(c.text, /^Context 150K reached your 150K impl soft cap \(claude-haiku-5-5\)\. At the cap \(rules section Worker\): commit, write the state note \(done \/ next \/ traps\) at `\.tmp\/<Task>\/state\.md`, then stop, or hand back `need <K>K: <reason>` \(K = total context to finish; id \?\) for the PM to extend or decline; never extend yourself; do not run the definition of done\.$/);
   assert.deepEqual(wrapNote(400_000, 150, 70, "m", 2), { said: 2, text: "" });
   assert.equal(wrapNote(400_000, 150, 70, "m", 0).said, 2);
   assert.deepEqual(wrapNote(400_000, undefined, 70, "m", 0), { said: 0, text: "" });

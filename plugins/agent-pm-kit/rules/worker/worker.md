@@ -24,10 +24,10 @@ Web search needs no request on any platform.
 
 ## Every role
 
-- Create the state note first where the brief names one; it lives outside git, so never add it to a commit. Report under ~40 lines and ~1.5k characters unless the brief sets another size.
+- State note: write `.tmp/<Task>/state.md` (git-ignored, mirrored out by a hook; a continuation finds it seeded there). Report under ~40 lines and ~1.5k characters unless the brief sets another size.
 - Scope: do the brief's work. Write only where the brief names: your worktree set, your checkout's build directory (the project names how to find it), your scratch dir `.tmp/<task>/` (rules section Scratch files), and notes or logs under the path it names.
 - Scope covers links too: writing through a junction or symlink into another checkout's directories (build output, dependencies) is writing outside your scope; never create such links.
-- Intake: the session-start note's intake command, once per id on the brief's `Nodes:` line, before any other read.
+- Intake: use the injected `hook:intake` block's `read:` lines before any other read (read `.tmp/<Task>/intake.txt` first if its footer names it; if `hook:intake` prints a manual-intake command, run it).
 - Context cost: every tool result and every message you write stays in the context and is re-read by each later call. Any tool, shell included: read a range (Read `offset`/`limit`, `sed -n 'A,Bp'`, `git show REV:PATH | sed -n 'A,Bp'`); never `cat` a whole file, print a whole diff or a long log: send logs to a file, print verdict lines, cut with `head`/`tail`/`grep`. A whole file only when you need all of it. Text between calls: one short line.
 - Sources: a search result (snippet, summary, grounding answer, abstract) picks what to read, never what to report. Fetch the source itself (the page, the repo file or API response, a paper's e-print: project-docs papers rule) and read it before citing; cite its URL and its own date (release, last commit, page update) so a stale fact shows.
 - Host settings include toolchains: changing a toolchain's environment variables or installing a second toolchain is an install / host-settings change, the manager's decision.
@@ -38,5 +38,5 @@ Web search needs no request on any platform.
 - Options: ideal first, as if the project's rules and limits did not constrain it (Decision gate 2). Never propose bending a project rule (a deny ban, the platform layer, an environment-variable switch in product code, a hook bypass) without naming the rule it breaks.
 - Done: run the project's definition of done (rule Project rules) before handing back, and report its verdict line, not an expectation. Exception: a stop at the context cap, below.
 - Context cap, soft: the session-start note's cap line (by the brief's `Kind:`); start wrapping up at its %.
-- At the cap: commit your work, write the state note (done / next / traps) at the path the brief names, then stop, or, when finishing in this context beats a fresh worker's restart, hand back `need <K>K: <reason>` (K = total context to finish, thousand tokens; with the id the cap message names). The PM extends and resumes you, or declines and continues with a fresh worker; never extend yourself. Do not run the definition of done: the worker that finishes runs it.
+- At the cap: commit your work, write the state note (done / next / traps) at `.tmp/<Task>/state.md`, then stop, or, when finishing in this context beats a fresh worker's restart, hand back `need <K>K: <reason>` (K = total context to finish, thousand tokens; with the id the cap message names). The PM extends and resumes you, or declines and continues with a fresh worker; never extend yourself. Do not run the definition of done: the worker that finishes runs it.
 - End the report with a `Status:` line and the verdict lines.

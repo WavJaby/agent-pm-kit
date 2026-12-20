@@ -428,9 +428,10 @@ test("success passes the exact brief and argv, commits the change and records di
   assert.equal(finish.code, 0, finish.err);
   const result = f.result(run.id);
   const dir = f.runDir(run.id);
-  // the worker note leads the brief (its intake line), then the launcher's worktree note, then the brief
+  // the worker note leads the brief, then the launcher's worktree note, then the brief
   const sent = fs.readFileSync(path.join(dir, "brief.md"), "utf8");
-  assert.match(sent, /^Intake command: uv run --no-project --quiet ".*docs_graph\.py" around <id>/m);
+  assert.match(sent, /^Skills by path:/m);
+  assert.doesNotMatch(sent, /^Intake command:/m);
   assert.ok(sent.endsWith(`\n\nDo not run git commit: the launcher commits your working tree when you end.\n\n${body}`), sent);
   assert.deepEqual(read(path.join(dir, "call.json")), {
     prompt: sent,

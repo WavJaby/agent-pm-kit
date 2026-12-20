@@ -8,7 +8,7 @@ Skills by path: Antigravity loads no kit skills from `~/.agents/skills`; "load s
 
 Sandbox: `run_command` runs sandboxed with no network and no access outside the workspace (plain `uv` and `git` on worktrees whose common dir sits outside the workspace are denied). A command that needs either passes `BypassSandbox: true` on `run_command` (`rules/worker/worker.md` *Reach*); Antigravity's auto mode judges each request. One command per request.
 
-Writes outside the workspace: judged by auto mode (`write_file` / `edit_file` on paths such as `~/.agent-pm-kit/state-notes/` or the personal store). When auto mode prompts or denies, keep writes inside the workspace or wait for the manager's approval.
+Writes outside the workspace: judged by auto mode (`write_file` / `edit_file` on paths such as the personal store). When auto mode prompts or denies, keep writes inside the workspace or wait for the manager's approval.
 
 ## Start a worker
 No native subagent for kit workers (`invoke_subagent` has no worktree isolation, bills custom agents higher, and is not tracked by the dispatch hook): every worker is `mcp_t3-code_delegate_task`, model and effort in `target` and `target.options` (`thought_level` for an Antigravity model, `reasoningEffort` for Codex, `effort` for Claude). `isolation: "worktree"` for repo-writing roles, dispatched one at a time as `references/t3.md`; async (no `mode: "wait"`), so the report arrives as a task notification. The native-`Agent` branch of `references/t3.md` does not apply.

@@ -55,7 +55,7 @@ Then the rule modules: opt-in rule files for personal preferences, one yes/no qu
 The code-search group (`code-search-auto`, `code-search-builtin`): question "What finds code whose location is unknown?", options in order, default first:
 1. **Auto** (Recommended): "the code-graph tool this project has (code-review-graph, Graphify, CodeGraph or another), else Grep; a known `path#Symbol` is read through the intake's `read:` line". Member `code-search-auto`.
 2. **Built-in**: "always Grep names first, then read a range; a graph tool's own instructions may still ask otherwise". Member `code-search-builtin`.
-3. **Not installed**: "your own tool decides finding and reading; the intake command still runs for docs, requests and notes". No member: `--modules` omits both.
+3. **Not installed**: "your own tool decides finding and reading; hook intake still runs for docs, requests and notes". No member: `--modules` omits both.
 
 Default: fresh install, or an existing install whose `offered` holds no member of the group -> Auto; else the recorded member, or Not installed when the group was offered and none is recorded. Graphify strict warning, on Built-in and as one line under Auto: "Graphify `--strict` (`GRAPHIFY_HOOK_STRICT=1`) denies the first Read or single-file Grep of an indexed file each session until the graph was queried (Graphify README, checked 2026-12-10); Built-in pays one denied call per session; Auto queries first."
 
@@ -85,11 +85,7 @@ Antigravity present (`~/.gemini` or any T3 Code Antigravity instance): the kit's
 
 Every `apply ... --choice import` (any platform) creates the personal store `~/.agent-pm-kit/personal/` when absent: `entries/`, `index/INDEX.md` (header only), a local git repo (no remote); `store_created: true` in the output. An existing store is never written. Claude also gets `<config>/rules/agent-pm-kit-personal` -> `index/` in each group dir (output `personal.linked`; a real dir or foreign link there is a `conflicts` row, as in step 4); Antigravity `agent-pm-kit-personal.md` (`@[personal](<abs>/index/INDEX.md)`); Codex the index as the override's tail. Tell the user, in these words or close: "One private store for what agents should remember about you across projects: `~/.agent-pm-kit/personal/`. One fact per file in `entries/`; every session loads only the generated one-line index. The main agent writes an entry after your correction or your yes and runs `personal.py sync`; workers only propose. Project facts stay in each project's docs. You may edit or delete entries yourself, then run sync; it is a git repo, so every change can be undone."
 
-Codex only, after its import: Codex's sandbox writes only inside the workspace and `[sandbox_workspace_write] writable_roots` of each home's `config.toml`; each kit dir outside is its own question, a yes adds it there.
-- "Let Codex write your personal store (`~/.agent-pm-kit/personal`)? No: a Codex session reads it but cannot save a fact."
-- "Let Codex write worker state notes (`~/.agent-pm-kit/state-notes`)? No: a Codex worker asks for approval each time it saves the note its continuation reads."
-
-Run `T apply --platform codex --choice import --writable-root personal=yes|no --writable-root state-notes=yes|no` (no removes only what setup added). `writable_roots.conflicts` (rc 1): `writable_roots` is not a one-line list; show the path and the `detail`, the user edits it by hand. `T remove --platform codex` removes setup's entries; `T remove` removes the Claude junctions. Neither deletes the store.
+Codex only, after its import: Codex's sandbox writes only inside the workspace and `[sandbox_workspace_write] writable_roots` of each home's `config.toml`. Ask: "Let Codex write your personal store (`~/.agent-pm-kit/personal`)? No: a Codex session reads it but cannot save a fact." Run `T apply --platform codex --choice import --writable-root personal=yes|no` (no removes only what setup added; any retired state-notes entry setup added earlier is removed automatically). `writable_roots.conflicts` (rc 1): `writable_roots` is not a one-line list; show the path and the `detail`, the user edits it by hand. `T remove --platform codex` removes setup's entries; `T remove` removes the Claude junctions. Neither deletes the store.
 
 ## 5. Settings snippets
 
