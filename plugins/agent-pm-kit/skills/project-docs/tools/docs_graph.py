@@ -243,96 +243,47 @@ def _code_lines(code: Path, rel: str, counted: dict[str, int | None]) -> int | N
     return counted[rel]
 
 
-def _fill_code_span(g: Graph, nid: str, symbols: Symbols) -> None:
-    path, _, symbol = nid.partition("#")
-    if not symbol:
-        return
-    span = symbols.span(path, symbol)
-    g.node(nid, "code", **({"line": span[0], "end": span[1]} if span else {}))
-    if not any(e["type"] == "parent" and e["from"] == nid and e["to"] == path for e in g.edges):
-        g.edge(nid, path, "parent", source="file")
-
-
-def _fill_code_node(g: Graph, code: Path, nid: str, symbols: Symbols, counted: dict[str, int | None]) -> None:
-    path, _, symbol = nid.partition("#")
-    if symbol:
-        _fill_code_span(g, nid, symbols)
-    else:
-        g.node(nid, "code")
-    g.node(path, "code", lines=_code_lines(code, path, counted))
-
-
-def _code_edge_pool(g: Graph, docs: dict[str, tuple[list, str | None]]) -> dict[tuple[str, str, int, str], deque[dict]]:
-    raw: dict[tuple[str, str, int], deque[dict]] = defaultdict(deque)
-    for e in g.edges:
-        if e["type"] == "cites" and e["from"] in docs and g.nodes.get(e["to"], {}).get("type") == "code":
-            raw[(e["from"], e["to"], e.get("line"))].append(e)
-    pool: dict[tuple[str, str, int, str], deque[dict]] = defaultdict(deque)
-    for doc, (cites, _at) in docs.items():
-        for c in cites:
-            target = f"{c.path}#{c.symbol}" if c.symbol else c.path
-            matches = raw[(doc, target, c.line)]
-            if matches:
-                pool[(doc, target, c.line, c.form)].append(matches.popleft())
-    return pool
-
-
-def _prune_code_nodes(g: Graph, targets: set[str], keep: set[str]) -> None:
-    files = {target.partition("#")[0] for target in targets}
-    for target in sorted(targets, key=lambda name: ("#" not in name, name)):
-        if target in keep or any(e["type"] == "cites" and e["to"] == target for e in g.edges):
-            continue
-        if g.nodes.get(target, {}).get("type") == "code":
-            g.nodes.pop(target, None)
-            g.edges[:] = [e for e in g.edges if not (e["type"] == "parent" and e["from"] == target)]
-    for path in files:
-        if path in keep or any(e["type"] == "cites" and (e["to"] == path or e["to"].startswith(path + "#")) for e in g.edges):
-            continue
-        if g.nodes.get(path, {}).get("type") == "code":
-            g.nodes.pop(path, None)
-
-
-def _apply_code_rows(g: Graph, code: Path, rows: list[Row], symbols: Symbols, *, states: bool,
-                     code_nodes: set[str] | None = None, replace_docs: set[str] | None = None,
-                     edge_pool: dict[tuple[str, str, int, str], deque[dict]] | None = None, keep_nodes: set[str] | None = None) -> None:
-    replaced_ids: set[int] = set()
-    replaced_targets: set[str] = set()
-    kept_ids: set[int] = set()
-    if replace_docs is not None:
-        for e in g.edges:
-            if e["type"] == "cites" and e["from"] in replace_docs and g.nodes.get(e["to"], {}).get("type") == "code":
-                replaced_ids.add(id(e))
-                replaced_targets.add(e["to"])
+def _apply_code_rows(g: Graph, code: Path, rows: list[Row], symbols: Symbols, *, fill: bool, replace_docs: set[str] | None = None) -> None:
+    """Attach code nodes and `cites` edges for `rows`. `replace_docs`: splice resolved edges into each doc's existing slot in `g.edges` (preserves code-before-data order) and drop edges/nodes `resolve()` filtered out (external roots, unbuilt mentions)."""
     counted: dict[str, int | None] = {}
+    by_doc: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         if r.doc not in g.nodes:
             continue
+        # line counts and symbol spans only with fill: printed by `around` / `json` alone; reading every cited file costs `show` and drift most of their time on a remote code root
+        g.node(r.path, "code", **({"lines": _code_lines(code, r.path, counted)} if fill else {}))
         target = f"{r.path}#{r.symbol}" if r.symbol else r.path
-        visible = states and (code_nodes is None or target in code_nodes or r.path in code_nodes)
-        if visible:
-            _fill_code_node(g, code, target, symbols, counted)
-        else:
-            g.node(r.path, "code")
-            if r.symbol and target not in g.nodes:
-                code_node(g, code, target, None)
-        edge = None
-        if edge_pool is not None:
-            matches = edge_pool.get((r.doc, target, r.line, r.form))
-            if matches:
-                edge = matches.popleft()
-        if edge is None:
+        if r.symbol and target not in g.nodes:
+            code_node(g, code, target, symbols if fill else None)
+        if replace_docs is None:
             g.edge(r.doc, target, "cites", line=r.line, state=r.state, detail=r.detail)
         else:
-            kept_ids.add(id(edge))
-            edge.pop("state", None)
-            edge.pop("detail", None)
-            if r.state not in (None, ""):
-                edge["state"] = r.state
-            if r.detail not in (None, "", {}):
-                edge["detail"] = r.detail
-    if replace_docs is not None:
-        g.edges[:] = [e for e in g.edges if id(e) not in replaced_ids or id(e) in kept_ids]
-        _prune_code_nodes(g, replaced_targets, keep_nodes or set())
+            by_doc[r.doc].append({"from": r.doc, "to": target, "type": "cites",
+                                  **{k: v for k, v in (("line", r.line), ("state", r.state), ("detail", r.detail)) if v not in (None, "", {})}})
+    if replace_docs is None:
+        return
+    # resolve() is a subsequence of citations() per doc (drops external-root and unbuilt-mention rows, never adds): splice each doc's resolved edges at its first old code-cite slot.
+    out_edges: list[dict] = []
+    dropped: set[str] = set()
+    kept: set[str] = set()
+    for e in g.edges:
+        if e["type"] == "cites" and e["from"] in replace_docs and g.nodes.get(e["to"], {}).get("type") == "code":
+            if e["from"] in by_doc:
+                new = by_doc.pop(e["from"])
+                out_edges.extend(new)
+                kept.update(x["to"] for x in new)
+            dropped.add(e["to"])
+        else:
+            out_edges.append(e)
+    g.edges[:] = out_edges
+    if gone := dropped - kept:
+        cited = {e["to"] for e in g.edges if e["type"] == "cites"}
+        cited |= {t.partition("#")[0] for t in cited if "#" in t}
+        dead = {t for t in gone | {t.partition("#")[0] for t in gone} if t not in cited and g.nodes.get(t, {}).get("type") == "code"}
+        if dead:
+            for t in dead:
+                g.nodes.pop(t, None)
+            g.edges[:] = [e for e in g.edges if not (e["type"] == "parent" and e["from"] in dead)]
 
 
 def _apply_data_states(g: Graph, edges: list[dict], when: dict[Path, float | None] | None = None) -> None:
@@ -525,7 +476,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         rows = resolve(code, load(paths), symbols=symbols)
     else:  # no states: every citation, unjudged
         rows = [Row(doc, c.path, c.symbol, c.form, c.line, state=None) for doc, text in texts.items() for c in citations(DOCS / doc, text)]
-    _apply_code_rows(g, code, rows, symbols, states=states)
+    _apply_code_rows(g, code, rows, symbols, fill=states)
 
     # Data files: a `data:` marker or a link to .csv/.jsonl -> `cites` edge from the innermost id'd section (else the doc); state = STALE when the
     # data changed after the doc (docs_data.changed_after), GONE when missing, OK otherwise.
@@ -903,15 +854,12 @@ def _message_lines(keys: list[str]) -> list[str]:
     return out
 
 
-def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None, *, shown_nodes: set[str] | None = None,
-           shown_edges: list[dict] | None = None) -> list[str]:
-    """`legacy` tags legacy docs; optional collectors record nodes and edges that produce output lines."""
+def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None) -> list[str]:
+    """`legacy` = docs_drift.legacy_marks(): the node, up and down lines of a legacy doc (or a section of one) end ` legacy (<reason>)`."""
     out, inc = _index(g)
     s = lambda x: short(g, x)  # noqa: E731
     mark = lambda x: legacy_tag(legacy or {}, x, reason=True)  # noqa: E731
     n = g.nodes[nid]
-    if shown_nodes is not None:
-        shown_nodes.add(nid)
     lines = [" ".join(x for x in ("node", s(nid), n.get("kind", "" if n["type"] == "doc" else n["type"]), n.get("status", ""), _size(n)) if x)]
     if n.get("one_line"):
         lines[0] += f" -- {n['one_line']}"
@@ -921,35 +869,18 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None,
     while cur and cur not in seen:
         seen.add(cur)
         lines.append(f"up {s(cur)}{mark(cur)}")
-        if shown_nodes is not None:
-            shown_nodes.add(cur)
         cur = parent_of.get(cur)
-    for e in sorted(inc[nid], key=lambda e: e["from"]):
-        if e["type"] != "parent":
-            continue
-        lines.append(f"down {s(e['from'])}{mark(e['from'])}")
-        if shown_nodes is not None:
-            shown_nodes.add(e["from"])
+    lines += [f"down {s(e['from'])}{mark(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
     lines += [f"text {(t.get('ts') or '')[:10]} before: {json.dumps(t['text'], ensure_ascii=False)}" for t in n.get("texts") or []]  # a reword: the texts it replaced, oldest first
     lines += _message_lines(n.get("msgs") or [])
     lines += [f"decision {(d.get('ts') or '')[:10]} {d['key']} {d['record']}" for d in n.get("decisions") or []]
     if isinstance(n.get("into"), str):
         lines.append(f"folded into {s(n['into'])}")
-        if shown_nodes is not None:
-            shown_nodes.add(n["into"])
     elif n.get("into"):
         lines.append("split into " + ",".join(s(p) for p in n["into"]))
-        if shown_nodes is not None:
-            shown_nodes.update(n["into"])
-    for e in inc[nid]:
-        if e["type"] == "folded":
-            lines.append(f"fold {s(e['from'])}")
-            if shown_nodes is not None:
-                shown_nodes.add(e["from"])
+    lines += [f"fold {s(e['from'])}" for e in inc[nid] if e["type"] == "folded"]
     if n.get("closed_by") == "archived":
         lines.append(f"closed by archived: its `at` {s(n['at'])} is in an archived doc")
-        if shown_nodes is not None:
-            shown_nodes.add(n["at"])
 
     printed: set[tuple] = set()
     frontier, visited = [nid], {nid}
@@ -967,10 +898,6 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None,
                         if ("code", other) not in printed:
                             printed.add(("code", other))
                             lines.append(f"{g.nodes[e['to']]['type']} {e.get('state') or '?'} {s(other)}{at}{_state_tail(e)}")  # code | data
-                            if shown_nodes is not None:
-                                shown_nodes.add(other)
-                            if shown_edges is not None:
-                                shown_edges.append(e)
                         continue
                     kind = e["type"] + (f":{e['rel']}" if e.get("rel") else "")
                     key = (direction, kind, other)
@@ -979,10 +906,6 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None,
                     printed.add(key)
                     via = f" via {s(here)}" if d > 1 else ""
                     lines.append(f"{d} {direction} {kind} {s(other)}{at}{via}")
-                    if shown_nodes is not None:
-                        shown_nodes.add(other)
-                    if shown_edges is not None:
-                        shown_edges.append(e)
                     if other not in visited:
                         visited.add(other)
                         nxt.append(other)
@@ -990,11 +913,35 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None,
     return lines
 
 
-def _around_scope(g: Graph, nid: str, depth: int) -> tuple[set[str], list[dict]]:
-    nodes: set[str] = set()
-    edges: list[dict] = []
-    around(g, nid, depth, shown_nodes=nodes, shown_edges=edges)
-    return nodes, edges
+def _walk_cites(g: Graph, starts: list[str], depth: int) -> tuple[set[str], list[dict]]:
+    """Docs with a code `cites` edge within `depth` hops of `starts`, plus direct data `cites` edges."""
+    out, inc = _index(g)
+    code_docs: set[str] = set()
+    data_edges: list[dict] = []
+    for nid in starts:
+        frontier, visited = [nid], {nid}
+        for _ in range(depth):
+            nxt = []
+            for here in frontier:
+                o, i = _edges_of(g, here, out, inc)
+                for direction, edges in (("out", o), ("in", i)):
+                    for e in edges:
+                        if e["type"] == "folded":
+                            continue
+                        other = e["to"] if direction == "out" else e["from"]
+                        to_type = g.nodes[e["to"]]["type"]
+                        if e["type"] == "cites" and to_type == "code":
+                            src = g.nodes[e["from"]]
+                            code_docs.add(src["doc"] if src["type"] == "section" else e["from"])
+                        if e["type"] == "cites" and here == nid and to_type != "request":
+                            if to_type == "data":
+                                data_edges.append(e)
+                            continue
+                        if other != nid and other not in visited:
+                            visited.add(other)
+                            nxt.append(other)
+            frontier = nxt
+    return code_docs, data_edges
 
 
 def path(g: Graph, a: str, b: str) -> list[str] | None:
@@ -1438,26 +1385,25 @@ def drain_next(g: Graph, code: Path, legacy: dict[str, str]) -> tuple[Module, in
     return None if pick is None else (pick[1], legacy_n[pick[1]], churn[pick[1]])
 
 
-def _around_graph_visible(g: Graph, symbols: Symbols, nid: str, uncited: bool) -> bool:
-    node = g.nodes[nid]
-    if node["type"] != "code" or "#" not in nid or "end" in node:
-        return True
-    rel = nid.partition("#")[0]
-    return not isinstance(symbols.table(rel), dict) and not uncited
-
-
-def _around_one(g: Graph, code: Path, symbols: Symbols, name: str, depth: int, best_effort: bool, uncited: bool | None = None) -> list[str]:
+def _around_one(g: Graph, code: Path, symbols: Symbols, name: str, depth: int, best_effort: bool) -> list[str]:
     """One NODE's `around` lines (+ `symbol_intake`); under `best_effort`, unresolved ids return an inline `error <id>: ...` line instead of raising SystemExit."""
     rel, _, key = name.partition("#")
     nid = lookup(g, name)
-    uncited = nid is None and (code / rel).is_file() if uncited is None else uncited
-    if nid is None and uncited:
+    uncited = nid is None and (code / rel).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
+    if uncited:
         nid = code_node(g, code, name, symbols)
     if nid is None:
         if best_effort:
             return [f"error {name}: no node (a doc path, doc#Section, or a cited code path)"]
         nid = find(g, name)
     node = g.nodes[nid]
+    if node["type"] == "code":
+        if "#" in nid and "end" not in node:
+            span = symbols.span(*nid.split("#", 1))
+            if span:
+                g.node(nid, "code", line=span[0], end=span[1])
+        elif "#" not in nid and "lines" not in node:
+            g.node(nid, "code", lines=_code_lines(code, nid, {}))
     if node["type"] == "code" and "#" in nid and "end" not in node:
         if isinstance(symbols.table(rel), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
             return [f"`{name}`: {symbols.lookup(rel, key)}", *outline_lines(symbols, rel)]
@@ -1481,33 +1427,6 @@ def _around_one(g: Graph, code: Path, symbols: Symbols, name: str, depth: int, b
     from docs_drift import legacy_among
     lines = around(g, nid, depth, legacy_among(doc_ids, graph=g))
     return [lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]
-
-
-def _around_state_docs(g: Graph, code: Path, symbols: Symbols, names: list[str], depth: int) -> tuple[list[bool], set[str], set[str]]:
-    initial = [lookup(g, name) for name in names]
-    uncited = [nid is None and (code / name.partition("#")[0]).is_file() for name, nid in zip(names, initial)]
-    docs: set[str] = set()
-    keep: set[str] = set()
-    for name, nid, is_uncited in zip(names, initial, uncited):
-        if nid is None and is_uncited:
-            nid = name if name in g.nodes else code_node(g, code, name, symbols)
-            keep.update((nid, nid.partition("#")[0]))
-        if nid is None:
-            continue
-        if g.nodes[nid]["type"] == "code" and "#" in nid:
-            _fill_code_span(g, nid, symbols)
-        if not _around_graph_visible(g, symbols, nid, is_uncited):
-            continue
-        _nodes, edges = _around_scope(g, nid, depth)
-        for e in edges:
-            if e["type"] != "cites" or g.nodes.get(e["to"], {}).get("type") != "code":
-                continue
-            source = g.nodes.get(e["from"], {})
-            if source.get("type") == "doc":
-                docs.add(e["from"])
-            elif source.get("type") == "section":
-                docs.add(source["doc"])
-    return uncited, docs, keep
 
 
 def main() -> int:
@@ -1548,26 +1467,12 @@ def main() -> int:
         return 0
     if args.command == "around":
         depth = max(1, args.depth)
-        uncited, docs, keep = _around_state_docs(g, code, symbols, args.nodes, depth)
-        if docs:
-            loaded = load([DOCS / doc for doc in sorted(docs)])
-            rows = resolve(code, loaded, symbols=symbols)
-            edge_pool = _code_edge_pool(g, loaded)
-            _apply_code_rows(g, code, rows, symbols, states=True, code_nodes=set(), replace_docs=docs, edge_pool=edge_pool, keep_nodes=keep)
-        code_nodes: set[str] = set()
-        data_edges: list[dict] = []
-        for name, is_uncited in zip(args.nodes, uncited):
-            nid = lookup(g, name)
-            if nid is None or not _around_graph_visible(g, symbols, nid, is_uncited):
-                continue
-            shown_nodes, shown_edges = _around_scope(g, nid, depth)
-            code_nodes.update(nid for nid in shown_nodes if g.nodes.get(nid, {}).get("type") == "code")
-            data_edges.extend(shown_edges)
-        counted: dict[str, int | None] = {}
-        for nid in sorted(code_nodes):
-            _fill_code_node(g, code, nid, symbols, counted)
+        starts = [nid for name in args.nodes if (nid := lookup(g, name)) is not None]
+        code_docs, data_edges = _walk_cites(g, starts, depth)
+        if code_docs and code.is_dir():
+            _apply_code_rows(g, code, resolve(code, load([DOCS / d for d in sorted(code_docs)]), symbols=symbols), symbols, fill=False, replace_docs=code_docs)
         _apply_data_states(g, data_edges)
-        blocks = ["\n".join(_around_one(g, code, symbols, name, depth, args.best_effort, is_uncited)) for name, is_uncited in zip(args.nodes, uncited)]
+        blocks = ["\n".join(_around_one(g, code, symbols, name, depth, args.best_effort)) for name in args.nodes]
         print("\n\n".join(blocks))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))
