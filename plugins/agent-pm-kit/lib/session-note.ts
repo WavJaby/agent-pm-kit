@@ -55,7 +55,7 @@ function projectLine(cwd: string | undefined): string {
 export type NoteRoute = "session" | "agent" | "paste";
 export type NoteCtx = { route: NoteRoute; cwd: string | null | undefined; root: string; platform: PlatformName; model?: string };
 
-/** The worker start note, for every route: docs rule, project CLAUDE.md, caps, sandbox-exit line (sandboxed platforms), then the rules its global set lacks (workerRules). root = plugin root. */
+/** The worker start note, for every route: docs rule, project CLAUDE.md, caps, sandbox-exit line (sandboxed platforms), platform extra lines, then the rules its global set lacks (workerRules). root = plugin root. */
 export function workerNote({ route, cwd, root, platform, model }: NoteCtx): string {
   const dispatch = isDispatchOnly(cwd);
   const docs = route === "session" ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : (route === "agent" ? AGENT_HEAD : "") + docsRuleLine(root, dispatch);
@@ -66,8 +66,10 @@ export function workerNote({ route, cwd, root, platform, model }: NoteCtx): stri
   const reached = route === "session" ? true : rulesReached(route, platform, state, record);
   const files = route === "agent" && reached ? nativeRuleFiles(root, state, record, (n) => moduleOn(n)) : [];
   const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
-  const sandbox = platformAdapter(platform).sandboxed ? SANDBOX_LINE : "";
-  const lines = [docs, route === "paste" ? projectLine(cwd ?? undefined) : "", fallback, caps, sandbox].filter(Boolean).join("\n");
+  const adapter = platformAdapter(platform);
+  const sandbox = adapter.sandboxed ? SANDBOX_LINE : "";
+  const extra = adapter.workerNoteLines ?? [];
+  const lines = [docs, route === "paste" ? projectLine(cwd ?? undefined) : "", fallback, caps, sandbox, ...extra].filter(Boolean).join("\n");
   if (route === "session") return lines;
   const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
   if (!rules.length) return lines;

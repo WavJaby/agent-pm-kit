@@ -104,6 +104,7 @@ export interface Platform {
   readonly tools: Readonly<Record<ToolKind, readonly string[]>>;
   readonly sessionEnv: string;
   readonly sandboxed: boolean;
+  readonly workerNoteLines?: readonly string[];
   replyIsRead(env?: NodeJS.ProcessEnv): boolean;
   configDir(env?: NodeJS.ProcessEnv): string;
   ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };

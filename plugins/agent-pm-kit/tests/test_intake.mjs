@@ -155,6 +155,39 @@ test("intakeBlock logs via hookError and emits one-line manual-command warning o
   assert.match(errs[1].msg, /timed out/);
 }));
 
+test("intakeBlock appends trailing More nodes command line and counts it within maxChars budget", () => withTempHome(async ({ home }) => {
+  const moreRe = /\n\nMore nodes: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort <id\.\.\.>$/;
+  const b1 = "node a.md#S1 section L1-10\nread: Read a.md offset=1 limit=10";
+  const b2 = "node b.md#S2 section L1-20\n" + "1 out link y.md\n".repeat(20).trimEnd();
+  const raw = `${b1}\n\n${b2}\n`;
+
+  const fit = await intakeBlock({
+    root: PLUGIN,
+    cwd: home,
+    nodes: ["a.md#S1", "b.md#S2"],
+    task: "t-more-fit",
+    run: async () => ({ status: 0, stdout: raw, stderr: "", timedOut: false, error: null }),
+  });
+  assert.match(fit, moreRe);
+  assert.ok(fit.length <= INTAKE_BODY_MAX);
+
+  // Tight cap: body + trailing More nodes line must stay <= cap, overflowing raw to .tmp/<task>/intake.txt.
+  const moreLine = fit.split("\n").at(-1);
+  const cap = b1.length + moreLine.length + 180;
+  const packed = await intakeBlock({
+    root: PLUGIN,
+    cwd: home,
+    nodes: ["a.md#S1", "b.md#S2"],
+    task: "t-more-over",
+    maxChars: cap,
+    run: async () => ({ status: 0, stdout: raw, stderr: "", timedOut: false, error: null }),
+  });
+  assert.ok(packed.length <= cap, `${packed.length} > ${cap}`);
+  assert.match(packed, moreRe);
+  assert.match(packed, /Intake omitted \(b\.md#S2\)\./);
+  assert.equal(fs.readFileSync(path.join(home, ".tmp", "t-more-over", "intake.txt"), "utf8"), raw);
+}));
+
 test("intake hook: PM sessions and non-brief prompts exit fast with zero Python spawns", () => withHome(({ home, state, run, write }) => {
   // Point tools.json uv at a non-existent path: any Python spawn would log a hookError.
   write(".agent-pm-kit/tools.json", { uv: path.join(home, "missing-uv-binary") });
@@ -185,10 +218,12 @@ test("intake hook: Claude UserPromptSubmit (first prompt once-only), Codex Sessi
   const c1 = run(hook("intake.mjs"), [], { input: ups, platform: "claude" });
   assert.equal(c1.rc, 0, c1.err);
   const c1Ctx = JSON.parse(c1.out).hookSpecificOutput.additionalContext;
+  const moreRe = /\n\nMore nodes: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort <id\.\.\.>$/;
   assert.ok(c1Ctx.length <= NOTE_MAX);
   assert.match(c1Ctx, /^\[hook:intake -> Worker; not from the Manager\]\n/);
   assert.match(c1Ctx, /node README\.md#S1 section/);
   assert.match(c1Ctx, /node guide\.md#G1 section/);
+  assert.match(c1Ctx, moreRe);
   assert.equal(fs.readFileSync(path.join(repo, ".tmp", "t-multi", "state.md"), "utf8"), "prior state\n");
   assert.match(fs.readFileSync(path.join(repo, ".git", "info", "exclude"), "utf8"), /^\/\.tmp\/$/m);
 
@@ -205,6 +240,7 @@ test("intake hook: Claude UserPromptSubmit (first prompt once-only), Codex Sessi
   const cxCtx = JSON.parse(cx.out).hookSpecificOutput.additionalContext;
   assert.ok(cxCtx.length <= NOTE_MAX);
   assert.match(cxCtx, /node README\.md#S1 section/);
+  assert.match(cxCtx, moreRe);
   const cxUps = run(hook("intake.mjs"), [], {
     input: { session_id: SID, cwd: repo, hook_event_name: "UserPromptSubmit", prompt: brief },
     platform: "codex",
@@ -221,6 +257,7 @@ test("intake hook: Claude UserPromptSubmit (first prompt once-only), Codex Sessi
   const agyCtx = JSON.parse(agy.out).injectSteps[0].systemMessage.systemMessage;
   assert.ok(agyCtx.length <= NOTE_MAX);
   assert.match(agyCtx, /node README\.md#S1 section/);
+  assert.match(agyCtx, moreRe);
   const agyPre = run(hook("intake.mjs"), [], {
     input: { hookEventName: "PreInvocation", invocationNum: 0, conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: repo, lastUserInput: brief },
     platform: "antigravity",

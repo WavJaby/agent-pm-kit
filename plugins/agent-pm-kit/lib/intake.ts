@@ -150,11 +150,15 @@ export function packIntake(rawOutput: string, nodes: readonly string[], { maxCha
   return `${head}\n\n${ft}`;
 }
 
-/** Run `docs_graph.py around --best-effort <nodes...>` once, pack to `maxChars`, or log via `hookError` and return a one-line warning naming the manual command. */
+function graphAroundCmd(root: string, args: string): string {
+  return uvRun(pluginTools(root).docsGraphPy, `around --best-effort ${args}`);
+}
+
+/** Run `docs_graph.py around --best-effort <nodes...>` once, pack to `maxChars` (including the trailing `More nodes:` line), or log via `hookError` and return a one-line warning naming the manual command. */
 export async function intakeBlock({ root, cwd, nodes, task, maxChars = INTAKE_BODY_MAX, timeoutMs = INTERNAL_TIMEOUT_MS, run = runToolBounded }: IntakeOptions): Promise<string> {
   if (!nodes.length) return "";
   const script = pluginTools(root).docsGraphPy;
-  const manual = uvRun(script, `around --best-effort ${nodes.join(" ")}`);
+  const manual = graphAroundCmd(root, nodes.join(" "));
   let res: RunResult;
   try {
     res = await run(script, ["around", "--best-effort", ...nodes], { cwd: cwd || undefined, timeoutMs });
@@ -173,7 +177,11 @@ export async function intakeBlock({ root, cwd, nodes, task, maxChars = INTAKE_BO
     return `Intake failed (${detail}). Run manually: ${manual}`;
   }
   if (!res.stdout.trim()) return "";
-  return packIntake(res.stdout, nodes, { maxChars, cwd, task });
+  const more = `More nodes: ${graphAroundCmd(root, "<id...>")}`;
+  const budget = maxChars - more.length - 2;
+  if (budget <= 0) return more.slice(0, Math.max(0, maxChars));
+  const packed = packIntake(res.stdout, nodes, { maxChars: budget, cwd, task });
+  return `${packed}\n\n${more}`;
 }
 
 function claimMarker(name: string, content = ""): boolean {
@@ -211,7 +219,7 @@ async function handleSubagentStart(root: string, ev: HookEvent): Promise<void> {
     }
   }
   ensureTmpExclude(ev.cwd);
-  const manual = uvRun(pluginTools(root).docsGraphPy, "around --best-effort <ids...>");
+  const manual = graphAroundCmd(root, "<ids...>");
   addContext(ev, sticky("intake", WORKER, `Intake not injected, run it yourself: ${manual}`));
 }
 

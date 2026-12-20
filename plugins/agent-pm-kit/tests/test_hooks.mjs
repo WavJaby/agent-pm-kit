@@ -90,8 +90,9 @@ test("session-note: Worker notes (SessionStart, SubagentStart) and PM notes carr
   assert.equal(lines(startPayload(home)).filter((l) => l.startsWith("Intake command:")).length, 0);
 }));
 
-test("session-note: sandbox-exit line appears on sandboxed platforms (antigravity, codex) and not on claude", () => withHome(({ home, run }) => {
+test("session-note: sandbox-exit line appears on sandboxed platforms (antigravity, codex) and not on claude; WSL line appears on antigravity only", () => withHome(({ home, run }) => {
   const sandboxLine = /^Sandbox: commands that read or write outside your worktree .*rules section Reach\); make it, never skip the command\.$/m;
+  const wslLine = /^WSL: run WSL commands as `wsl\.exe -d <distro> -e \.\.\.` with the sandbox-exit request; read WSL files the same way \(`wsl\.exe -d <distro> -e cat <linux path>`\), never with the file-read tool on a `\\\\wsl\.localhost\\` path \(it prompts the manager\)\.$/m;
   const agy = run(hook("session-note.mjs"), ["--platform", "antigravity"], {
     input: { hookEventName: "SessionStart", conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, lastUserInput: "Role: implementer\nTask: x" },
     platform: null,
@@ -99,6 +100,9 @@ test("session-note: sandbox-exit line appears on sandboxed platforms (antigravit
   assert.equal(agy.rc, 0, agy.err);
   const agyText = JSON.parse(agy.out).injectSteps[0].systemMessage.systemMessage;
   assert.match(agyText, sandboxLine);
+  assert.match(agyText, wslLine);
+  const agyLines = agyText.split("\n");
+  assert.equal(agyLines.findIndex((l) => wslLine.test(l)), agyLines.findIndex((l) => sandboxLine.test(l)) + 1);
 
   const codex = run(hook("session-note.mjs"), ["--platform", "codex"], {
     input: { session_id: SID, cwd: home, hook_event_name: "SessionStart", source: "startup", prompt: "Role: implementer\nTask: x" },
@@ -107,12 +111,16 @@ test("session-note: sandbox-exit line appears on sandboxed platforms (antigravit
   assert.equal(codex.rc, 0, codex.err);
   const codexText = JSON.parse(codex.out).hookSpecificOutput.additionalContext;
   assert.match(codexText, sandboxLine);
+  assert.doesNotMatch(codexText, wslLine);
+  assert.doesNotMatch(codexText, /wsl\.localhost/);
 
   const claude = run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1" }) });
   assert.equal(claude.rc, 0, claude.err);
   const claudeText = JSON.parse(claude.out).hookSpecificOutput.additionalContext;
   assert.doesNotMatch(claudeText, sandboxLine);
   assert.doesNotMatch(claudeText, /sandbox-exit/);
+  assert.doesNotMatch(claudeText, wslLine);
+  assert.doesNotMatch(claudeText, /wsl\.localhost/);
 }));
 
 test("session-note dispatch-only (state store on, layout: off): a Worker gets no project-docs and no @@ notes; a full project keeps the project-docs line", () => withHome(({ home, run, write }) => {

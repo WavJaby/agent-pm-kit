@@ -9,6 +9,10 @@ import { PLATFORM_SESSION_ENV, type DispatchedPlatform, type HookEvent, type Hoo
 
 export const sessionEnv = PLATFORM_SESSION_ENV.antigravity;
 export const sandboxed = true;
+// Antigravity's file-read tool prompts the manager on \\wsl.localhost\ paths; run_command with the sandbox-exit request does not.
+export const workerNoteLines: readonly string[] = [
+  "WSL: run WSL commands as `wsl.exe -d <distro> -e ...` with the sandbox-exit request; read WSL files the same way (`wsl.exe -d <distro> -e cat <linux path>`), never with the file-read tool on a `\\\\wsl.localhost\\` path (it prompts the manager).",
+];
 
 // dispatch-native is empty (S2 K2 decision 3). T3 MCP tools arrive direct (`mcp_t3-code_<tool>`), via `mcp_t3-code_tool_call`, or wrapped (`call_mcp_tool` -> `ServerName: "t3-code"`).
 // `call_mcp_tool` and `mcp_t3-code_tool_call` sit in every T3 kind so hook-run's matcher translation forwards them; resolveTool inspects their args and unwraps the inner input.
@@ -293,4 +297,4 @@ export const editHooksAtPostToolUse = true;
 export const projectRulesByHook = false;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { projectRulesByHook, editHooksAtPostToolUse, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { projectRulesByHook, editHooksAtPostToolUse, sandboxed, workerNoteLines, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt };
