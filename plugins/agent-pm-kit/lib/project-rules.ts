@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { hookError } from "./hook-errors.ts";
-import { NAME } from "./paths.ts";
+import { DOCS_TABLE, findRoot, NAME, projectRoot } from "./paths.ts";
 import { dispatchedPlatform, readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
 import { NOTE_MAX, fitRules } from "./rules.ts";
@@ -184,12 +184,9 @@ export function generate(root: string, { check = false }: { check?: boolean } = 
   return out;
 }
 
-// The session's own checkout: the nearest dir with a .git entry, a linked worktree's file included (never remapped to main: each checkout's rules are its own).
+// The session's own checkout: nearest dir with .git (linked worktrees keep their own root; docs/.agent's own .git excluded by findRoot), else projectRoot (non-git host folder), else cwd.
 function checkoutRoot(dir: string): string {
-  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
-    if (fs.existsSync(path.join(d, ".git"))) return d;
-    if (path.dirname(d) === d) return path.resolve(dir);
-  }
+  return findRoot(dir, [DOCS_TABLE.ROOT_MARKERS[1]]) ?? projectRoot(dir) ?? path.resolve(dir);
 }
 
 /** SessionStart hook (hooks.json startup|clear|compact): PM and worker alike; silent on a platform that reads the rules from files. */

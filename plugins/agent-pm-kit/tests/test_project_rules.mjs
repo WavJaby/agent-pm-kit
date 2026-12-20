@@ -172,3 +172,38 @@ test("Codex hook: rules past the note limit are named to be read first, never cu
   assert.ok(text.length <= 9000, String(text.length));
   assert.match(text, /\n\nshort\n\nRules past the note limit, read first: \.agents\/AGENTS\.md$/);
 }));
+
+test("non-git host folder: subdir and docs/.agent (with own .git) resolve to the project root via shared resolver", () => withHome((h) => {
+  const root = path.join(h.home, "host-proj");
+  const at = (rel) => path.join(root, rel);
+  const put = (rel, text) => h.write(path.join("host-proj", rel), text);
+  put("CLAUDE.md", "# host\n");
+  put("docs/.agent/.git/HEAD", "ref: refs/heads/main\n");
+  put("docs/.agent/plan/a.md", "plan\n");
+  put(".agents/AGENTS.md", "# Project\n\n- build with make\n");
+  for (const [name, text] of Object.entries(RULES)) put(`.agents/rules/${name}`, text);
+  put(".agents/skills/alpha/SKILL.md", SKILL_A);
+  put(".agents/skills/beta/SKILL.md", SKILL_B);
+  put("scripts/env/setup.ps1", "# env\n");
+
+  assert.equal(codexHook(h, at("scripts/env")), hookText(root));
+  assert.equal(codexHook(h, at("docs/.agent")), hookText(root));
+  assert.equal(codexHook(h, at("docs/.agent/plan")), hookText(root));
+
+  // CLI without explicit ROOT from a subdir or docs/.agent also targets the project root
+  const r = h.run(CLI, ["--check"], { cwd: at("scripts/env") });
+  assert.equal(r.rc, 1, r.err);
+  assert.deepEqual(JSON.parse(r.out).written, [".claude/CLAUDE.md", ".claude/skills/alpha/SKILL.md", ".claude/skills/beta/SKILL.md", ".claude/.project-rules.json"]);
+  const r2 = h.run(CLI, ["--check"], { cwd: at("docs/.agent/plan") });
+  assert.equal(r2.rc, 1, r2.err);
+  assert.deepEqual(JSON.parse(r2.out).written, [".claude/CLAUDE.md", ".claude/skills/alpha/SKILL.md", ".claude/skills/beta/SKILL.md", ".claude/.project-rules.json"]);
+}));
+
+test("git repo: cwd inside docs/.agent (own .git) still resolves to the outer checkout root", fixture((h) => {
+  const { root, at, sources, put } = h;
+  sources();
+  put("docs/.agent/.git/HEAD", "ref: refs/heads/main\n");
+  put("docs/.agent/plan/a.md", "plan\n");
+  assert.equal(codexHook(h, at("docs/.agent")), hookText(root));
+  assert.equal(codexHook(h, at("docs/.agent/plan")), hookText(root));
+}));

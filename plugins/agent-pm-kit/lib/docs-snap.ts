@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { generate } from "./project-rules.ts";
-import { DOCS_TABLE, LOCK_STALE_MS, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
+import { DOCS_TABLE, LOCK_STALE_MS, findRoot, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 import { RULE_REPOS, privateRepos } from "./worktree-set.ts";
@@ -53,10 +53,20 @@ function staleLock(lock: string, ev: HookEvent): void {
 }
 
 // The repos of the main checkout to snap, in REPO_ORDER. The corpus is taken as is (no listing: an unmigrated project pays nothing extra).
-// .agents and .claude need privateRepos: a repo that gained a remote, or is not ignored, is not the kit's. A failed listing: the corpus alone, one row.
-function snapRepos(main: string): string[] {
+// .agents and .claude need privateRepos when main is in a git repo (ignored + own .git dir + no remote), or a disk check (.git dir + no remote) under a non-git host root. A failed listing: the corpus alone, one row.
+function snapRepos(main: string, deadline: number): string[] {
   const present = REPO_ORDER.filter((p) => existsSync(join(main, p, ".git")));
   if (present.every((p) => p === CORPUS)) return present;
+  if (findRoot(main, [DOCS_TABLE.ROOT_MARKERS[1]]) === null) {
+    return present.filter((p) => {
+      if (p === CORPUS) return true;
+      const dir = join(main, p);
+      try { if (!statSync(join(dir, ".git")).isDirectory()) return false; } catch { return false; }
+      const r = git(dir, ["remote"], deadline);
+      if (failed(r)) { hookError("docs-snap", new Error(`remote (${p}): ${r.error?.message ?? (String(r.stderr ?? "").trim() || `exit ${r.status}`)}`)); return false; }
+      return r.stdout.trim() === "";
+    });
+  }
   try {
     const listed = privateRepos(main);
     return present.filter((p) => p === CORPUS || listed.includes(p));
@@ -97,7 +107,7 @@ function snap(ev: HookEvent): void {
   if (!root) return;
   const main = projectStateRoot(root); // the main checkout: the ledger and the kit's repos are written there from any checkout
   const deadline = Date.now() + BUDGET_MS;
-  const repos = snapRepos(main);
+  const repos = snapRepos(main, deadline);
   for (const p of repos) {
     if (Date.now() >= deadline) {
       hookError("docs-snap", new Error(`budget ${BUDGET_MS} ms spent: ${p} and later repos not snapped this turn`));

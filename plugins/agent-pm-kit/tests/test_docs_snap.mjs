@@ -278,3 +278,39 @@ test("no .claude repo: an .agents commit writes nothing under .claude; the code 
   assert.equal(fs.existsSync(path.join(proj, ".claude")), false);
   assert.equal(git(".", "status", "--porcelain"), "");
 }));
+
+test("non-git host folder: docs/.agent, .agents and .claude snap without parent git ls-files; .claude regenerates and commits; a repo with a remote is skipped", () => withHome(({ home, write, run, state }) => {
+  const env = gitEnv(home);
+  const git = (dir, ...args) => {
+    const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const proj = path.join(home, "host-proj");
+  write("host-proj/CLAUDE.md", "# host\n");
+  write("host-proj/docs/.agent/plan/a.md", "plan v1\n");
+  write("host-proj/.agents/AGENTS.md", "rules v1\n");
+  write("host-proj/.claude/.gitignore", "settings.local.json\n");
+  for (const p of ["docs/.agent", ".agents", ".claude"]) {
+    git(path.join(proj, p), "init", "-q");
+    git(path.join(proj, p), "add", "-A");
+    git(path.join(proj, p), "commit", "-q", "-m", "baseline");
+  }
+  write("host-proj/docs/.agent/plan/a.md", "plan v2\n");
+  write("host-proj/.agents/AGENTS.md", "rules v2\n");
+  const r = snapRun(run, home, stopPayload(home, { cwd: proj }));
+  assert.deepEqual([r.rc, r.out, r.err], [0, "", ""]);
+  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false, "no hook error on non-git parent");
+  assert.equal(git(path.join(proj, "docs/.agent"), "log", "-1", "--format=%B"), `docs(snap): ${SID} plan`);
+  assert.equal(git(path.join(proj, ".agents"), "log", "-1", "--format=%B"), `docs(snap): ${SID} AGENTS.md`);
+  assert.equal(git(path.join(proj, ".claude"), "log", "-1", "--format=%B"), `docs(snap): ${SID} CLAUDE.md`);
+  assert.match(fs.readFileSync(path.join(proj, ".claude", "CLAUDE.md"), "utf8"), /^@\.\.\/\.agents\/AGENTS\.md$/m);
+  for (const p of ["docs/.agent", ".agents", ".claude"]) assert.equal(git(path.join(proj, p), "status", "--porcelain"), "", p);
+
+  // .agents with a remote is not auto-snapped
+  git(path.join(proj, ".agents"), "remote", "add", "origin", "https://example.invalid/agents.git");
+  write("host-proj/.agents/AGENTS.md", "rules v3\n");
+  const r2 = snapRun(run, home, stopPayload(home, { cwd: proj }));
+  assert.deepEqual([r2.rc, r2.out, r2.err], [0, "", ""]);
+  assert.equal(git(path.join(proj, ".agents"), "rev-list", "--count", "HEAD"), "2");
+}));
