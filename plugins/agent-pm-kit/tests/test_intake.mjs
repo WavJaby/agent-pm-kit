@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Intake hook tests: packing + overflow to .tmp/<task>/intake.txt, git info/exclude, state-note seeding, failure/timeout diagnostics, all 3 platforms + Claude native Agent (single match + ambiguous deferred PreToolUse) + codex workerNote paste.
+// Intake hook tests: packing + overflow to .tmp/<task>/intake.txt, git info/exclude, state-note seeding, failure/timeout diagnostics, all 3 platforms + Claude native Agent (single match incl. with tool_result, ambiguous batch fallback, older batch ignored) + codex workerNote paste.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -229,21 +229,30 @@ test("intake hook: Claude UserPromptSubmit (first prompt once-only), Codex Sessi
   assert.equal(agyPre.out, "");
 }));
 
-test("intake hook: Claude native Agent SubagentStart (single unclaimed match + ambiguous >1 deferred to PreToolUse)", () => withHome(({ home, run, write }) => {
+test("intake hook: Claude native Agent SubagentStart (single with tool_result, ambiguous batch manual line, older batch ignored)", () => withHome(({ home, run, write }) => {
   const repo = initProject(path.join(home, "proj"));
   const brief1 = "Role: implementer\nTask: sub-one\nNodes: docs/.agent/README.md#S1\n";
   const brief2 = "Role: implementer\nTask: sub-two\nNodes: docs/.agent/guide.md#G1\n";
 
-  // Single unclaimed pending Agent tool_use -> SubagentStart claims and emits intake directly.
-  const parentSingle = write("parent-single.jsonl", JSON.stringify({
-    type: "assistant",
-    message: {
-      role: "assistant",
-      content: [{ type: "tool_use", id: "toolu_single_1", name: "Agent", input: { subagent_type: "agent-pm-kit:implementer", prompt: brief1 } }],
-    },
-  }) + "\n");
+  // 1) Single dispatch with tool_result already present (background Agent "launched" before SubagentStart) -> delivered.
+  const parentWithResult = write("parent-with-result.jsonl", [
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "toolu_bg_1", name: "Agent", input: { subagent_type: "agent-pm-kit:implementer", prompt: brief1 } }],
+      },
+    }),
+    JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "toolu_bg_1", content: "launched" }],
+      },
+    }),
+  ].join("\n") + "\n");
   const singleRes = run(hook("intake.mjs"), [], {
-    input: { session_id: SID, transcript_path: parentSingle, cwd: repo, hook_event_name: "SubagentStart", agent_id: "ag-single", agent_type: "agent-pm-kit:implementer" },
+    input: { session_id: SID, transcript_path: parentWithResult, cwd: repo, hook_event_name: "SubagentStart", agent_id: "ag-single", agent_type: "agent-pm-kit:implementer" },
     platform: "claude",
   });
   assert.equal(singleRes.rc, 0, singleRes.err);
@@ -251,7 +260,7 @@ test("intake hook: Claude native Agent SubagentStart (single unclaimed match + a
   assert.ok(singleCtx.length <= NOTE_MAX);
   assert.match(singleCtx, /node README\.md#S1 section/);
 
-  // Ambiguous (>1 unclaimed pending Agent tool_use of same type) -> SubagentStart defers, first PreToolUse reads agent-<agent_id>.jsonl.
+  // 2) Two same-type in one batch -> emits one sticky manual-intake line.
   const parentAmbig = write("parent-ambig.jsonl", JSON.stringify({
     type: "assistant",
     message: {
@@ -262,45 +271,40 @@ test("intake hook: Claude native Agent SubagentStart (single unclaimed match + a
       ],
     },
   }) + "\n");
-  const subStart = run(hook("intake.mjs"), [], {
+  const ambigRes = run(hook("intake.mjs"), [], {
     input: { session_id: SID, transcript_path: parentAmbig, cwd: repo, hook_event_name: "SubagentStart", agent_id: "ag-two", agent_type: "agent-pm-kit:implementer" },
     platform: "claude",
   });
-  assert.equal(subStart.rc, 0, subStart.err);
-  assert.equal(subStart.out, ""); // deferred
+  assert.equal(ambigRes.rc, 0, ambigRes.err);
+  const ambigCtx = JSON.parse(ambigRes.out).hookSpecificOutput.additionalContext;
+  assert.match(ambigCtx, /^\[hook:intake -> Worker; not from the Manager\]\nIntake not injected, run it yourself: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort <ids\.\.\.>$/);
 
-  // Write the subagent's own transcript at <parent dir>/<session_id>/subagents/agent-<agent_id>.jsonl.
-  write(path.join(SID, "subagents", "agent-ag-two.jsonl"), JSON.stringify({
-    type: "user",
-    message: { role: "user", content: brief2 },
-  }) + "\n");
-
-  const pre1 = run(hook("intake.mjs"), [], {
-    input: { session_id: SID, transcript_path: parentAmbig, cwd: repo, hook_event_name: "PreToolUse", agent_id: "ag-two", agent_type: "agent-pm-kit:implementer", tool_name: "Read", tool_input: { file_path: "a.txt" } },
+  // 3) Older batch's unclaimed tool_use is ignored when a newer assistant record holds a matching Agent tool_use.
+  const parentOlderIgnored = write("parent-older.jsonl", [
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "toolu_old_unclaimed", name: "Agent", input: { subagent_type: "agent-pm-kit:implementer", prompt: brief1 } }],
+      },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "toolu_new_1", name: "Agent", input: { subagent_type: "agent-pm-kit:implementer", prompt: brief2 } }],
+      },
+    }),
+  ].join("\n") + "\n");
+  const newerRes = run(hook("intake.mjs"), [], {
+    input: { session_id: SID, transcript_path: parentOlderIgnored, cwd: repo, hook_event_name: "SubagentStart", agent_id: "ag-new", agent_type: "agent-pm-kit:implementer" },
     platform: "claude",
   });
-  assert.equal(pre1.rc, 0, pre1.err);
-  const pre1Ctx = JSON.parse(pre1.out).hookSpecificOutput.additionalContext;
-  assert.equal(JSON.parse(pre1.out).hookSpecificOutput.hookEventName, "PreToolUse");
-  assert.ok(pre1Ctx.length <= NOTE_MAX);
-  assert.match(pre1Ctx, /node guide\.md#G1 section/);
-
-  // Second PreToolUse in the same subagent is a silent no-op.
-  const pre2 = run(hook("intake.mjs"), [], {
-    input: { session_id: SID, transcript_path: parentAmbig, cwd: repo, hook_event_name: "PreToolUse", agent_id: "ag-two", agent_type: "agent-pm-kit:implementer", tool_name: "Read", tool_input: { file_path: "b.txt" } },
-    platform: "claude",
-  });
-  assert.equal(pre2.rc, 0, pre2.err);
-  assert.equal(pre2.out, "");
-
-  // Ambiguous SubagentStart without agent_id -> emits one-line warning naming manual command.
-  const noId = run(hook("intake.mjs"), [], {
-    input: { session_id: SID, transcript_path: parentAmbig, cwd: repo, hook_event_name: "SubagentStart", agent_type: "agent-pm-kit:implementer" },
-    platform: "claude",
-  });
-  assert.equal(noId.rc, 0, noId.err);
-  const noIdCtx = JSON.parse(noId.out).hookSpecificOutput.additionalContext;
-  assert.match(noIdCtx, /Intake skipped \(ambiguous subagent dispatch without agent_id\)\. Run manually:/);
+  assert.equal(newerRes.rc, 0, newerRes.err);
+  const newerCtx = JSON.parse(newerRes.out).hookSpecificOutput.additionalContext;
+  assert.ok(newerCtx.length <= NOTE_MAX);
+  assert.match(newerCtx, /node guide\.md#G1 section/);
+  assert.doesNotMatch(newerCtx, /node README\.md#S1 section/);
 }));
 
 test("worker-run workerNote (codex paste) embeds packed intake block", () => withTempHome(async ({ home }) => {

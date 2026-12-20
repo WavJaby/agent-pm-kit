@@ -6,7 +6,7 @@ import path from "node:path";
 import { parseBrief } from "./brief.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, pluginTools, projectRoot, projectStateRoot, stateNotePath, stateRoot, uvRun } from "./paths.ts";
-import { claudeTranscript, pendingAgentDispatches, subagentTranscriptPath } from "./platform/claude-transcript.ts";
+import { latestAgentDispatches } from "./platform/claude-transcript.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 import { pluginRoot } from "./plugin-root.ts";
@@ -197,29 +197,12 @@ async function deliver(root: string, ev: HookEvent, cwd: string | null | undefin
   if (body) addContext(ev, sticky("intake", WORKER, body));
 }
 
-function deferToPreToolUse(ev: HookEvent, root: string): void {
-  ensureTmpExclude(ev.cwd);
-  const agentId = ev.subagent?.id;
-  if (!safeToken(agentId)) {
-    const manual = uvRun(pluginTools(root).docsGraphPy, "around --best-effort <ids...>");
-    addContext(ev, sticky("intake", WORKER, `Intake skipped (ambiguous subagent dispatch without agent_id). Run manually: ${manual}`));
-    return;
-  }
-  const file = path.join(cacheDir(), `defer-${agentId}`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({
-    parentTranscript: ev.transcript?.ref ?? null,
-    sessionId: ev.sessionId ?? null,
-    cwd: ev.cwd ?? null,
-  }), "utf8");
-}
-
 async function handleSubagentStart(root: string, ev: HookEvent): Promise<void> {
   if (ev.platform !== "claude") return;
   const agentType = ev.subagent?.type;
   if (!agentType || !agentType.startsWith(AGENT_PREFIX)) return;
-  const pending = pendingAgentDispatches(ev.transcript?.ref, agentType);
-  const unclaimed = pending.filter((c) => safeToken(c.id) && !fs.existsSync(path.join(cacheDir(), `tool-${c.id}`)));
+  const batch = latestAgentDispatches(ev.transcript?.ref, agentType);
+  const unclaimed = batch.filter((c) => safeToken(c.id) && !fs.existsSync(path.join(cacheDir(), `tool-${c.id}`)));
   if (unclaimed.length === 1) {
     const pick = unclaimed[0]!;
     if (claimMarker(`tool-${pick.id}`, ev.subagent?.id ?? "")) {
@@ -227,27 +210,9 @@ async function handleSubagentStart(root: string, ev: HookEvent): Promise<void> {
       return;
     }
   }
-  deferToPreToolUse(ev, root);
-}
-
-async function handlePreToolUse(root: string, ev: HookEvent): Promise<void> {
-  if (ev.platform !== "claude") return;
-  const agentId = ev.subagent?.id;
-  if (!safeToken(agentId)) return;
-  const deferFile = path.join(cacheDir(), `defer-${agentId}`);
-  let raw: string;
-  try { raw = fs.readFileSync(deferFile, "utf8"); } catch (e) { if (errorCode(e) === "ENOENT") return; throw e; }
-  try { fs.unlinkSync(deferFile); } catch (e) { if (errorCode(e) === "ENOENT") return; throw e; }
-  let saved: { parentTranscript?: string | null; sessionId?: string | null; cwd?: string | null } = {};
-  try { saved = JSON.parse(raw); } catch { }
-  const subPath = subagentTranscriptPath(saved.parentTranscript ?? ev.transcript?.ref, saved.sessionId ?? ev.sessionId, agentId);
-  const prompt = subPath ? claudeTranscript(subPath).firstPrompt() : undefined;
-  if (!prompt) {
-    const manual = uvRun(pluginTools(root).docsGraphPy, "around --best-effort <ids...>");
-    addContext(ev, sticky("intake", WORKER, `Intake skipped (subagent prompt unavailable). Run manually: ${manual}`));
-    return;
-  }
-  await deliver(root, ev, ev.cwd ?? saved.cwd, stripSenderHeader(prompt));
+  ensureTmpExclude(ev.cwd);
+  const manual = uvRun(pluginTools(root).docsGraphPy, "around --best-effort <ids...>");
+  addContext(ev, sticky("intake", WORKER, `Intake not injected, run it yourself: ${manual}`));
 }
 
 export async function main(entryUrl: string, platform: PlatformName): Promise<void> {
@@ -256,10 +221,6 @@ export async function main(entryUrl: string, platform: PlatformName): Promise<vo
     const ev = readHookEvent(platform);
     if (ev.event === "SubagentStart") {
       await handleSubagentStart(root, ev);
-      return;
-    }
-    if (ev.event === "PreToolUse") {
-      await handlePreToolUse(root, ev);
       return;
     }
     if (ev.event === "SessionStart") {

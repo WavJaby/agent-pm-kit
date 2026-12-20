@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Claude Code JSONL transcript reader (adapter implementation of Transcript).
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { ATTACH_BOILERPLATE, T3_HEADER, T3_INJECTED, T3_OTHER_HEADER, citationParts } from "../sticky.ts";
 import type { CompactState, Completion, HookEvent, ManagerMessage, MessageParts, Notice, Transcript } from "./types.ts";
@@ -291,41 +291,27 @@ export function compactState(path: string, thread: string): CompactState {
   return { queued: false, boundary: null };
 }
 
-const SAFE_TOKEN = /^[A-Za-z0-9._-]+$/;
-
-/** Pending Agent tool_use calls in a parent Claude transcript matching `agentType` (no tool_result yet), in transcript order. */
-export function pendingAgentDispatches(transcriptPath: string | null | undefined, agentType: string): Array<{ id: string; prompt: string }> {
+/** Agent tool_use calls matching `agentType` in the last assistant record that holds any such call (ignoring tool_result ordering), in block order. */
+export function latestAgentDispatches(transcriptPath: string | null | undefined, agentType: string): Array<{ id: string; prompt: string }> {
   if (!transcriptPath || !agentType) return [];
   let text: string;
   try { text = readFileSync(transcriptPath, "utf8"); } catch { return []; }
-  const calls: Array<{ id: string; prompt: string }> = [];
-  const completed = new Set<string>();
-  for (const l of text.split("\n")) {
-    if (!l.includes('"tool_use"') && !l.includes('"tool_result"')) continue;
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (!l.includes('"tool_use"') || !l.includes('"Agent"')) continue;
     let o: TranscriptRecord;
     try { o = JSON.parse(l); } catch { continue; }
-    const content = o?.message?.content;
-    if (!Array.isArray(content)) continue;
-    if (o.type === "assistant") {
-      for (const b of content) {
-        if (b?.type === "tool_use" && b.name === "Agent" && typeof b.id === "string" && b.input?.subagent_type === agentType && typeof b.input?.prompt === "string") {
-          calls.push({ id: b.id, prompt: b.input.prompt });
-        }
-      }
-    } else if (o.type === "user") {
-      for (const b of content) {
-        if (b?.type === "tool_result" && typeof b.tool_use_id === "string") completed.add(b.tool_use_id);
+    if (o?.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
+    const batch: Array<{ id: string; prompt: string }> = [];
+    for (const b of o.message.content) {
+      if (b?.type === "tool_use" && b.name === "Agent" && typeof b.id === "string" && b.input?.subagent_type === agentType && typeof b.input?.prompt === "string") {
+        batch.push({ id: b.id, prompt: b.input.prompt });
       }
     }
+    if (batch.length) return batch;
   }
-  return calls.filter((c) => !completed.has(c.id));
-}
-
-/** Path of a Claude native subagent's own JSONL transcript: `<parent transcript dir>/<sessionId>/subagents/agent-<agentId>.jsonl`; null if any token is missing or unsafe. */
-export function subagentTranscriptPath(parentTranscriptPath: string | null | undefined, sessionId: string | null | undefined, agentId: string | null | undefined): string | null {
-  if (!parentTranscriptPath || !sessionId || !agentId) return null;
-  if (!SAFE_TOKEN.test(sessionId) || !SAFE_TOKEN.test(agentId)) return null;
-  return join(dirname(parentTranscriptPath), sessionId, "subagents", `agent-${agentId}.jsonl`);
+  return [];
 }
 
 /** Claude Code Transcript handle for one JSONL path. */

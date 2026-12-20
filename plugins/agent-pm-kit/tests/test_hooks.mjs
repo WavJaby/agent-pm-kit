@@ -712,7 +712,6 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["PostToolUse", "Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel|mcp__t3-code__t3_pending_request|mcp__t3-code__t3_thread_send", "dispatch-log.mjs", ["post-tool"]],
     ["PreToolUse", "Agent|mcp__t3-code__delegate_task", "dispatch-log.mjs", ["pre-tool"]],
     ["PreToolUse", "Edit|Write|MultiEdit", "notes-context.mjs", []],
-    ["PreToolUse", null, "intake.mjs", []],
     ["Stop", null, "notes-stop.mjs", []],
     ["Stop", null, "last-stop.mjs", []],
     ["Stop", null, "dispatch-log.mjs", ["stop"]],

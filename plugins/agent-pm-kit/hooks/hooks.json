@@ -113,11 +113,6 @@
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/project-docs/hooks/notes-context.mjs", "--platform", "claude"], "timeout": 130 }
         ]
-      },
-      {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/intake.mjs", "--platform", "claude"], "timeout": 45 }
-        ]
       }
     ],
     "Stop": [
