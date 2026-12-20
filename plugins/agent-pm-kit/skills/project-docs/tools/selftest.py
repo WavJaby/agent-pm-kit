@@ -4729,7 +4729,7 @@ def js_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
@@ -4737,17 +4737,24 @@ LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar",
 AROUND_SPAWNS_COUNT = """import runpy, subprocess, sys
 tools, tool, *rest = sys.argv[1:]
 sys.path.insert(0, tools)
+import docs_links
 spawns = [0]
+resolved = []
+real_resolve = docs_links.resolve
 real_run = subprocess.run
+def tracked_resolve(code, docs, *a, **k):
+    resolved.extend(docs)
+    return real_resolve(code, docs, *a, **k)
 def counted(*a, **k):
     spawns[0] += 1
     return real_run(*a, **k)
+docs_links.resolve = tracked_resolve
 subprocess.run = counted
 sys.argv = [tool, *rest]
 try:
     runpy.run_path(tool, run_name="__main__")
 finally:
-    print(f"spawns={spawns[0]}", file=sys.stderr)
+    print(f"spawns={spawns[0]} resolved_docs={','.join(sorted(set(resolved)))}", file=sys.stderr)
 """
 
 
@@ -4778,6 +4785,29 @@ def around_spawns_leg(tmp: Path) -> None:
         outs[n] = p.stdout
     check("around: git spawn count is the same with 3 and with 40 data files", counts[3] == counts[40] and counts[40] > 0, str(counts))
     check("around: the 40-file run prints its data edges", "d40" in outs[40], outs[40][:300])
+
+
+def around_scoped_states_leg(tmp: Path) -> None:
+    """`around` must not resolve a far doc's deleted code citation while printing an unrelated node."""
+    print("\naround: unrelated citations stay outside state resolution")
+    root = tmp / "around-scoped-states"
+    new_project(root)
+    gone = root / "src" / "gone.c"
+    gone.write_text("int gone;\n", encoding="utf-8")
+    run(["git", "add", "src/gone.c", "pyproject.toml"], root, check=True)
+    run(["git", "commit", "-qm", "add cited file"], root, check=True)
+    gone.unlink()
+    run(["git", "add", "-u", "src/gone.c"], root, check=True)
+    run(["git", "commit", "-qm", "remove cited file"], root, check=True)
+    docs = root / "docs" / PRIVATE / "report"
+    docs.mkdir(parents=True)
+    (docs / "R1.md").write_text("# R1\n", encoding="utf-8")
+    (docs / "R2.md").write_text("# R2\n\nSee [gone](src/gone.c).\n", encoding="utf-8")
+    p = subprocess.run([sys.executable, "-c", AROUND_SPAWNS_COUNT, str(TOOLS), str(TOOLS / "docs_graph.py"), "around", "report/R1.md"],
+                       cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CALL_TIMEOUT_S)
+    seen = re.search(r"resolved_docs=(.*)", p.stderr)
+    check("around one node does not resolve the unrelated GONE citation", p.returncode == 0 and seen is not None and "R2.md" not in seen.group(1)
+          and "GONE" not in p.stdout and "R2.md" not in p.stdout, p.stdout + p.stderr)
 
 
 def change_times_leg(tmp: Path) -> None:
