@@ -810,6 +810,28 @@ T3_DELEGATED_PREFIX = "thread:delegated-task:"
 T3_ROLE_PREAMBLE_RE = re.compile(r"Act as the \S+ sub-agent for this task\.\n\n")
 # Codex only (codex_usage): a rollout has no delegate_task record, so this prompt shape is the fallback signal. Not exact: children that open otherwise are missed, owner prompts that match are misread.
 DELEGATED_RE = re.compile(r"(Act as|You are) (the |an? )?\S*\s*(sub-?agent|child)", re.I)
+PROBE_DIR_PREFIX = "agent-pm-kit-tmp-"  # temporary probe directory prefix; sessions under it are classified as scope "probe", not workers
+PROBE_PROJECT_RE = re.compile(r"(?:^|-)" + re.escape(PROBE_DIR_PREFIX))  # Claude project dir name encodes path separators as "-"
+SESSION_SCOPES = ("main", "subagent", "delegated", "guardian", "probe")
+WORKER_SCOPES = frozenset({"subagent", "delegated"})
+
+
+def is_probe_cwd(cwd):
+    """True when any path component of cwd starts with PROBE_DIR_PREFIX."""
+    return any(part.startswith(PROBE_DIR_PREFIX) for part in (cwd or "").replace("\\", "/").split("/"))
+
+
+def is_probe_project(project):
+    """True when an encoded Claude project dir name contains a PROBE_DIR_PREFIX path segment."""
+    return bool(PROBE_PROJECT_RE.search(project or ""))
+
+
+def is_worker_session(meta):
+    """True when a session dict (load_usage / codex_usage / t3_usage) is a worker (subagent or delegated), excluding main, guardian and probe."""
+    sc = (meta or {}).get("scope")
+    if sc is not None:
+        return sc in WORKER_SCOPES
+    return bool((meta or {}).get("child") or (meta or {}).get("delegated"))
 
 
 def session_threads(log=SESSION_ACCT):
@@ -969,12 +991,16 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
     briefs = {task: results[tid] for tid, task in uses.items() if results.get(tid, "").startswith(T3_DELEGATED_PREFIX)}
     for meta in sess.values():
         first = strip_sender(meta["first"]).lstrip()  # T3's sender line stands in front of the composed brief: classify the brief behind it (lstrip: the anchored matches need it at 0)
-        if not meta["child"]:  # subagent transcripts keep their own kind (quota_report.kind checks child first)
-            if meta["machine"] == LOCAL and meta["id"] in threads:  # the session-acct row: a recorded fact
-                meta["delegated"] = threads[meta["id"]].startswith(T3_DELEGATED_PREFIX)
-            else:  # history: an exact delegate_task brief (T3 composed the first prompt from it); no prompt-shape regex: an owner prompt that looks like a brief is misread (do not add it back)
-                meta["delegated"] = brief_core(first) in briefs
-        meta.update(worker_tags(meta["first"]) if meta["child"] or meta["delegated"] else NO_TASK)
+        if meta["machine"] == LOCAL and is_probe_project(meta["project"]):
+            meta["child"], meta["delegated"], meta["scope"] = False, False, "probe"
+        else:
+            if not meta["child"]:  # subagent transcripts keep their own kind (quota_report.kind checks child first)
+                if meta["machine"] == LOCAL and meta["id"] in threads:  # the session-acct row: a recorded fact
+                    meta["delegated"] = threads[meta["id"]].startswith(T3_DELEGATED_PREFIX)
+                else:  # history: an exact delegate_task brief (T3 composed the first prompt from it); no prompt-shape regex: an owner prompt that looks like a brief is misread (do not add it back)
+                    meta["delegated"] = brief_core(first) in briefs
+            meta["scope"] = "subagent" if meta["child"] else "delegated" if meta["delegated"] else "main"
+        meta.update(worker_tags(meta["first"]) if meta["scope"] in WORKER_SCOPES else NO_TASK)
     return recs, sess
 
 
@@ -1008,10 +1034,14 @@ def _rollout_parsed(path, st):
     return ent[2], ent[3]
 
 
-def _session(sid, first, title="", project="", child=False, parent=None, delegated=False):
+def _session(sid, first, title="", project="", child=False, parent=None, delegated=False, scope=None):
     """Session entry of a non-claude platform, load_usage's shape (what quota_report's kind, session label and task readers use)."""
-    tags = task_of(first) if child or delegated else NO_TASK
-    return {"project": project, "machine": LOCAL, "child": child, "parent": parent, "title": title, "prompt": first[:160], "first": first, "delegated": delegated, "id": sid, "acct": None, **tags}
+    if scope is None:
+        scope = "subagent" if child else "delegated" if delegated else "main"
+    elif scope not in WORKER_SCOPES:
+        child, delegated = False, False
+    tags = task_of(first) if scope in WORKER_SCOPES else NO_TASK
+    return {"project": project, "machine": LOCAL, "child": child, "parent": parent, "title": title, "prompt": first[:160], "first": first, "delegated": delegated, "scope": scope, "id": sid, "acct": None, **tags}
 
 
 def codex_auth_mode():
@@ -1026,7 +1056,7 @@ def codex_auth_mode():
 
 def codex_usage(since=0, root=None, auth=None):
     """-> (records, sessions, {}) of the plain rollouts under root (CODEX_HOME: sessions/** and archived_sessions; PLATFORM_USAGE shape). records: every response, t >= since: [(t, model or NO_TURN, path, tokens, usd or None, acct)]; usd None = unpriced model; usd 0.0 = free (quota_parse_codex.is_free under the sign-in: auth, default codex_auth_mode()).
-    Dedup by response_id across files in path order (first copy wins). sessions {path: _session}: child = session_meta names a sub-agent (spawned thread or guardian review); delegated = T3 names an agent thread as the first prompt's sender (quota_parse_codex.T3_SENDER_RE), else DELEGATED_RE on the first prompt (no exact record in a rollout)."""
+    Dedup by response_id across files in path order (first copy wins). sessions {path: _session}: scope is guardian (thread_source == GUARDIAN), probe (cwd path component under agent-pm-kit-tmp-*), subagent (session_meta names a spawned sub-agent), delegated (T3 sender line or DELEGATED_RE on the first prompt), or main. Guardian and probe sessions keep their usage rows in records with child=False and delegated=False so worker counts exclude them while totals stay intact."""
     auth = codex_auth_mode() if auth is None else auth
     recs, sess, seen, st = [], {}, set(), None
     for path in quota_parse_codex.rollout_paths(CODEX_HOME if root is None else root):
@@ -1047,9 +1077,19 @@ def codex_usage(since=0, root=None, auth=None):
                 recs.append((t, model or NO_TURN, path, tok, usd, CODEX_ACCT))
                 if path not in sess:
                     review = m["thread_source"] == quota_parse_codex.GUARDIAN
-                    # Codex only: a rollout has no delegate_task record, so the T3 sender line or the prompt shape is its one delegation signal; Claude history has no shape fallback
-                    sess[path] = _session(m["id"] or os.path.basename(path), "" if review else m["first"], m["thread_source"] if review else "", m["project"], m["child"], m["parent"],
-                                          not m["child"] and bool(m["sender"] or DELEGATED_RE.match(m["first"])))
+                    if review:
+                        scope = "guardian"
+                    elif is_probe_cwd(m.get("cwd")):
+                        scope = "probe"
+                    elif m["child"]:
+                        scope = "subagent"
+                    elif m["sender"] or DELEGATED_RE.match(m["first"]):
+                        # Codex only: a rollout has no delegate_task record, so the T3 sender line or the prompt shape is its one delegation signal; Claude history has no shape fallback
+                        scope = "delegated"
+                    else:
+                        scope = "main"
+                    sess[path] = _session(m["id"] or os.path.basename(path), "" if review else m["first"], m["thread_source"] if review else "", m["project"],
+                                          child=(scope == "subagent"), parent=m["parent"], delegated=(scope == "delegated"), scope=scope)
     return recs, sess, {}
 
 

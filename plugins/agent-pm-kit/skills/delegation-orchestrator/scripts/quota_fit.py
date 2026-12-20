@@ -208,7 +208,7 @@ def task_rows(recs, sess, w5, w7):
             un["usd"] += c
             if m.get("machine", q.LOCAL) != q.LOCAL:
                 un["remote_usd"] += c
-            if m.get("child") or m.get("delegated"):
+            if q.is_worker_session(m):
                 un["worker"].add(f)
                 un["worker_usd"] += c
             continue
@@ -398,7 +398,7 @@ def write_fits(a, since, until, path=None, state=None):
     codex_recs, codex_sess, _ = q.codex_usage(since, auth="")
     codex_recs = [r for r in codex_recs if r[4] is not None]
     for meta in codex_sess.values():
-        meta.update(q.worker_tags(meta.get("first", "")) if meta.get("child") or meta.get("delegated") else q.NO_TASK)
+        meta.update(q.worker_tags(meta.get("first", "")) if q.is_worker_session(meta) else q.NO_TASK)
     plans = {}
     k75 = {}
     for platform in q.PLATFORMS:

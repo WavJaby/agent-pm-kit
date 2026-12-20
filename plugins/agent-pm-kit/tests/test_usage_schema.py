@@ -273,6 +273,97 @@ class SinceBoundedReaders(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_codex_usage_excludes_guardian_and_tmp_probe_from_workers(self):
+        import shutil, tempfile
+        import quota_fit as qf
+        import quota_lib as q
+        import quota_pool as qpool
+        since = 1_800_000_000
+        d = tempfile.mkdtemp()
+        try:
+            sdir = os.path.join(d, "sessions", "2026", "12", "18")
+            os.makedirs(sdir)
+
+            def _write(name, meta_payload, prompt, model, rid, inp, out):
+                p = os.path.join(sdir, name)
+                lines = [
+                    {"timestamp": iso(since), "type": "session_meta", "payload": meta_payload},
+                    {"timestamp": iso(since + 1), "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}},
+                    {"timestamp": iso(since + 2), "type": "turn_context", "payload": {"turn_id": "t1", "model": model}},
+                    {"timestamp": iso(since + 10), "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": rid, "usage": {"input_tokens": inp, "cached_input_tokens": 0, "output_tokens": out}}},
+                ]
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in lines))
+                os.utime(p, (since + 100, since + 100))
+                return p
+
+            p_guard = _write(
+                "rollout-guardian.jsonl",
+                {"id": "s-guard", "source": {"subagent": {"other": "guardian"}}, "thread_source": "guardian_review", "cwd": "C:\\work\\proj"},
+                "Act as the reviewer sub-agent.\nTask: quoted-task",
+                "codex-auto-review", "r-guard", 10_000, 500,
+            )
+            p_probe = _write(
+                "rollout-probe.jsonl",
+                {"id": "s-probe", "source": "vscode", "cwd": "C:\\temp\\agent-pm-kit-tmp-abc123\\repo"},
+                '[T3 Code: the agent in T3 thread "pm-1" sent this message, not the user.]\n\nRole: implementer\nTask: probe-task\n',
+                "gpt-6-luna", "r-probe", 100_000, 100_000,
+            )
+            p_worker = _write(
+                "rollout-worker.jsonl",
+                {"id": "s-worker", "source": "vscode", "cwd": "C:\\work\\proj"},
+                '[T3 Code: the agent in T3 thread "pm-1" sent this message, not the user.]\n\nRole: implementer\nTask: real-task\n',
+                "gpt-6-luna", "r-worker", 100_000, 100_000,
+            )
+            p_sub = _write(
+                "rollout-subagent.jsonl",
+                {"id": "s-sub", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "s-worker"}}}, "parent_thread_id": "s-worker", "cwd": "C:\\work\\proj"},
+                "Role: researcher\nTask: sub-task\n",
+                "gpt-6-luna", "r-sub", 100_000, 0,
+            )
+
+            q.configure(enabled=False)
+            try:
+                recs, sess, _ = q.codex_usage(since=since, root=d, auth="chatgpt")
+            finally:
+                q.configure(enabled=True)
+
+            # All 4 usage rows remain in recs so totals stay intact.
+            self.assertEqual(len(recs), 4)
+            # Guardian review: excluded from workers, kept under scope "guardian".
+            self.assertEqual(sess[p_guard]["scope"], "guardian")
+            self.assertFalse(sess[p_guard]["child"])
+            self.assertFalse(sess[p_guard]["delegated"])
+            self.assertIsNone(sess[p_guard]["task"])
+            self.assertFalse(q.is_worker_session(sess[p_guard]))
+            self.assertEqual(qpool.kind(sess[p_guard]), "guardian")
+            # Tmp probe (cwd path component agent-pm-kit-tmp-*): excluded from workers, kept under scope "probe".
+            self.assertEqual(sess[p_probe]["scope"], "probe")
+            self.assertFalse(sess[p_probe]["child"])
+            self.assertFalse(sess[p_probe]["delegated"])
+            self.assertIsNone(sess[p_probe]["task"])
+            self.assertFalse(q.is_worker_session(sess[p_probe]))
+            self.assertEqual(qpool.kind(sess[p_probe]), "probe")
+            # Real delegated worker and real subagent remain workers with their Task tags.
+            self.assertEqual(sess[p_worker]["scope"], "delegated")
+            self.assertTrue(sess[p_worker]["delegated"])
+            self.assertTrue(q.is_worker_session(sess[p_worker]))
+            self.assertEqual(sess[p_worker]["task"], "real-task")
+            self.assertEqual(sess[p_sub]["scope"], "subagent")
+            self.assertTrue(sess[p_sub]["child"])
+            self.assertTrue(q.is_worker_session(sess[p_sub]))
+            self.assertEqual(sess[p_sub]["task"], "sub-task")
+
+            # quota_fit.task_rows counts neither guardian nor probe as untagged workers, while keeping their $ in untagged total.
+            priced = [r for r in recs if r[4] is not None]
+            tasks, untagged = qf.task_rows(priced, sess, {}, {})
+            self.assertEqual([t["task"] for t in tasks], ["real-task", "sub-task"])
+            self.assertEqual(untagged["worker"], 0)
+            self.assertEqual(untagged["sessions"], 2)
+            self.assertAlmostEqual(untagged["usd"], 0.06, places=9)  # gpt-6-luna 0.1M*0.1 + 0.1M*0.5 = $0.06; guardian $0.00
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()
