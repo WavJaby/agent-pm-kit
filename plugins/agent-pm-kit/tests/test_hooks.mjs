@@ -700,6 +700,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["SessionStart", "startup|resume|clear|compact", "language-note.mjs", []],
     ["SubagentStart", "agent-pm-kit:.*", "session-note.mjs", []],
     ["SubagentStart", "agent-pm-kit:.*", "intake.mjs", []],
+    ["SubagentStop", "agent-pm-kit:.*", "state-note.mjs", []],
     ["WorktreeCreate", null, "worktree.mjs", ["create"]],
     ["WorktreeRemove", null, "worktree.mjs", ["remove"]],
     ["UserPromptSubmit", null, "language-note.mjs", []],
@@ -710,6 +711,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["PostToolUse", null, "pace.mjs", ["tool"]],
     ["PostToolUse", "Read", "notes-context.mjs", []],
     ["PostToolUse", "Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel|mcp__t3-code__t3_pending_request|mcp__t3-code__t3_thread_send", "dispatch-log.mjs", ["post-tool"]],
+    ["PostToolUse", "Edit|Write|MultiEdit", "state-note.mjs", []],
     ["PreToolUse", "Agent|mcp__t3-code__delegate_task", "dispatch-log.mjs", ["pre-tool"]],
     ["PreToolUse", "Edit|Write|MultiEdit", "notes-context.mjs", []],
     ["Stop", null, "notes-stop.mjs", []],
@@ -719,6 +721,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["Stop", null, "docs-snap.mjs", []],
     ["Stop", null, "config-links.mjs", ["stop"]],
     ["Stop", null, "lang-check.mjs", []],
+    ["Stop", null, "state-note.mjs", []],
   ];
   const key = (t) => JSON.stringify(t);
   assert.deepEqual(tuples.map(key).sort(), expected.map(key).sort());

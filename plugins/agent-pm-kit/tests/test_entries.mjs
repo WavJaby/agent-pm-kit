@@ -73,6 +73,9 @@ test("Claude adapter: transcriptAt and readEvent expose Transcript methods", () 
   const ev = readEvent(JSON.stringify({ transcript_path: file }));
   assert.equal(ev.transcript?.ref, file);
   assert.equal(ev.transcript?.firstPrompt(), "hello");
+  const sub = readEvent(JSON.stringify({ hook_event_name: "SubagentStop", agent_id: "a1", agent_type: "agent-pm-kit:implementer", agent_transcript_path: file }));
+  assert.equal(sub.event, "SubagentStop");
+  assert.deepEqual(sub.subagent, { id: "a1", type: "agent-pm-kit:implementer", transcriptRef: file });
 }));
 
 test("Claude adapter: replyIsRead, configDir, ruleFiles", () => withHome(({ home, write }) => {

@@ -46,9 +46,11 @@ export interface CodexHookInput {
   readonly permission_mode?: string;
 }
 
-// Notes-context paths (ported from rule-sync's Codex notes adapter; the cases are kept in tests/test_platform_codex.mjs).
-// Event pairing: apply_patch edits before the change (PreToolUse); Bash reads after its output (PostToolUse).
-const PATH_EVENT = new Map<string, string>([["apply_patch", "PreToolUse"], ["Bash", "PostToolUse"]]);
+// Event pairing: apply_patch emits edited paths on PreToolUse (notes-context) and PostToolUse (state-note mirror); Bash reads after its output (PostToolUse only).
+const PATH_EVENTS = new Map<string, ReadonlySet<string>>([
+  ["apply_patch", new Set(["PreToolUse", "PostToolUse"])],
+  ["Bash", new Set(["PostToolUse"])],
+]);
 
 // apply_patch envelope -> host paths of add/update/delete files and move destinations. Sentinels required.
 // Only envelope headers count: hunk lines start with ' ', '+' or '-'. Move to counts only directly after Update File.
@@ -81,11 +83,11 @@ function patchFiles(command: unknown, base: string): string[] {
   return [...files];
 }
 
-// Host paths this call edits (apply_patch) or literally reads (Bash) on its PATH_EVENT; [] for any other tool/event pair.
+// Host paths this call edits (apply_patch on Pre/PostToolUse) or literally reads (Bash on PostToolUse); [] for any other tool/event pair.
 function touchedPaths(p: CodexHookInput): string[] {
   const name = p.tool_name ?? "";
-  const want = PATH_EVENT.get(name);
-  if (want === undefined || want !== p.hook_event_name) return [];
+  const allowed = PATH_EVENTS.get(name);
+  if (allowed === undefined || !p.hook_event_name || !allowed.has(p.hook_event_name)) return [];
   if (name === "apply_patch" && p.tool_target_is_remote === true) return []; // remote target: the local file of that path is not the edited one
   const cwd = usableCwd(p.cwd);
   if (cwd === undefined) return [];

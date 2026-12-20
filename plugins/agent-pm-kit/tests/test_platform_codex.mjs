@@ -215,8 +215,8 @@ test("notes-context on Codex: apply_patch paths (PreToolUse) give edit notes; ru
   none(h, row("*** Begin Patch\n*** Update File: src/a.py\n@@\n-old\n+new"));
   none(h, row("*** Update File: src/a.py\n*** End Patch"));
   none(h, preToolRow(cwd, null, "apply_patch", { command: P("*** Update File: src/a.py") }, { tool_target_is_remote: true }));
-  // Pairing: apply_patch is read on PreToolUse only; other tool/event pairs give nothing.
-  none(h, { ...row(P("*** Update File: src/a.py")), hook_event_name: "PostToolUse" });
+  // Pairing: apply_patch emits paths on PreToolUse and PostToolUse; other tool/event pairs give nothing.
+  hits(h, { ...row(P("*** Update File: src/a.py")), hook_event_name: "PostToolUse" }, [NOTE_A]);
   none(h, { ...row(P("*** Update File: src/a.py")), hook_event_name: "Stop" });
   none(h, preToolRow(cwd, null, "Edit", { file_path: path.join(cwd, "src", "a.py") }));
 }));

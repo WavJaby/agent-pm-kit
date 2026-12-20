@@ -141,7 +141,7 @@ function matchesGroup(
     const trigger = typeof payload.trigger === "string" ? payload.trigger : ev.source;
     return trigger == null || new RegExp(`^(?:${group.matcher})$`).test(trigger);
   }
-  if (event === "SubagentStart") {
+  if (event === "SubagentStart" || event === "SubagentStop") {
     return ev.subagent?.type != null && new RegExp(`^(?:${group.matcher})$`).test(ev.subagent.type);
   }
   return true;

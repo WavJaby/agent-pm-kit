@@ -31,6 +31,7 @@ export interface ClaudeHookInput {
   readonly prompt_id?: string;
   readonly agent_id?: string;
   readonly agent_type?: string;
+  readonly agent_transcript_path?: string;
   readonly tool_name?: string;
   readonly tool_input?: unknown;
   readonly tool_response?: unknown;
@@ -62,7 +63,13 @@ export function readEvent(stdin: string): HookEvent {
     source: p.source ?? null,
     prompt: p.prompt == null && p.prompt_id == null ? null : { text: p.prompt ?? "", id: p.prompt_id ?? null },
     tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null, paths: filePaths(p.tool_input) } : null,
-    subagent: p.agent_id == null && p.agent_type == null ? null : { id: p.agent_id ?? null, type: typeof p.agent_type === "string" ? p.agent_type : null },
+    subagent: p.agent_id == null && p.agent_type == null && p.agent_transcript_path == null
+      ? null
+      : {
+          id: p.agent_id ?? null,
+          type: typeof p.agent_type === "string" ? p.agent_type : null,
+          ...(typeof p.agent_transcript_path === "string" && p.agent_transcript_path ? { transcriptRef: p.agent_transcript_path } : {}),
+        },
     stopActive: Boolean(p.stop_hook_active),
     lastAssistantText: p.last_assistant_message ?? null,
     transcript: p.transcript_path == null ? null : claudeTranscript(p.transcript_path),

@@ -16,6 +16,7 @@ import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { ownSession } from "./platform/index.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
+import { mirrorStateNote } from "./state-note.ts";
 import { WORKER, sticky } from "./sticky.ts";
 import { killProcessTree } from "./run-tool.mjs";
 import { configCommand, HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
@@ -304,6 +305,7 @@ async function finalize(dir: string, run: Run, termination: Termination, lost = 
     const childError = stop?.child_error ?? (lost ? killRecordedChild(run) : null);
     const observed = await HARNESS_TABLE[run.harness].readOutcome(dir, { ...run, cwd: cwdOf(run) });
     if (observed.reportText !== null) fs.writeFileSync(reportFile(dir), observed.reportText);
+    mirrorStateNote(cwdOf(run), run.project, run.task);
     const status = stop ? "cancelled" : termination.exit === 0 && observed.completed ? "completed" : "failed";
     const outcomeError = stop ? stop.reason : status === "completed" ? null : lost ? "supervisor lost"
       : observed.error ?? termination.error

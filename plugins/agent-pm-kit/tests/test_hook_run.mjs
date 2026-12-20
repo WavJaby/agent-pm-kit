@@ -95,10 +95,10 @@ test("Codex entry list equals hooks.json minus kinds Codex lacks, and outerTimeo
   }
 
   assert.deepEqual(actual, expected);
-  // PostToolUse keeps pace.mjs, notes-context.mjs (the Claude Read group translates to Bash) and dispatch-log.mjs.
+  // PostToolUse keeps pace.mjs, notes-context.mjs (Claude Read -> Bash), dispatch-log.mjs, and state-note.mjs (Claude Edit|Write|MultiEdit -> apply_patch).
   assert.deepEqual(
     actual.PostToolUse.map((h) => path.basename(h.args[0])),
-    ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs"],
+    ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs", "state-note.mjs"],
   );
   assert.equal(outerTimeoutSec(config), expectedMaxTimeout);
 });
@@ -405,15 +405,15 @@ test("Antigravity selectEntries and platformEntries map PreInvocation and reloca
   assert.deepEqual(selectEntries(config, "PreToolUse", preDispatch, JSON.stringify(preDispatch), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["dispatch-log.mjs"]);
 
   const postEdit = { ...base, hookEventName: "PostToolUse", result: "Edited file.", toolCall: { id: "c3", name: "edit_file", args: { Path: path.join(home, "a.ts") } } };
-  assert.deepEqual(selectEntries(config, "PostToolUse", postEdit, JSON.stringify(postEdit), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
+  assert.deepEqual(selectEntries(config, "PostToolUse", postEdit, JSON.stringify(postEdit), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "state-note.mjs", "notes-context.mjs"]);
   const postWrite = { ...base, hookEventName: "PostToolUse", result: "Created file.", toolCall: { id: "c4", name: "write_file", args: { Path: path.join(home, "b.ts") } } };
-  assert.deepEqual(selectEntries(config, "PostToolUse", postWrite, JSON.stringify(postWrite), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
+  assert.deepEqual(selectEntries(config, "PostToolUse", postWrite, JSON.stringify(postWrite), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "state-note.mjs", "notes-context.mjs"]);
   const postRead = { ...base, hookEventName: "PostToolUse", result: "contents", toolCall: { id: "c5", name: "read_file", args: { Path: path.join(home, "a.ts") } } };
   assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
 
   const entries = platformEntries(config, "antigravity");
   assert.deepEqual(entries.PreToolUse.map((h) => path.basename(h.args[0])), ["dispatch-log.mjs"]);
-  assert.deepEqual(entries.PostToolUse.map((h) => path.basename(h.args[0])), ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs", "notes-context.mjs"]);
+  assert.deepEqual(entries.PostToolUse.map((h) => path.basename(h.args[0])), ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs", "state-note.mjs", "notes-context.mjs"]);
   assert.ok(agyTools.edit.includes("edit_file") && agyTools.edit.includes("write_file"));
 }));
 
