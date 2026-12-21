@@ -39,6 +39,8 @@ around NODE [NODE...] [--depth N] [--best-effort]: one line each (blocks separat
   intake (under the node line; a code `path#Symbol` or a doc `doc#Section` with a span): `read: Read <path> offset=<a> limit=<n>` (the body channel);
                                   a code symbol also `calls (same file):`, one level: each same-file callee's header, joined, + its doc's first line
                                   (`symbol_intake`); over SYMBOL_READ_MAX lines: a class reads per member, a function in parts
+                                  a whole doc: its id'd sections' reads (its `##` sections when none); a whole code file: `read: Read <path>` if it fits, else its
+                                  top-level spans; a request: the sections citing it and the code they cite; one SYMBOL_READ_MAX-line budget per node
   decision <date> <key> <record>                        a request only: each decision on it (a `msg` row's `records`), after its messages
   folded into req:<m> / fold req:<k>                    a request folded into m / m's duplicates (edge `folded` is printed as these lines only)
   split into req:<a>,req:<b> / up req:<k>               a request split into its parts / a split part's source (edge `parent` source `split`, part -> source)
@@ -784,11 +786,79 @@ def _callees(src: list[str], table: dict[str, Symbol], key: str) -> list[str]:
     return sorted(hits, key=lambda k: table[k].lineno)
 
 
+# Whole-node intake (a doc, a request, a code file) spends the same SYMBOL_READ_MAX lines as one symbol's block: the line budget per node.
+# The char budget across nodes is intake.ts INTAKE_BODY_MAX, enforced by packIntake (whole blocks dropped), so no second number here.
+def _budgeted(items: list[tuple[str, int, int, str]]) -> list[str]:
+    """Read lines for (path, first, last, label) spans in order, one shared SYMBOL_READ_MAX-line budget. The first span always prints (in parts when over the cap);
+    a later span that does not fit stops the list: `+k more: <labels>`. The label rides the span's first read line."""
+    out: list[str] = []
+    used = 0
+    for k, (path, a, b, label) in enumerate(items):
+        if k and used + b - a + 1 > SYMBOL_READ_MAX:
+            return [*out, f"+{len(items) - k} more: " + ", ".join(i[3] for i in items[k:])]
+        reads = _span_reads(path, a, b)
+        reads[0] += f"  L{a}-{b} {label}"
+        out += reads
+        used += b - a + 1
+    return out
+
+
+def _doc_intake(g: Graph, nid: str) -> list[str]:
+    """A whole doc: its id'd sections in document order, a section inside one already printed left out. No id'd section: its `##` sections."""
+    path = f"docs/{nid}"
+    secs = sorted((n for n in g.nodes.values() if n["type"] == "section" and n["doc"] == nid), key=lambda n: n["line"])
+    if secs:
+        spans, covered = [], 0
+        for n in secs:
+            if n["line"] > covered:  # sorted by line: a section starting inside the last printed span is its nested child
+                spans.append((path, n["line"], n["end"], n["id"].partition("#")[2]))
+                covered = n["end"]
+        return _budgeted(spans)
+    lines = (DOCS / nid).read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n").removesuffix("\n").split("\n")
+    heads = [(no, len(h.group(1))) for no, line in _unfenced(lines) if (h := HEADING.match(line))]
+    spans = []
+    for i, (no, level) in enumerate(heads):
+        if level == 2:
+            end = next((n - 1 for n, lv in heads[i + 1:] if lv <= 2), len(lines))  # same end rule as _sections
+            spans.append((path, no, end, lines[no - 1].lstrip("#").strip()))
+    return _budgeted(spans)
+
+
+def _request_intake(g: Graph, nid: str) -> list[str]:
+    """A request: each section whose `cites` edge names it, then the code symbols that section cites. Only edges already in the graph; no citation resolution."""
+    out, inc = _index(g)
+    spans, seen = [], set()
+    for e in inc[nid]:
+        sec = g.nodes.get(e["from"], {})
+        if e["type"] != "cites" or sec.get("type") != "section" or sec["id"] in seen:
+            continue
+        seen.add(sec["id"])
+        spans.append((f"docs/{sec['doc']}", sec["line"], sec["end"], short(g, sec["id"])))
+        for x in _edges_of(g, sec["id"], out, inc)[0]:
+            code = g.nodes.get(x["to"], {})
+            if x["type"] == "cites" and code.get("type") == "code" and "end" in code and x["to"] not in seen:
+                seen.add(x["to"])
+                spans.append((x["to"].partition("#")[0], code["line"], code["end"], short(g, x["to"])))
+    return _budgeted(spans)
+
+
 def symbol_intake(g: Graph, nid: str, symbols: Symbols) -> list[str]:
-    """Lines under a node's line: the read of its span (the body channel), and for a code symbol its same-file callees. [] when the node has no span."""
+    """Lines under a node's line: the read of its span (the body channel), and for a code symbol its same-file callees. [] when the node has no span.
+    A whole doc / request / code file: `_doc_intake` / `_request_intake` / one read when the file fits, else its top-level spans (`_budgeted`)."""
     n = g.nodes[nid]
     if n["type"] == "section":
         return _span_reads(f"docs/{n['doc']}", n["line"], n["end"])
+    if n["type"] == "doc":
+        return _doc_intake(g, nid)
+    if n["type"] == "request":
+        return _request_intake(g, nid)
+    if n["type"] == "code" and "#" not in nid:
+        if not n.get("lines"):
+            return []
+        if n["lines"] <= SYMBOL_READ_MAX:
+            return [f"read: Read {nid}"]
+        tops = sorted((s for s in symbols.outline(nid) if "." not in s.name), key=lambda s: s.lineno)
+        return _budgeted([(nid, s.lineno, s.endlineno, s.name) for s in tops])
     if n["type"] != "code" or "end" not in n:
         return []
     path, _, key = nid.partition("#")

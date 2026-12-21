@@ -4633,6 +4633,71 @@ def symbol_intake_leg(tmp: Path) -> None:
           p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S2 section L12-14", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=12 limit=3"], p.stdout + p.stderr)
 
 
+WHOLE_NODE_REQUEST = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import docs_graph as dg
+g = dg.Graph()
+g.node("req:7", "request")
+g.node("w.md#P1", "section", doc="w.md", line=8, end=15)
+g.node("pkg/intake.py#helper", "code", line=1, end=3)
+g.edge("w.md#P1", "req:7", "cites")  # the section cites the request
+g.edge("w.md", "pkg/intake.py#helper", "cites", line=10)  # a line inside the section cites the code
+print(json.dumps(dg.symbol_intake(g, "req:7", None)))
+"""
+
+
+def whole_node_intake_leg(tmp: Path) -> None:
+    """Whole-node intake (R73 fix 1): a doc's id'd sections (nested ones left out), a `##` fallback, a small code file as one read, a big one as top-level spans
+    within SYMBOL_READ_MAX lines with the rest named, a doc section that overflows the budget named, a request's citing section and the code it cites."""
+    print("\ndocs_graph whole-node intake: doc sections, file read or spans, request candidates, budget")
+    root = tmp / "whole-node-proj"
+    root.mkdir()
+    new_project(root)
+    (root / "pkg").mkdir()
+    (root / "pkg" / "small.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (root / "pkg" / "tops.py").write_text("".join(f"def f{i}():\n    x = {i}\n    return x\n" for i in range(80)), encoding="utf-8")  # f_i = 3i+1 .. 3i+3; 240 lines
+    run(["git", "add", "-A"], root, check=True)
+    run(["git", "commit", "-qm", "code"], root, check=True)
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    topic.mkdir(parents=True)
+    # Nested: C1 (L12-15) sits inside P1 (L8-15), so P1's read covers it; Q1 is L16-18 (EOF).
+    (topic / "w.md").write_text("---\nkind: plan\none_line: w\n---\n\n# W\n\n## P1 Parent\n\ntext\n\n### C1 Child\n\nchild\n\n## Q1 Other\n\nmore\n", encoding="utf-8")
+    # Budget: A1 is L3-102 (100 lines), B2 is L103-182 (80 lines); 100 + 80 > 150, so B2 is named, not read.
+    (topic / "big.md").write_text("# Big\n\n## A1 One\n" + "x\n" * 99 + "## B2 Two\n" + "y\n" * 79, encoding="utf-8")
+    # No id'd section: the `##` headings. Scope L3-10 (ends before Plan), Plan L11-13 (EOF).
+    (topic / "h2.md").write_text("# H\n\n## Scope\n\nbody\n\n### Deep\n\nx\n\n## Plan\n\ny\n", encoding="utf-8")
+
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/w.md", cwd=root)
+    out = p.stdout.splitlines()
+    check("whole doc: its id'd sections' reads in order, a nested section inside a printed one left out",
+          [x for x in out if x.startswith("read:")] == [f"read: Read docs/{PRIVATE}/plan/topic/w.md offset=8 limit=8  L8-15 P1",
+                                                       f"read: Read docs/{PRIVATE}/plan/topic/w.md offset=16 limit=3  L16-18 Q1"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/big.md", cwd=root)
+    out = p.stdout.splitlines()
+    check("whole doc over the budget: sections that fit are read, the first that does not is named and the rest with it",
+          [x for x in out if x.startswith("read:") or x.startswith("+")] == [f"read: Read docs/{PRIVATE}/plan/topic/big.md offset=3 limit=100  L3-102 A1", "+1 more: B2"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/h2.md", cwd=root)
+    check("whole doc with no id'd section: its `##` sections, each to the line before the next `##`",
+          [x for x in p.stdout.splitlines() if x.startswith("read:")] == [f"read: Read docs/{PRIVATE}/plan/topic/h2.md offset=3 limit=8  L3-10 Scope",
+                                                                         f"read: Read docs/{PRIVATE}/plan/topic/h2.md offset=11 limit=3  L11-13 Plan"], p.stdout + p.stderr)
+
+    p = tool("docs_graph.py", "around", "pkg/small.py", cwd=root)
+    check("whole code file within SYMBOL_READ_MAX lines: one `read: Read <path>` line",
+          [x for x in p.stdout.splitlines() if x.startswith("read:")] == ["read: Read pkg/small.py"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "pkg/tops.py", cwd=root)
+    out = p.stdout.splitlines()
+    reads = [x for x in out if x.startswith("read:")]
+    check("whole code file over the cap: top-level spans in file order up to 150 lines (f0..f49), the rest named by one `+k more` line",
+          len(reads) == 50 and reads[0] == "read: Read pkg/tops.py offset=1 limit=3  L1-3 f0" and reads[-1] == "read: Read pkg/tops.py offset=148 limit=3  L148-150 f49"
+          and [x for x in out if x.startswith("+")] == ["+30 more: " + ", ".join(f"f{i}" for i in range(50, 80))], p.stdout + p.stderr)
+
+    # A request has no ledger in this fixture: the graph is built in the child (the citing section and its code edge, no resolution).
+    p = subprocess.run([sys.executable, "-c", WHOLE_NODE_REQUEST, str(TOOLS)], capture_output=True, text=True, cwd=root)
+    check("request: the section citing it (its span), then the code that section cites (its span)",
+          p.returncode == 0 and json.loads(p.stdout) == ["read: Read docs/w.md offset=8 limit=8  L8-15 w.md#P1",
+                                                       "read: Read pkg/intake.py offset=1 limit=3  L1-3 pkg/intake.py#helper"], p.stdout + p.stderr)
+
+
 JS_SHAPES = """#!/usr/bin/env node
 /** @@ file note */
 import { join } from "node:path";
@@ -4729,7 +4794,7 @@ def js_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
