@@ -1,18 +1,21 @@
 import {
+  DOCS_TABLE,
   NAME,
-  hookError
-} from "./chunk-KF2DSYSD.mjs";
+  findRoot,
+  hookError,
+  projectRoot
+} from "./chunk-ODCDA5YS.mjs";
 import {
   NOTE_MAX,
   fitRules
-} from "./chunk-UO7YJD4G.mjs";
+} from "./chunk-IGC7ZAJI.mjs";
 import {
   addContext,
   dispatchedPlatform,
   readHookEvent,
   role,
   sticky
-} from "./chunk-EJD3FS4D.mjs";
+} from "./chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/project-rules.ts
 import fs from "node:fs";
@@ -167,10 +170,7 @@ function generate(root, { check = false } = {}) {
   return out;
 }
 function checkoutRoot(dir) {
-  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
-    if (fs.existsSync(path.join(d, ".git"))) return d;
-    if (path.dirname(d) === d) return path.resolve(dir);
-  }
+  return findRoot(dir, [DOCS_TABLE.ROOT_MARKERS[1]]) ?? projectRoot(dir) ?? path.resolve(dir);
 }
 function hook(platform) {
   try {
@@ -211,4 +211,4 @@ export {
   hook,
   main
 };
-//# sourceMappingURL=chunk-HZ6N24BB.mjs.map
+//# sourceMappingURL=chunk-PHIETHYF.mjs.map

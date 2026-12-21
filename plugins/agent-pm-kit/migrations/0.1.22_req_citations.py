@@ -8,6 +8,7 @@ apply: candidates computed before the lock (the graph run takes seconds); under 
 Docs are never rewritten.
 """
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -20,7 +21,9 @@ WHILE_PENDING = "docs_state.py show keeps those requests open (a bare citation o
 
 TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"
 sys.path.insert(0, str(TOOLS))
-from _project import LEDGER, REQ_ID, REQ_RECORD, corpus_docs, is_archived, ledger_lock, now_iso, prose, read_ledger  # noqa: E402
+from _project import LEDGER, REQ_ID, corpus_docs, is_archived, ledger_lock, now_iso, prose, read_ledger  # noqa: E402
+
+_REQ_RECORD = re.compile(r"\(req:(\d+)\)")  # historical 0.1.22 record form (retired in 0.1.33, removed from _project)
 
 
 def _now():
@@ -37,7 +40,7 @@ def _doc_cites(docs: Path, open_ids: set[str]) -> tuple[dict[str, str], set[str]
             continue
         text = p.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")
         for line in prose(text, spans=False).split("\n"):
-            for n in REQ_RECORD.findall(line):
+            for n in _REQ_RECORD.findall(line):
                 rid = f"req:{n}"
                 if rid in open_ids:
                     recorded.add(rid)

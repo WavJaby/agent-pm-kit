@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/hooks/intake.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json): the code is lib/intake.ts.\nimport { main } from \"../lib/intake.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nawait main(import.meta.url, platformOf(process.argv));\n"],
+  "mappings": ";;;;;;;;;;;;;;AAMA,MAAM,KAAK,YAAY,KAAK,WAAW,QAAQ,IAAI,CAAC;",
+  "names": []
+}

@@ -40,10 +40,10 @@ import re
 import sys
 from pathlib import Path
 
-from _project import ONE_LINE_MAX_WORDS, code_files, git, linked_worktree, read_doc, repo_root, write_doc
+from _project import AGENTS_SKILLS, ONE_LINE_MAX_WORDS, code_files, git, instruction_files, linked_worktree, project_root, read_doc, repo_root, write_doc
 
-PROJECT = repo_root()  # shared corpus and instruction root
-CHECKOUT = linked_worktree() or PROJECT  # code files and staged scope follow the active checkout
+PROJECT = project_root()  # shared corpus and instruction root; None outside a marked/git project until --skill or repo_root()
+CHECKOUT = (linked_worktree() or PROJECT or Path.cwd()).resolve()  # code files and staged scope follow the active checkout
 
 # Declared, not derived: a trailing `Key: value` block at the end of the module docstring.
 FIELD = re.compile(r"^([A-Z][A-Za-z]+):\s+(.*)$")
@@ -122,7 +122,7 @@ def _parse(path: Path) -> dict | None:
     }
 
 
-SKILLS = ".agents/skills"  # private skill root: one dir per skill, its tools beside SKILL.md; the nested .agents repo is invisible to code_files
+SKILLS = AGENTS_SKILLS  # private skill root: one dir per skill, its tools beside SKILL.md; the nested .agents repo is invisible to code_files
 MARKERS = ("<!-- agent-pm-kit:tools:begin -->", "<!-- agent-pm-kit:tools:end -->")
 
 
@@ -249,7 +249,6 @@ def skill_problems() -> list[str]:
     return out
 
 
-INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
 INVENTORY = re.compile(r"^#{2,3}\s+Script inventory\s*$", re.M)
 NEXT_SECTION = re.compile(r"^##\s+\S", re.M)
 FENCE = re.compile(r"^```.*?^```", re.M | re.S)
@@ -303,10 +302,8 @@ def ghost_flags(tools: list[dict]) -> list[str]:
     """
     real = {f for t in tools for f in t["flags"]} | _skill_flags() | {"--help"}
     out = []
-    for name in INSTRUCTION_FILES:
-        doc = PROJECT / name
-        if not doc.is_file():
-            continue
+    for doc in instruction_files(PROJECT):
+        name = doc.relative_to(PROJECT).as_posix()
         text = doc.read_text(encoding="utf-8", errors="ignore")
         start = INVENTORY.search(text)
         if not start:
@@ -384,8 +381,10 @@ def main() -> int:
 
     if args.skill:
         skill = Path(args.skill)
-        print(rewrite_skill(skill if skill.is_absolute() else CHECKOUT / skill))
+        print(rewrite_skill((skill if skill.is_absolute() else CHECKOUT / skill).resolve()))
         return 0
+    if PROJECT is None:
+        repo_root()
     tools = collect()
     if args.staged:
         # The only honest scope for a pre-commit gate: a commit must not fail over a file the

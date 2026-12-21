@@ -16,6 +16,7 @@ var TABLE = {
   statusline: ["node", "lib/statusline.mjs"],
   keepalive: ["node", "lib/keepalive.mjs"],
   sample: ["python", "skills/delegation-orchestrator/scripts/quota_sample.py"],
+  route: ["python", "skills/delegation-orchestrator/scripts/route.py"],
   "pre-commit": ["sh", "skills/project-docs/hooks/pre-commit"],
   "config-links": ["node", "hooks/config-links.mjs"],
   hook: ["node", "hooks/run.mjs"]

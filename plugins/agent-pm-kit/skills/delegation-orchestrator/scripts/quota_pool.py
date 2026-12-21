@@ -33,7 +33,7 @@ UNPRICED = "(unpriced)"  # fit column of the unpriced MTok (unpriced_check); nev
 WEIGHT_DP = 3  # %/$ weights and bands are judged and shown at 3 decimals; quota_report_check re-derives the estimates from the same digits
 EST_BAND_MAX = 2.0  # a judgement, not measured: a weight whose 90th percentile is more than 2x its 10th (hi > EST_BAND_MAX x lo) is not used; a fallback or derived weight takes its place, else a dash
 COND_MAX = 30.0  # condition number of the column-normalised design above which a fit's columns are not separately identified (unpriced column, token-type fit)
-KINDS = ("main", "subagent", "delegated")
+KINDS = q.SESSION_SCOPES
 
 
 def plan_key(platform, pol, owner):
@@ -47,7 +47,7 @@ def accounts(rows):
 
 
 def kind(m):
-    return "subagent" if m["child"] else "delegated" if m["delegated"] else "main"
+    return m.get("scope") or ("subagent" if m.get("child") else "delegated" if m.get("delegated") else "main")
 
 
 def midnight_of(now_t):

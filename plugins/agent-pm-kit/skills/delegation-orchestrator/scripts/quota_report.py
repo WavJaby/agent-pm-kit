@@ -1278,7 +1278,7 @@ def sess_bars_item(v, env):
     for f, (c, tk) in top:
         m = sess[f]
         lab, kz = session_label(m), T["kind"][kind(m)]
-        cls = {"main": "s1", "subagent": "s2", "delegated": "s3"}[kind(m)]
+        cls = {"main": "s1", "subagent": "s2", "delegated": "s3"}.get(kind(m), "s4")
         items.append((lab, c, cls, t("sess_tip", kind=kz, lab=lab, c=c, pc=c / tot_c, pt=tk / tot_t)))
         ests.append(est_bar(ctx, sub_terms(v["sess_af"][f]), lab, cls))
     rest_d = collections.defaultdict(float)

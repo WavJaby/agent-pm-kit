@@ -13,13 +13,14 @@ will eventually not be.
 from __future__ import annotations
 
 import bisect
+import functools
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -54,6 +55,28 @@ CODE_PREFIX = "@code"
 # Not documents: a paper's own LaTeX, machine output and the hidden-notes tree live under docs/
 # and none is prose anyone maintains here. Prefixes, so `reports/x` and `.agent/hidden-note/x` both match.
 UNMANAGED = ("reports", NOTES)
+
+# Private project-rules repo layout (mirrors lib/project-rules.ts). `.claude/CLAUDE.md` is generated from `.agents/` and never listed.
+AGENTS_DIR = ".agents"
+AGENTS_RULES = f"{AGENTS_DIR}/rules"
+AGENTS_SKILLS = f"{AGENTS_DIR}/skills"
+INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", f"{AGENTS_DIR}/AGENTS.md")
+
+
+def is_instruction_file(rel: str) -> bool:
+    """True when repo-relative posix `rel` is an editable project instruction file (root CLAUDE.md/AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md; never generated .claude/CLAUDE.md)."""
+    if rel in INSTRUCTION_FILES:
+        return True
+    return rel.startswith(AGENTS_RULES + "/") and rel.endswith(".md") and "/" not in rel[len(AGENTS_RULES) + 1:]
+
+
+def instruction_files(root: Path) -> list[Path]:
+    """Existing editable project instruction files under `root` (root CLAUDE.md/AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md; generated .claude/CLAUDE.md excluded). Reads disk directly: .agents is a nested git repo invisible to git ls-files."""
+    out = [root / name for name in INSTRUCTION_FILES if (root / name).is_file()]
+    rules = root / AGENTS_RULES
+    if rules.is_dir():
+        out.extend(sorted(p for p in rules.iterdir() if p.is_file() and p.name.endswith(".md")))
+    return out
 
 
 # --- kind and retirement: location first ---------------------------------------------------
@@ -958,6 +981,7 @@ def gitdir_target(raw: str, d: str) -> str | None:
     return canon_path(f"{d}/{s}")
 
 
+@functools.cache
 def _common_dir(d: str) -> str | None:
     """Canonical git common dir of the checkout at d: its .git dir, or the gitdir a .git file names reduced to the common dir above worktrees/<name>.
     Realpath'd: the repo's identity, whatever alias d or the gitdir line uses (8.3 RUNNER~1, /var -> /private/var; git writes its own realpath).
@@ -979,16 +1003,20 @@ def _common_dir(d: str) -> str | None:
     return _parent(up) if up is not None and up.rsplit("/", 1)[-1] == "worktrees" else target
 
 
+@functools.cache
+def _nearest_checkout_dir(d: str, bound: str | None) -> str | None:
+    if os.path.exists(_child(d, ".git")):
+        return d
+    if d == bound:
+        return None
+    up = _parent(d)
+    return None if up is None else _nearest_checkout_dir(up, bound)
+
+
 def _nearest_checkout(f: str, bound: str | None = None) -> str | None:
     """Nearest dir at or above f's dir that holds .git (dir or file); None when none. bound: the walk stops after it (inclusive). The first .git is the answer, readable or not."""
     d = _parent(f)
-    while d is not None:
-        if os.path.exists(_child(d, ".git")):
-            return d
-        if d == bound:
-            break
-        d = _parent(d)
-    return None
+    return None if d is None else _nearest_checkout_dir(d, bound)
 
 
 def _declared_code_root(project) -> str | None:
@@ -1009,6 +1037,7 @@ def code_root(project: Path, flag: str | None) -> Path:
     return (project / entry).resolve() if entry else project
 
 
+@functools.cache
 def _code_root_of(base: str) -> str | None:
     """Canonical code root of the project at base: the checkout .code-root names, else base. None: none declared and base holds no .git."""
     entry = _declared_code_root(base)
@@ -1145,21 +1174,24 @@ SUPERSEDED_MARK = re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Supe
 UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the claim is known bad
 
 
-# Manager requests (`docs_state.py rec`): `req:<n>` is a project-wide id; only `(req:<n>)` records a decision and closes it, while bare mentions are reference edges. A message key is `<session id first 8>.<message id first 8 hex>` (lib/sticky.ts `managerMessages`: typed prompt promptId, option answer record uuid, steer source_uuid; the key locates the original message, so a request carries no `src`).
+# Manager requests (`docs_state.py rec`): `req:<n>` is a project-wide id; all mentions (bare or parenthesized) are reference edges, and only ledger rows (or an archived `at` doc) close a request. A message key is `<session id first 8>.<message id first 8 hex>` (lib/sticky.ts `managerMessages`: typed prompt promptId, option answer record uuid, steer source_uuid; the key locates the original message, so a request carries no `src`).
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # reference match searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; inline code counts (docs write ids in backticks)
-REQ_RECORD = re.compile(r"\(req:(\d+)\)")  # hand-written only: `rec` writes `(on req:<n>)` (a citation, never a closure); a bare REQ_ID never closes a request
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = lib/sticky.ts MESSAGE_KEY (tests/test_parity.py)
 
-# Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.ts is the twin (tests/test_parity.py holds both to one fixture).
-SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # set by Claude Code in the Bash tool environment
-SEAT_UNKNOWN = f"seat: unknown (no {SESSION_ENV})"  # `rec` prints it on stderr when the env is unset: its rows then keep the message keys' 8-char prefix
+# Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its session id. Rows store the full session id; seat() derives the seat on read. lib/seat.ts is the twin (tests/test_parity.py holds both to one fixture).
+SESSION_ENVS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID")  # ordered per-platform shell session env vars (= lib/platform/index.ts SESSION_ENVS; tests/test_parity.py)
+SEAT_UNKNOWN = f"seat: unknown (no {', '.join(SESSION_ENVS)})"  # `rec` prints it on stderr when all are unset: its rows then keep the message keys' 8-char prefix
 SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")  # fullmatch; an 8-char key prefix is no session id: a legacy row has no seat
 T3_DELEGATED = "thread:delegated-task:"  # = quota_lib.T3_DELEGATED_PREFIX: a delegated child's T3 thread is no seat
 
 
-def own_session() -> str | None:
-    """The writer's full session id; None when unset (the caller keeps the legacy 8-char stamp)."""
-    return os.environ.get(SESSION_ENV) or None
+def own_session(env: Mapping[str, str] | None = None) -> str | None:
+    """The writer's full session id from the first non-empty SESSION_ENVS var; None when all are unset (the caller keeps the legacy 8-char stamp)."""
+    src = os.environ if env is None else env
+    for name in SESSION_ENVS:
+        if val := src.get(name):
+            return val
+    return None
 
 
 def seat(session: str | None, log: str | None = None) -> str | None:

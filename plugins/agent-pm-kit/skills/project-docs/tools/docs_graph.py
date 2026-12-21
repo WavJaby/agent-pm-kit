@@ -18,7 +18,7 @@ Edges (from -> to):
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
   cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
-  cites     section|doc -> request  a `req:<n>` token in prose or an inline code span, from the innermost id'd section around it, else the doc (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
+  cites     section|doc -> request  a `req:<n>` token in prose or an inline code span, from the innermost id'd section around it, else the doc (fenced blocks and archive docs excluded); bare and parenthesized forms add reference edges only and never close a request
   folded    request -> request    a duplicate request folded into another (ledger `close` row with `into`; its messages and decisions move to the target)
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
@@ -29,7 +29,7 @@ Tolerant: a bad edge (relation or parent target missing, malformed relations ent
 parent cycle) is a finding (`docs_drift.py --only graph`), never a refused load; the edge is dropped (a bad `parent:` falls back to location).
 A link to a missing doc is `docs_drift`'s `dangling`, not repeated here.
 
-around NODE [--depth N]: one line each --
+around NODE [NODE...] [--depth N] [--best-effort]: one line each (blocks separated by a blank line; --best-effort prints inline `error <id>: <reason>` on unresolved ids and exits 0) --
   node <id> <kind> <status> <size>  size: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`
                                   up <parent> (chain, nearest first)       down <child>
   msg <key> <date>                                     a request only: each message linked to it (`<session8>.<record8>`), then its words read from the local transcript: `  | ` text lines,
@@ -39,6 +39,8 @@ around NODE [--depth N]: one line each --
   intake (under the node line; a code `path#Symbol` or a doc `doc#Section` with a span): `read: Read <path> offset=<a> limit=<n>` (the body channel);
                                   a code symbol also `calls (same file):`, one level: each same-file callee's header, joined, + its doc's first line
                                   (`symbol_intake`); over SYMBOL_READ_MAX lines: a class reads per member, a function in parts
+                                  a whole doc: its id'd sections' reads (its `##` sections when none); a whole code file: `read: Read <path>` if it fits, else its
+                                  top-level spans; a request: the sections citing it and the code they cite; one SYMBOL_READ_MAX-line budget per node
   decision <date> <key> <record>                        a request only: each decision on it (a `msg` row's `records`), after its messages
   folded into req:<m> / fold req:<k>                    a request folded into m / m's duplicates (edge `folded` is printed as these lines only)
   split into req:<a>,req:<b> / up req:<k>               a request split into its parts / a split part's source (edge `parent` source `split`, part -> source)
@@ -50,7 +52,7 @@ Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the late
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
 Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first; the words are not in the graph: `around` reads them), `at` (node it concerns), `state` open | closed, `closed_by`
-  (first record citation, in an archived doc too; `archived`: its `at` node is in an archived doc; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
+  (`archived`: its `at` node is in an archived doc; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
   `texts` [{ts, text}] the replaced texts of a reword (a later `req` row with the same id: the last text wins);
   a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions; `decided` = the latest of them by ts;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
@@ -107,7 +109,6 @@ from _project import (
     RELATION_RESERVED as RESERVED,
     RELATION_TYPE,
     REQ_ID,
-    REQ_RECORD,
     SECTION_ID_BODY,
     SECTION_ID_END,
     doc_kind,
@@ -244,6 +245,63 @@ def _code_lines(code: Path, rel: str, counted: dict[str, int | None]) -> int | N
     return counted[rel]
 
 
+def _apply_code_rows(g: Graph, code: Path, rows: list[Row], symbols: Symbols, *, fill: bool, replace_docs: set[str] | None = None) -> None:
+    """Attach code nodes and `cites` edges for `rows`. `replace_docs`: splice resolved edges into each doc's existing slot in `g.edges` (preserves code-before-data order) and drop edges/nodes `resolve()` filtered out (external roots, unbuilt mentions)."""
+    counted: dict[str, int | None] = {}
+    by_doc: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        if r.doc not in g.nodes:
+            continue
+        # line counts and symbol spans only with fill: printed by `around` / `json` alone; reading every cited file costs `show` and drift most of their time on a remote code root
+        g.node(r.path, "code", **({"lines": _code_lines(code, r.path, counted)} if fill else {}))
+        target = f"{r.path}#{r.symbol}" if r.symbol else r.path
+        if r.symbol and target not in g.nodes:
+            code_node(g, code, target, symbols if fill else None)
+        if replace_docs is None:
+            g.edge(r.doc, target, "cites", line=r.line, state=r.state, detail=r.detail)
+        else:
+            by_doc[r.doc].append({"from": r.doc, "to": target, "type": "cites",
+                                  **{k: v for k, v in (("line", r.line), ("state", r.state), ("detail", r.detail)) if v not in (None, "", {})}})
+    if replace_docs is None:
+        return
+    # resolve() is a subsequence of citations() per doc (drops external-root and unbuilt-mention rows, never adds): splice each doc's resolved edges at its first old code-cite slot.
+    out_edges: list[dict] = []
+    dropped: set[str] = set()
+    kept: set[str] = set()
+    for e in g.edges:
+        if e["type"] == "cites" and e["from"] in replace_docs and g.nodes.get(e["to"], {}).get("type") == "code":
+            if e["from"] in by_doc:
+                new = by_doc.pop(e["from"])
+                out_edges.extend(new)
+                kept.update(x["to"] for x in new)
+            dropped.add(e["to"])
+        else:
+            out_edges.append(e)
+    g.edges[:] = out_edges
+    if gone := dropped - kept:
+        cited = {e["to"] for e in g.edges if e["type"] == "cites"}
+        cited |= {t.partition("#")[0] for t in cited if "#" in t}
+        dead = {t for t in gone | {t.partition("#")[0] for t in gone} if t not in cited and g.nodes.get(t, {}).get("type") == "code"}
+        if dead:
+            for t in dead:
+                g.nodes.pop(t, None)
+            g.edges[:] = [e for e in g.edges if not (e["type"] == "parent" and e["from"] in dead)]
+
+
+def _apply_data_states(g: Graph, edges: list[dict], when: dict[Path, float | None] | None = None) -> None:
+    rows = [e for e in edges if e["type"] == "cites" and g.nodes.get(e["to"], {}).get("type") == "data"]
+    rows = list({id(e): e for e in rows}.values())
+    if not rows:
+        return
+    docs = {e["from"].partition("#")[0] for e in rows}
+    data = {e["to"] for e in rows}
+    when = when if when is not None else change_times([*(DOCS / doc for doc in sorted(docs)), *(DOCS / rel for rel in sorted(data))])
+    for e in rows:
+        doc = e["from"].partition("#")[0]
+        newer = changed_after(DOCS / doc, DOCS / e["to"], when)
+        e["state"] = "GONE" if newer is None else "STALE" if newer else "OK"
+
+
 def code_node(g: Graph, code: Path, nid: str, symbols: Symbols | None) -> str:
     """Add code node `path` or `path#Symbol` (+ its parent edge to the file); a symbol's `line` / `end` = its span when `symbols` resolves it. -> nid."""
     path, _, symbol = nid.partition("#")
@@ -278,7 +336,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
             g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip())
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
-    for row in read_ledger(ledger_path(DOCS)):  # manager requests: ledger `req` rows are their only home; open until a fold, a split, a doc cites `(req:<n>)` or their commit lands (`close_by_landing`)
+    for row in read_ledger(ledger_path(DOCS)):  # manager requests: ledger `req` rows are their only home; open until a fold, a split, a `close` row, an archived `at` doc, or their commit lands (`close_by_landing`)
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
             g.node(row["id"], "request", text=row.get("text"), msgs=[row["msg"]] if row.get("msg") else None, at=(lookup(g, at) or at) if at else None, state="open")
@@ -322,20 +380,16 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         body = prose(text.replace("\r\n", "\n"))
         cited = prose(text.replace("\r\n", "\n"), spans=False).split("\n")  # ids are written in backticks: only fences are examples
         sections = _sections(text.replace("\r\n", "\n").removesuffix("\n").split("\n"))
+        archived = is_archived(doc)  # history: its citations make no edge and dangle nowhere (drift exempts archives the same way)
         for no, line in enumerate(body.split("\n"), 1):
-            archived = is_archived(doc)  # history: its citations make no edge and dangle nowhere (drift exempts archives the same way), but a `(req:<n>)` record line there stays a closure: archiving a doc must not reopen what it closed
-            record_ids = set(REQ_RECORD.findall(cited[no - 1]))
-            for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
-                rid = f"req:{n}"
-                if rid not in g.nodes:
-                    if not archived:
+            if not archived:
+                for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
+                    rid = f"req:{n}"
+                    if rid not in g.nodes:
                         g.findings.append(f"{doc}:{no}: cites `{rid}`: {UNKNOWN_REQUEST}")
-                    continue
-                if not archived:
+                        continue
                     sid = _owner(sections, no)  # innermost id'd section around the line: "what does this section link to" (docs_state.owed_lines)
                     g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rid, "cites", line=no)
-                if n in record_ids and g.nodes[rid]["state"] == "open":
-                    g.node(rid, "request", state="closed", closed_by=doc)
             for m in DOC_LINK.finditer(line):
                 target = resolve_doc(doc, m.group(1), known)
                 if target is None:
@@ -389,7 +443,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         elif "parent" in fields:
             g.findings.append(f"{doc}: parent: must be one doc path")
 
-    for n in g.nodes.values():  # a request whose `at` node lives in an archived doc: archiving = the plan is finished -> closed (a record or ledger close above wins)
+    for n in g.nodes.values():  # a request whose `at` node lives in an archived doc: archiving = the plan is finished -> closed (a ledger close above wins)
         at = g.nodes.get(n.get("at") or "")
         if n["type"] == "request" and n["state"] == "open" and at and is_archived(at.get("doc", at["id"])):
             n["state"], n["closed_by"] = "closed", "archived"
@@ -424,23 +478,13 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         rows = resolve(code, load(paths), symbols=symbols)
     else:  # no states: every citation, unjudged
         rows = [Row(doc, c.path, c.symbol, c.form, c.line, state=None) for doc, text in texts.items() for c in citations(DOCS / doc, text)]
-    counted: dict[str, int | None] = {}
-    for r in rows:
-        if r.doc not in g.nodes:
-            continue
-        # line counts and symbol spans only with states: printed by `around` / `json` alone; reading every cited file costs `show` and drift most of their time on a remote code root
-        g.node(r.path, "code", **({"lines": _code_lines(code, r.path, counted)} if states else {}))
-        target = r.path
-        if r.symbol:
-            target = f"{r.path}#{r.symbol}"
-            if target not in g.nodes:
-                code_node(g, code, target, symbols if states else None)
-        g.edge(r.doc, target, "cites", line=r.line, state=r.state, detail=r.detail)
+    _apply_code_rows(g, code, rows, symbols, fill=states)
 
     # Data files: a `data:` marker or a link to .csv/.jsonl -> `cites` edge from the innermost id'd section (else the doc); state = STALE when the
     # data changed after the doc (docs_data.changed_after), GONE when missing, OK otherwise.
     refs ={doc: list(data_refs(doc, text)) for doc, text in sorted(texts.items())}
     when = change_times([p for doc, rs in refs.items() if rs for p in (DOCS / doc, *(DOCS / rel for _no, rel in rs))]) if states else {}
+    data_edges = []
     for doc, text in sorted(texts.items()):
         lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")  # no phantom line after the final newline: a section at EOF ends on the last line
         sections = None
@@ -448,11 +492,10 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
             sections = sections if sections is not None else _sections(lines)
             sid = _owner(sections, no)
             g.node(rel, "data")
-            state = None
-            if states:
-                newer = changed_after(DOCS / doc, DOCS / rel, when)
-                state = "GONE" if newer is None else "STALE" if newer else "OK"
-            g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rel, "cites", line=no, state=state)
+            g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rel, "cites", line=no)
+            data_edges.append(g.edges[-1])
+    if states:
+        _apply_data_states(g, data_edges, when)
     return g
 
 
@@ -743,11 +786,79 @@ def _callees(src: list[str], table: dict[str, Symbol], key: str) -> list[str]:
     return sorted(hits, key=lambda k: table[k].lineno)
 
 
+# Whole-node intake (a doc, a request, a code file) spends the same SYMBOL_READ_MAX lines as one symbol's block: the line budget per node.
+# The char budget across nodes is intake.ts INTAKE_BODY_MAX, enforced by packIntake (whole blocks dropped), so no second number here.
+def _budgeted(items: list[tuple[str, int, int, str]]) -> list[str]:
+    """Read lines for (path, first, last, label) spans in order, one shared SYMBOL_READ_MAX-line budget. The first span always prints (in parts when over the cap);
+    a later span that does not fit stops the list: `+k more: <labels>`. The label rides the span's first read line."""
+    out: list[str] = []
+    used = 0
+    for k, (path, a, b, label) in enumerate(items):
+        if k and used + b - a + 1 > SYMBOL_READ_MAX:
+            return [*out, f"+{len(items) - k} more: " + ", ".join(i[3] for i in items[k:])]
+        reads = _span_reads(path, a, b)
+        reads[0] += f"  L{a}-{b} {label}"
+        out += reads
+        used += b - a + 1
+    return out
+
+
+def _doc_intake(g: Graph, nid: str) -> list[str]:
+    """A whole doc: its id'd sections in document order, a section inside one already printed left out. No id'd section: its `##` sections."""
+    path = f"docs/{nid}"
+    secs = sorted((n for n in g.nodes.values() if n["type"] == "section" and n["doc"] == nid), key=lambda n: n["line"])
+    if secs:
+        spans, covered = [], 0
+        for n in secs:
+            if n["line"] > covered:  # sorted by line: a section starting inside the last printed span is its nested child
+                spans.append((path, n["line"], n["end"], n["id"].partition("#")[2]))
+                covered = n["end"]
+        return _budgeted(spans)
+    lines = (DOCS / nid).read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n").removesuffix("\n").split("\n")
+    heads = [(no, len(h.group(1))) for no, line in _unfenced(lines) if (h := HEADING.match(line))]
+    spans = []
+    for i, (no, level) in enumerate(heads):
+        if level == 2:
+            end = next((n - 1 for n, lv in heads[i + 1:] if lv <= 2), len(lines))  # same end rule as _sections
+            spans.append((path, no, end, lines[no - 1].lstrip("#").strip()))
+    return _budgeted(spans)
+
+
+def _request_intake(g: Graph, nid: str) -> list[str]:
+    """A request: each section whose `cites` edge names it, then the code symbols that section cites. Only edges already in the graph; no citation resolution."""
+    out, inc = _index(g)
+    spans, seen = [], set()
+    for e in inc[nid]:
+        sec = g.nodes.get(e["from"], {})
+        if e["type"] != "cites" or sec.get("type") != "section" or sec["id"] in seen:
+            continue
+        seen.add(sec["id"])
+        spans.append((f"docs/{sec['doc']}", sec["line"], sec["end"], short(g, sec["id"])))
+        for x in _edges_of(g, sec["id"], out, inc)[0]:
+            code = g.nodes.get(x["to"], {})
+            if x["type"] == "cites" and code.get("type") == "code" and "end" in code and x["to"] not in seen:
+                seen.add(x["to"])
+                spans.append((x["to"].partition("#")[0], code["line"], code["end"], short(g, x["to"])))
+    return _budgeted(spans)
+
+
 def symbol_intake(g: Graph, nid: str, symbols: Symbols) -> list[str]:
-    """Lines under a node's line: the read of its span (the body channel), and for a code symbol its same-file callees. [] when the node has no span."""
+    """Lines under a node's line: the read of its span (the body channel), and for a code symbol its same-file callees. [] when the node has no span.
+    A whole doc / request / code file: `_doc_intake` / `_request_intake` / one read when the file fits, else its top-level spans (`_budgeted`)."""
     n = g.nodes[nid]
     if n["type"] == "section":
         return _span_reads(f"docs/{n['doc']}", n["line"], n["end"])
+    if n["type"] == "doc":
+        return _doc_intake(g, nid)
+    if n["type"] == "request":
+        return _request_intake(g, nid)
+    if n["type"] == "code" and "#" not in nid:
+        if not n.get("lines"):
+            return []
+        if n["lines"] <= SYMBOL_READ_MAX:
+            return [f"read: Read {nid}"]
+        tops = sorted((s for s in symbols.outline(nid) if "." not in s.name), key=lambda s: s.lineno)
+        return _budgeted([(nid, s.lineno, s.endlineno, s.name) for s in tops])
     if n["type"] != "code" or "end" not in n:
         return []
     path, _, key = nid.partition("#")
@@ -870,6 +981,37 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
                         nxt.append(other)
         frontier = nxt
     return lines
+
+
+def _walk_cites(g: Graph, starts: list[str], depth: int) -> tuple[set[str], list[dict]]:
+    """Docs with a code `cites` edge within `depth` hops of `starts`, plus direct data `cites` edges."""
+    out, inc = _index(g)
+    code_docs: set[str] = set()
+    data_edges: list[dict] = []
+    for nid in starts:
+        frontier, visited = [nid], {nid}
+        for _ in range(depth):
+            nxt = []
+            for here in frontier:
+                o, i = _edges_of(g, here, out, inc)
+                for direction, edges in (("out", o), ("in", i)):
+                    for e in edges:
+                        if e["type"] == "folded":
+                            continue
+                        other = e["to"] if direction == "out" else e["from"]
+                        to_type = g.nodes[e["to"]]["type"]
+                        if e["type"] == "cites" and to_type == "code":
+                            src = g.nodes[e["from"]]
+                            code_docs.add(src["doc"] if src["type"] == "section" else e["from"])
+                        if e["type"] == "cites" and here == nid and to_type != "request":
+                            if to_type == "data":
+                                data_edges.append(e)
+                            continue
+                        if other != nid and other not in visited:
+                            visited.add(other)
+                            nxt.append(other)
+            frontier = nxt
+    return code_docs, data_edges
 
 
 def path(g: Graph, a: str, b: str) -> list[str] | None:
@@ -1313,13 +1455,58 @@ def drain_next(g: Graph, code: Path, legacy: dict[str, str]) -> tuple[Module, in
     return None if pick is None else (pick[1], legacy_n[pick[1]], churn[pick[1]])
 
 
+def _around_one(g: Graph, code: Path, symbols: Symbols, name: str, depth: int, best_effort: bool) -> list[str]:
+    """One NODE's `around` lines (+ `symbol_intake`); under `best_effort`, unresolved ids return an inline `error <id>: ...` line instead of raising SystemExit."""
+    rel, _, key = name.partition("#")
+    nid = lookup(g, name)
+    uncited = nid is None and (code / rel).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
+    if uncited:
+        nid = code_node(g, code, name, symbols)
+    if nid is None:
+        if best_effort:
+            return [f"error {name}: no node (a doc path, doc#Section, or a cited code path)"]
+        nid = find(g, name)
+    node = g.nodes[nid]
+    if node["type"] == "code":
+        if "#" in nid and "end" not in node:
+            span = symbols.span(*nid.split("#", 1))
+            if span:
+                g.node(nid, "code", line=span[0], end=span[1])
+        elif "#" not in nid and "lines" not in node:
+            g.node(nid, "code", lines=_code_lines(code, nid, {}))
+    if node["type"] == "code" and "#" in nid and "end" not in node:
+        if isinstance(symbols.table(rel), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
+            return [f"`{name}`: {symbols.lookup(rel, key)}", *outline_lines(symbols, rel)]
+        if uncited:
+            g.nodes.pop(nid, None)
+            if g.edges and g.edges[-1].get("from") == nid:
+                g.edges.pop()
+            reason = f"no symbol span ({symbols.lookup(rel, key) or 'no language backend for the file'})"
+            if best_effort:
+                return [f"error {name}: {reason}"]
+            raise SystemExit(f"`{name}`: {reason}")
+    parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
+    marked = [nid]
+    cur, seen = parent_of.get(nid), {nid}
+    while cur and cur not in seen:
+        seen.add(cur)
+        marked.append(cur)
+        cur = parent_of.get(cur)
+    marked += [e["from"] for e in g.edges if e["type"] == "parent" and e["to"] == nid]
+    doc_ids = list({x.partition("#")[0] for x in marked if g.nodes.get(x, {}).get("type") in ("doc", "section")})
+    from docs_drift import legacy_among
+    lines = around(g, nid, depth, legacy_among(doc_ids, graph=g))
+    return [lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--code-root", metavar="DIR", help="code checkout the docs cite (default: as docs_links.py)")
     sub = parser.add_subparsers(dest="command", required=True)
-    a = sub.add_parser("around", help="a node's parent chain, children, neighbours and code status, one line each; a span's read line and same-file callees")
-    a.add_argument("node", help="doc path, doc#Section, or cited code path")
+    a = sub.add_parser("around", help="one or more nodes' parent chain, children, neighbours and code status, one line each; a span's read line and same-file callees")
+    a.add_argument("nodes", nargs="+", metavar="NODE", help="doc path, doc#Section, or cited code path")
     a.add_argument("--depth", type=int, default=1, help="hops of neighbours (default: %(default)s)")
+    a.add_argument("--best-effort", action="store_true", help="print an inline `error <id>: <reason>` for unresolved ids and keep going (exit 0)")
     sub.add_parser("json", help="the whole graph as JSON (schema in the description)")
     p = sub.add_parser("path", help="shortest edge path between two nodes, either direction")
     p.add_argument("a")
@@ -1344,37 +1531,19 @@ def main() -> int:
         return 0
     code = code_root(ROOT, args.code_root)
     symbols = Symbols(code)
-    g = build(code_flag=args.code_root, symbols=symbols)
+    g = build(states=args.command != "around", code_flag=args.code_root, symbols=symbols)
     if args.command == "json":
         print(json.dumps(g.as_json(), indent=1, ensure_ascii=False))
         return 0
     if args.command == "around":
-        rel, _, key = args.node.partition("#")  # not `path`: a local here would shadow the `path` command below
-        nid = lookup(g, args.node)
-        uncited = nid is None and (code / rel).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
-        if uncited:
-            nid = code_node(g, code, args.node, symbols)
-        nid = nid or find(g, args.node)
-        node = g.nodes[nid]
-        if node["type"] == "code" and "#" in nid and "end" not in node:
-            if isinstance(symbols.table(rel), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
-                print(f"`{args.node}`: {symbols.lookup(rel, key)}")
-                print("\n".join(outline_lines(symbols, rel)))
-                return 0
-            if uncited:
-                raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(rel, key) or 'no language backend for the file'})")
-        parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
-        marked = [nid]
-        cur, seen = parent_of.get(nid), {nid}
-        while cur and cur not in seen:
-            seen.add(cur)
-            marked.append(cur)
-            cur = parent_of.get(cur)
-        marked += [e["from"] for e in g.edges if e["type"] == "parent" and e["to"] == nid]
-        doc_ids = list({x.partition("#")[0] for x in marked if g.nodes.get(x, {}).get("type") in ("doc", "section")})
-        from docs_drift import legacy_among
-        lines = around(g, nid, max(1, args.depth), legacy_among(doc_ids, graph=g))
-        print("\n".join([lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]))
+        depth = max(1, args.depth)
+        starts = [nid for name in args.nodes if (nid := lookup(g, name)) is not None]
+        code_docs, data_edges = _walk_cites(g, starts, depth)
+        if code_docs and code.is_dir():
+            _apply_code_rows(g, code, resolve(code, load([DOCS / d for d in sorted(code_docs)]), symbols=symbols), symbols, fill=False, replace_docs=code_docs)
+        _apply_data_states(g, data_edges)
+        blocks = ["\n".join(_around_one(g, code, symbols, name, depth, args.best_effort)) for name in args.nodes]
+        print("\n\n".join(blocks))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))
     if steps is None:

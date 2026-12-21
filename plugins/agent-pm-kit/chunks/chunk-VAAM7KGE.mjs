@@ -1,6 +1,6 @@
 import {
   LOCK_STALE_MS
-} from "./chunk-KF2DSYSD.mjs";
+} from "./chunk-ODCDA5YS.mjs";
 
 // plugins/agent-pm-kit/lib/lockfile.ts
 import fs from "node:fs";
@@ -98,4 +98,4 @@ export {
   renameRetry,
   writeFileAtomic
 };
-//# sourceMappingURL=chunk-NJQGUVBG.mjs.map
+//# sourceMappingURL=chunk-VAAM7KGE.mjs.map

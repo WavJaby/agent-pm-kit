@@ -3216,20 +3216,24 @@ def task_line(first):
 
 def rollout_tag(path):
     """(kind, task) of one rollout from its first session_meta and first user item (its own read)."""
-    src, kind_src, first = None, "", ""
+    src, kind_src, cwd, first = None, "", "", ""
     for raw in open(path, encoding="utf-8", errors="replace"):
         if src is None and '"session_meta"' in raw:
             d = json.loads(raw)
             if d.get("type") == "session_meta":
-                src, kind_src = d["payload"].get("source") or "", d["payload"].get("thread_source") or ""
+                src, kind_src, cwd = d["payload"].get("source") or "", d["payload"].get("thread_source") or "", d["payload"].get("cwd") or ""
         if not first and '"role":"user"' in raw:
             d = json.loads(raw)
             if d.get("type") == "response_item" and d["payload"].get("role") == "user":
                 first = next((x["text"] for x in d["payload"]["content"] if x.get("text") and not x["text"].startswith(("<", "# AGENTS.md instructions"))), "")
         if first and src is not None:
             break
+    if kind_src == "guardian_review":
+        return "guardian", None
+    if any(part.startswith("agent-pm-kit-tmp-") for part in cwd.replace("\\", "/").split("/")):
+        return "probe", None
     if isinstance(src, dict) and "subagent" in src:
-        return "subagent", None if kind_src == "guardian_review" else task_line(first)
+        return "subagent", task_line(first)
     sent = first.startswith('[T3 Code: the agent in T3 thread "')  # T3's sender prefix (own literal, not the parser's regex); the brief starts after its "]"
     first = first.split("]", 1)[1].lstrip() if sent else first
     return ("delegated", task_line(first)) if sent or q.DELEGATED_RE.match(first) else ("main", None)
@@ -3488,7 +3492,7 @@ def platforms_selftest(prices):
             "t3 usd": {r[1]: r[4] for r in ag["recs"]} == usd_hand and {r[1]: r[3] for r in ag_truth[0]} == usd_hand,
             "t3 left out": ag["left"] == {"partial": 1, "none": 1}, "t3 truth": sorted(r[2] for r in ag_truth[0]) == [(10, 5, 0, 0, 0), (600, 50, 400, 0, 0), (1500, 100, 3000, 500, 0)] and ag_truth[2] == 2,
             "t3 tasks": sorted(((s["delegated"], s["task"]) for s in ag["sess"].values()), key=str) == sorted([(True, "probe-x"), (False, None), (True, None)], key=str),
-            "codex kinds": {k: (g["n"], round(g["usd"], 6), g["utok"]) for k, g in qpool.spend_groups(cx["recs"], lambda r: qpool.kind(cx["sess"][r[2]])).items()} == {"delegated": (27, 97.5, 0), "subagent": (3, 0.0, 0)},
+            "codex kinds": {k: (g["n"], round(g["usd"], 6), g["utok"]) for k, g in qpool.spend_groups(cx["recs"], lambda r: qpool.kind(cx["sess"][r[2]])).items()} == {"delegated": (27, 97.5, 0), "guardian": (3, 0.0, 0)},
             "codex task": [(k, g["n"]) for k, g in qpool.spend_groups(cx["recs"], lambda r: cx["sess"][r[2]]["task"]).items()] == [("syn-task", 27)], "prose is no task": q._session("x", "Task: observe the file", child=True)["task"] is None,
             "tok samples": cx["toks"]["gpt-6.1-sol"]["n"] == 21 and ag["toks"]["gemini-3.8-flash"]["n"] == 1,
             "states": [qr.meter_state(want_f[k], end) for k in ("Claude and GPT models5h", "Old Models5h")] == ["unstarted", "expired"]}
@@ -3538,7 +3542,7 @@ def platforms_selftest(prices):
               "cached tokens counted twice": lambda: check_pspend(in_table(asec, "pspend", "<td>0.00</td>", "<td>0.90</td>"), ag_truth[0], end),
               "a $ total with nothing priced": lambda: check_pspend(re.sub(rf"(<td>{t('ps_total')}</td><td>0</td>(?:<td>–</td>){{3}})<td>–</td>", r"\1<td>0.00</td>", asec), ag_truth[0], end),
               "duplicate turn counted": lambda: check_groups(asec, ag_truth[0] + ag_truth[0][:1], ag_truth[1] + ag_truth[1][:1], end),
-              "kind swapped": lambda: check_groups(in_table(csec, "pkind", f"<td>{t('kind')['subagent']}</td>", f"<td>{t('kind')['main']}</td>"), truth, tags, end),
+              "kind swapped": lambda: check_groups(in_table(csec, "pkind", f"<td>{t('kind')['guardian']}</td>", f"<td>{t('kind')['main']}</td>"), truth, tags, end),  # synthetic codex fixture has delegated + guardian (guardian_review), no subagent row
               "task renamed": lambda: check_groups(in_table(csec, "ptask", "<td>syn-task</td>", "<td>other</td>"), truth, tags, end),
               "session row lost": lambda: check_groups(re.sub(r'(<table class="psess"[^>]*>.*?<tbody>)<tr>.*?</tr>', r"\1", csec, count=1, flags=re.S), truth, tags, end),
               "today wrong": lambda: check_groups(re.sub(r'(class="tile ptoday" data-n=")\d+', r"\g<1>999", csec), truth, tags, end),

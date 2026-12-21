@@ -3,23 +3,25 @@ import {
   docsPaths,
   hookError,
   optInAt,
+  pluginTools,
   projectRoot,
   stateOn,
-  stateRoot
-} from "./chunk-KF2DSYSD.mjs";
+  stateRoot,
+  uvRun
+} from "./chunk-ODCDA5YS.mjs";
+import {
+  paceBand,
+  resetPromptState
+} from "./chunk-MAC6EDFR.mjs";
+import {
+  readLedger
+} from "./chunk-VBIGYGTL.mjs";
 import {
   pluginRoot
 } from "./chunk-A2FJXY6R.mjs";
 import {
-  readLedger
-} from "./chunk-CDAUY7SX.mjs";
-import {
-  paceBand,
-  resetPromptState
-} from "./chunk-VOBBBYZD.mjs";
-import {
   runTool
-} from "./chunk-NGARETKW.mjs";
+} from "./chunk-QPRYKG7W.mjs";
 import {
   PM,
   addContext,
@@ -29,26 +31,29 @@ import {
   readHookEvent,
   renderHookOutput,
   role,
-  sticky
-} from "./chunk-EJD3FS4D.mjs";
+  sticky,
+  transcriptPlatform
+} from "./chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/project-state.ts
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 function entryPaths(entryUrl) {
-  const root = pluginRoot(entryUrl);
+  const tools = pluginTools(pluginRoot(entryUrl));
   return {
-    self: fileURLToPath(entryUrl),
-    docsStatePy: join(root, "skills", "project-docs", "tools", "docs_state.py"),
-    contextUsagePy: join(root, "skills", "delegation-orchestrator", "scripts", "context_usage.py")
+    self: fileURLToPath(entryUrl).split(sep).join("/"),
+    docsStatePy: tools.docsStatePy,
+    contextUsagePy: tools.contextUsagePy
   };
 }
 var TOOL_TIMEOUT_MS = 2e4;
 var SESSION_BLOCK_DIFF_LIMIT = 0.7;
 var SESSION_BLOCK_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
-var GUIDANCE = "PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by `docs_state.py show` and from the session by `context_usage.py --state`, and re-injected after this compaction by the SessionStart hook; no file carries it. The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
+function guidance(paths) {
+  return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${uvRun(paths.docsStatePy, "show")}\` and from the session by \`${uvRun(paths.contextUsagePy, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.`;
+}
 var REASON_TEXT_CHARS = 80;
 var REC_SHAPE = '{"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "new"?: "<why>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}';
 function adoption(cwd) {
@@ -76,9 +81,9 @@ function firstBlocks(missing) {
   }
   return fresh;
 }
-function blockReason(missing) {
+function blockReason(missing, docsStatePy) {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
-  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
+  return `unrecorded manager messages: ${list}. Record them now with one \`${uvRun(docsStatePy, "rec")}\` call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
 }
 var BAND_NAME = /(?:^|: )(land|stop): /;
 function t3Thread(env = process.env) {
@@ -91,7 +96,7 @@ function t3Thread(env = process.env) {
   }
   return setup.t3 === false ? "" : thread;
 }
-function compactBlock(p, env = process.env) {
+function compactBlock(p, contextUsagePy, env = process.env) {
   const thread = t3Thread(env);
   if (!thread || !p.transcript?.ref) return "";
   const m = paceBand(p.sessionId);
@@ -99,7 +104,7 @@ function compactBlock(p, env = process.env) {
   const { queued, boundary } = p.transcript.compactState(thread);
   if (queued || boundary && boundary.epoch > m.t) return "";
   if (!firstBlocks([{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
-  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`context_usage.py --extend K --session ${p.sessionId}\` (K in thousand tokens), stating the size and reason.`;
+  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`${uvRun(contextUsagePy, `--extend K --session ${p.sessionId}`)}\` (K in thousand tokens), stating the size and reason.`;
 }
 var askedFile = () => join(stateRoot(), "project-docs-asked.json");
 var ASK_VERSION = 2;
@@ -117,7 +122,7 @@ function offerText(dispatchFirst, docsStatePy) {
   const full = `full: request ledger and item state plus project-docs (a private docs corpus in \`docs/.agent/\`, drift checks, hidden notes; optional pre-commit gate)`;
   const disp = "dispatch-only: request ledger, item state and the Stop gate only, in `docs/.agent/` (git-ignored, no Markdown); your `docs/` and docs tooling are never read as ours or written";
   const [a, b] = dispatchFirst ? [`${disp} (recommended: this project keeps its own docs)`, full] : [`${full} (recommended)`, disp];
-  const cmd = (o) => o === full ? `\`uv run "${docsStatePy}" init\` (+ \`--gate\` on a yes to the gate)` : `\`uv run "${docsStatePy}" init --layout off\``;
+  const cmd = (o) => o === full ? `\`${uvRun(docsStatePy, "init")}\` (+ \`--gate\` on a yes to the gate)` : `\`${uvRun(docsStatePy, "init --layout off")}\``;
   return `agent-pm-kit: this project has no project state yet (no \`docs/.agent/.project-docs\`), so no request ledger, item state or Stop gate on unrecorded messages runs here. The manager picks one; ask in this turn's closing message: (1) ${a}; (2) ${b}; (3) neither. On (1): ${cmd(dispatchFirst ? disp : full)}; on (2): ${cmd(dispatchFirst ? full : disp)}. Nothing is created without the answer. Asked once per project.`;
 }
 function offer(cwd, paths) {
@@ -206,10 +211,11 @@ function sessionStart(p, root, paths, runProjectTool = tool) {
   if (p.source !== "resume") resetPromptState(p.sessionId);
   const sid = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? ["--session", p.sessionId] : [];
   const lead = p.source === "compact" ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt." : "Project state for the PM, derived from the docs graph, git and the ledger.";
-  const parts = [lead, `$ docs_state.py show
-` + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ context_usage.py --state
-` + runProjectTool("context_usage", paths.contextUsagePy, ["--state", "--cwd", root, ...sid], root)];
-  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --session ${p.sessionId ?? "<session id>"} --messages): node "${paths.self}" pending "${p.transcript.ref}"`);
+  const ctxArgs = p.platform === "claude" ? ["--state", "--cwd", root, ...sid] : ["--state", "--cwd", root, "--platform", p.platform, ...p.transcript?.ref ? ["--transcript", p.transcript.ref] : [], ...sid];
+  const parts = [lead, `$ ${uvRun(paths.docsStatePy, "show")}
+` + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ ${uvRun(paths.contextUsagePy, "--state")}
+` + runProjectTool("context_usage", paths.contextUsagePy, ctxArgs, root)];
+  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId ?? "<session id>"} --messages`)}\`): node "${paths.self}" pending "${p.transcript.ref}"`);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 function handle(mode, p, paths) {
@@ -218,13 +224,13 @@ function handle(mode, p, paths) {
     const root = storeRoot(p.cwd);
     if (root === null) return;
     if (mode === "session-start") addContext({ platform: p.platform, event: "SessionStart" }, sessionStart(p, root, paths));
-    else process.stdout.write(renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, GUIDANCE) }));
+    else process.stdout.write(renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, guidance(paths)) }));
     return;
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
     const fresh = a ? firstBlocks(unrecorded(p.transcript, a.rows, a.since)) : [];
-    const reasons = [compactBlock(p), fresh.length ? blockReason(fresh) : ""].filter(Boolean);
+    const reasons = [compactBlock(p, paths.contextUsagePy), fresh.length ? blockReason(fresh, paths.docsStatePy) : ""].filter(Boolean);
     if (reasons.length) block(p, reasons.join(" "));
     return;
   }
@@ -234,19 +240,19 @@ function handle(mode, p, paths) {
     return;
   }
   const m = p.transcript?.promptMessage(a.since, p.prompt);
-  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (an unrecorded key blocks one Stop).`));
+  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with \`${uvRun(paths.docsStatePy, "rec")}\` in this turn (an unrecorded key blocks one Stop).`));
 }
-function pending(transcript, platform) {
+function pending(transcript) {
   if (!transcript) throw new Error("usage: project-state.mjs pending <transcript.jsonl>");
   const a = adoption(process.cwd());
-  if (a) process.stdout.write(unrecorded(platformAdapter(platform).transcriptAt(transcript), a.rows, a.since).map((m) => `${m.key}
+  if (a) process.stdout.write(unrecorded(platformAdapter(transcriptPlatform(transcript)).transcriptAt(transcript), a.rows, a.since).map((m) => `${m.key}
 `).join(""));
 }
 function main(entryUrl, platform) {
   const [mode, arg] = process.argv.slice(2);
   try {
     const paths = entryPaths(entryUrl);
-    if (mode === "pending") pending(arg, platform);
+    if (mode === "pending") pending(arg);
     else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode)) handle(mode, readHookEvent(platform), paths);
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {
@@ -259,4 +265,4 @@ export {
   t3Thread,
   main
 };
-//# sourceMappingURL=chunk-ITP5WI6O.mjs.map
+//# sourceMappingURL=chunk-OCBRCFSC.mjs.map

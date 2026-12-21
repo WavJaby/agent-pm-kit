@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 import {
   hookError
-} from "../chunks/chunk-KF2DSYSD.mjs";
+} from "../chunks/chunk-ODCDA5YS.mjs";
 import {
   pluginRoot
 } from "../chunks/chunk-A2FJXY6R.mjs";
 import {
-  HOOK_EVENT_NAMES,
   dispatchedPlatform,
   platformOf,
   platformTools,
   readHookStdin
-} from "../chunks/chunk-EJD3FS4D.mjs";
+} from "../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/hook-run.ts
 import { spawn } from "node:child_process";
@@ -41,6 +40,22 @@ function translateToolMatcher(matcher, targetTools, sourceTools = platformTools(
   }
   return out;
 }
+function isEditOnlyMatcher(matcher, sourceTools = platformTools("claude")) {
+  if (!matcher) return false;
+  const nameToKind = /* @__PURE__ */ new Map();
+  for (const [kind, names] of Object.entries(sourceTools)) {
+    for (const name of names) nameToKind.set(name, kind);
+  }
+  const tokens = matcher.split("|").filter(Boolean);
+  return tokens.length > 0 && tokens.every((t) => nameToKind.get(t) === "edit");
+}
+function eventGroups(config, event, moveEditToPost) {
+  const own = config.hooks[event] ?? [];
+  if (!moveEditToPost) return [...own];
+  if (event === "PreToolUse") return own.filter((g) => !isEditOnlyMatcher(g.matcher));
+  if (event === "PostToolUse") return [...own, ...(config.hooks.PreToolUse ?? []).filter((g) => isEditOnlyMatcher(g.matcher))];
+  return [...own];
+}
 function matchesGroup(event, group, ev, payload, targetTools) {
   if (!group.matcher) return true;
   if (TOOL_EVENTS.has(event)) {
@@ -54,7 +69,7 @@ function matchesGroup(event, group, ev, payload, targetTools) {
     const trigger = typeof payload.trigger === "string" ? payload.trigger : ev.source;
     return trigger == null || new RegExp(`^(?:${group.matcher})$`).test(trigger);
   }
-  if (event === "SubagentStart") {
+  if (event === "SubagentStart" || event === "SubagentStop") {
     return ev.subagent?.type != null && new RegExp(`^(?:${group.matcher})$`).test(ev.subagent.type);
   }
   return true;
@@ -75,34 +90,24 @@ function materializeEntry(entry, platform, root, stdin) {
     timeoutMs
   };
 }
-function selectEntries(config, event, payload, rawStdin, adapter, platform, root) {
-  const ev = adapter.readEvent(rawStdin);
-  if (event === "SessionStart" && adapter.deferStartup && ev.source === "startup") {
-    return [];
-  }
+function selectMappedEntries(config, mapped, rawPayload, rawStdin, adapter, platform, root) {
   const selected = [];
   const seen = /* @__PURE__ */ new Set();
-  const addMatching = (evName, evObj, evPayload, evStdin, dedup) => {
-    for (const group of config.hooks[evName] ?? []) {
-      if (!matchesGroup(evName, group, evObj, evPayload, adapter.tools)) continue;
+  const dedup = mapped.length > 1;
+  const moveEditToPost = Boolean(adapter.editHooksAtPostToolUse);
+  for (const step of mapped) {
+    const stepStdin = step.payload === rawPayload ? rawStdin : JSON.stringify(step.payload);
+    const evObj = adapter.readEvent(stepStdin);
+    for (const group of eventGroups(config, step.event, moveEditToPost)) {
+      if (!matchesGroup(step.event, group, evObj, step.payload, adapter.tools)) continue;
       for (const h of group.hooks) {
-        const runnable = materializeEntry(h, platform, root, evStdin);
+        const runnable = materializeEntry(h, platform, root, stepStdin);
         if (dedup && seen.has(runnable.key)) continue;
         seen.add(runnable.key);
         selected.push(runnable);
       }
     }
-  };
-  if (event === "UserPromptSubmit") {
-    const deferred = adapter.startPayload(payload);
-    if (deferred !== null) {
-      const deferredStdin = JSON.stringify(deferred);
-      addMatching("SessionStart", adapter.readEvent(deferredStdin), deferred, deferredStdin, false);
-    }
-    addMatching("UserPromptSubmit", ev, payload, rawStdin, true);
-    return selected;
   }
-  addMatching(event, ev, payload, rawStdin, false);
   return selected;
 }
 function runEntry(entry) {
@@ -168,9 +173,9 @@ function parsePayloadObject(stdin) {
 }
 async function main(entryUrl, platform, argv = []) {
   try {
-    const event = argv[0];
-    if (!event || !HOOK_EVENT_NAMES.includes(event)) {
-      hookError("hook-run", new Error(event ? `unknown hook event ${event}` : "missing hook event"));
+    const platformEvent = argv[0];
+    if (!platformEvent) {
+      hookError("hook-run", new Error("missing hook event"));
       return;
     }
     const adapter = dispatchedPlatform(platform);
@@ -180,14 +185,19 @@ async function main(entryUrl, platform, argv = []) {
     }
     const rawStdin = readHookStdin();
     const rawPayload = parsePayloadObject(rawStdin);
-    const payload = rawPayload.hook_event_name == null ? { ...rawPayload, hook_event_name: event } : rawPayload;
-    const stdinForChildren = rawPayload.hook_event_name == null ? JSON.stringify(payload) : rawStdin;
+    const mapped = adapter.eventOf(platformEvent, rawPayload);
+    if (mapped === null) {
+      hookError("hook-run", new Error(`unknown hook event ${platformEvent}`));
+      return;
+    }
+    if (mapped.length === 0) return;
     const root = pluginRoot(entryUrl);
     const config = loadHooksConfig(root);
-    const entries = selectEntries(config, event, payload, stdinForChildren, adapter, platform, root);
+    const entries = selectMappedEntries(config, mapped, rawPayload, rawStdin, adapter, platform, root);
     if (entries.length === 0) return;
     const outputs = await Promise.all(entries.map(runEntry));
-    const merged = adapter.merge(outputs, event);
+    const final = mapped[mapped.length - 1];
+    const merged = adapter.merge(outputs, final.event, final.payload);
     if (merged) process.stdout.write(merged);
   } catch (e) {
     hookError("hook-run", e);

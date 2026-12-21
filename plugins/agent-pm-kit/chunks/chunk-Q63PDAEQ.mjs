@@ -4,28 +4,14 @@ import {
   hookErrorLog,
   layoutOn,
   markHookErrorsReported,
+  nodeRun,
+  pluginTools,
   projectRoot,
   stateOn,
   stateRoot,
-  unreportedHookErrors
-} from "./chunk-KF2DSYSD.mjs";
-import {
-  pluginRoot
-} from "./chunk-A2FJXY6R.mjs";
-import {
-  NOTE_MAX,
-  fitRules,
-  nativeRuleFiles,
-  preSplit,
-  workerRules
-} from "./chunk-UO7YJD4G.mjs";
-import {
-  claudeImported,
-  claudePreSplitImported,
-  moduleOn,
-  platformImported,
-  setupRecord
-} from "./chunk-I4FF6EUE.mjs";
+  unreportedHookErrors,
+  uvRun
+} from "./chunk-ODCDA5YS.mjs";
 import {
   CAP_ROWS
 } from "./chunk-OTSJPZ26.mjs";
@@ -35,7 +21,27 @@ import {
   effective,
   family,
   forFamily
-} from "./chunk-RI5HILBO.mjs";
+} from "./chunk-YP7NMHX5.mjs";
+import {
+  pluginRoot
+} from "./chunk-A2FJXY6R.mjs";
+import {
+  toolArgv
+} from "./chunk-QPRYKG7W.mjs";
+import {
+  NOTE_MAX,
+  fitRules,
+  nativeRuleFiles,
+  preSplit,
+  workerRules
+} from "./chunk-IGC7ZAJI.mjs";
+import {
+  claudeImported,
+  claudePreSplitImported,
+  moduleOn,
+  platformImported,
+  setupRecord
+} from "./chunk-L4I65BMM.mjs";
 import {
   WORKER,
   addContext,
@@ -44,17 +50,18 @@ import {
   replyIsRead,
   role,
   sticky
-} from "./chunk-EJD3FS4D.mjs";
+} from "./chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/session-note.ts
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-var WORKER_PLATFORMS = ["antigravity"];
 var WORKER_NOTE = {
   full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/.",
   dispatchOnly: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here."
 };
 var AGENT_HEAD = "pm-kit worker agent: the Skill and Agent tools are off. ";
+var SANDBOX_LINE = "Sandbox: commands that read or write outside your worktree -- `uv` (its cache), `git` (the common git dir in the main checkout) -- need your platform's sandbox-exit request (rules section Reach); make it, never skip the command.";
 var AGENT_PREFIX = `${NAME}:`;
 function projectMds(cwd) {
   if (typeof cwd !== "string" || !cwd) return [];
@@ -82,7 +89,10 @@ function workerNote({ route, cwd, root, platform, model }) {
   const reached = route === "session" ? true : rulesReached(route, platform, state, record);
   const files = route === "agent" && reached ? nativeRuleFiles(root, state, record, (n) => moduleOn(n)) : [];
   const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
-  const lines = [docs, route === "paste" ? projectLine(cwd ?? void 0) : "", fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  const adapter = platformAdapter(platform);
+  const sandbox = adapter.sandboxed ? SANDBOX_LINE : "";
+  const extra = adapter.workerNoteLines ?? [];
+  const lines = [docs, route === "paste" ? projectLine(cwd ?? void 0) : "", fallback, caps, sandbox, ...extra].filter(Boolean).join("\n");
   if (route === "session") return lines;
   const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
   if (!rules.length) return lines;
@@ -101,6 +111,24 @@ var capPct = (c) => `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
 var kindsOf = (val) => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
 function pluginRootLine(root, platform) {
   return `Plugin root for "\${CLAUDE_PLUGIN_ROOT}" in skill and reference text (${platform} does not expand it): ${root}.`;
+}
+function kitToolsBlock(root) {
+  const t = pluginTools(root);
+  const rows = [
+    ["worktree_set", nodeRun(t.worktreeSetMjs)],
+    ["project_rules", nodeRun(t.projectRulesMjs)],
+    ["personal.py", uvRun(t.personalPy)],
+    ["config.py", uvRun(t.configPy)],
+    ["docs_state.py", uvRun(t.docsStatePy)],
+    ["docs_graph.py", uvRun(t.docsGraphPy)],
+    ["docs_drift.py", uvRun(t.docsDriftPy)],
+    ["docs_move.py", uvRun(t.docsMovePy)],
+    ["route.py", uvRun(t.routePy)],
+    ["quota_status.py", uvRun(t.quotaStatusPy)],
+    ["context_usage.py", uvRun(t.contextUsagePy)]
+  ];
+  return `Kit tools:
+${rows.map(([name, cmd]) => `- ${name}: ${cmd}`).join("\n")}`;
 }
 function postCompactLine(cwd) {
   const root = projectRoot(cwd ?? process.cwd());
@@ -138,10 +166,6 @@ function isDispatchOnly(cwd) {
     return false;
   }
 }
-function intakeLine(root, dispatch = false) {
-  const tool = path.join(root, "skills", "project-docs", "tools", "docs_graph.py").split(path.sep).join("/");
-  return dispatch ? `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).` : `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
-}
 function errorLine() {
   let f;
   try {
@@ -160,43 +184,47 @@ function errorLine() {
   const last = f.rows[f.rows.length - 1];
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
+function routingLine(root) {
+  if (!fs.existsSync(path.join(stateRoot(), "routing"))) return "";
+  try {
+    const [cmd, ...args] = toolArgv(pluginTools(root).routePy, ["notice"]);
+    const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 8e3, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (r.error || r.status !== 0) throw new Error(`route.py notice: ${r.error?.message ?? `exit ${r.status}: ${String(r.stderr).trim()}`}`);
+    return String(r.stdout).trim();
+  } catch (e) {
+    hookError("session-note:routing", e);
+    return "";
+  }
+}
 function main(entryUrl, platform) {
   const root = pluginRoot(entryUrl);
-  if (process.argv[2] === "--worker-note") {
-    const [flag, platform2, dir] = process.argv.slice(3);
-    if (flag === "--platform" && WORKER_PLATFORMS.includes(platform2)) process.stdout.write(`${workerNote({ route: "paste", cwd: dir || process.cwd(), root, platform: platform2 })}
-`);
-    else {
-      process.stdout.write(`usage: session-note.mjs --worker-note --platform ${WORKER_PLATFORMS.join("|")} [project dir]
-`);
-      process.exitCode = 2;
-    }
-  } else {
-    try {
-      const ev = readHookEvent(platform);
-      if (ev.event === "SubagentStart") {
-        if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, workerNote({ route: "agent", cwd: ev.cwd, root, platform: ev.platform })));
-      } else {
-        const r = role(ev);
-        let text;
-        if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model ?? void 0 });
-        else {
-          let extra = "";
-          try {
-            extra = configLine();
-          } catch (e) {
-            hookError("session-note:config", e);
-          }
-          const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
-          const errors = ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
-          const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
-          text = [extra, rootLine, compact, errors].filter(Boolean).join("\n");
+  try {
+    const ev = readHookEvent(platform);
+    if (ev.event === "SubagentStart") {
+      if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, workerNote({ route: "agent", cwd: ev.cwd, root, platform: ev.platform })));
+    } else {
+      const r = role(ev);
+      let text;
+      if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model ?? void 0 });
+      else {
+        let extra = "";
+        try {
+          extra = configLine();
+        } catch (e) {
+          hookError("session-note:config", e);
         }
-        if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
+        const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
+        const tools = kitToolsBlock(root);
+        const read = ev.event === "SessionStart" && replyIsRead(platform);
+        const errors = read ? errorLine() : "";
+        const routing = read ? routingLine(root) : "";
+        const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
+        text = [extra, rootLine, tools, compact, routing, errors].filter(Boolean).join("\n");
       }
-    } catch (e) {
-      hookError("session-note", e);
+      if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
     }
+  } catch (e) {
+    hookError("session-note", e);
   }
 }
 
@@ -204,4 +232,4 @@ export {
   workerNote,
   main
 };
-//# sourceMappingURL=chunk-VBM6KRHN.mjs.map
+//# sourceMappingURL=chunk-Q63PDAEQ.mjs.map

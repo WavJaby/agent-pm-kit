@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-import "../chunks/chunk-KF2DSYSD.mjs";
+import "../chunks/chunk-ODCDA5YS.mjs";
 import {
   hook
-} from "../chunks/chunk-HZ6N24BB.mjs";
-import "../chunks/chunk-UO7YJD4G.mjs";
-import "../chunks/chunk-I4FF6EUE.mjs";
+} from "../chunks/chunk-PHIETHYF.mjs";
+import "../chunks/chunk-IGC7ZAJI.mjs";
+import "../chunks/chunk-L4I65BMM.mjs";
 import {
   platformOf
-} from "../chunks/chunk-EJD3FS4D.mjs";
+} from "../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/hooks/project-rules.mjs
 hook(platformOf(process.argv));

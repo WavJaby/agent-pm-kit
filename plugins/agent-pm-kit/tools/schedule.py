@@ -1,7 +1,8 @@
 #!/usr/bin/env python
-"""Installs, removes and reports the plugin's scheduled jobs (quota sampler, cache keep-alive).
+"""Installs, removes and reports the plugin's scheduled jobs (quota sampler, cache keep-alive, weekly routing refresh).
 
-Jobs: quota sampler every 60 s, cache keep-alive tick every 240 s.
+Jobs: quota sampler every 60 s, cache keep-alive tick every 240 s, routing refresh weekly (`route.py refresh`: offered list from agy, benchmark values when downloaded).
+The weekly job's interval is also the threshold of the routing reminder (`route.py notice`): one constant, read from JOBS.
 
 Each job runs `node <state>/launch.mjs <entry> ...`: the stable launcher, so a plugin update needs no reinstall.
 Windows: Task Scheduler task from XML, action `conhost.exe --headless node ...` (no console window flashes), user level, no elevation, Normal priority (not the scheduler's BelowNormal default).
@@ -25,11 +26,15 @@ from _paths import NAME, locked, replace, state_root  # the one Python home of t
 
 # interval_s: sample = quota_sample.py's smallest cadence (claude, 60 s); keepalive = lib/keepalive.mjs POLL_S (tests/test_parity.py).
 # limit_s: sample = quota_sample's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive.mjs).
+WEEK_S = 7 * 86400
 JOBS = {
     "sample": dict(interval_s=60, limit_s=180, args=["sample", "--write"], tools=("node", "uv", "claude"), optional=("codex",),
                    desc="agent-pm-kit quota sampler: every platform at its own cadence"),
     "keepalive": dict(interval_s=240, limit_s=60, args=["keepalive", "tick"], tools=("node",),
                       desc="agent-pm-kit cache keep-alive: wakes armed idle T3 sessions"),
+    # run_at_load False: a login does not start a network refresh; cron has no interval: its line is `cron` (minute hour dom month dow)
+    "weekly": dict(interval_s=WEEK_S, limit_s=600, args=["route", "refresh"], tools=("node", "uv"), optional=("agy",), run_at_load=False, cron="17 4 * * 1",
+                   desc="agent-pm-kit routing refresh: offered model list (agy) and benchmark values (when downloaded), weekly"),
 }
 POSIX_BASE_PATH = ["/usr/local/bin", "/usr/bin", "/bin"]  # appended after the tool dirs: sh, env, git
 WIN_START = "2026-01-01T00:00:00"  # any past local time: repetition runs from it, aligned to the minute
@@ -106,6 +111,7 @@ def render(kind, job, ctx, prefix=NAME):
 """}
     if kind == "darwin":
         items = "\n".join(f"    <string>{escape(a)}</string>" for a in argv(ctx, job))
+        load = "true" if j.get("run_at_load", True) else "false"
         return {f"{name}.plist": f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -124,7 +130,7 @@ def render(kind, job, ctx, prefix=NAME):
   <key>StartInterval</key>
   <integer>{j["interval_s"]}</integer>
   <key>RunAtLoad</key>
-  <true/>
+  <{load}/>
   <key>ProcessType</key>
   <string>{MAC_PROCESS_TYPE}</string>
 </dict>
@@ -157,9 +163,9 @@ WantedBy=timers.target
 
 
 def cron_line(job, ctx):
-    """crontab line for a host without a systemd user manager; cron resolution = 1 min."""
+    """crontab line for a host without a systemd user manager; cron resolution = 1 min. A job's `cron` field replaces the interval form."""
     m = JOBS[job]["interval_s"] // 60
-    sched = "* * * * *" if m == 1 else f"*/{m} * * * *"
+    sched = JOBS[job].get("cron") or ("* * * * *" if m == 1 else f"*/{m} * * * *")
     return f"{sched} PATH={shlex.quote(posix_path(ctx))} " + " ".join(shlex.quote(a) for a in argv(ctx, job))
 
 
@@ -303,29 +309,34 @@ def uninstall(kind, jobs, prefix):
     return rc
 
 
+def probe(kind, job, prefix=NAME):
+    """-> (installed, status line) of one job on this OS. A cron-only host reports not installed (its crontab is not read). `status` prints the line; the routing notice reads installed."""
+    name = job_name(prefix, job, kind)
+    if kind == "windows":
+        r = run(["schtasks", "/query", "/tn", name, "/fo", "csv", "/v", "/nh"])
+        if r.returncode == 0:
+            row = next(csv.reader(r.stdout.strip().splitlines()))
+            # column order is fixed, names are localized: 2 next run, 3 status, 5 last run, 6 last result
+            return True, f"{name}: {row[3]}, next {row[2]}, last {row[5]} rc {row[6]}"
+    elif kind == "darwin":
+        r = run(["launchctl", "print", f"gui/{os.getuid()}/{name}"])
+        if r.returncode == 0:
+            keep = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith(("state =", "last exit code =", "runs ="))]
+            return True, f"{name}: " + ", ".join(keep)
+    elif shutil.which("systemctl") and os.path.exists(os.path.join(unit_dir(kind), f"{name}.timer")):
+        r = run(["systemctl", "--user", "show", f"{name}.timer", f"{name}.service", "-p", "ActiveState,LastTriggerUSec,Result,ExecMainStatus"])
+        if r.returncode == 0:
+            return True, f"{name}: " + ", ".join(l for l in r.stdout.splitlines() if l)
+    return False, f"{name}: not installed"
+
+
 def status(kind, jobs, prefix):
     """One line per job; exit 1 when any is not installed."""
     rc = 0
     for j in jobs:
-        name = job_name(prefix, j, kind)
-        if kind == "windows":
-            r = run(["schtasks", "/query", "/tn", name, "/fo", "csv", "/v", "/nh"])
-            if r.returncode == 0:
-                row = next(csv.reader(r.stdout.strip().splitlines()))
-                # column order is fixed, names are localized: 2 next run, 3 status, 5 last run, 6 last result
-                line = f"{name}: {row[3]}, next {row[2]}, last {row[5]} rc {row[6]}"
-        elif kind == "darwin":
-            r = run(["launchctl", "print", f"gui/{os.getuid()}/{name}"])
-            if r.returncode == 0:
-                keep = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith(("state =", "last exit code =", "runs ="))]
-                line = f"{name}: " + ", ".join(keep)
-        else:
-            r = subprocess.CompletedProcess([], 1)
-            if shutil.which("systemctl") and os.path.exists(os.path.join(unit_dir(kind), f"{name}.timer")):
-                r = run(["systemctl", "--user", "show", f"{name}.timer", f"{name}.service", "-p", "ActiveState,LastTriggerUSec,Result,ExecMainStatus"])
-                line = f"{name}: " + ", ".join(l for l in r.stdout.splitlines() if l)
-        if r.returncode != 0:
-            line, rc = f"{name}: not installed", 1
+        installed, line = probe(kind, j, prefix)
+        if not installed:
+            rc = 1
         print(line)
     if kind == "linux" and has_systemd_user() and (text := linger_line()):
         print(text)
@@ -340,7 +351,7 @@ def main():
     ap.add_argument("--os", choices=["windows", "darwin", "linux", "cron"], help="render only: target OS (default this host)")
     a = ap.parse_args()
     if a.mode == "install" and not a.job:  # each job is offered on its own (setup SKILL step 7): a bare install would add one nobody agreed to
-        ap.error("install needs --job sample or --job keepalive: one per command")
+        ap.error(f"install needs --job {' or --job '.join(JOBS)}: one per command")
     jobs, kind = a.job or list(JOBS), os_kind()
     if a.mode == "render":
         ctx = ctx_for({t: shutil.which(t) or t for t in ("node", "uv", "claude")})

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  NAME,
   canonPath,
   codexHomes,
   findRoot,
@@ -7,45 +8,47 @@ import {
   hookError,
   layoutOn,
   mainCheckout,
+  projectKey,
   projectRoot,
   projectStateRoot,
-  stateRoot
-} from "../chunks/chunk-KF2DSYSD.mjs";
+  stateRoot,
+  t3AntigravityInstances
+} from "../chunks/chunk-ODCDA5YS.mjs";
 import {
   startDetached
-} from "../chunks/chunk-SS67WRAA.mjs";
+} from "../chunks/chunk-WL6V5LJ5.mjs";
 import {
   t3Thread
-} from "../chunks/chunk-ITP5WI6O.mjs";
+} from "../chunks/chunk-OCBRCFSC.mjs";
+import "../chunks/chunk-MAC6EDFR.mjs";
+import "../chunks/chunk-OTSJPZ26.mjs";
+import "../chunks/chunk-VBIGYGTL.mjs";
+import {
+  privateRepos
+} from "../chunks/chunk-ECXXEH2C.mjs";
+import "../chunks/chunk-PHIETHYF.mjs";
+import "../chunks/chunk-YP7NMHX5.mjs";
+import {
+  candidates
+} from "../chunks/chunk-5L6G2SE2.mjs";
+import {
+  writeFileAtomic
+} from "../chunks/chunk-VAAM7KGE.mjs";
 import {
   pluginRoot
 } from "../chunks/chunk-A2FJXY6R.mjs";
-import "../chunks/chunk-CDAUY7SX.mjs";
 import {
-  privateRepos
-} from "../chunks/chunk-HJ7AHEVL.mjs";
-import "../chunks/chunk-HZ6N24BB.mjs";
+  runTool,
+  toolArgv
+} from "../chunks/chunk-QPRYKG7W.mjs";
 import {
   codexStale,
   preSplit,
   rulesSha,
   setUnchanged,
   staleCopies
-} from "../chunks/chunk-UO7YJD4G.mjs";
-import {
-  writeFileAtomic
-} from "../chunks/chunk-NJQGUVBG.mjs";
-import "../chunks/chunk-I4FF6EUE.mjs";
-import "../chunks/chunk-VOBBBYZD.mjs";
-import "../chunks/chunk-OTSJPZ26.mjs";
-import {
-  runTool,
-  toolArgv
-} from "../chunks/chunk-NGARETKW.mjs";
-import "../chunks/chunk-RI5HILBO.mjs";
-import {
-  candidates
-} from "../chunks/chunk-NLPRRUC2.mjs";
+} from "../chunks/chunk-IGC7ZAJI.mjs";
+import "../chunks/chunk-L4I65BMM.mjs";
 import {
   PM,
   addContext,
@@ -54,7 +57,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-EJD3FS4D.mjs";
+} from "../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/bootstrap.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -111,7 +114,6 @@ var readJson = (f) => {
     return null;
   }
 };
-var projectKey = (root) => path.resolve(root).replace(/[^A-Za-z0-9]/g, "-");
 var PROJECT_SETTINGS = ["settings.json", "settings.local.json"];
 function claudeMemory(root, env = process.env) {
   const envOff = !["", "0", "false"].includes(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? "");
@@ -329,21 +331,21 @@ function syncRules(state, root) {
   return true;
 }
 var PLATFORM_NAME = { antigravity: "Antigravity", codex: "Codex" };
-function t3Lacking() {
-  const base = path4.join(home(), ".t3", "userdata", "providers", "antigravity");
+function t3RulesLacking(instances) {
   const key = (p) => process.platform === "win32" ? canonPath(p).toLowerCase() : canonPath(p);
   const want = key(path4.join(home(), ".gemini", "config", "rules"));
-  let ids = [];
-  try {
-    ids = fs4.readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-  } catch {
-  }
-  return ids.filter((id) => {
-    const cfg = path4.join(base, id, "config");
+  return instances.filter(({ dir }) => {
+    const cfg = path4.join(dir, "config");
     if (fs4.existsSync(path4.join(cfg, "rules"))) return false;
     const { entries: entries2 } = readJson3(path4.join(cfg, "rules.json"));
     return !(Array.isArray(entries2) && entries2.some((e) => typeof e?.path === "string" && key(e.path) === want));
-  });
+  }).map(({ id }) => id);
+}
+function t3HooksLacking(instances) {
+  return instances.filter(({ dir }) => {
+    const own = readJson3(path4.join(dir, "config", "hooks.json"))?.[NAME];
+    return !(own && typeof own === "object" && !Array.isArray(own) && own.enabled !== false);
+  }).map(({ id }) => id);
 }
 function platformNudge(state, root) {
   const done = readJson3(path4.join(state, "setup.json"));
@@ -351,12 +353,17 @@ function platformNudge(state, root) {
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const mark = path4.join(state, "platform-nudged");
   const details = /* @__PURE__ */ new Set();
+  const t3 = t3AntigravityInstances();
   for (const [p, name] of Object.entries(PLATFORM_NAME)) {
     const rec = done.platforms?.[p];
     if (rec?.choice !== "import") continue;
     if (rec.rules_sha !== shipped && !setUnchanged(root, done)) details.add(`${name}: rules written from an earlier rule set`);
     if (p === "codex" && codexStale(state, done).blocked.length) details.add(`${name}: AGENTS.override.md is missing or not setup's, and its inputs changed`);
-    if (p === "antigravity") for (const id of t3Lacking()) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
+    if (p === "antigravity") for (const id of t3RulesLacking(t3)) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
+  }
+  const agyHooks = done.platforms?.["antigravity-hooks"];
+  if (agyHooks && typeof agyHooks === "object" && Object.keys(agyHooks).length) {
+    for (const id of t3HooksLacking(t3)) details.add(`Antigravity: T3 Code instance ${id.slice(0, 8)} does not have the agent-pm-kit hooks`);
   }
   const list = [...details].join("; ");
   const digest = list ? createHash2("sha256").update(list).digest("hex") : "";

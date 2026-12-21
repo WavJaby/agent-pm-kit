@@ -1,42 +1,44 @@
 #!/usr/bin/env node
 import {
+  NAME,
   NODE_MIN,
+  antigravityHomes,
   codexHomes,
   docsPaths,
   findRoot,
   home,
   mainCheckout,
   stateRoot
-} from "../../../chunks/chunk-KF2DSYSD.mjs";
-import {
-  pluginRoot
-} from "../../../chunks/chunk-A2FJXY6R.mjs";
+} from "../../../chunks/chunk-ODCDA5YS.mjs";
 import {
   configCommand,
   findExecutable,
   harnessStatus,
   inventory
-} from "../../../chunks/chunk-HJ7AHEVL.mjs";
+} from "../../../chunks/chunk-ECXXEH2C.mjs";
 import {
   generate
-} from "../../../chunks/chunk-HZ6N24BB.mjs";
-import "../../../chunks/chunk-UO7YJD4G.mjs";
+} from "../../../chunks/chunk-PHIETHYF.mjs";
+import "../../../chunks/chunk-YP7NMHX5.mjs";
+import "../../../chunks/chunk-5L6G2SE2.mjs";
 import {
   writeFileAtomic
-} from "../../../chunks/chunk-NJQGUVBG.mjs";
+} from "../../../chunks/chunk-VAAM7KGE.mjs";
 import {
-  replyLanguageOf
-} from "../../../chunks/chunk-CE52K5O7.mjs";
-import "../../../chunks/chunk-I4FF6EUE.mjs";
+  pluginRoot
+} from "../../../chunks/chunk-A2FJXY6R.mjs";
 import {
   runBounded,
   toolArgv
-} from "../../../chunks/chunk-NGARETKW.mjs";
-import "../../../chunks/chunk-RI5HILBO.mjs";
-import "../../../chunks/chunk-NLPRRUC2.mjs";
+} from "../../../chunks/chunk-QPRYKG7W.mjs";
+import "../../../chunks/chunk-IGC7ZAJI.mjs";
+import {
+  replyLanguageOf
+} from "../../../chunks/chunk-PVKDKKIS.mjs";
+import "../../../chunks/chunk-L4I65BMM.mjs";
 import {
   configDir
-} from "../../../chunks/chunk-EJD3FS4D.mjs";
+} from "../../../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
 import fs3 from "node:fs";
@@ -125,6 +127,7 @@ var CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Cod
 var trustFix = { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" };
 var hooksCodexStaticFix = { kind: "offer", action: `Run setup.py backup --platform codex, then setup.py hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
 var rulesAgyStaticFix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
+var hooksAgyStaticFix = { kind: "offer", action: "Run setup.py hooks --platform antigravity.", owner: "agent-pm-kit" };
 var configLinksStaticFix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
 var scheduledJobsStaticFix = { kind: "offer", action: "Run schedule.py install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 var personalStoreStaticFix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
@@ -697,6 +700,45 @@ var runRulesAntigravity = needsUv(async (ctx) => {
   const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--platform", "antigravity"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesAntigravity(result, ctx);
 });
+function classifyAntigravityHooks(recorded, homes) {
+  if (!homes.length) return { status: "not tested", reason: "no Antigravity home" };
+  const fold = (p) => {
+    const n = path.resolve(p).replace(/\\/g, "/");
+    return process.platform === "win32" ? n.toLowerCase() : n;
+  };
+  const rec = new Map(Object.entries(recorded ?? {}).map(([h, def]) => [fold(h), def]));
+  const missing = [], drifted = [], disabled = [], unset = [];
+  for (const h of homes) {
+    const own = rec.get(fold(h.home));
+    if (!own) {
+      unset.push(h.home);
+      continue;
+    }
+    const file = path.join(h.home, "config", "hooks.json");
+    const cur = h.hooks && typeof h.hooks === "object" && !Array.isArray(h.hooks) ? h.hooks[NAME] : void 0;
+    if (cur === void 0) {
+      missing.push(file);
+      continue;
+    }
+    if (cur && typeof cur === "object" && !Array.isArray(cur) && cur.enabled === false) {
+      disabled.push(file);
+      continue;
+    }
+    if (!isDeepStrictEqual(cur, own)) drifted.push(file);
+  }
+  const detail = { missing, drifted, disabled, not_installed: unset };
+  if (missing.length) return { status: "fail", reason: `${missing.length} Antigravity hooks.json missing the ${NAME} key`, detail, fix: hooksAgyStaticFix };
+  if (drifted.length) return { status: "warn", reason: `${drifted.length} Antigravity hooks.json ${NAME} key differs from setup's record`, detail, fix: hooksAgyStaticFix };
+  if (disabled.length) return { status: "warn", reason: `${disabled.length} Antigravity hooks.json has ${NAME} disabled`, detail, fix: hooksAgyStaticFix };
+  if (unset.length === homes.length) return { status: "warn", reason: "Antigravity hooks not installed", detail, fix: hooksAgyStaticFix };
+  if (unset.length) return { status: "warn", reason: `Antigravity hooks not installed in ${unset.join(", ")}`, detail, fix: hooksAgyStaticFix };
+  return { status: "pass", reason: "hooks present" };
+}
+async function runHooksAntigravity(ctx) {
+  const homes = antigravityHomes().map((h) => ({ home: h, hooks: readJsonFile(path.join(h, "config", "hooks.json")) }));
+  const platforms = readJsonFile(path.join(ctx.state, "setup.json"))?.platforms;
+  return classifyAntigravityHooks(platforms?.["antigravity-hooks"] ?? null, homes);
+}
 function classifyConfigLinks(out, hasManifest, ctx) {
   const refusal = migrationRefusal(out, ctx);
   if (refusal) return refusal;
@@ -855,7 +897,7 @@ function classifyRoutingOffer(out, ctx) {
   };
 }
 var runRoutingOffer = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.py"), ["offer"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(toolArgv(path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.py"), ["offer", "--cached"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRoutingOffer(result, ctx);
 });
 function classifyReplyLanguage(saved, tag = "") {
@@ -1122,6 +1164,15 @@ var CORE_CHECKS = [
     symptoms: ["rules-not-followed"],
     fix: rulesAgyStaticFix,
     run: runRulesAntigravity
+  },
+  {
+    id: "hooks-antigravity",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "session-note-missing"],
+    fix: hooksAgyStaticFix,
+    run: runHooksAntigravity
   },
   {
     id: "config-links",

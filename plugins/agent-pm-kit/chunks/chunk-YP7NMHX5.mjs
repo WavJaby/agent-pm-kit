@@ -1,16 +1,19 @@
 import {
   accountsFile,
-  stateRoot
-} from "./chunk-KF2DSYSD.mjs";
+  pluginTools,
+  stateRoot,
+  uvRun
+} from "./chunk-ODCDA5YS.mjs";
 import {
   candidates
-} from "./chunk-NLPRRUC2.mjs";
+} from "./chunk-5L6G2SE2.mjs";
 
 // plugins/agent-pm-kit/lib/config.ts
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 var SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
+var CONFIG_PY = pluginTools(path.resolve(SKILLS, "..")).configPy;
 var DEFAULTS = "config.defaults.json";
 var nowS = () => Date.now() / 1e3;
 var readJson = (f) => {
@@ -131,7 +134,7 @@ function configLine(now = nowS()) {
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);
   if (tmp.length) out.push(`temporary: ${tmp.join(", ")}`);
   if (accts.length) out.push(`account policies: ${accts.join("; ")}`);
-  return out.length ? `${out.join(". ")}. Change with tools/config.py set|accounts.` : "";
+  return out.length ? `${out.join(". ")}. Change with \`${uvRun(CONFIG_PY, "set|accounts")}\`.` : "";
 }
 
 export {
@@ -145,4 +148,4 @@ export {
   storedKey,
   configLine
 };
-//# sourceMappingURL=chunk-RI5HILBO.mjs.map
+//# sourceMappingURL=chunk-YP7NMHX5.mjs.map

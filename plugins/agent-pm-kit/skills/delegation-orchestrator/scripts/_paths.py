@@ -29,12 +29,12 @@ def personal_index():
 
 
 def dir_key(root):
-    """One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = lib/memory.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
+    """One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = lib/paths.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
     return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))
 
 
 def state_notes_dir(state=None):
-    """-> <state>/state-notes: worker state notes, outside every checkout so none reaches git. A Codex writable root (setup.py WRITABLE_ROOTS)."""
+    """-> <state>/state-notes: worker state notes, outside every checkout so none reaches git."""
     return os.path.join(state or state_root(), "state-notes")
 
 
@@ -57,6 +57,11 @@ def codex_homes():
             seen.add(key)
             out.append(d)
     return out
+
+
+def t3_caches_dir():
+    """-> ~/.t3/caches at call time: T3's provider model lists (<providerInstanceId>.json), refreshed by T3 itself; tests point HOME at a temp dir."""
+    return os.path.join(os.path.expanduser("~"), ".t3", "caches")
 
 
 STATE = state_root()  # per OS user, shared by every config dir

@@ -13,11 +13,13 @@ import {
   optInLines,
   projectRoot,
   projectStateRoot
-} from "../../../chunks/chunk-KF2DSYSD.mjs";
+} from "../../../chunks/chunk-ODCDA5YS.mjs";
 import {
-  runTool
-} from "../../../chunks/chunk-NGARETKW.mjs";
+  runTool,
+  runToolBounded
+} from "../../../chunks/chunk-QPRYKG7W.mjs";
 import {
+  PLATFORM_NAMES,
   PM,
   WORKER,
   platformOf,
@@ -26,7 +28,7 @@ import {
   renderHookOutput,
   role,
   sticky
-} from "../../../chunks/chunk-EJD3FS4D.mjs";
+} from "../../../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts
 import { spawnSync } from "node:child_process";
@@ -153,8 +155,9 @@ function hasMarker(abs) {
 function markedFiles(root) {
   return codeFiles(root).filter((p) => hasMarker(join(root, p)));
 }
-function editRows(root, platform, keep) {
-  const editTools = new Set(platformTools(platform).edit);
+var ALL_EDIT_TOOLS = new Set(PLATFORM_NAMES.flatMap((p) => platformTools(p).edit));
+var ALL_EDIT_MARKERS = [...ALL_EDIT_TOOLS].map((t) => JSON.stringify(t));
+function editRows(root, editTools, keep) {
   const rows = [];
   const log = docsPaths(root).hookLog;
   for (const name of [`${log}.1`, log]) {
@@ -178,7 +181,7 @@ function editRows(root, platform, keep) {
   return rows;
 }
 function sessionEdits(root, sid, platform) {
-  return new Set(editRows(root, platform, (l) => l.includes(sid)).filter((r) => r.session === sid).map((r) => r.file));
+  return new Set(editRows(root, new Set(platformTools(platform).edit), (l) => l.includes(sid)).filter((r) => r.session === sid).map((r) => r.file));
 }
 function ownFiles(root, sid, platform) {
   const base = `${canonPath(root)}/`;
@@ -192,10 +195,10 @@ var liveAt = (transcript, now) => {
     return false;
   }
 };
-function heldFiles(root, sid, platform) {
+function heldFiles(root, sid) {
   const base = `${canonPath(root)}/`;
   const latest = /* @__PURE__ */ new Map();
-  for (const row of editRows(root, platform, (l) => l.includes('"PreToolUse"'))) {
+  for (const row of editRows(root, ALL_EDIT_TOOLS, (l) => ALL_EDIT_MARKERS.some((m) => l.includes(m)))) {
     const f = typeof row.file === "string" ? canonPath(row.file) : "";
     if (f.startsWith(base)) latest.set(f.slice(base.length), row);
   }
@@ -268,7 +271,7 @@ function tell(message) {
 function say(message) {
   return { kind: "notice", message };
 }
-function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
+async function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
   const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return void 0;
   const pm = pmSession(ev);
@@ -278,14 +281,14 @@ function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
     prefix: statePrefix,
     prompt: mode === "prompt",
     worker: !pm,
-    held: () => held ??= heldFiles(root, ev.sessionId, ev.platform),
+    held: () => held ??= heldFiles(root, ev.sessionId),
     own: () => own ??= ownFiles(root, ev.sessionId, ev.platform)
   };
   if (mode === "prompt") {
     const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => o.message);
     return parts.length ? tell(parts.join("\n\n")) : void 0;
   }
-  const notes = notesCheck(root, ev, ctx);
+  const notes = await notesCheck(root, ev, ctx);
   if (pm || notes?.kind === "block") return notes;
   const notesMessage = notes;
   const drift = driftCheck(root, ev, ctx);
@@ -301,10 +304,10 @@ ${drift.message}`) : notesMessage ?? drift;
 
 ${base.message}`) : nudge;
 }
-function notesCheck(root, ev, ctx) {
+async function notesCheck(root, ev, ctx) {
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return void 0;
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
-    const { report = "", failure } = runStale(root, ctx);
+    const { report = "", failure } = await runStale(root, ctx);
     if (failure) return blockOnce(root, failure, `project-docs: \`notes.py stale\` failed, so no note is being checked. Repair what it names.
 
 ${failure}`, ctx);
@@ -357,17 +360,19 @@ function staleInputs(root) {
     annotated.map((key) => sig(keyPath(root, key) ?? ""))
   ])).digest("hex");
 }
-function runStale(root, ctx) {
+var STALE_TIMEOUT_MS = 12e4;
+async function runStale(root, ctx) {
   const stamp = stampPath(root, ctx.prefix);
   const state = readStamp(stamp);
   if (state.failed && state.failed.inputs === staleInputs(root)) return { failure: state.failed.text };
-  const s = runTool(NOTES_PY, ["stale"], { cwd: root, encoding: "utf8", timeout: 12e4 });
-  if (s.status === 0) {
+  const s = await runToolBounded(NOTES_PY, ["stale"], { cwd: root, timeoutMs: STALE_TIMEOUT_MS });
+  if (s.status === 0 && !s.timedOut && !s.error) {
     if (state.failed) writeFileSync(stamp, JSON.stringify({ ...state, failed: void 0 }));
     return { report: `${s.stdout || ""}`.trim() };
   }
-  const err = `${s.stderr || s.error?.message || ""}`.trim();
-  const text = `notes.py stale failed (${s.status ?? s.error?.code ?? s.signal}): ${err.slice(-2e3)}`;
+  const err = (s.timedOut ? s.stderr.trim() || `timed out after ${Math.round(STALE_TIMEOUT_MS / 1e3)} s` : `${s.stderr || s.error || ""}`).trim();
+  const why = s.timedOut ? "ETIMEDOUT" : s.status ?? s.error ?? "unknown";
+  const text = `notes.py stale failed (${why}): ${err.slice(-2e3)}`;
   hookError("notes-stop.stale", new Error(`notes.py stale failed: ${err.split(/\r?\n/).at(-1)}`));
   writeFileSync(stamp, JSON.stringify({ ...state, failed: { inputs: staleInputs(root), text } }));
   return { failure: text };
@@ -641,7 +646,7 @@ function blockOnce(root, key, reason, ctx) {
   writeFileSync(stamp, JSON.stringify({ ...state, blocked: [...blocked, id] }));
   return { kind: "block", reason };
 }
-function main(platform) {
+async function main(platform) {
   if (process.argv[2] === "--code-files") {
     process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]))));
     process.exit(0);
@@ -649,7 +654,7 @@ function main(platform) {
   try {
     const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
     const ev = readHookEvent(platform);
-    const outcome = notesStop(ev, { mode });
+    const outcome = await notesStop(ev, { mode });
     if (!outcome) return;
     const noted = (text) => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
     const output = outcome.kind === "block" ? { kind: "block", reason: noted(outcome.reason) } : outcome.kind === "notice" ? outcome : { kind: "context", event: mode === "prompt" ? "UserPromptSubmit" : "Stop", text: noted(outcome.message) };
@@ -660,5 +665,5 @@ function main(platform) {
 }
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop.mjs
-main(platformOf(process.argv));
+await main(platformOf(process.argv));
 //# sourceMappingURL=notes-stop.mjs.map

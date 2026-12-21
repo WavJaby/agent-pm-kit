@@ -5,17 +5,19 @@ import {
   gitdirTarget,
   hookError,
   migrationMode,
+  pluginTools,
   projectRoot,
-  stateOn
-} from "./chunk-KF2DSYSD.mjs";
+  stateOn,
+  uvRun
+} from "./chunk-ODCDA5YS.mjs";
 import {
   acquire,
   release
-} from "./chunk-NJQGUVBG.mjs";
+} from "./chunk-VAAM7KGE.mjs";
 import {
   runTool,
   runToolBounded
-} from "./chunk-NGARETKW.mjs";
+} from "./chunk-QPRYKG7W.mjs";
 import {
   KIND_LINE,
   NODES_LINE,
@@ -28,18 +30,20 @@ import {
   readHookEvent,
   role,
   sticky
-} from "./chunk-EJD3FS4D.mjs";
+} from "./chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/dispatch-log.ts
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 var LOCK_WAIT_MS = 2e3;
 var ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
+var TOOLS = pluginTools(resolve(dirname(ROUTE_LOG), "..", "..", ".."));
 var ROUTE_TIMEOUT_MS = 6e4;
 var ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
 var TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m;
 var isConsultTool = (kind) => kind === "pending-t3" || kind === "send-t3";
+var POST_TOOL_KINDS = /* @__PURE__ */ new Set(["dispatch-native", "dispatch-t3", "cancel-t3", "pending-t3", "send-t3"]);
 var CONSULT_ANSWER = "CONSULT-ANSWER:";
 var REVIEW_MARK = "[by review]";
 function dispatchFields(text) {
@@ -94,7 +98,7 @@ function modelReminder(p) {
   const toolInput = p.tool?.input;
   if (!input || (p.tool?.kind === "dispatch-native" ? toolInput?.model : toolInput?.target?.model)) return "";
   const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`;
-  return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
+  return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`${uvRun(TOOLS.routePy, `rank ${input.kind}`)}\`).${ran}`;
 }
 function roleKindReminder(p) {
   const input = routingInput(p);
@@ -153,7 +157,21 @@ function postToolRows(p, ts = (/* @__PURE__ */ new Date()).toISOString()) {
   }
   return [{ t: "dispatch", ...dispatch }, ...rows].map((r) => ({ ...base, ...r }));
 }
-var mcpText = (r) => typeof r === "string" ? r : Array.isArray(r) ? r[0]?.text : r?.content?.[0]?.text;
+function mcpText(r) {
+  if (typeof r === "string") {
+    const t = r.trim();
+    if (t.startsWith("[") || t.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(t);
+        const inner = Array.isArray(parsed) ? parsed[0]?.text : parsed?.content?.[0]?.text;
+        if (typeof inner === "string") return inner;
+      } catch {
+      }
+    }
+    return r;
+  }
+  return Array.isArray(r) ? r[0]?.text : r?.content?.[0]?.text;
+}
 var attemptOf = (ledgerRows, taskId) => ledgerRows.find((r) => r.t === "consult" && r.resumed === taskId)?.id ?? taskId;
 function answerOf(p) {
   const input = p.tool?.input ?? {};
@@ -188,7 +206,7 @@ function runningDispatches(ledgerRows) {
 function taskBusy(ledgerRows, task) {
   const d = task === null ? void 0 : runningDispatches(ledgerRows).findLast((r) => r.task === task);
   if (!d) return "";
-  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with docs_state.py rec close {"${d.id}": "<reason>"}; separate work takes its own Task: name.`;
+  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with \`${uvRun(TOOLS.docsStatePy, `rec close {"${d.id}": "<reason>"}`)}\`; separate work takes its own Task: name.`;
 }
 function cancelRows(p, ledgerRows, ts = (/* @__PURE__ */ new Date()).toISOString()) {
   const text = mcpText(p.tool?.response);
@@ -271,7 +289,7 @@ async function briefWarnings(root, text) {
   for (const line of (r.stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) {
     if (line.startsWith("work ")) {
       const near = line.includes("; did you mean ") ? line.slice(line.indexOf("; did you mean ")) : "";
-      out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`docs_graph.py around ${first}\`.`);
+      out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`${uvRun(TOOLS.docsGraphPy, `around ${first}`)}\`.`);
     } else {
       out.push(`Nodes context id does not resolve, fix the brief before the worker reads it: ${line}`);
     }
@@ -299,7 +317,7 @@ async function migrationReminder(root, rows, legacy = legacyNodes) {
   } catch (e) {
     hookError("dispatch-log migration", e);
   }
-  return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` + (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") + "If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (`docs_graph.py around <id>` marks a legacy doc; `docs_state.py show --filter migration` lists all), with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
+  return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` + (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") + `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${uvRun(TOOLS.docsGraphPy, "around <id>")}\` marks a legacy doc; \`${uvRun(TOOLS.docsStatePy, "show --filter migration")}\` lists all), with the playbook's Incremental section (setup references/handoff-retire.md) as the how.`;
 }
 function readLedger(file) {
   let text;
@@ -385,6 +403,7 @@ async function runMode(mode, platform) {
   const p = readHookEvent(platform);
   if (role(p) !== PM) return;
   if (mode === "pre-tool") {
+    if (p.tool?.kind !== "dispatch-native" && p.tool?.kind !== "dispatch-t3") return;
     const root = projectRoot(p.cwd ?? process.cwd());
     if (root === null || !stateOn(root)) return;
     const ledger = readLedger(docsPaths(root).ledger);
@@ -392,6 +411,7 @@ async function runMode(mode, platform) {
     if (busy) deny(p, busy);
     return;
   }
+  if (mode === "post-tool" && (!p.tool?.kind || !POST_TOOL_KINDS.has(p.tool.kind))) return;
   const notes = [];
   try {
     if (mode === "post-tool") {
@@ -455,4 +475,4 @@ export {
   record,
   main
 };
-//# sourceMappingURL=chunk-CDAUY7SX.mjs.map
+//# sourceMappingURL=chunk-VBIGYGTL.mjs.map

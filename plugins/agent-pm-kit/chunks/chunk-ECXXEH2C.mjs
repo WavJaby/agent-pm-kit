@@ -7,16 +7,20 @@ import {
   projectRoot,
   projectStateRoot,
   stateRoot
-} from "./chunk-KF2DSYSD.mjs";
+} from "./chunk-ODCDA5YS.mjs";
 import {
   generate
-} from "./chunk-HZ6N24BB.mjs";
-import {
-  locked
-} from "./chunk-NJQGUVBG.mjs";
+} from "./chunk-PHIETHYF.mjs";
 import {
   effective
-} from "./chunk-RI5HILBO.mjs";
+} from "./chunk-YP7NMHX5.mjs";
+import {
+  locked
+} from "./chunk-VAAM7KGE.mjs";
+import {
+  cliTranscriptPath,
+  escalationsSince
+} from "./chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/worktree-set.ts
 import { spawnSync } from "node:child_process";
@@ -246,34 +250,7 @@ function agyBaseArgs(run2) {
   ];
 }
 async function readAgyEscalations(session, started) {
-  if (!session) return null;
-  const file = path2.join(os.homedir(), ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript_full.jsonl");
-  if (!fs2.existsSync(file)) return null;
-  const decode = (value) => {
-    if (typeof value !== "string") return value;
-    try {
-      return JSON.parse(value);
-    } catch {
-      return value;
-    }
-  };
-  const startedS = Math.floor(Date.parse(started) / 1e3);
-  const escalations = [];
-  const lines = createInterface({ input: fs2.createReadStream(file), crlfDelay: Infinity });
-  for await (const line of lines) {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (Date.parse(String(row?.created_at)) / 1e3 < startedS || !Array.isArray(row?.tool_calls)) continue;
-    for (const call of row.tool_calls) {
-      if (call?.name !== "run_command" || decode(call.args?.BypassSandbox) !== true) continue;
-      escalations.push(String(decode(call.args?.CommandLine) ?? JSON.stringify(call.args)));
-    }
-  }
-  return escalations;
+  return session ? escalationsSince(cliTranscriptPath(session), started) : null;
 }
 async function readAgyOutcome(dir, run2) {
   let session = null;
@@ -442,7 +419,8 @@ var HARNESS_TABLE = {
   codex: {
     supportsNetwork: true,
     requiresAccount: false,
-    injectsBriefNotes: true,
+    injectsWorkerNote: true,
+    injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_CODEX", "codex"),
     env: () => ({ ...process.env }),
     startArgs: (dir, run2) => [...codexCommonArgs(dir, run2), "-C", run2.cwd, "-"],
@@ -452,7 +430,8 @@ var HARNESS_TABLE = {
   antigravity: {
     supportsNetwork: false,
     requiresAccount: false,
-    injectsBriefNotes: true,
+    injectsWorkerNote: false,
+    injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_AGY", "agy"),
     env: () => ({ ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
     startArgs: (_dir, run2) => agyBaseArgs(run2),
@@ -462,7 +441,8 @@ var HARNESS_TABLE = {
   "claude-code": {
     supportsNetwork: false,
     requiresAccount: true,
-    injectsBriefNotes: false,
+    injectsWorkerNote: false,
+    injectsWorktreeNote: false,
     resolveExecutable: () => resolveBin("WORKER_RUN_CLAUDE", "claude", { toolsJson: true }),
     env: claudeEnv,
     startArgs: (_dir, run2) => claudeBaseArgs(run2),
@@ -882,4 +862,4 @@ export {
   main,
   hookMain
 };
-//# sourceMappingURL=chunk-HJ7AHEVL.mjs.map
+//# sourceMappingURL=chunk-ECXXEH2C.mjs.map

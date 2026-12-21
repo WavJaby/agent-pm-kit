@@ -494,19 +494,23 @@ def leftover_notes(project, state=None):
 
 
 def close_landed(project, tasks, state=None, t=None):
-    """A landing marks a one-dispatch open attempt done; other attempts stay open with their record instruction. -> (closed attempts, task -> instruction)."""
+    """One landed item's candidate tasks -> closes the sole one-dispatch open attempt as done; ambiguous (several open tasks or attempts) or multi-dispatch attempts stay open with their record instruction. -> (closed attempts, task -> instruction)."""
     opens = [a for a in open_attempts(read_rows(state)[0], project) if a["task"] in tasks]
     grouped = collections.defaultdict(list)
     for attempt in opens:
         grouped[attempt["task"]].append(attempt)
     closed, left = [], {}
-    for task, task_attempts in grouped.items():
-        if len(task_attempts) > 1:
-            left[task] = "several open attempts: record --candidate"
-        elif task_attempts[0]["n"] != 1:
-            left[task] = f"{task_attempts[0]['n']} rounds: record done or fail --cause"
-        else:
-            closed.append(task_attempts[0])
+    if len(grouped) > 1:
+        for task in grouped:
+            left[task] = "several open tasks: record done or fail --cause"
+    else:
+        for task, task_attempts in grouped.items():
+            if len(task_attempts) > 1:
+                left[task] = "several open attempts: record --candidate"
+            elif task_attempts[0]["n"] != 1:
+                left[task] = f"{task_attempts[0]['n']} rounds: record done or fail --cause"
+            else:
+                closed.append(task_attempts[0])
     if closed:
         now = time.time() if t is None else t
         append([outcome_row(now, a["task"], a["candidate"], "done", project=None if project == LEGACY else project) for a in closed], state)

@@ -2,27 +2,28 @@
 import {
   DOCS_TABLE,
   LOCK_STALE_MS,
+  findRoot,
   hookError,
   projectRoot,
   projectStateRoot,
   stateRoot
-} from "../chunks/chunk-KF2DSYSD.mjs";
+} from "../chunks/chunk-ODCDA5YS.mjs";
 import {
   RULE_REPOS,
   privateRepos
-} from "../chunks/chunk-HJ7AHEVL.mjs";
+} from "../chunks/chunk-ECXXEH2C.mjs";
 import {
   generate
-} from "../chunks/chunk-HZ6N24BB.mjs";
-import "../chunks/chunk-UO7YJD4G.mjs";
-import "../chunks/chunk-NJQGUVBG.mjs";
-import "../chunks/chunk-I4FF6EUE.mjs";
-import "../chunks/chunk-RI5HILBO.mjs";
-import "../chunks/chunk-NLPRRUC2.mjs";
+} from "../chunks/chunk-PHIETHYF.mjs";
+import "../chunks/chunk-YP7NMHX5.mjs";
+import "../chunks/chunk-5L6G2SE2.mjs";
+import "../chunks/chunk-VAAM7KGE.mjs";
+import "../chunks/chunk-IGC7ZAJI.mjs";
+import "../chunks/chunk-L4I65BMM.mjs";
 import {
   platformOf,
   readHookEvent
-} from "../chunks/chunk-EJD3FS4D.mjs";
+} from "../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/docs-snap.ts
 import { spawnSync } from "node:child_process";
@@ -61,9 +62,26 @@ function staleLock(lock, ev) {
   } catch {
   }
 }
-function snapRepos(main2) {
+function snapRepos(main2, deadline) {
   const present = REPO_ORDER.filter((p) => existsSync(join(main2, p, ".git")));
   if (present.every((p) => p === CORPUS)) return present;
+  if (findRoot(main2, [DOCS_TABLE.ROOT_MARKERS[1]]) === null) {
+    return present.filter((p) => {
+      if (p === CORPUS) return true;
+      const dir = join(main2, p);
+      try {
+        if (!statSync(join(dir, ".git")).isDirectory()) return false;
+      } catch {
+        return false;
+      }
+      const r = git(dir, ["remote"], deadline);
+      if (failed(r)) {
+        hookError("docs-snap", new Error(`remote (${p}): ${r.error?.message ?? (String(r.stderr ?? "").trim() || `exit ${r.status}`)}`));
+        return false;
+      }
+      return r.stdout.trim() === "";
+    });
+  }
   try {
     const listed = privateRepos(main2);
     return present.filter((p) => p === CORPUS || listed.includes(p));
@@ -110,7 +128,7 @@ function snap(ev) {
   if (!root) return;
   const main2 = projectStateRoot(root);
   const deadline = Date.now() + BUDGET_MS;
-  const repos = snapRepos(main2);
+  const repos = snapRepos(main2, deadline);
   for (const p of repos) {
     if (Date.now() >= deadline) {
       hookError("docs-snap", new Error(`budget ${BUDGET_MS} ms spent: ${p} and later repos not snapped this turn`));

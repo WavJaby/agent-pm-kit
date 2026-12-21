@@ -14,7 +14,7 @@
 
 ## Reading code
 
-- A known `path#Symbol`: run the intake command on it; issue its `read:` line as your first read of the file: no search for the symbol, no whole-file Read; widen only for what the span and the printed callees do not hold (a caller, a cross-file name), names first.
+- A known `path#Symbol`: issue its `read:` line from `hook:intake` (PM: run `docs_graph.py around`) as your first read of the file: no search for the symbol, no whole-file Read; widen only for what the span and the printed callees do not hold (a caller, a cross-file name), names first.
 
 ## Scratch files
 

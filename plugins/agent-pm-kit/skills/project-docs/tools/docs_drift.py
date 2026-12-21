@@ -73,6 +73,7 @@ from _project import (
     walk_tree,
     frontmatter,
     git,
+    instruction_files,
     is_archived,
     is_own,
     is_private,
@@ -142,7 +143,7 @@ def _text(path: Path) -> str:
 
 
 def _is_archive(path: Path) -> bool:
-    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id. A path outside docs/ (root CLAUDE.md / AGENTS.md, scanned by dangling) is never archive."""
+    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id. A path outside docs/ (project instruction files, scanned by dangling) is never archive."""
     return DOCS in path.parents and is_archived(path.relative_to(DOCS).as_posix())
 
 
@@ -232,7 +233,7 @@ def _links() -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
                 out[here].add(cand)
                 inbound[cand].add(here)
         dirs |= _named_dirs(here, text, known_dirs)
-    for extra in (ROOT / "scripts", ROOT / "CLAUDE.md", ROOT / "AGENTS.md"):
+    for extra in (ROOT / "scripts", *instruction_files(ROOT)):
         if not extra.exists():
             continue
         files = [extra] if extra.is_file() else walk_tree(extra)[0]
@@ -333,7 +334,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
     # R6's only citation. Nothing reported them, because this check saw `docs/` alone while the
     # orphan check counted `CLAUDE.md` as a referrer. A document every turn reads is the last
     # place a dangling reference should be invisible.
-    for path in [*paths, *(f for f in (ROOT / "CLAUDE.md", ROOT / "AGENTS.md") if f.is_file())]:
+    for path in [*paths, *instruction_files(ROOT)]:
         if _is_archive(path):
             continue
         here = path.relative_to(DOCS).as_posix() if DOCS in path.parents else ""
@@ -665,7 +666,7 @@ def legacy_docs(paths: list[Path], state: tuple | None = None, graph=None) -> di
     """Docs still in an older layout -> the first reason: the progress of an incremental migration (`migration: incremental`, L11), derived, never stored.
     Layout = the `kind` findings (live docs only, see check_kind) and `archive-mirror` findings (an archive doc outside legacy/ that mirrors no live dir:
     it moves to legacy/), the module mirror's (layout v3, M4): `plan-path` (a plan outside the code mirror), `module-path` (a reference doc whose code
-    is gone or never was: an older topic doc) and `plan-closed` (archive candidate: a live plan with nothing open and nothing running), plus frontmatter: a live private doc with no `one_line`,
+    is gone or never was: an older topic doc) and `plan-closed` (archive candidate: a live plan with nothing open, anchored or running on itself or its descendants), plus frontmatter: a live private doc with no `one_line`,
     or no `kind` where its path states none (the fields docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full
     migration reaches 0; public and own-docs docs are not ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists,
     its wording is judged per task. `state`: check_plan_closed's (loaded there only for an unmarked plan doc); `graph`: a build the caller holds, reused for that load."""
@@ -960,8 +961,8 @@ def plan_items(g, gs: dict, doc: str) -> dict[str, str]:
 
 
 def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None) -> list[str]:
-    """An archive candidate among `paths`: a live plan doc with no open item and no running dispatch (`docs_state.plan_candidates`, the one derivation `show` also
-    prints). Not proof the work is done (an unstarted slice has no row): read it, then archive (docs_move.py --archive, after the module doc took its design:
+    """An archive candidate among `paths`: a live plan doc with no open item, open anchored request, or running dispatch on itself or its descendants (`docs_state.plan_candidates`,
+    the one derivation `show` also prints). Not proof the work is done (an unstarted slice has no row): read it, then archive (docs_move.py --archive, after the module doc took its design:
     decision line + archive link) or record its open work as a state row. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here, on `graph` when the caller holds one."""
     rels = {rel for p in paths if (rel := _live_private(p)) and rel.startswith(PLAN_ROOT + "/")}
     if not rels:

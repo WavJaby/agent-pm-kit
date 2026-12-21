@@ -4,19 +4,20 @@ import {
   projectRoot,
   projectStateRoot,
   stateRoot
-} from "../../../chunks/chunk-KF2DSYSD.mjs";
+} from "../../../chunks/chunk-ODCDA5YS.mjs";
 import {
   workerNote
-} from "../../../chunks/chunk-VBM6KRHN.mjs";
+} from "../../../chunks/chunk-Q63PDAEQ.mjs";
+import {
+  mirrorStateNote
+} from "../../../chunks/chunk-LZTEVNOK.mjs";
 import {
   startDetached
-} from "../../../chunks/chunk-SS67WRAA.mjs";
-import {
-  pluginRoot
-} from "../../../chunks/chunk-A2FJXY6R.mjs";
+} from "../../../chunks/chunk-WL6V5LJ5.mjs";
+import "../../../chunks/chunk-OTSJPZ26.mjs";
 import {
   record
-} from "../../../chunks/chunk-CDAUY7SX.mjs";
+} from "../../../chunks/chunk-VBIGYGTL.mjs";
 import {
   HARNESSES,
   HARNESS_TABLE,
@@ -30,9 +31,14 @@ import {
   harnessStatus,
   heads,
   isHarnessName
-} from "../../../chunks/chunk-HJ7AHEVL.mjs";
-import "../../../chunks/chunk-HZ6N24BB.mjs";
-import "../../../chunks/chunk-UO7YJD4G.mjs";
+} from "../../../chunks/chunk-ECXXEH2C.mjs";
+import "../../../chunks/chunk-PHIETHYF.mjs";
+import {
+  effective
+} from "../../../chunks/chunk-YP7NMHX5.mjs";
+import {
+  candidates
+} from "../../../chunks/chunk-5L6G2SE2.mjs";
 import {
   LOCK_WAIT_MS,
   acquire,
@@ -40,21 +46,27 @@ import {
   locked,
   release,
   writeFileAtomic
-} from "../../../chunks/chunk-NJQGUVBG.mjs";
-import "../../../chunks/chunk-I4FF6EUE.mjs";
-import "../../../chunks/chunk-OTSJPZ26.mjs";
+} from "../../../chunks/chunk-VAAM7KGE.mjs";
+import {
+  INTAKE_BODY_MAX,
+  ensureTmpExclude,
+  intakeBlock,
+  seedStateNote
+} from "../../../chunks/chunk-2VHKIZ7Q.mjs";
+import {
+  pluginRoot
+} from "../../../chunks/chunk-A2FJXY6R.mjs";
 import {
   killProcessTree
-} from "../../../chunks/chunk-NGARETKW.mjs";
+} from "../../../chunks/chunk-QPRYKG7W.mjs";
+import "../../../chunks/chunk-IGC7ZAJI.mjs";
+import "../../../chunks/chunk-L4I65BMM.mjs";
 import {
-  effective
-} from "../../../chunks/chunk-RI5HILBO.mjs";
-import {
-  candidates
-} from "../../../chunks/chunk-NLPRRUC2.mjs";
-import {
-  parseBrief
-} from "../../../chunks/chunk-EJD3FS4D.mjs";
+  WORKER,
+  ownSession,
+  parseBrief,
+  sticky
+} from "../../../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/worker-run.ts
 import { spawn, spawnSync } from "node:child_process";
@@ -221,8 +233,15 @@ function claimAttempt(chainId, startNum) {
     }
   }
 }
-function workerNote2(root, project, harness) {
-  return workerNote({ route: "paste", cwd: project, root, platform: harness });
+async function workerNote2(root, cwd, harness, brief = "") {
+  const base = workerNote({ route: "paste", cwd, root, platform: harness });
+  const { task, nodes } = parseBrief(brief);
+  ensureTmpExclude(cwd);
+  if (task) seedStateNote(cwd, task);
+  const intake = nodes.length ? await intakeBlock({ root, cwd, nodes, task, maxChars: INTAKE_BODY_MAX }) : "";
+  return intake ? `${base}
+
+${sticky("intake", WORKER, intake)}` : base;
 }
 function spawnWorker(dir, run) {
   const spec = HARNESS_TABLE[run.harness];
@@ -283,6 +302,7 @@ async function finalize(dir, run, termination, lost = false) {
     const childError = stop2?.child_error ?? (lost ? killRecordedChild(run) : null);
     const observed = await HARNESS_TABLE[run.harness].readOutcome(dir, { ...run, cwd: cwdOf(run) });
     if (observed.reportText !== null) fs.writeFileSync(reportFile(dir), observed.reportText);
+    mirrorStateNote(cwdOf(run), run.project, run.task);
     const status = stop2 ? "cancelled" : termination.exit === 0 && observed.completed ? "completed" : "failed";
     const outcomeError = stop2 ? stop2.reason : status === "completed" ? null : lost ? "supervisor lost" : observed.error ?? termination.error ?? (termination.exit === 0 ? observed.missingCompletionError : `${run.harness} exit ${termination.exit}`);
     const error = [outcomeError, childError].filter(Boolean).join("\n") || null;
@@ -387,7 +407,6 @@ async function start(root, entry, args) {
   if (values.from !== void 0 && !useWorktree) throw new UsageError("--from needs --isolation worktree");
   if (useWorktree) requireStart(project, values.from);
   if (useWorktree) git(project, "check-ref-format", `refs/heads/${task}-1`);
-  const text = spec.injectsBriefNotes ? [workerNote2(root, project, validHarness), ...useWorktree ? [WORKTREE_NOTE] : [], brief].filter(Boolean).join("\n\n") : brief;
   const launcherStarted = selfStart();
   const { id, dir } = claim(project, task);
   const run = {
@@ -409,7 +428,7 @@ async function start(root, entry, args) {
     child_pid: null,
     child_started: null,
     started: (/* @__PURE__ */ new Date()).toISOString(),
-    dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null,
+    dispatch_session: ownSession(),
     executable,
     ...account ? { account } : {}
   };
@@ -422,6 +441,11 @@ async function start(root, entry, args) {
       run.base = base;
       run.member_bases = members;
     }
+    const text = [
+      ...spec.injectsWorkerNote ? [await workerNote2(root, cwdOf(run), validHarness, brief)] : [],
+      ...spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : [],
+      brief
+    ].filter(Boolean).join("\n\n");
     fs.writeFileSync(path.join(dir, "brief.md"), text);
     for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
     const notice = await record("dispatch", {
@@ -560,7 +584,7 @@ async function resume(mode, root, entry, args) {
       child_pid: null,
       child_started: null,
       started: (/* @__PURE__ */ new Date()).toISOString(),
-      dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? firstRun.dispatch_session ?? null,
+      dispatch_session: ownSession() ?? firstRun.dispatch_session ?? null,
       executable,
       resume_session: session,
       ...firstRun.account ? { account: firstRun.account } : {}

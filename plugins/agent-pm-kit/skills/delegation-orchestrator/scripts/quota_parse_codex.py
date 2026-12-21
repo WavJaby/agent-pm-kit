@@ -43,7 +43,7 @@ def is_free(model, t, auth):
 CONTEXT_PREFIXES = ("# AGENTS.md instructions", "<")  # user-role items the client injects before the prompt (AGENTS.md, <environment_context> and other tags)
 FIRST_CHARS = 4000  # first-prompt characters kept: the brief's Task: / Phase: lines stand at its top (quota_lib.task_of); bounds the cache entry
 GUARDIAN = "guardian_review"  # thread_source of approval reviews: their first user item is the reviewed conversation, not a prompt
-EMPTY_META = {"id": "", "child": False, "parent": None, "thread_source": "", "project": "", "first": "", "sender": ""}  # child = session_meta source.subagent (spawned thread or guardian review); sender = T3 thread that sent the first prompt
+EMPTY_META = {"id": "", "child": False, "parent": None, "thread_source": "", "project": "", "cwd": "", "first": "", "sender": ""}  # child = session_meta source.subagent (spawned thread or guardian review); cwd = session_meta cwd; sender = T3 thread that sent the first prompt
 # T3 sender line on a prompt an agent sent (delegate_task): `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]` + newline. The only Python copy.
 # quota_lib.strip_sender and parse_rollout (sender = group 1) use it. Same text as lib/sticky.ts SENDER_LINE; tests/test_parity.py holds them equal.
 T3_SENDER_RE = re.compile(r'^\s*\[T3 Code: the agent in T3 thread "([^"\n]*)" sent this message, not the user\.\]\r?\n')
@@ -119,7 +119,8 @@ def parse_rollout(path):
             if kind == "session_meta":
                 if not started:
                     started, sub = True, isinstance(pl.get("source"), dict) and "subagent" in pl["source"]
-                    meta.update(id=pl.get("id") or "", child=sub, parent=pl.get("parent_thread_id"), thread_source=pl.get("thread_source") or "", project=os.path.basename((pl.get("cwd") or "").rstrip("\\/")))
+                    cwd = pl.get("cwd") or ""
+                    meta.update(id=pl.get("id") or "", child=sub, parent=pl.get("parent_thread_id"), thread_source=pl.get("thread_source") or "", project=os.path.basename(cwd.rstrip("\\/")), cwd=cwd)
             elif kind == "response_item" and pl.get("type") == "message" and pl.get("role") == "user":
                 if not meta["first"]:
                     text = next((x["text"] for x in pl.get("content") or [] if isinstance(x, dict) and x.get("text") and not x["text"].startswith(CONTEXT_PREFIXES)), "")

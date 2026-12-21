@@ -2,11 +2,11 @@
 import {
   hookError,
   stateRoot
-} from "../chunks/chunk-KF2DSYSD.mjs";
+} from "../chunks/chunk-ODCDA5YS.mjs";
 import {
   renameRetry,
   writeFileAtomic
-} from "../chunks/chunk-NJQGUVBG.mjs";
+} from "../chunks/chunk-VAAM7KGE.mjs";
 import {
   PM,
   addContext,
@@ -15,7 +15,7 @@ import {
   readHookEvent,
   role,
   sticky
-} from "../chunks/chunk-EJD3FS4D.mjs";
+} from "../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/config-links.ts
 import { createHash } from "node:crypto";

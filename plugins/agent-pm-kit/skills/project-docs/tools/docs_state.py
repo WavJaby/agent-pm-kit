@@ -9,7 +9,7 @@
 `Default: mutating` is the tool's weakest guarantee: `init` and `rec` write (ledger, docs; init also the info/exclude line, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions and item commits. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null, records?: {req id: decision line}} (a key's links = union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at? (an id'd section)}; `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers); `close` {t, node: "req:<n>", reason, ts, session, into?: "req:<m>" (a fold) | ["req:<a>", ...] (a split)}; a `req` row with an existing id rewords it (last text wins), `from?` = the request a split part came from; `dispatch` {t, ts, session, tool, id, task?, role?, nodes?, ...} and `report` {t, id, status, reason?} (lib/dispatch-log.ts; `rec close` also writes `report` status `closed`); `resolve` {t, id: dispatch id, reason, ts, session}; `consult` {t, ts, session, id, thread, answers, resumed?} (lib/dispatch-log.ts); `optin` {t, ts, session} (fresh `init` and migration 0.1.22_optin_row). Migrations write `state`, `away`, `optin` and `close` with `session: null` (a migrated `close` reason starts `migrated:`); `adopt` is a retired row type and old rows are ignored.
-A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts. Every `rec` row's `session` = the writer's full session id (`CLAUDE_CODE_SESSION_ID`); unset: the message keys' 8-char prefix and one `seat: unknown` line on stderr.
+A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts. Every `rec` row's `session` = the writer's full session id (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `ANTIGRAVITY_CONVERSATION_ID`); all unset: the message keys' 8-char prefix and one `seat: unknown` line on stderr.
 
 The opt-in fact is the marker docs/.agent/.project-docs (`rec` refuses without it) and the `optin` row that gives its instant: `rec` and the Stop gate check manager messages from that instant; `ledger_anomalies` judges dispatches from it (`_project.opted_in_at`). A marker rewrite moves nothing. No row (a project before 0.1.22) = no instant: nothing is checked until migration 0.1.22_optin_row writes one. An `adopt` row in an old ledger is ignored.
 
@@ -37,7 +37,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     `ref`: the key's `msg` row names that request, open or closed (it never reopens one); an unknown one is refused.
     `also`: earlier keys that belong to the item's request too (the question a confirmation answers), each recorded already or in this call's `msgs`; the one way to link a recorded key: it gets a further `msg` row.
       {"msgs": {"a1b2c3d4.0000000b": [{"text": "fix the parser follow-ups", "also": ["a1b2c3d4.0000000a"]}, {"ref": "req:12"}]}}
-    `at` (an id'd section) + `record`: appends `- <date> [user] <record> (on req:<n>)` as the last line of that section, `<n>` = the request the item is about (new or `ref`). A citation, not a closure: the request stays open (only a hand-written `(req:<n>)` closes).
+    `at` (an id'd section) + `record`: appends `- <date> [user] <record> (on req:<n>)` as the last line of that section, `<n>` = the request the item is about (new or `ref`). A citation, not a closure: the request stays open.
     `record` without `at`: the decision is stored on the item's `msg` row (`records: {"req:<n>": <record>}`) and shows in `docs_graph.py around req:<n>`.
     `at` naming a request is refused: `use {"ref": "req:<m>", "record": ...}`.
     `fold` {"req:<k>": "req:<m>"}: request k duplicates m. Writes one `close` row `{node: req:<k>, into: req:<m>}`: k closes (also when already closed), its messages and decisions move to m. Refused unless both are requests, differ, and neither is folded already.
@@ -46,7 +46,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
   away: a manager-away decision pending the manager's review (delegation-orchestrator §8), an `away` row dated today; null = reviewed: clears every marker of the node.
-  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A landed commit closes only one-dispatch implementer attempts as first-time passes; ambiguous or multi-dispatch attempts stay open with record instructions (landing_routes). A review hand-back closes none.
+  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A landed commit closes only the sole handed-back, non-running, one-dispatch implementer attempt on that item as a first-time pass; still-running attempts are skipped silently, and ambiguous (several open tasks or attempts) or multi-dispatch attempts stay open with record instructions (landing_routes). A review hand-back closes none.
   close: ends a running dispatch no completion or cancel will end (a worker lost: thread stopped, session gone): a `report` row status `closed` with the reason. Key = the id `show` prints
     on its `running` line, a unique suffix of a dispatch id (several: refused, candidates named), or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
     `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above. Reasons containing `landed`, `merged`, `released` or `done` need a landed commit row for that request or a live doc reference edge;
@@ -56,7 +56,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" open @<at> [from req:<k>]`, `? req:<n> near req:<c> <score|doc|recent> <open|closed> "<text>"` (up to SHOW_MAX per new request, best first; not on a split part or a `ref`), `~ req:<n> text: "<old>" -> "<new>"` (a reword), `x req:<k> split into req:<a>,req:<b>`, `+ req:<m> decided: <record>` (a `record`, on the request it names), `= req:<m> stays open: close {req:<m>} if answered, state queued if work follows` (a prompt, once per request decided by this call that ends it open with no item state), `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
-`+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason> | req:<k> folded into req:<m>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's implementer attempts), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
+`+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason> | req:<k> folded into req:<m>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's handed-back implementer attempts; still-running skipped), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
 then `owed <req>: <section> landed <sha7>` per open request a section landed by this call cites (`owed_lines`), `open requests: N`, a `!` line per anomaly of the touched nodes, and `owed: N (docs_state.py show --filter owed)` when N > 0 (all `owed` group lines). All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
 and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
@@ -72,8 +72,8 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
                 A second line lists this project's leftover state notes (route_log.leftover_notes: the note's task has no running dispatch and no open attempt), each with its last routing outcome (`fail`: a continuation still reads the note), and the command that removes them.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
-  owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.py --archive <doc>` for each live plan with no open / review item (`plan_items`) and no running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
-  request       open manager requests with no item state (a request in review is listed there only): bare `req:<n>` references add graph edges; only a live doc's `(req:<n>)` record citation closes it. One with a decision on a message of it reads `request req:<n> decided <date> [@<at>] "<record>"` in place of `open ... "<text>"`: the latest by row ts; a `record` given with `at` lives in that section, not on a message, so it does not count
+  owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.py --archive <doc>` for each live plan where neither the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an open / review item (`plan_items`), an open request anchored at it (`at`), or a running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
+  request       open manager requests with no item state (a request in review is listed there only): `req:<n>` citations (bare or parenthesized) add graph edges only and never close a request; only ledger rows (`close`, fold, split, or a landed commit) or an archived `at` doc close one. One with a decision on a message of it reads `request req:<n> decided <date> [@<at>] "<record>"` in place of `open ... "<text>"`: the latest by row ts; a `record` given with `at` lives in that section, not on a message, so it does not count
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          away markers: `<node> <date> <what -- why -- evidence>`
   next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`.
@@ -99,6 +99,7 @@ import difflib
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -938,18 +939,50 @@ def _plan_order(g: Graph, plans: set[str]) -> list[str]:
 
 
 def plan_candidates(g: Graph, gs: dict, rows: list[dict]) -> list[str]:
-    """Archive candidates, the one derivation (`show` group owed, drift plan-closed): live plan docs (kind plan, status live, under the plan root, not evidence) with no item
-    `open` / `review` by `plan_items` and no running dispatch naming one of their nodes. Itemless plans qualify: not derivable whether unstarted work is left, so the PM reads each."""
+    """Archive candidates, the one derivation (`show` group owed, drift plan-closed): live plan docs (kind plan, status live, under the plan root, not evidence) where neither
+    the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an item `open` / `review` by `plan_items`, an open
+    request anchored at it (`at`), or a running dispatch naming one of its nodes. Itemless plans qualify: not derivable whether unstarted work is left, so the PM reads each."""
     from docs_drift import PLAN_ROOT, plan_items  # deferred like derive's legacy_tag import
 
-    held = set()
-    for r in running_dispatches(rows).values():
-        for name in dispatch_nodes(r):
-            node = lookup(g, name) or name
-            held.add(g.nodes.get(node, {}).get("doc", node))
+    def doc_of(name: str) -> str:
+        node = lookup(g, name) or name
+        if node in g.nodes:
+            return g.nodes[node].get("doc", node)
+        base = name.split("#", 1)[0]
+        return lookup(g, base) or base
+
+    live_docs = {d for d, n in g.nodes.items() if n["type"] == "doc" and _live(g, d)}
+    busy = {doc_of(name) for r in running_dispatches(rows).values() for name in dispatch_nodes(r)}
+    busy |= {doc_of(n["at"]) for n in g.nodes.values() if n["type"] == "request" and n["state"] == "open" and n.get("at")}
+    item_docs = {n["doc"] for nid, n in g.nodes.items() if n["type"] == "section" and n.get("doc") in live_docs
+                 and (n.get("item_state") is not None or (gs["nodes"].get(nid) or {}).get("state") is not None)}
+    busy |= {d for d in item_docs if any(v not in ("landed", "dropped") for v in plan_items(g, gs, d).values())}
+    busy &= live_docs
+
+    parents: dict[str, set[str]] = {}
+    for e in g.edges:
+        if e["type"] == "parent" and g.nodes.get(e["from"], {}).get("type") == "doc" and g.nodes.get(e["to"], {}).get("type") == "doc":
+            parents.setdefault(e["from"], set()).add(e["to"])
+    stack = list(busy)
+    while stack:
+        cur = stack.pop()
+        up = set(parents.get(cur, ()))
+        if cur in live_docs:
+            folder = posixpath.dirname(cur)
+            while folder and folder != PRIVATE:
+                readme = f"{folder}/README.md"
+                if readme != cur and readme in g.nodes:
+                    up.add(readme)
+                if "/" not in folder:
+                    break
+                folder = posixpath.dirname(folder)
+        for p in up:
+            if p not in busy:
+                busy.add(p)
+                stack.append(p)
     return [d for d, n in sorted(g.nodes.items())
             if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live") and not is_archived(d) and d.startswith(PLAN_ROOT + "/")
-            and EVIDENCE_DIR not in d.split("/")[:-1] and d not in held and all(v in ("landed", "dropped") for v in plan_items(g, gs, d).values())]
+            and EVIDENCE_DIR not in d.split("/")[:-1] and d not in busy]
 
 
 def owed_lines(g: Graph, gs: dict, rows: list[dict], sections: set[str] | None = None, doc: str | None = None) -> list[str]:
@@ -1203,8 +1236,8 @@ def note_state() -> list[tuple[str, str | None]]:
 
 
 def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]) -> list[str]:
-    """Landed commits -> one-dispatch implementer attempts closed as first-time passes (route_log.close_landed). An item's tasks: its implementer Task: names (first dispatch node = item; no role = implementer).
-    gs state `landed` = commit on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: <record instruction>` for open attempts not auto-closed."""
+    """Landed commits -> the sole handed-back, non-running, one-dispatch implementer attempt on each item closed as a first-time pass (route_log.close_landed). An item's eligible tasks: implementer Task: names (first dispatch node = item; no role = implementer) with a hand-back `report` row (`hand_backs`) and no running dispatch (`running_dispatches`); still-running tasks are skipped silently.
+    gs state `landed` = commit on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: <record instruction>` for open handed-back attempts not auto-closed (several open tasks on the item, several open attempts, or multi-dispatch)."""
     landed = [n for n in commits if (gs["nodes"].get(n) or {}).get("state") == "landed"]
     if not landed:
         return []
@@ -1213,10 +1246,15 @@ def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]
         proj = rl.caller_project(None)
     except ValueError:  # no project root above the cwd
         return []
+    handed = hand_backs(rows)
+    running_tasks = {r["task"] for r in running_dispatches(rows).values() if isinstance(r.get("task"), str)}
     out = []
     for node in landed:
         tasks = {r["task"] for r in rows if r.get("t") == "dispatch" and isinstance(r.get("task"), str) and (r.get("role") or "implementer") == "implementer"
+                 and r.get("id") in handed and r["task"] not in running_tasks
                  and (nodes := dispatch_nodes(r)) and (lookup(g, nodes[0]) or nodes[0]) == node}
+        if not tasks:
+            continue
         closed, left = rl.close_landed(proj, tasks)
         out += [f"x {a['task']} routing closed: done {rl.cand_str(a['candidate'])}" for a in closed]
         out += [f"! {task} routing: {instruction}" for task, instruction in left.items()]

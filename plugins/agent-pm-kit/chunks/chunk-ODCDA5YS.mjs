@@ -24,6 +24,34 @@ var accountsFile = () => path.join(stateRoot(), "accounts.json");
 var usageLog = () => path.join(stateRoot(), "usage-log.jsonl");
 var hookErrorLog = () => path.join(stateRoot(), "hook-errors.log");
 var hookErrorMark = () => path.join(stateRoot(), "cache", "hook-errors.mark");
+var projectKey = (root) => path.resolve(root).replace(/[^A-Za-z0-9]/g, "-");
+var stateNotesDir = (state) => path.join(state || stateRoot(), "state-notes");
+var BAD_TASK = /[\s\\/<>:"|?*]/;
+function stateNotePath(root, task, state) {
+  if (task === "" || task === "." || task === ".." || BAD_TASK.test(task)) {
+    throw new Error(`task ${JSON.stringify(task)}: want one token usable as a file name`);
+  }
+  return path.join(stateNotesDir(state), projectKey(root), `${task}.md`);
+}
+function pluginTools(root) {
+  const at = (...parts) => path.join(root, ...parts).split(path.sep).join("/");
+  return {
+    docsStatePy: at("skills", "project-docs", "tools", "docs_state.py"),
+    docsGraphPy: at("skills", "project-docs", "tools", "docs_graph.py"),
+    docsDriftPy: at("skills", "project-docs", "tools", "docs_drift.py"),
+    docsMovePy: at("skills", "project-docs", "tools", "docs_move.py"),
+    contextUsagePy: at("skills", "delegation-orchestrator", "scripts", "context_usage.py"),
+    routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
+    quotaStatusPy: at("skills", "delegation-orchestrator", "scripts", "quota_status.py"),
+    configPy: at("tools", "config.py"),
+    personalPy: at("tools", "personal.py"),
+    worktreeSetMjs: at("tools", "worktree_set.mjs"),
+    projectRulesMjs: at("tools", "project_rules.mjs"),
+    projectStateMjs: at("hooks", "project-state.mjs")
+  };
+}
+var uvRun = (script, args = "") => args ? `uv run --no-project --quiet "${script}" ${args}` : `uv run --no-project --quiet "${script}"`;
+var nodeRun = (script, args = "") => args ? `node "${script}" ${args}` : `node "${script}"`;
 function codexHomes(env = process.env) {
   const fold = (s) => process.platform === "win32" ? s.toLowerCase() : s;
   const is = (p, kind) => {
@@ -46,6 +74,25 @@ function codexHomes(env = process.env) {
     if (!out.has(key)) out.set(key, d);
   }
   return [...out.values()];
+}
+function t3AntigravityInstances() {
+  const base = path.join(home(), ".t3", "userdata", "providers", "antigravity");
+  try {
+    return readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => ({ id: d.name, dir: path.join(base, d.name) })).sort((a, b) => a.id.localeCompare(b.id));
+  } catch {
+    return [];
+  }
+}
+function antigravityHomes() {
+  const global = path.join(home(), ".gemini");
+  const hasDir = (p) => {
+    try {
+      return statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  return [...hasDir(global) ? [global] : [], ...t3AntigravityInstances().map((i) => i.dir)];
 }
 var PRIVATE = ".agent";
 var NOTES = `${PRIVATE}/hidden-note`;
@@ -426,7 +473,14 @@ export {
   accountsFile,
   usageLog,
   hookErrorLog,
+  projectKey,
+  stateNotePath,
+  pluginTools,
+  uvRun,
+  nodeRun,
   codexHomes,
+  t3AntigravityInstances,
+  antigravityHomes,
   DOCS_TABLE,
   SOURCE_SUFFIXES,
   isPrivateRepo,
@@ -453,4 +507,4 @@ export {
   unreportedHookErrors,
   markHookErrorsReported
 };
-//# sourceMappingURL=chunk-KF2DSYSD.mjs.map
+//# sourceMappingURL=chunk-ODCDA5YS.mjs.map

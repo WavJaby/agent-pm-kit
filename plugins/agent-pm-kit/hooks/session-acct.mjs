@@ -2,27 +2,26 @@
 import {
   hookError,
   stateRoot
-} from "../chunks/chunk-KF2DSYSD.mjs";
+} from "../chunks/chunk-ODCDA5YS.mjs";
 import {
   current
-} from "../chunks/chunk-NLPRRUC2.mjs";
+} from "../chunks/chunk-5L6G2SE2.mjs";
 import {
-  dispatchedPlatform,
+  platformAdapter,
   platformOf,
   readHookEvent
-} from "../chunks/chunk-EJD3FS4D.mjs";
+} from "../chunks/chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/session-acct.ts
 import { appendFileSync, mkdirSync } from "node:fs";
-import { basename, join } from "node:path";
-var CODEX_ACCT = "codex";
-function account(platform) {
-  return platform === "codex" ? { acct: CODEX_ACCT, cfg: basename(dispatchedPlatform(platform).configDir()) } : current();
+import { join } from "node:path";
+function account(platform, ev) {
+  return platformAdapter(platform).sessionAccount?.(ev) ?? current();
 }
 function main(platform) {
   try {
     const ev = readHookEvent(platform);
-    const a = account(platform);
+    const a = account(platform, ev);
     const thread = process.env.AGENT_PM_KIT_WORKER ? `thread:delegated-task:worker-run:${process.env.AGENT_PM_KIT_WORKER}` : process.env.T3CODE_THREAD_ID ?? "";
     const row = { t: Math.floor(Date.now() / 1e3), session_id: ev.sessionId, acct: a.acct, cfg: a.cfg, source: ev.source, thread };
     mkdirSync(stateRoot(), { recursive: true });

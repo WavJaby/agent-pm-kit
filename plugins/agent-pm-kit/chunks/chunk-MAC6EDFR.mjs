@@ -4,13 +4,10 @@ import {
   hookError,
   stateRoot,
   usageLog
-} from "./chunk-KF2DSYSD.mjs";
+} from "./chunk-ODCDA5YS.mjs";
 import {
   capSub
 } from "./chunk-OTSJPZ26.mjs";
-import {
-  toolArgv
-} from "./chunk-NGARETKW.mjs";
 import {
   activeOverrides,
   activeTemps,
@@ -20,7 +17,10 @@ import {
   forFamily,
   localWhen,
   storedKey
-} from "./chunk-RI5HILBO.mjs";
+} from "./chunk-YP7NMHX5.mjs";
+import {
+  toolArgv
+} from "./chunk-QPRYKG7W.mjs";
 import {
   PM,
   WORKER,
@@ -30,7 +30,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "./chunk-EJD3FS4D.mjs";
+} from "./chunk-5CMZVLPN.mjs";
 
 // plugins/agent-pm-kit/lib/pace.ts
 import { execFile } from "node:child_process";
@@ -122,7 +122,7 @@ async function wrapUp(p, runTool = run) {
   writeFileSync(file, JSON.stringify({ t: now, said: w.said, ext }));
   return w.text ? sticky("pace", WORKER, w.text) : "";
 }
-var platformArgs = (p) => p.platform === "codex" ? ["--platform", "codex"] : [];
+var platformArgs = (p) => p.platform === "claude" ? [] : ["--platform", p.platform];
 function briefOf(p) {
   if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };
   const text = p.transcript?.firstPrompt() ?? "";
@@ -147,7 +147,7 @@ function wrapNote(tokens, capK, pct, model, said, ext = null, id = "?", sub = "i
   const k = Math.round(tokens / 1e3);
   const level = ext ? tokens >= ext * 1e3 ? CAP : 0 : tokens >= capK * 1e3 ? CAP : tokens >= capK * 1e3 * pct / 100 ? WRAP : 0;
   if (level <= said) return { said, text: "" };
-  const atCap = `At the cap (rules section Worker): commit, write the state note (done / next / traps) at the path the brief names, then stop, or hand back \`need <K>K: <reason>\` (K = total context to finish; id ${id}) for the PM to extend or decline; never extend yourself; do not run the definition of done.`;
+  const atCap = `At the cap (rules section Worker): commit, write the state note (done / next / traps) at \`.tmp/<Task>/state.md\`, then stop, or hand back \`need <K>K: <reason>\` (K = total context to finish; id ${id}) for the PM to extend or decline; never extend yourself; do not run the definition of done.`;
   const text = level === CAP ? `Context ${k}K reached ${ext ? `the ${ext}K extension the PM granted (${model})` : `your ${capK}K ${sub} soft cap (${model})`}. ${atCap}` : `Context ${k}K, past ${pct} % of your ${capK}K ${sub} soft cap (${model}): start wrapping up -- finish the current step, start nothing new, head for the report (rules section Worker).`;
   return { said: level, text };
 }
@@ -270,4 +270,4 @@ export {
   resetPromptState,
   paceBand
 };
-//# sourceMappingURL=chunk-VOBBBYZD.mjs.map
+//# sourceMappingURL=chunk-MAC6EDFR.mjs.map

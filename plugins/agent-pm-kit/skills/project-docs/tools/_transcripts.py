@@ -4,6 +4,7 @@ A message key = session prefix + message id prefix (_project.MSG_KEY). Its recor
 Imported by docs_state and docs_graph: this module imports neither, so the two do not cycle.
 """
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,9 +31,52 @@ def _context_usage():
     return context_usage
 
 
+_AGY_RECORD_TYPES = frozenset({"USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE", "ERROR_MESSAGE"})
+_CODEX_RECORD_TYPES = frozenset({"session_meta", "turn_context", "event_msg", "response_item", "compacted"})
+_CLAUDE_RECORD_TYPES = frozenset({"user", "assistant", "system", "attachment", "progress", "summary", "file-history-snapshot"})
+_AGY_BRAIN_RE = re.compile(r"/brain/[^/]+/\.system_generated/logs/[^/]+$")
+
+
+def _platform_from_record(o: dict) -> str | None:
+    t = o.get("type") if isinstance(o.get("type"), str) else ""
+    step = o.get("step_index")
+    if (isinstance(step, int) and not isinstance(step, bool)) or t in _AGY_RECORD_TYPES:
+        return "antigravity"
+    if t in _CODEX_RECORD_TYPES:
+        return "codex"
+    if t in _CLAUDE_RECORD_TYPES or "message" in o or "promptId" in o or "uuid" in o:
+        return "claude"
+    return None
+
+
+def _platform_from_path(path: Path) -> str:
+    norm = str(path).replace("\\", "/")
+    if path.name.startswith("rollout-"):
+        return "codex"
+    if path.name in ("transcript_full.jsonl", "transcript.jsonl") or _AGY_BRAIN_RE.search(norm):
+        return "antigravity"
+    return "claude"
+
+
 def platform_of(path: Path) -> str:
-    """Transcript format of a local file: a Codex rollout (`rollout-<time>-<session>.jsonl`), else Claude Code's `<session>.jsonl`. Same name rule as _paths/quota_parse_codex.rollout_paths."""
-    return "codex" if path.name.startswith("rollout-") else "claude"
+    """Transcript format of a local file: first recognizable JSONL record's keys (same rules as lib/platform/index.ts#transcriptPlatform), falling back to the path shape when empty or missing."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    o = json.loads(s)
+                except ValueError:
+                    continue
+                if isinstance(o, dict):
+                    hit = _platform_from_record(o)
+                    if hit:
+                        return hit
+    except OSError:
+        pass
+    return _platform_from_path(path)
 
 
 def _codex_rollouts(prefix: str) -> set[Path]:
@@ -44,15 +88,21 @@ def _codex_rollouts(prefix: str) -> set[Path]:
     return {Path(p).resolve() for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root) if codex_session(p)[-8:] == prefix}
 
 
+def _antigravity_brains(prefix: str) -> set[Path]:
+    """Antigravity brain transcripts across T3 instances and CLI whose conversation id starts with the key prefix."""
+    cu = _context_usage()
+    return {Path(p).resolve() for p in cu.antigravity_brain_paths() if cu.antigravity_session(p).startswith(prefix)}
+
+
 def session_transcripts(prefix: str) -> set[Path]:
-    """Local transcript files of a message key's session (its 8-char prefix): the own session's file, else `<prefix>*.jsonl` in every local config dir, plus the Codex rollouts ending in the prefix. Callers need exactly one."""
+    """Local transcript files of a message key's session (its 8-char prefix): the own session's file, else `<prefix>*.jsonl` in every local config dir, Codex rollouts ending in the prefix, and Antigravity brains starting with it. Callers need exactly one."""
     cu = _context_usage()
     own = own_session()
     if own and own.startswith(prefix):
-        path = cu.find_transcript(own)
+        path = cu.find_transcript(own) or cu.antigravity_path(own)
         return {Path(path).resolve()} if path else set()
     claude = {p.resolve() for root in cu.local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
-    return claude | _codex_rollouts(prefix)
+    return claude | _codex_rollouts(prefix) | _antigravity_brains(prefix)
 
 
 def scan(keys: list[str], since: str | None, paths: dict[str, Path] | None = None) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:

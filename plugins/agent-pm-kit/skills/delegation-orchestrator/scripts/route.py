@@ -7,12 +7,14 @@ rank KIND [--providers ...] [--json]: use route_pick's per-kind table and append
 board [KIND] [--json]: print every offered model/effort row with P, fused cost, per-plan quota share and state; read-only.
 trial [MODEL ANSWER] [--cap EFFORT] [--part KIND[:EFFORT] ...]: list trials or record an answer; yes starts or continues temporary trust.
 offer [--refresh]: print the discovered offered model list; --refresh runs `agy models` first.
+refresh: the weekly job's body (tools/schedule.py `weekly`): offer --refresh when agy is installed, then bench_fetch refresh when a benchmark download exists (its BenchLM choice kept); a skip is one line, a failure exits 1.
+notice: the PM session-note lines (hooks: lib/session-note.ts): each newly offered model once; the routing inputs older than the weekly job's interval while that job is not installed, once per stale period.
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 note TASK... [--project DIR] [--remove]: print each task's state-note path (_paths.state_note_path), which the PM writes into the brief; route_log deletes the file when the task ends (route_log.drop_notes). --remove deletes a leftover `docs_state.py show` lists; refused, nothing deleted, while a named task has an open attempt or a running dispatch.
 
 Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
-Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
+Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh, refresh); <state>/routing/notices.json (refresh: new models; notice: shown state)
 Default: mutating
 """
 import argparse, bisect, collections, datetime, json, math, os, sys, time
@@ -20,9 +22,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "tools")))  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree
 import _config  # noqa: E402
 import _paths  # noqa: E402
+import bench_fetch  # noqa: E402
 import bench_lib  # noqa: E402
 import config as config_tool  # noqa: E402  the one writer of per-skill config
 import offer_lib  # noqa: E402
+import schedule as schedule_tool  # noqa: E402  tools/schedule.py: the weekly job's interval, install state, command
 import quota_lib as ql  # noqa: E402
 import quota_pool as qp  # noqa: E402
 import quota_sample  # noqa: E402
@@ -584,9 +588,13 @@ def report(run):
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def _cmd(script, args):
+def _run_cmd(path, args):
     # script mode: uv reads the PEP 723 header (numpy); `uv run python <script>` skips it -> ModuleNotFoundError
-    return f"uv run --no-project --quiet {os.path.join(HERE, script)} {args}"
+    return f"uv run --no-project --quiet {path} {args}"
+
+
+def _cmd(script, args):
+    return _run_cmd(os.path.join(HERE, script), args)
 
 
 def notes(rep):
@@ -694,7 +702,16 @@ def pick_log_row(run):
     return rl.pick_row(run["now"], res["kind"], rl.caller_project(None), pick, None if p is None else p["P"], None if p is None else p["room"], surplus=surplus)
 
 
+def _refresh_stale_agy(state):
+    """rank / offer: re-read `agy models` when its cached list is older than offer_lib.AGY_CACHE_S; a failed refresh keeps the cache and says so on stderr."""
+    try:
+        offer_lib.refresh_stale_agy(state)
+    except ValueError as e:
+        print(f"antigravity refresh failed, cache kept: {e}", file=sys.stderr)
+
+
 def cmd_rank(a):
+    _refresh_stale_agy(a.state)
     run = run_rank(a)
     rep = report(run)
     try:
@@ -889,13 +906,15 @@ def cmd_trial(a):
 
 
 def cmd_offer(a):
-    """Prints the discovered offered list; --refresh first re-reads `agy models`. A failed refresh keeps the cache and exits 1."""
+    """Prints the discovered offered list; --refresh first re-reads `agy models`, --cached never runs agy (read-only callers: doctor). A failed refresh keeps the cache and exits 1."""
     failed = None
     if a.refresh:
         try:
             print(f"antigravity: {offer_lib.refresh_agy(a.state)} id(s) cached in {offer_lib.agy_cache(a.state)}")
         except ValueError as e:
             failed = f"antigravity refresh failed, cache unchanged: {e}"
+    elif not a.cached:
+        _refresh_stale_agy(a.state)
     offer, missing = offer_lib.discover(a.state)
     t = offer_lib.agy_cached(a.state)[1]
     if t:
@@ -909,6 +928,76 @@ def cmd_offer(a):
     if failed:
         print(failed, file=sys.stderr)
         raise SystemExit(1)
+
+
+WEEKLY = "weekly"  # tools/schedule.py JOBS key: its interval is the reminder's threshold, its install state gates the reminder
+REMIND = ("routing inputs stale ({what}) and the weekly refresh job is not installed. Tell the Manager once, in this turn's closing message: "
+          "refresh now with `{offer}` and `{bench}`, or install the job with `{sched}` (the Manager decides). Do not run them yourself.")
+
+
+def cmd_refresh(a):
+    """Weekly job body: offer --refresh when agy is installed, then bench_fetch refresh when a download exists (its BenchLM choice kept; no download is made here). -> exit code."""
+    rc = 0
+    if _paths.agy_path() is None:
+        print("offer refresh skipped: agy not found")
+    else:
+        try:
+            print(f"antigravity: {offer_lib.refresh_agy(a.state)} id(s) cached in {offer_lib.agy_cache(a.state)}")
+        except ValueError as e:
+            print(f"error: antigravity refresh failed, cache unchanged: {e}", file=sys.stderr)
+            rc = 1
+    if not os.path.exists(bench_lib.local_path(a.state)):
+        print("benchmark refresh skipped: no benchmark download")
+    else:
+        try:
+            path, lines = bench_fetch.refresh(a.state, fetch=bench_fetch.http_get)
+        except (OSError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            print("verdict: FAIL (nothing written)")
+            return 1
+        print("\n".join(lines))
+        print(f"written {path}")
+    return rc
+
+
+def session_notices(state=None, now=None):
+    """-> PM session-note lines and rewrites the notices file (shown state). New models: each once. Routing inputs (agy list, benchmark download) older than the
+    weekly job's interval while that job is not installed: one line per stale period, keyed by the stale dates (the key is stored as `reminded`)."""
+    now = time.time() if now is None else now
+    offer_lib.record_new(state)
+    doc = offer_lib.read_notices(state)
+    lines = [f"new model offered: {m}; trial with route.py trial" for m in doc["new_models"]]
+    doc["new_models"] = []
+    days = schedule_tool.JOBS[WEEKLY]["interval_s"] / 86400
+    what, key = [], []
+    _ids, t = offer_lib.agy_cached(state)
+    if t is not None and (now - t) / 86400 > days:
+        what.append(f"offered list {datetime.date.fromtimestamp(t).isoformat()}")
+        key.append(f"agy:{t}")
+    bpath = bench_lib.local_path(state)
+    if os.path.exists(bpath):
+        try:
+            bdoc = bench_lib.read_doc(bpath)
+        except (OSError, ValueError):
+            bdoc = {}  # unreadable: the refresh job reports it
+        if isinstance(bdoc.get("sources"), list) and bench_lib.stale(bdoc, datetime.date.fromtimestamp(now), days):
+            oldest = min(s["fetched"] for s in bdoc["sources"] if s.get("fetched"))
+            what.append(f"benchmark download {oldest}")
+            key.append(f"bench:{oldest}")
+    if not what or schedule_tool.probe(schedule_tool.os_kind(), WEEKLY)[0]:
+        doc["reminded"] = None  # fresh, or the job runs: the next stale period reminds again
+    elif doc["reminded"] != "|".join(key):
+        lines.append(REMIND.format(what=", ".join(what), offer=_cmd("route.py", "offer --refresh"), bench=_cmd("bench_fetch.py", "refresh"),
+                                   sched=_run_cmd(os.path.join(os.path.dirname(schedule_tool.__file__), "schedule.py"), f"install --job {WEEKLY}")))
+        doc["reminded"] = "|".join(key)
+    offer_lib.write_notices(doc, state)
+    return lines
+
+
+def cmd_notice(a):
+    lines = session_notices(a.state)
+    if lines:
+        print("\n".join(lines))
 
 
 def _log_cli(a, args):
@@ -962,7 +1051,12 @@ def main(argv=None):
     t.set_defaults(run=cmd_trial)
     o = sub.add_parser("offer", help="print the offered model list; --refresh re-reads `agy models`")
     o.add_argument("--refresh", action="store_true", help="run `agy models` (network, a few seconds) and cache its ids")
+    o.add_argument("--cached", action="store_true", help="read the cached lists only: no `agy models` run even when the cache is stale")
     o.set_defaults(run=cmd_offer)
+    f = sub.add_parser("refresh", help="weekly job body: offer --refresh when agy is installed, then bench_fetch refresh when a download exists")
+    f.set_defaults(run=cmd_refresh)
+    nt = sub.add_parser("notice", help="PM session-note lines: new offered models once; stale routing inputs while the weekly job is not installed")
+    nt.set_defaults(run=cmd_notice)
     r = sub.add_parser("record", help="append an outcome row (route_log outcome)")
     r.add_argument("task")
     r.add_argument("--outcome", required=True, choices=rl.OUTCOMES)
@@ -981,9 +1075,11 @@ def main(argv=None):
     n.set_defaults(run=cmd_note)
     a = ap.parse_args(argv)
     try:
-        a.run(a)
+        code = a.run(a)
     except ValueError as e:
         ap.error(str(e))
+    if code:
+        raise SystemExit(code)
 
 
 if __name__ == "__main__":

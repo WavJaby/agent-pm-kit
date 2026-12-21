@@ -21,12 +21,12 @@ Routing (SKILL §1 and §3.1; per group the §2 room applies: each weekly window
 Not for workers: the `gemini-pro-orchestrator*` models (a worker starts no subagents, `rules/worker/worker.md`); a custom agent (`agy --agent`, `.agents/agents/*`, plugin agents and their subagents: billed at a higher custom-agent rate, maintainer comment on google-antigravity/antigravity-cli issue 1890; T3 runs the default agent), so never commit `.agents/agents/` into a worker's checkout.
 
 ## Start a worker
-Without T3: `worker_run start --harness antigravity`, as in `references/claude-code.md` *Start a worker on another provider*; `--effort` = the `thought_level` value, `--network` is refused (no such switch). It runs sandboxed, and agy's auto mode judges each request to leave the sandbox. Writes outside its working directory (the worktree, or the project dir) are denied: the brief names only paths inside it (the state note: *Continue a capped worker*). A denied action can end the turn with no report; `wait` then prints `failed` and the `denial:` line.
+Without T3: `worker_run start --harness antigravity`, as in `references/claude-code.md` *Start a worker on another provider*; `--effort` = the `thought_level` value, `--network` is refused (no such switch). It runs sandboxed, and agy's auto mode judges each request to leave the sandbox. Writes outside its working directory (the worktree, or the project dir) are denied: the brief names only paths inside it. A denied action can end the turn with no report; `wait` then prints `failed` and the `denial:` line.
 
-In T3: `delegate_task` with `target` `{providerInstanceId: "antigravity", model: <model>, options: {thought_level: <level>}}` (ids from `orchestrator_capabilities`), `isolation: "worktree"` for a repo-writing role, `role` as the brief's. Brief: the SKILL §4 non-Claude paste (its cap is the `default` entry: no Gemini family entry). `runtimeMode`: omit (inherits the PM's; a mode above the PM's is rejected) when the PM runs `auto`. Never `full-access`: unattended full approval, and agy's `--dangerously-skip-permissions` approves every tool call, sandbox escapes included (antigravity-cli issue 36; the maintainer recommends `"toolPermission": "proceed-in-sandbox"` instead, a host setting: the manager's). `approval-required` / `auto-accept-edits` pause for a person: only when the manager asks for a supervised worker.
+In T3: `delegate_task` with `target` `{providerInstanceId: "antigravity", model: <model>, options: {thought_level: <level>}}` (ids from `orchestrator_capabilities`), `isolation: "worktree"` for a repo-writing role, `role` as the brief's. Brief: an ordinary brief (its hooks deliver the worker rules and start note with the `default` cap row). `runtimeMode`: omit (inherits the PM's; a mode above the PM's is rejected) when the PM runs `auto`. Never `full-access`: unattended full approval, and agy's `--dangerously-skip-permissions` approves every tool call, sandbox escapes included (antigravity-cli issue 36; the maintainer recommends `"toolPermission": "proceed-in-sandbox"` instead, a host setting: the manager's). `approval-required` / `auto-accept-edits` pause for a person: only when the manager asks for a supervised worker.
 
 ## Start a worker on another provider
-This file is that binding for Antigravity: *Start a worker* above. The installed `~/.gemini/config/rules/` files load through the entry setup writes in the T3 instance's `config/rules.json` (setup `compare --platform antigravity`, `t3` rows). Cannot: plugin hooks (session-start note, `pace`, session attribution) do not load in an Antigravity worker through T3; the SKILL §4 paste carries their lines, and the worker rules with them.
+This file is that binding for Antigravity: *Start a worker* above. The installed `~/.gemini/config/rules/` files load through the entry setup writes in the T3 instance's `config/rules.json` (setup `compare --platform antigravity`, `t3` rows); SessionStart and tool hooks load through the `agent-pm-kit` entry setup writes in `~/.gemini/config/hooks.json` and each T3 instance's `config/hooks.json` (doctor row `hooks-antigravity`).
 
 ## Route a worker to an account
 One Antigravity login per T3 instance: `providerInstanceId` `antigravity`. It is not in `~/.agent-pm-kit/accounts.json`; its budgets are the two groups (Quota above), chosen by model.
@@ -38,13 +38,13 @@ PM binding (T3: `t3_thread_send` to its thread).
 PM binding. In T3 the worker's question tool is `ask_question` (`rules/worker/worker.md` Consult / raise); headless it ends its turn with `CONSULT:`.
 
 ## Continue a capped worker
-A NEW worker with the same model and `thought_level`, whose brief carries the task's `State note:` line (SKILL §4). The note is outside the worker's working directory: headless (`worker_run`) such a write is denied (*Start a worker*), so that brief names no `State note:` path, asks for done / next / traps in the report, and the PM writes the file. In T3 whether the write is allowed is not probed. Cannot: `context_usage.py` reads Claude transcripts only, so the PM sees no context size for an Antigravity worker; the pasted cap and wrap-up percent are its only bound.
+A NEW worker with the same model, `thought_level` and `Task:` name (SKILL §11; the intake hook seeds `.tmp/<Task>/state.md` at start and the state-note hook mirrors it out). Context size: `context_usage.py --platform antigravity --session <id>`; a granted `need <K>K` uses `--platform antigravity --extend K --session <id>`.
 
 ## Classify a failed worker
 PM binding (T3: thread status by `t3_thread_list` / `t3_thread_read`). `authentication required`: agy is signed out; the manager signs in with `agy` in a terminal, then start again. A group at its limit: no new worker on that group's models until its reset (`quota_status.py --platform antigravity`). An error that Antigravity access is disabled: the worker is gone; start no Antigravity worker until the manager has resolved it, and tell the manager (*Notify the manager*).
 
 ## Wait for a background job
-PM binding. A worker's own jobs follow the pasted `rules/worker/worker.md`.
+PM binding. A worker's own jobs follow `rules/worker/worker.md`.
 
 ## Keep the cache warm
 PM binding.

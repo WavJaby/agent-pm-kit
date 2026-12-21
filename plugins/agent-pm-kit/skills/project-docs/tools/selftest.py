@@ -37,7 +37,7 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from _project import MSG_KEY, NOTES, ONE_LINE_MAX_WORDS, PRIVATE, SEAT_UNKNOWN, SESSION_ENV, brief_nodes, dispatch_nodes, private_refs
+from _project import MSG_KEY, NOTES, ONE_LINE_MAX_WORDS, PRIVATE, SEAT_UNKNOWN, SESSION_ENVS, brief_nodes, dispatch_nodes, own_session, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS.parents[1] / "delegation-orchestrator" / "scripts"))
@@ -73,7 +73,7 @@ def seed_test_messages(stdin: str | None, env: dict | None) -> None:
     home = (env or {}).get("USERPROFILE") or (env or {}).get("HOME") or os.environ.get("USERPROFILE") or os.environ.get("HOME")
     if not home:
         return
-    session = (env or {}).get(SESSION_ENV) or os.environ.get(SESSION_ENV) or ""
+    session = own_session(env) or own_session() or ""
     root = Path(home) / ".claude" / "projects" / "selftest"
     grouped: dict[Path, list[tuple[str, str]]] = {}
     for key in messages:
@@ -1430,7 +1430,10 @@ def migration_tools_leg(tmp: Path) -> None:
     put(f"docs/{a}/report/R27.md", "---\none_line: r27\n---\n\n## R27 x\n")
     put(f"docs/{a}/plan/z/a.md", "---\nkind: plan\none_line: za\n---\n")
     put("CLAUDE.md", "Inbox `docs/.agent/report/R27.md`.\n")
-    script = put("scripts/importer.py", "\"\"\"Imports `docs/.agent/report/R27.md` from the old layout, on purpose.\"\"\"\n")
+    agents_md = put(".agents/AGENTS.md", "Inbox `docs/.agent/report/R27.md`.\n")
+    agents_rule = put(".agents/rules/inbox.md", "---\ntrigger: always_on\n---\n\nInbox `docs/.agent/report/R27.md`.\n")
+    gen_claude = put(".claude/CLAUDE.md", "Generated `docs/.agent/report/R27.md`.\n")
+    script = put(".agents/skills/importer/importer.py", "\"\"\"Imports `docs/.agent/report/R27.md` from the old layout, on purpose.\"\"\"\n")
     rows = [{"t": "dispatch", "id": "d", "nodes": ["report/R27.md#R27", "plan/t/m1.md"]}, {"t": "commit", "node": "report/R27.md#R27", "sha": "0" * 40},
             {"t": "commit", "node": "docs/.agent/report/R27.md", "sha": "1" * 40}]
     ledger = agent / ".ledger.jsonl"
@@ -1440,13 +1443,26 @@ def migration_tools_leg(tmp: Path) -> None:
     check("docs_move: bare and docs/ ledger nodes follow the move in their own form", got == [
         {**rows[0], "nodes": ["archive/report/R27.md#R27", "plan/t/m1.md"]}, {**rows[1], "node": "archive/report/R27.md#R27"},
         {**rows[2], "node": "docs/.agent/archive/report/R27.md"}], str(got) + p.stdout + p.stderr)
-    check("docs_move: a script outside docs/ is listed, not rewritten; CLAUDE.md naming a doc moved into archive/ is listed, not rewritten",
-          "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and "scripts/importer.py: 1 reference(s), not rewritten" in p.stdout
+    check("docs_move: a script under .agents/skills/ is listed, not rewritten; instruction files naming an archived doc are listed, not rewritten; .claude/CLAUDE.md excluded",
+          "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and ".agents/skills/importer/importer.py: 1 reference(s), not rewritten" in p.stdout
           and "CLAUDE.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
-          and (root / "CLAUDE.md").read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n", p.stdout + p.stderr)
+          and ".agents/AGENTS.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
+          and ".agents/rules/inbox.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
+          and ".claude/CLAUDE.md" not in p.stdout and "docs/.agent/report/R27.md" in gen_claude.read_text(encoding="utf-8")
+          and (root / "CLAUDE.md").read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n"
+          and agents_md.read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n"
+          and "docs/.agent/report/R27.md" in agents_rule.read_text(encoding="utf-8"), p.stdout + p.stderr)
     put("CLAUDE.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
+    put(".agents/AGENTS.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
+    put(".agents/rules/inbox.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
+    put(".claude/CLAUDE.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
     p = tool("docs_move.py", "--write", f"{a}/plan/t/m2.md", f"{a}/plan/u/m2.md", cwd=root)
-    check("docs_move: a move that retires nothing still rewrites CLAUDE.md", "`docs/.agent/plan/u/m2.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8"), p.stdout + p.stderr)
+    check("docs_move: a move that retires nothing rewrites root and .agents instruction files, never .claude/CLAUDE.md",
+          "`docs/.agent/plan/u/m2.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8")
+          and "`docs/.agent/plan/u/m2.md`" in agents_md.read_text(encoding="utf-8")
+          and "`docs/.agent/plan/u/m2.md`" in agents_rule.read_text(encoding="utf-8")
+          and "`docs/.agent/plan/t/m2.md`" in gen_claude.read_text(encoding="utf-8")
+          and ".claude/CLAUDE.md" not in p.stdout, p.stdout + p.stderr)
     arc = agent / "archive"
     d = tool("docs_drift.py", "--only", "orphan", "--only", "uncovered", cwd=root)
     check("docs_move --archive: no archive README created; archive/ is exempt from orphan and uncovered",
@@ -1599,6 +1615,15 @@ def docs_drift_orphan_leg(tmp: Path) -> None:
     text = p.stdout + p.stderr
     check("an evidence doc is exempt from uncovered only: nothing citing it is still an orphan",
           "evidence/run.md: nothing in docs" in text and "evidence/run.md: no README" not in text, text)
+    (root / ".agents" / "rules").mkdir(parents=True)
+    (root / ".agents" / "rules" / "r.md").write_text("See `.agent/lone.md` and [nope](.agent/nope.md).\n", encoding="utf-8")
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "CLAUDE.md").write_text("See `.agent/plan/t/evidence/run.md` and [nope](.agent/nope2.md).\n", encoding="utf-8")
+    p = tool("docs_drift.py", "--only", "orphan", "--only", "dangling", cwd=root)
+    text = p.stdout + p.stderr
+    check("docs_drift: .agents/rules counts as referrer and dangling source; .claude/CLAUDE.md is ignored",
+          "  .agent/lone.md:" not in text and ".agents/rules/r.md: links to `.agent/nope.md`" in text
+          and ".claude/CLAUDE.md" not in text and "evidence/run.md: nothing in docs" in text, text)
 
 
 def docs_links_leg(tmp: Path) -> None:
@@ -1701,6 +1726,15 @@ def docs_links_leg(tmp: Path) -> None:
     out, _rc = links("check")
     check("default set skips a done plan and an archive", "p.md" in out and "done.md" not in out and "old.md" not in out, out)
 
+    (root / ".agents" / "rules").mkdir(parents=True)
+    (root / ".agents" / "AGENTS.md").write_text("Uses `src/gone.c`.\n", encoding="utf-8")
+    (root / ".agents" / "rules" / "r.md").write_text("Uses `src/gone.h`.\n", encoding="utf-8")
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "CLAUDE.md").write_text("Uses `src/gone.c`.\n", encoding="utf-8")
+    out, _rc = links("check")
+    check("default set includes .agents/AGENTS.md and .agents/rules/*.md, skips .claude/CLAUDE.md",
+          ".agents/AGENTS.md" in out and ".agents/rules/r.md" in out and ".claude/CLAUDE.md" not in out, out)
+
     elsewhere = tmp / "links-code"
     elsewhere.mkdir()
     for name in ("src", ".git"):
@@ -1772,15 +1806,30 @@ def docs_graph_leg(tmp: Path) -> None:
     drift = tool("docs_drift.py", "--only", "graph", cwd=root)
     check("docs_drift --only graph lists the same findings", f"=== graph: {len(g['findings'])} ===" in drift.stdout, drift.stdout + drift.stderr)
 
-    p = tool("docs_graph.py", "around", "plan/topic/a.md", cwd=root)
-    out = p.stdout.splitlines()
+    p_a = tool("docs_graph.py", "around", "plan/topic/a.md", cwd=root)
+    out = p_a.stdout.splitlines()
     check("around: node, up, down, out/in edges, code status, one line each",
           out[0].startswith("node plan/topic/a.md plan ") and out[1] == "up plan/topic/README.md" and "down plan/topic/sub/c.md" in out
           and "1 out link plan/topic/b.md#S1 L11" in out and "1 out relation:extends plan/topic/b.md" in out
-          and any(ln.startswith("code CHANGED src/a.c L11") for ln in out), p.stdout + p.stderr)
-    p = tool("docs_graph.py", "around", "src/a.c", cwd=root)
-    check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
-    check("around a code node: size = file lines", p.stdout.splitlines()[0] == "node src/a.c code 1L", p.stdout + p.stderr)
+          and any(ln.startswith("code CHANGED src/a.c L11") for ln in out), p_a.stdout + p_a.stderr)
+    p_c = tool("docs_graph.py", "around", "src/a.c", cwd=root)
+    check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p_c.stdout, p_c.stdout + p_c.stderr)
+    check("around a code node: size = file lines", p_c.stdout.splitlines()[0] == "node src/a.c code 1L", p_c.stdout + p_c.stderr)
+    (root / "src" / "u.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    p_batch = tool("docs_graph.py", "around", "plan/topic/a.md", "src/a.c", cwd=root)
+    check("around multi-id: blocks in order separated by a blank line, matching single calls",
+          p_batch.returncode == 0 and p_batch.stdout == p_a.stdout.rstrip("\n") + "\n\n" + p_c.stdout, p_batch.stdout + p_batch.stderr)
+    p_be = tool("docs_graph.py", "around", "--best-effort", "plan/topic/a.md", "no/such.md", "src/u.ts#x", "src/a.c", cwd=root)
+    blocks = p_be.stdout.strip().split("\n\n")
+    check("around --best-effort: inline errors for missing + unsupported-symbol ids, later ids still print, exit 0",
+          p_be.returncode == 0 and len(blocks) == 4 and blocks[0] == p_a.stdout.strip()
+          and blocks[1].startswith("error no/such.md:") and blocks[2].startswith("error src/u.ts#x:")
+          and "no language backend" in blocks[2] and blocks[3] == p_c.stdout.strip(), p_be.stdout + p_be.stderr)
+    p_strict = tool("docs_graph.py", "around", "plan/topic/a.md", "no/such.md", cwd=root)
+    p_strict_ts = tool("docs_graph.py", "around", "src/u.ts#x", cwd=root)
+    check("around without --best-effort: missing or unsupported-symbol id still exits non-zero",
+          p_strict.returncode != 0 and p_strict_ts.returncode != 0, p_strict.stderr + p_strict_ts.stderr)
+    (root / "src" / "u.ts").unlink()
     p = tool("docs_graph.py", "around", f"docs/{PRIVATE}/plan/topic/b.md#S1", cwd=root)
     check("around doc#Section: size = L<first>-<end>, its read line, parent = its doc, inbound link", p.stdout.splitlines()[:3] == ["node plan/topic/b.md#S1 section L3-6", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=3 limit=4", "up plan/topic/b.md"]
           and "1 in link plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
@@ -2203,28 +2252,35 @@ def runner_leg(root: Path, gs: dict) -> None:
 
 
 def seat_leg(tmp: Path) -> None:
-    """Seat gate: `docs_state.py rec` stamps every row's `session` with the full id of CLAUDE_CODE_SESSION_ID, whichever message key it records; unset -> rows keep the 8-char prefix of their key and one `seat: unknown` line goes to stderr."""
+    """Seat gate: `docs_state.py rec` stamps every row's `session` with the full id of the first set SESSION_ENVS var (Claude, Codex, Antigravity), whichever message key it records; all unset -> rows keep the 8-char prefix of their key and one `seat: unknown` line goes to stderr."""
     print("\nseat: rec stamps the writer's full session id; unset -> legacy stamp + one `seat: unknown` line")
     root = tmp / "seat-proj"
     (root / "docs" / PRIVATE).mkdir(parents=True)
     new_project(root)
     (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
-    full = "0e69b4ff-1111-4222-8333-444455556666"
-    unset = {k: v for k, v in os.environ.items() if k != SESSION_ENV}
+    claude_id = "0e69b4ff-1111-4222-8333-444455556666"
+    agy_id = "11111111-1111-4111-8111-111111111111"
+    codex_id = "22222222-2222-4222-8222-222222222222"
+    unset = {k: v for k, v in os.environ.items() if k not in SESSION_ENVS}
 
     def rec(env: dict, payload: object) -> subprocess.CompletedProcess:
         return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload), env=env)
 
-    p = rec({**unset, SESSION_ENV: full}, {"msgs": {"a1b2c3d4.00000001": [{"text": "first"}]}})
-    check("seat: rec with the env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
+    p = rec({**unset, "CLAUDE_CODE_SESSION_ID": claude_id}, {"msgs": {"a1b2c3d4.00000001": [{"text": "first"}]}})
+    check("seat: rec with Claude env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
+    p = rec({**unset, "ANTIGRAVITY_CONVERSATION_ID": agy_id}, {"msgs": {"11111111.00000001": None}})
+    check("seat: rec with Antigravity env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
+    p = rec({**unset, "CODEX_THREAD_ID": codex_id}, {"msgs": {"22222222.00000001": None}})
+    check("seat: rec with Codex env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
     p = rec(unset, {"msgs": {"b1b2c3d4.00000002": None}})
-    check("seat: rec without the env -> exit 0, one seat line", p.returncode == 0 and p.stderr.count(SEAT_UNKNOWN) == 1, p.stderr)
-    p = rec({**unset, SESSION_ENV: full}, {"msgs": {"e5e5e5e5.00000005": None}})
+    check("seat: rec without any session env -> exit 0, one seat line", p.returncode == 0 and p.stderr.count(SEAT_UNKNOWN) == 1, p.stderr)
+    p = rec({**unset, "CLAUDE_CODE_SESSION_ID": claude_id}, {"msgs": {"e5e5e5e5.00000005": None}})
     check("seat: a key of another session id is stamped with the writer's id", p.returncode == 0, p.stderr)
     got = [(r["t"], r["session"], r.get("key")) for r in [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]]
     check("seat: rows carry the env's full id; without it the key's 8-char prefix; msg keys keep 8 chars",
-          got == [("req", full, None), ("msg", full, "a1b2c3d4.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", full, "e5e5e5e5.00000005")], str(got))
+          got == [("req", claude_id, None), ("msg", claude_id, "a1b2c3d4.00000001"), ("msg", agy_id, "11111111.00000001"),
+                  ("msg", codex_id, "22222222.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", claude_id, "e5e5e5e5.00000005")], str(got))
 
 
 def docs_message_gate_leg(tmp: Path) -> None:
@@ -2241,6 +2297,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
         "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
         "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),
         "0.1.25_fold_decisions.py": (plugin / "migrations" / "0.1.25_fold_decisions.py", {"msg", "close"}),
+        "0.1.33_req_record_retire.py": (plugin / "migrations" / "0.1.33_req_record_retire.py", {"close"}),
     }
     found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
     doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]
@@ -2363,7 +2420,7 @@ def docs_around_words_leg(tmp: Path) -> None:
 
 
 def docs_request_leg(tmp: Path) -> None:
-    """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
+    """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by landing, implementer anomaly."""
     print("\nrec: requests, item state, commits, ledger lock, request nodes")
     root = tmp / "req-proj"
     topic = root / "docs" / PRIVATE / "plan" / "topic"
@@ -2461,7 +2518,7 @@ def docs_request_leg(tmp: Path) -> None:
         f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger", f"{PRIVATE}/plan/topic/q.md:3: cites `req:88`: no such request in the ledger"], str(g["findings"]))
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
     check("around a request node: kind column and the citing section", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P}#D6 L14" in p.stdout, p.stdout + p.stderr)
-    # a request at a section of an archived doc is closed (closed_by archived); one closed by a record line in a doc that was then archived stays closed; a live `at` stays open
+    # a request at a section of an archived doc is closed (closed_by archived); a `(req:<n>)` line in an archived doc no longer closes it; a live `at` stays open
     old_md = topic.parents[1] / "archive" / "plan" / "topic" / "old.md"
     old_md.write_text(old_md.read_text(encoding="utf-8") + "\nrecorded (req:91)\n", encoding="utf-8")
     before_rows = ledger.read_bytes()
@@ -2469,8 +2526,8 @@ def docs_request_leg(tmp: Path) -> None:
         for rid, at in (("req:90", f"{PRIVATE}/archive/plan/topic/old.md#A1"), ("req:91", None), ("req:92", N + "#D6")):
             f.write(json.dumps({"t": "req", "id": rid, "msg": "a1b2c3d4.00000099", "text": "archive probe", **({"at": at} if at else {})}) + "\n")
     arch = {n["id"]: (n["state"], n.get("closed_by")) for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] if n["id"] in ("req:90", "req:91", "req:92")}
-    check("graph: request `at` an archived doc -> closed by archived; closed by a record in an archived doc stays closed; live `at` open", arch == {
-        "req:90": ("closed", "archived"), "req:91": ("closed", f"{PRIVATE}/archive/plan/topic/old.md"), "req:92": ("open", None)}, str(arch))
+    check("graph: request `at` an archived doc -> closed by archived; `(req:91)` in an archived doc stays open; live `at` open", arch == {
+        "req:90": ("closed", "archived"), "req:91": ("open", None), "req:92": ("open", None)}, str(arch))
     p = tool("docs_graph.py", "around", "req:90", cwd=root)
     check("around an archived-closed request shows why", "archived" in p.stdout, p.stdout + p.stderr)
     ledger.write_bytes(before_rows)
@@ -2624,8 +2681,8 @@ def docs_request_leg(tmp: Path) -> None:
 
 
 def docs_request_policy_leg(tmp: Path) -> None:
-    """Bare request mentions stay references, record citations close, request decisions leave their parent open, and done closes need evidence."""
-    print("\nrequest policy: references, record citations, parent decisions, close evidence")
+    """Bare and parenthesized request mentions stay references, request decisions leave their parent open, and done closes need evidence."""
+    print("\nrequest policy: references, parent decisions, close evidence")
     root = tmp / "request-policy-proj"
     new_project(root)
     private = root / "docs" / PRIVATE
@@ -2661,8 +2718,10 @@ def docs_request_policy_leg(tmp: Path) -> None:
 
     p = rec({"msgs": {"policy01.00000002": [{"text": "second request"}]}})
     plan.write_text("---\nkind: plan\nstatus: live\n---\n# P\n\n## S1 Main\nManual record (req:2).\n", encoding="utf-8")
-    request = next(n for n in graph()["nodes"] if n["id"] == "req:2")
-    check("handwritten `(req:2)` record closes the request", p.returncode == 0 and request["state"] == "closed" and request["closed_by"].endswith("/plan/p.md") and "req:2" not in requests(), str(request))
+    state = graph()
+    request = next(n for n in state["nodes"] if n["id"] == "req:2")
+    check("handwritten `(req:2)` adds a cites edge and leaves the request open", p.returncode == 0 and request["state"] == "open" and "request req:2 open" in requests()
+          and any(e["from"].endswith("/plan/p.md#S1") and e["to"] == "req:2" and e["type"] == "cites" for e in state["edges"]), str(request))
 
     p = rec({"msgs": {"policy01.00000003": [{"text": "parent request"}]}})
     p2 = rec({"msgs": {"policy01.00000004": [{"ref": "req:3", "record": "accepted"}]}})
@@ -2690,7 +2749,7 @@ def docs_similar_leg(tmp: Path) -> None:
     ledger = private / ".ledger.jsonl"
     ledger.write_text(json.dumps({"t": "optin", "ts": "2026-12-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")
     session = "simtest0-session"  # recency candidates read this session's rows; the key prefix matches it, so the seeded transcript is its own
-    env = {**os.environ, SESSION_ENV: session}
+    env = {**{k: v for k, v in os.environ.items() if k not in SESSION_ENVS}, SESSION_ENVS[0]: session}
     cjk = "\u8d26\u672c\u8bf7\u6c42\u8bf4\u660e\u6587\u6863"  # 账本请求说明文档 (the ledger request note doc)
 
     def rec(payload: object) -> subprocess.CompletedProcess:
@@ -2916,7 +2975,7 @@ def docs_show_leg(tmp: Path) -> None:
     for sid, title, body in (("S1", "First", "State: queued"), ("S2", "Second", "State: queued"), ("S10", "Tenth", "State: queued"), ("S3", "Held", "State: held waiting for X"),
                              ("S4", "Ask", "State: ask which option?"), ("S5", "Manager", "State: manager approve the merge"), ("S8", "Landed", "State: queued"),
                              ("S9", "Held with commit", "State: held review owed"), ("S11", "Review", "body"), ("S12", "Gone", "body"), ("S13", "Thirteenth", "State: queued"),
-                             ("D1", "Decision", "! AWAY 2026-12-01: chose A -- manager away -- test\nCites (req:3) and `req:99`.")):  # (req:n) closes; a bare `req:n` only references
+                             ("D1", "Decision", "! AWAY 2026-12-01: chose A -- manager away -- test\nCites (req:3) and `req:99`.")):  # citations are references only; req:3 is closed by a ledger row below
         plan_lines += [f"## {sid} {title}", body, ""]
     (agent / P).write_text("\n".join(plan_lines), encoding="utf-8")
     cite_line = "\n".join(plan_lines).split("\n").index("Cites (req:3) and `req:99`.") + 1
@@ -2938,7 +2997,8 @@ def docs_show_leg(tmp: Path) -> None:
         {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
         {"t": "req", "id": "req:1", "text": "review me", "msg": "a1b2c3d4.00000001"},
         {"t": "req", "id": "req:2", "text": "open one", "msg": "a1b2c3d4.00000001", "at": f"{N}#D1"},
-        {"t": "req", "id": "req:3", "text": "closed by citation", "msg": "a1b2c3d4.00000001"},
+        {"t": "req", "id": "req:3", "text": "closed by ledger", "msg": "a1b2c3d4.00000001"},
+        {"t": "close", "node": "req:3", "reason": "done"},
         {"t": "msg", "key": "a1b2c3d4.00000001", "reqs": ["req:1", "req:2", "req:3"]},
         {"t": "dispatch", "id": "agent-run", "role": "implementer", "nodes": [f"{P}#S2"], "task": "build thing", "model": "sonnet"},
         {"t": "dispatch", "id": "agent-nonode", "task": "no nodes"},
@@ -3083,6 +3143,22 @@ def owed_leg(tmp: Path) -> None:
     check("owed: the dispatch handed back -> candidate again", owed() == [f"archive? {N}: docs_move.py --archive {N}"], str(owed()))
     drift = tool("docs_drift.py", "--only", "plan-closed", cwd=root).stdout
     check("owed: drift plan-closed names the same candidate, not the archived doc", f"{N}: candidate" in drift and "old.md" not in drift, drift)
+    (topic / "README.md").write_text("---\nkind: plan\none_line: topic index\n---\n\n# Topic\n", encoding="utf-8")
+    (topic / "parent.md").write_text("---\nkind: plan\none_line: parent\n---\n\n# Parent\n", encoding="utf-8")
+    (topic / "child.md").write_text("---\nkind: plan\nparent: parent.md\none_line: child\n---\n\n# Child\n\n## C1 Open\nbody\n", encoding="utf-8")
+    (topic / "done.md").write_text("---\nkind: plan\none_line: done\n---\n\n# Done\n\n## D1 Done\nbody\n", encoding="utf-8")
+    p = rec({"state": {"plan/topic/child.md#C1": "queued", "plan/topic/done.md#D1": "dropped 2026-12-01 superseded"}})
+    check("owed: setup child/done state", p.returncode == 0, p.stdout + p.stderr)
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "req", "id": "req:9", "text": "anchored on p", "at": f"{N}#S1", "ts": "2999-01-01T00:00:02.000Z"}) + "\n")
+    got = owed()
+    check("owed: README with open child, parent with open child, and doc with open @req stay off; true candidate stays on",
+          f"archive? {PRIVATE}/plan/topic/done.md: docs_move.py --archive {PRIVATE}/plan/topic/done.md" in got
+          and all(f"{PRIVATE}/plan/topic/{name}" not in ln for name in ("README.md", "parent.md", "child.md", "p.md") for ln in got), str(got))
+    drift2 = tool("docs_drift.py", "--only", "plan-closed", cwd=root).stdout
+    check("owed: drift plan-closed matches the same filtered candidates",
+          f"{PRIVATE}/plan/topic/done.md: candidate" in drift2
+          and all(f"{PRIVATE}/plan/topic/{name}: candidate" not in drift2 for name in ("README.md", "parent.md", "p.md")), drift2)
 
 
 def derived_landing_leg(tmp: Path) -> None:
@@ -3763,7 +3839,7 @@ def clean_continuation_leg(tmp: Path) -> None:
 
 
 def routing_landing_leg(tmp: Path) -> None:
-    """A landing closes its item's open implementer attempts as done: `rec` `commits` judged landed -> one done row per task; a review hand-back closes nothing; a second rec writes nothing; another item's attempt stays open."""
+    """A landing closes the sole handed-back, non-running implementer attempt on its item as done; a running sibling is skipped silently; two handed-back siblings stay open with `!` instructions; a review hand-back closes nothing; a second rec writes nothing."""
     print("\nrouting: a landing closes its item's attempts as done")
     root = tmp / "landing-proj"
     topic = root / "docs" / PRIVATE / "plan" / "topic"
@@ -3779,6 +3855,7 @@ def routing_landing_leg(tmp: Path) -> None:
         return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
 
     main_sha = commit("base")
+    main_sha2 = commit("second")
     run(["git", "checkout", "-qb", "feat"], root, check=True)
     feat_sha = commit("feat")
     run(["git", "checkout", "-q", "main"], root, check=True)
@@ -3788,13 +3865,18 @@ def routing_landing_leg(tmp: Path) -> None:
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     ledger.write_text("".join(json.dumps(r) + "\n" for r in [
         {"t": "dispatch", "id": "d-a", "task": "land-a", "role": "implementer", "nodes": [f"{P}#S1"]},
-        {"t": "dispatch", "id": "d-b", "task": "land-b", "role": "implementer", "nodes": [f"{P}#S2"]}]), encoding="utf-8")
+        {"t": "report", "id": "d-a", "status": "completed"},
+        {"t": "dispatch", "id": "d-run", "task": "land-run", "role": "implementer", "nodes": [f"{P}#S1"]},  # still running on S1
+        {"t": "dispatch", "id": "d-b", "task": "land-b", "role": "implementer", "nodes": [f"{P}#S2"]},
+        {"t": "report", "id": "d-b", "status": "completed"},
+        {"t": "dispatch", "id": "d-c", "task": "land-c", "role": "implementer", "nodes": [f"{P}#S2"]},
+        {"t": "report", "id": "d-c", "status": "completed"}]), encoding="utf-8")
     here = run(["git", "rev-parse", "--path-format=absolute", "--show-toplevel"], root, check=True).stdout.strip()  # the project key, as routing_audit_leg
     log = Path(os.environ["HOME"]) / ".agent-pm-kit" / "routing" / "log.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     cand = {"model": "haiku", "effort": "max", "harness": "claude-code", "budget": "aaa"}
     dispatch = lambda t, task: {"v": 1, "type": "dispatch", "t": t, "task": task, "kind": "bounded", "chain": [cand], "candidate": cand, "rank": None, "score": None, "best": None, "tie": None, "session": None, "src": "hook", "project": here}  # noqa: E731
-    log.write_text("".join(json.dumps(r) + "\n" for r in [dispatch(1.0, "land-a"), dispatch(2.0, "land-b")]), encoding="utf-8")
+    log.write_text("".join(json.dumps(r) + "\n" for r in [dispatch(1.0, "land-a"), dispatch(2.0, "land-run"), dispatch(3.0, "land-b"), dispatch(4.0, "land-c")]), encoding="utf-8")
 
     def rec(payload: object) -> subprocess.CompletedProcess:
         return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))
@@ -3809,13 +3891,20 @@ def routing_landing_leg(tmp: Path) -> None:
 
     p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})  # a review hand-back: judged review, closes nothing
     check("rec of a review hand-back closes no attempt", p.returncode == 0 and not [ln for ln in p.stdout.splitlines() if "routing" in ln] and done_rows() == [], p.stdout + p.stderr)
-    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # landed on main: land-a's one open attempt closes as done with its candidate
+    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # landed on main: land-a closes, running sibling land-run is skipped silently
     closes = [ln for ln in p.stdout.splitlines() if ln.startswith("x ")]
-    check("rec of the landed commit closes the item's attempt as done", p.returncode == 0 and len(closes) == 1 and closes[0].startswith("x land-a routing closed: done ") and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
+    warns = [ln for ln in p.stdout.splitlines() if ln.startswith("! ") and "routing:" in ln]
+    check("rec of the landed commit closes only the handed-back attempt and skips the running sibling silently", p.returncode == 0 and len(closes) == 1 and closes[0].startswith("x land-a routing closed: done ") and not warns and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
     got = routing()
-    check("the other item's attempt stays open", got == ["routing 1 open attempt(s), this project; oldest: land-b (route.py audit)"], str(got))
-    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # again: nothing open for land-a
+    check("running sibling and other item's attempts stay open", got == ["routing 3 open attempt(s), this project; oldest: land-run, land-b, land-c (route.py audit)"], str(got))
+    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # again: nothing open for land-a, land-run still skipped
     check("a second rec of the landed commit writes no outcome row", p.returncode == 0 and not [ln for ln in p.stdout.splitlines() if ln.startswith("x ")] and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
+    p = rec({"commits": {f"{P}#S2": main_sha2[:7]}})  # two handed-back tasks on S2: close neither, emit `!` instructions for both
+    closes2 = [ln for ln in p.stdout.splitlines() if ln.startswith("x ")]
+    warns2 = [ln for ln in p.stdout.splitlines() if ln.startswith("! ") and "routing:" in ln]
+    check("two handed-back tasks on one item close neither and emit record instructions",
+          p.returncode == 0 and not closes2 and done_rows() == [("land-a", "done", here)]
+          and warns2 == ["! land-b routing: several open tasks: record done or fail --cause", "! land-c routing: several open tasks: record done or fail --cause"], p.stdout + p.stderr)
 
 
 def docs_resolve_leg(tmp: Path) -> None:
@@ -4009,7 +4098,7 @@ def req_citation_migration_leg(tmp: Path) -> None:
           [(r["node"], r["reason"], r["session"]) for r in got] == [("req:1", "migrated: cited as req:1 in notes/a.md", None)], str(got))
     graph = json.loads(tool("docs_graph.py", "json", cwd=repo).stdout)
     state = {n["id"]: n.get("state") for n in graph["nodes"] if n.get("type") == "request"}
-    check("graph: req:1 closed, the uncited req:2 open, the recorded req:3 closed", state == {"req:1": "closed", "req:2": "open", "req:3": "closed"}, str(state))
+    check("graph: req:1 closed by 0.1.22, the uncited req:2 open, the parenthesized req:3 stays open until 0.1.33 runs", state == {"req:1": "closed", "req:2": "open", "req:3": "open"}, str(state))
     before = ledger.read_bytes()
     rc, out = migrate(repo, "apply", REQ_MIG)
     check("a second apply writes nothing and nothing is pending", rc == 0 and ledger.read_bytes() == before and migrate(repo, "plan", REQ_MIG)[1][0]["lines"] == [], str(out))
@@ -4544,6 +4633,71 @@ def symbol_intake_leg(tmp: Path) -> None:
           p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S2 section L12-14", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=12 limit=3"], p.stdout + p.stderr)
 
 
+WHOLE_NODE_REQUEST = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import docs_graph as dg
+g = dg.Graph()
+g.node("req:7", "request")
+g.node("w.md#P1", "section", doc="w.md", line=8, end=15)
+g.node("pkg/intake.py#helper", "code", line=1, end=3)
+g.edge("w.md#P1", "req:7", "cites")  # the section cites the request
+g.edge("w.md", "pkg/intake.py#helper", "cites", line=10)  # a line inside the section cites the code
+print(json.dumps(dg.symbol_intake(g, "req:7", None)))
+"""
+
+
+def whole_node_intake_leg(tmp: Path) -> None:
+    """Whole-node intake (R73 fix 1): a doc's id'd sections (nested ones left out), a `##` fallback, a small code file as one read, a big one as top-level spans
+    within SYMBOL_READ_MAX lines with the rest named, a doc section that overflows the budget named, a request's citing section and the code it cites."""
+    print("\ndocs_graph whole-node intake: doc sections, file read or spans, request candidates, budget")
+    root = tmp / "whole-node-proj"
+    root.mkdir()
+    new_project(root)
+    (root / "pkg").mkdir()
+    (root / "pkg" / "small.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (root / "pkg" / "tops.py").write_text("".join(f"def f{i}():\n    x = {i}\n    return x\n" for i in range(80)), encoding="utf-8")  # f_i = 3i+1 .. 3i+3; 240 lines
+    run(["git", "add", "-A"], root, check=True)
+    run(["git", "commit", "-qm", "code"], root, check=True)
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    topic.mkdir(parents=True)
+    # Nested: C1 (L12-15) sits inside P1 (L8-15), so P1's read covers it; Q1 is L16-18 (EOF).
+    (topic / "w.md").write_text("---\nkind: plan\none_line: w\n---\n\n# W\n\n## P1 Parent\n\ntext\n\n### C1 Child\n\nchild\n\n## Q1 Other\n\nmore\n", encoding="utf-8")
+    # Budget: A1 is L3-102 (100 lines), B2 is L103-182 (80 lines); 100 + 80 > 150, so B2 is named, not read.
+    (topic / "big.md").write_text("# Big\n\n## A1 One\n" + "x\n" * 99 + "## B2 Two\n" + "y\n" * 79, encoding="utf-8")
+    # No id'd section: the `##` headings. Scope L3-10 (ends before Plan), Plan L11-13 (EOF).
+    (topic / "h2.md").write_text("# H\n\n## Scope\n\nbody\n\n### Deep\n\nx\n\n## Plan\n\ny\n", encoding="utf-8")
+
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/w.md", cwd=root)
+    out = p.stdout.splitlines()
+    check("whole doc: its id'd sections' reads in order, a nested section inside a printed one left out",
+          [x for x in out if x.startswith("read:")] == [f"read: Read docs/{PRIVATE}/plan/topic/w.md offset=8 limit=8  L8-15 P1",
+                                                       f"read: Read docs/{PRIVATE}/plan/topic/w.md offset=16 limit=3  L16-18 Q1"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/big.md", cwd=root)
+    out = p.stdout.splitlines()
+    check("whole doc over the budget: sections that fit are read, the first that does not is named and the rest with it",
+          [x for x in out if x.startswith("read:") or x.startswith("+")] == [f"read: Read docs/{PRIVATE}/plan/topic/big.md offset=3 limit=100  L3-102 A1", "+1 more: B2"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/h2.md", cwd=root)
+    check("whole doc with no id'd section: its `##` sections, each to the line before the next `##`",
+          [x for x in p.stdout.splitlines() if x.startswith("read:")] == [f"read: Read docs/{PRIVATE}/plan/topic/h2.md offset=3 limit=8  L3-10 Scope",
+                                                                         f"read: Read docs/{PRIVATE}/plan/topic/h2.md offset=11 limit=3  L11-13 Plan"], p.stdout + p.stderr)
+
+    p = tool("docs_graph.py", "around", "pkg/small.py", cwd=root)
+    check("whole code file within SYMBOL_READ_MAX lines: one `read: Read <path>` line",
+          [x for x in p.stdout.splitlines() if x.startswith("read:")] == ["read: Read pkg/small.py"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "pkg/tops.py", cwd=root)
+    out = p.stdout.splitlines()
+    reads = [x for x in out if x.startswith("read:")]
+    check("whole code file over the cap: top-level spans in file order up to 150 lines (f0..f49), the rest named by one `+k more` line",
+          len(reads) == 50 and reads[0] == "read: Read pkg/tops.py offset=1 limit=3  L1-3 f0" and reads[-1] == "read: Read pkg/tops.py offset=148 limit=3  L148-150 f49"
+          and [x for x in out if x.startswith("+")] == ["+30 more: " + ", ".join(f"f{i}" for i in range(50, 80))], p.stdout + p.stderr)
+
+    # A request has no ledger in this fixture: the graph is built in the child (the citing section and its code edge, no resolution).
+    p = subprocess.run([sys.executable, "-c", WHOLE_NODE_REQUEST, str(TOOLS)], capture_output=True, text=True, cwd=root)
+    check("request: the section citing it (its span), then the code that section cites (its span)",
+          p.returncode == 0 and json.loads(p.stdout) == ["read: Read docs/w.md offset=8 limit=8  L8-15 w.md#P1",
+                                                       "read: Read pkg/intake.py offset=1 limit=3  L1-3 pkg/intake.py#helper"], p.stdout + p.stderr)
+
+
 JS_SHAPES = """#!/usr/bin/env node
 /** @@ file note */
 import { join } from "node:path";
@@ -4640,7 +4794,7 @@ def js_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
@@ -4648,17 +4802,24 @@ LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar",
 AROUND_SPAWNS_COUNT = """import runpy, subprocess, sys
 tools, tool, *rest = sys.argv[1:]
 sys.path.insert(0, tools)
+import docs_links
 spawns = [0]
+resolved = []
+real_resolve = docs_links.resolve
 real_run = subprocess.run
+def tracked_resolve(code, docs, *a, **k):
+    resolved.extend(docs)
+    return real_resolve(code, docs, *a, **k)
 def counted(*a, **k):
     spawns[0] += 1
     return real_run(*a, **k)
+docs_links.resolve = tracked_resolve
 subprocess.run = counted
 sys.argv = [tool, *rest]
 try:
     runpy.run_path(tool, run_name="__main__")
 finally:
-    print(f"spawns={spawns[0]}", file=sys.stderr)
+    print(f"spawns={spawns[0]} resolved_docs={','.join(sorted(set(resolved)))}", file=sys.stderr)
 """
 
 
@@ -4689,6 +4850,29 @@ def around_spawns_leg(tmp: Path) -> None:
         outs[n] = p.stdout
     check("around: git spawn count is the same with 3 and with 40 data files", counts[3] == counts[40] and counts[40] > 0, str(counts))
     check("around: the 40-file run prints its data edges", "d40" in outs[40], outs[40][:300])
+
+
+def around_scoped_states_leg(tmp: Path) -> None:
+    """`around` must not resolve a far doc's deleted code citation while printing an unrelated node."""
+    print("\naround: unrelated citations stay outside state resolution")
+    root = tmp / "around-scoped-states"
+    new_project(root)
+    gone = root / "src" / "gone.c"
+    gone.write_text("int gone;\n", encoding="utf-8")
+    run(["git", "add", "src/gone.c", "pyproject.toml"], root, check=True)
+    run(["git", "commit", "-qm", "add cited file"], root, check=True)
+    gone.unlink()
+    run(["git", "add", "-u", "src/gone.c"], root, check=True)
+    run(["git", "commit", "-qm", "remove cited file"], root, check=True)
+    docs = root / "docs" / PRIVATE / "report"
+    docs.mkdir(parents=True)
+    (docs / "R1.md").write_text("# R1\n", encoding="utf-8")
+    (docs / "R2.md").write_text("# R2\n\nSee [gone](src/gone.c).\n", encoding="utf-8")
+    p = subprocess.run([sys.executable, "-c", AROUND_SPAWNS_COUNT, str(TOOLS), str(TOOLS / "docs_graph.py"), "around", "report/R1.md"],
+                       cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CALL_TIMEOUT_S)
+    seen = re.search(r"resolved_docs=(.*)", p.stderr)
+    check("around one node does not resolve the unrelated GONE citation", p.returncode == 0 and seen is not None and "R2.md" not in seen.group(1)
+          and "GONE" not in p.stdout and "R2.md" not in p.stdout, p.stdout + p.stderr)
 
 
 def change_times_leg(tmp: Path) -> None:
@@ -4725,6 +4909,127 @@ def change_times_leg(tmp: Path) -> None:
     check("change_times: the hand-resolved merge is the last change of data.csv (its day 4, not main's day 3)",
           when[root / "data.csv"] == epoch(4), f"{when[root / 'data.csv']} != {epoch(4)}")
     check("change_times: a file no merge touched keeps its base commit's time", when[root / "other.txt"] == epoch(1), str(when))
+
+
+STALE_DIRECT_COUNT = """import sys
+tools = sys.argv[1]
+sys.path.insert(0, tools)
+import _project, notes
+reg_calls = [0]
+walk_calls = [0]
+real_reg = notes._registry
+real_cf = _project.code_files
+def counted_reg(*a, **k):
+    reg_calls[0] += 1
+    return real_reg(*a, **k)
+def counted_cf(*a, **k):
+    walk_calls[0] += 1
+    return real_cf(*a, **k)
+notes._registry = counted_reg
+_project.code_files = counted_cf
+notes.code_files = counted_cf
+sys.argv = [str(notes.__file__), *sys.argv[2:]]
+try:
+    rc = notes.main()
+finally:
+    print(f"registry_calls={reg_calls[0]} code_files_calls={walk_calls[0]}", file=sys.stderr)
+raise SystemExit(rc)
+"""
+
+
+def stale_direct_leg(tmp: Path) -> None:
+    """`notes.py stale` resolves each `.note` key directly without calling `_registry()` or `code_files()`, while still detecting stale, lost and stranded notes across project and `@code/` trees."""
+    print("\nstale: direct key resolution without _registry or code_files")
+    proj, code = tmp / "sd-proj", tmp / "sd-code"
+    (proj / "docs" / PRIVATE).mkdir(parents=True)
+    (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
+    git_repo(code)
+    (proj / "src").mkdir()
+    (proj / "src" / "keep.py").write_text('def f():\n    """@@ note f"""\n    return 1\n\ndef g():\n    """@@ note g"""\n    return 2\n', encoding="utf-8")
+    (proj / "src" / "gone.py").write_text('def h():\n    """@@ note h"""\n    return 3\n', encoding="utf-8")
+    (proj / "archive" / "unrelated").mkdir(parents=True)
+    (proj / "archive" / "unrelated" / "junk.py").write_text("x = 1\n", encoding="utf-8")
+    (code / "src").mkdir()
+    (code / "src" / "remote.py").write_text('def r():\n    """@@ note r"""\n    return 4\n', encoding="utf-8")
+    ext = tool("notes.py", "extract", "--write", cwd=proj)
+    check("stale_direct: extract seeds notes across project and @code/", ext.returncode == 0, ext.stdout + ext.stderr)
+
+    def run_counted(*args: str) -> tuple[subprocess.CompletedProcess, int, int]:
+        p = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c", STALE_DIRECT_COUNT, str(TOOLS), *args], proj)
+        rm = re.search(r"registry_calls=(\d+)", p.stderr)
+        cm = re.search(r"code_files_calls=(\d+)", p.stderr)
+        return p, (int(rm.group(1)) if rm else -1), (int(cm.group(1)) if cm else -1)
+
+    hub = proj / "docs" / NOTES
+    (hub / ".notes-index.json").unlink()  # force _publish_index on the stale path too
+    clean, rc_reg, rc_cf = run_counted("stale")
+    check("stale_direct: clean stale + index rebuild skips _registry and code_files",
+          clean.returncode == 0 and "0 stale, 0 lost, 0 stranded" in clean.stdout and rc_reg == 0 and rc_cf == 0 and (hub / ".notes-index.json").is_file(),
+          f"reg={rc_reg} cf={rc_cf}\n{clean.stdout}{clean.stderr}")
+
+    (proj / "src" / "keep.py").write_text("def f():\n    return 10\n\ndef g():\n    return 2\n", encoding="utf-8")
+    (code / "src" / "remote.py").write_text("def r():\n    return 40\n", encoding="utf-8")
+    stale, rc_reg, rc_cf = run_counted("stale")
+    check("stale_direct: detects STALE in project and @code/ without _registry or code_files",
+          stale.returncode == 0 and "STALE   src/keep.py#f" in stale.stdout and "STALE   @code/src/remote.py#r" in stale.stdout
+          and "2 stale, 0 lost, 0 stranded" in stale.stdout and rc_reg == 0 and rc_cf == 0,
+          f"reg={rc_reg} cf={rc_cf}\n{stale.stdout}{stale.stderr}")
+
+    (proj / "src" / "keep.py").write_text("def f():\n    return 10\n", encoding="utf-8")
+    (proj / "src" / "gone.py").unlink()
+    lost = tool("notes.py", "stale", cwd=proj)
+    check("stale_direct: detects STALE, LOST and STRANDED",
+          lost.returncode == 0 and "STALE   src/keep.py#f" in lost.stdout and "LOST    src/keep.py#g" in lost.stdout
+          and "STRANDED src/gone.py" in lost.stdout and "2 stale, 1 lost, 1 stranded" in lost.stdout,
+          lost.stdout + lost.stderr)
+
+
+REGISTRY_CACHE_COUNT = """import sys
+tools = sys.argv[1]
+sys.path.insert(0, tools)
+import _project, notes
+sys.argv = [str(notes.__file__), *sys.argv[2:]]
+try:
+    rc = notes.main()
+finally:
+    cd = _project._common_dir.cache_info()
+    cr = _project._code_root_of.cache_info()
+    nc = _project._nearest_checkout_dir.cache_info()
+    print(f"common_misses={cd.misses} code_root_misses={cr.misses} nearest_hits={nc.hits}", file=sys.stderr)
+raise SystemExit(rc)
+"""
+
+
+def registry_cache_leg(tmp: Path) -> None:
+    """Whole-tree `_registry()` memoizes `_common_dir`, `_code_root_of` and `_nearest_checkout_dir` per directory rather than probing disk per file."""
+    print("\nregistry: per-directory memoization of _common_dir, _code_root_of and _nearest_checkout_dir")
+    # Probe counts are compared across tree sizes, never against a fixed number: path forms (8.3 names, /var -> /private/var) add misses per host.
+    runs: dict[int, tuple[subprocess.CompletedProcess, tuple[int, int, int]]] = {}
+    for n in (6, 30):
+        proj, code = tmp / f"rc-proj-{n}", tmp / f"rc-code-{n}"
+        (proj / "docs" / PRIVATE).mkdir(parents=True)
+        (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
+        git_repo(code)
+        (proj / "archive").mkdir()
+        nested = git_repo(proj / "archive" / "nested")
+        (proj / "src").mkdir()
+        for i in range(n):
+            (proj / "src" / f"p{i}.py").write_text(f"def p{i}():\n    return {i}\n", encoding="utf-8")
+        (proj / "src" / "p0.py").write_text('def p0():\n    """@@ proj marker"""\n    return 0\n', encoding="utf-8")
+        for i in range(n):
+            (nested / f"n{i}.py").write_text(f"def n{i}():\n    return {i}\n", encoding="utf-8")
+        (code / "src").mkdir()
+        for i in range(n):
+            (code / "src" / f"c{i}.py").write_text(f"def c{i}():\n    return {i}\n", encoding="utf-8")
+        (code / "src" / "c0.py").write_text('def c0():\n    """@@ code marker"""\n    return 0\n', encoding="utf-8")
+        p = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c", REGISTRY_CACHE_COUNT, str(TOOLS), "pending"], proj)
+        cm = re.search(r"common_misses=(\d+) code_root_misses=(\d+) nearest_hits=(\d+)", p.stderr)
+        runs[n] = (p, tuple(int(cm.group(i)) for i in (1, 2, 3)) if cm else (-1, -1, -1))
+    (small, vs), (big, vb) = runs[6], runs[30]
+    check("registry_cache: pending finds project and @code/ markers; checkout and .code-root probes do not grow with the file count",
+          all(p.returncode == 1 and "src/p0.py#p0" in p.stdout and "@code/src/c0.py#c0" in p.stdout for p in (small, big))
+          and vs[0] > 0 and vs[:2] == vb[:2] and vb[2] > vs[2],
+          f"6 files: {vs}\n30 files: {vb}\n{big.stdout}{big.stderr}")
 
 
 def _leg_call(name: str, tmp: Path) -> None:
@@ -5096,5 +5401,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
-    os.environ.pop(SESSION_ENV, None)  # the legs pin the legacy stamp; seat_leg sets the env for its own calls
+    for k in SESSION_ENVS:
+        os.environ.pop(k, None)  # the legs pin the legacy stamp; seat_leg sets the env for its own calls
     sys.exit(main())

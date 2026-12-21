@@ -1,6 +1,6 @@
 import {
   hookError
-} from "./chunk-KF2DSYSD.mjs";
+} from "./chunk-ODCDA5YS.mjs";
 import {
   pluginRoot
 } from "./chunk-A2FJXY6R.mjs";
@@ -39,4 +39,4 @@ export {
   startDetached,
   main
 };
-//# sourceMappingURL=chunk-SS67WRAA.mjs.map
+//# sourceMappingURL=chunk-WL6V5LJ5.mjs.map
