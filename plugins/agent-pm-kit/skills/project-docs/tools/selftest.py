@@ -4938,29 +4938,33 @@ raise SystemExit(rc)
 def registry_cache_leg(tmp: Path) -> None:
     """Whole-tree `_registry()` memoizes `_common_dir`, `_code_root_of` and `_nearest_checkout_dir` per directory rather than probing disk per file."""
     print("\nregistry: per-directory memoization of _common_dir, _code_root_of and _nearest_checkout_dir")
-    proj, code = tmp / "rc-proj", tmp / "rc-code"
-    (proj / "docs" / PRIVATE).mkdir(parents=True)
-    (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
-    git_repo(code)
-    (proj / "archive").mkdir()
-    nested = git_repo(proj / "archive" / "nested")
-    (proj / "src").mkdir()
-    for i in range(6):
-        (proj / "src" / f"p{i}.py").write_text(f"def p{i}():\n    return {i}\n", encoding="utf-8")
-    (proj / "src" / "p0.py").write_text('def p0():\n    """@@ proj marker"""\n    return 0\n', encoding="utf-8")
-    for i in range(6):
-        (nested / f"n{i}.py").write_text(f"def n{i}():\n    return {i}\n", encoding="utf-8")
-    (code / "src").mkdir()
-    for i in range(6):
-        (code / "src" / f"c{i}.py").write_text(f"def c{i}():\n    return {i}\n", encoding="utf-8")
-    (code / "src" / "c0.py").write_text('def c0():\n    """@@ code marker"""\n    return 0\n', encoding="utf-8")
-    p = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c", REGISTRY_CACHE_COUNT, str(TOOLS), "pending"], proj)
-    cm = re.search(r"common_misses=(\d+) code_root_misses=(\d+) nearest_hits=(\d+)", p.stderr)
-    vals = tuple(int(cm.group(i)) for i in (1, 2, 3)) if cm else (-1, -1, -1)
-    check("registry_cache: pending finds project and @code/ markers while probing each checkout and .code-root once",
-          p.returncode == 1 and "src/p0.py#p0" in p.stdout and "@code/src/c0.py#c0" in p.stdout
-          and 1 <= vals[0] <= 3 and vals[1] == 1 and vals[2] >= 10,
-          f"vals={vals}\n{p.stdout}{p.stderr}")
+    # Probe counts are compared across tree sizes, never against a fixed number: path forms (8.3 names, /var -> /private/var) add misses per host.
+    runs: dict[int, tuple[subprocess.CompletedProcess, tuple[int, int, int]]] = {}
+    for n in (6, 30):
+        proj, code = tmp / f"rc-proj-{n}", tmp / f"rc-code-{n}"
+        (proj / "docs" / PRIVATE).mkdir(parents=True)
+        (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
+        git_repo(code)
+        (proj / "archive").mkdir()
+        nested = git_repo(proj / "archive" / "nested")
+        (proj / "src").mkdir()
+        for i in range(n):
+            (proj / "src" / f"p{i}.py").write_text(f"def p{i}():\n    return {i}\n", encoding="utf-8")
+        (proj / "src" / "p0.py").write_text('def p0():\n    """@@ proj marker"""\n    return 0\n', encoding="utf-8")
+        for i in range(n):
+            (nested / f"n{i}.py").write_text(f"def n{i}():\n    return {i}\n", encoding="utf-8")
+        (code / "src").mkdir()
+        for i in range(n):
+            (code / "src" / f"c{i}.py").write_text(f"def c{i}():\n    return {i}\n", encoding="utf-8")
+        (code / "src" / "c0.py").write_text('def c0():\n    """@@ code marker"""\n    return 0\n', encoding="utf-8")
+        p = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c", REGISTRY_CACHE_COUNT, str(TOOLS), "pending"], proj)
+        cm = re.search(r"common_misses=(\d+) code_root_misses=(\d+) nearest_hits=(\d+)", p.stderr)
+        runs[n] = (p, tuple(int(cm.group(i)) for i in (1, 2, 3)) if cm else (-1, -1, -1))
+    (small, vs), (big, vb) = runs[6], runs[30]
+    check("registry_cache: pending finds project and @code/ markers; checkout and .code-root probes do not grow with the file count",
+          all(p.returncode == 1 and "src/p0.py#p0" in p.stdout and "@code/src/c0.py#c0" in p.stdout for p in (small, big))
+          and vs[0] > 0 and vs[:2] == vb[:2] and vb[2] > vs[2],
+          f"6 files: {vs}\n30 files: {vb}\n{big.stdout}{big.stderr}")
 
 
 def _leg_call(name: str, tmp: Path) -> None:
