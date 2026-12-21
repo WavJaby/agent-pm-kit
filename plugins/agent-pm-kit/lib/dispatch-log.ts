@@ -332,6 +332,8 @@ export async function briefWarnings(root: string | null, text: string): Promise<
   const allNodes = rawNodes?.split(NODES_SEP).filter(Boolean) ?? [];
   const first = allNodes[0];
   if (rawNodes !== undefined && !first) out.push("Nodes: has no first item; this dispatch row will have no item to validate.");
+  // No `#` id: intake can only expand whole docs/files/requests in file order, not the part this task reads.
+  if (first && !allNodes.some((n) => n.includes("#"))) out.push(`Nodes names no \`path#Symbol\` or \`doc#Section\`: run \`${uvRun(TOOLS.docsGraphPy, `around ${first}`)}\` and add the part the worker will read.`);
   if (!first || !root) return out.join("\n");
   const ids = allNodes.slice(1).filter((n) => n.includes("#"));
   const r = await runToolBounded(STATE, ["context", "--work", first, ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });

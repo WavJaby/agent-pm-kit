@@ -170,6 +170,17 @@ test("dispatch-log post-tool warns on a stale doc#Section context id with the di
   assert.equal(p.errors().length, 0);
 }));
 
+test("dispatch-log post-tool warns when Nodes names no #-id (request and whole doc only) and still records the dispatch", () => withHome((h) => {
+  const p = project(h);
+  fakeGraphRunner(h, p);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: implementer\nTask: no-span\nNodes: req:7 plan/x.md\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(p.ledger().length, 1);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /Nodes names no `path#Symbol` or `doc#Section`: run .*around req:7/);
+}));
+
 test("dispatch-log post-tool: valid path#Symbol and doc#Section context ids -> no context warning", () => withHome((h) => {
   const p = project(h);
   fakeGraphRunner(h, p);
