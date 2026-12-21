@@ -4729,7 +4729,7 @@ def js_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
@@ -4917,6 +4917,50 @@ def stale_direct_leg(tmp: Path) -> None:
           lost.returncode == 0 and "STALE   src/keep.py#f" in lost.stdout and "LOST    src/keep.py#g" in lost.stdout
           and "STRANDED src/gone.py" in lost.stdout and "2 stale, 1 lost, 1 stranded" in lost.stdout,
           lost.stdout + lost.stderr)
+
+
+REGISTRY_CACHE_COUNT = """import sys
+tools = sys.argv[1]
+sys.path.insert(0, tools)
+import _project, notes
+sys.argv = [str(notes.__file__), *sys.argv[2:]]
+try:
+    rc = notes.main()
+finally:
+    cd = _project._common_dir.cache_info()
+    cr = _project._code_root_of.cache_info()
+    nc = _project._nearest_checkout_dir.cache_info()
+    print(f"common_misses={cd.misses} code_root_misses={cr.misses} nearest_hits={nc.hits}", file=sys.stderr)
+raise SystemExit(rc)
+"""
+
+
+def registry_cache_leg(tmp: Path) -> None:
+    """Whole-tree `_registry()` memoizes `_common_dir`, `_code_root_of` and `_nearest_checkout_dir` per directory rather than probing disk per file."""
+    print("\nregistry: per-directory memoization of _common_dir, _code_root_of and _nearest_checkout_dir")
+    proj, code = tmp / "rc-proj", tmp / "rc-code"
+    (proj / "docs" / PRIVATE).mkdir(parents=True)
+    (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
+    git_repo(code)
+    (proj / "archive").mkdir()
+    nested = git_repo(proj / "archive" / "nested")
+    (proj / "src").mkdir()
+    for i in range(6):
+        (proj / "src" / f"p{i}.py").write_text(f"def p{i}():\n    return {i}\n", encoding="utf-8")
+    (proj / "src" / "p0.py").write_text('def p0():\n    """@@ proj marker"""\n    return 0\n', encoding="utf-8")
+    for i in range(6):
+        (nested / f"n{i}.py").write_text(f"def n{i}():\n    return {i}\n", encoding="utf-8")
+    (code / "src").mkdir()
+    for i in range(6):
+        (code / "src" / f"c{i}.py").write_text(f"def c{i}():\n    return {i}\n", encoding="utf-8")
+    (code / "src" / "c0.py").write_text('def c0():\n    """@@ code marker"""\n    return 0\n', encoding="utf-8")
+    p = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c", REGISTRY_CACHE_COUNT, str(TOOLS), "pending"], proj)
+    cm = re.search(r"common_misses=(\d+) code_root_misses=(\d+) nearest_hits=(\d+)", p.stderr)
+    vals = tuple(int(cm.group(i)) for i in (1, 2, 3)) if cm else (-1, -1, -1)
+    check("registry_cache: pending finds project and @code/ markers while probing each checkout and .code-root once",
+          p.returncode == 1 and "src/p0.py#p0" in p.stdout and "@code/src/c0.py#c0" in p.stdout
+          and 1 <= vals[0] <= 3 and vals[1] == 1 and vals[2] >= 10,
+          f"vals={vals}\n{p.stdout}{p.stderr}")
 
 
 def _leg_call(name: str, tmp: Path) -> None:

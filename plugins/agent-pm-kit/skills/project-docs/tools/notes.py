@@ -186,6 +186,7 @@ def _registry(checkout: Path) -> dict[str, _Mod]:
     walks = _walk_roots(checkout)
     out: dict[str, _Mod] = {}
     for root, overlay, inner, _is_code_tree in walks:
+        check_prefix = len(walks) > 1 and _same(root, PROJECT)
         for path in code_files(root, suffixes=SOURCE_SUFFIXES):
             if any(path.is_relative_to(r) for r in inner):
                 continue
@@ -193,7 +194,7 @@ def _registry(checkout: Path) -> dict[str, _Mod]:
             if backend.skip(path):
                 continue
             key = _key(path)
-            if len(walks) > 1 and _same(root, PROJECT) and key.split("/", 1)[0] == CODE_PREFIX:
+            if check_prefix and key.split("/", 1)[0] == CODE_PREFIX:
                 raise SystemExit(f"{path}: a project file or directory named '{CODE_PREFIX}' collides with the code root's key prefix; rename it")
             out[key] = _Mod(path, backend, root, overlay)
     return out

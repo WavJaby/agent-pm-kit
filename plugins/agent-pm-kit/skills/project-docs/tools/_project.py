@@ -13,6 +13,7 @@ will eventually not be.
 from __future__ import annotations
 
 import bisect
+import functools
 import json
 import os
 import re
@@ -980,6 +981,7 @@ def gitdir_target(raw: str, d: str) -> str | None:
     return canon_path(f"{d}/{s}")
 
 
+@functools.cache
 def _common_dir(d: str) -> str | None:
     """Canonical git common dir of the checkout at d: its .git dir, or the gitdir a .git file names reduced to the common dir above worktrees/<name>.
     Realpath'd: the repo's identity, whatever alias d or the gitdir line uses (8.3 RUNNER~1, /var -> /private/var; git writes its own realpath).
@@ -1001,16 +1003,20 @@ def _common_dir(d: str) -> str | None:
     return _parent(up) if up is not None and up.rsplit("/", 1)[-1] == "worktrees" else target
 
 
+@functools.cache
+def _nearest_checkout_dir(d: str, bound: str | None) -> str | None:
+    if os.path.exists(_child(d, ".git")):
+        return d
+    if d == bound:
+        return None
+    up = _parent(d)
+    return None if up is None else _nearest_checkout_dir(up, bound)
+
+
 def _nearest_checkout(f: str, bound: str | None = None) -> str | None:
     """Nearest dir at or above f's dir that holds .git (dir or file); None when none. bound: the walk stops after it (inclusive). The first .git is the answer, readable or not."""
     d = _parent(f)
-    while d is not None:
-        if os.path.exists(_child(d, ".git")):
-            return d
-        if d == bound:
-            break
-        d = _parent(d)
-    return None
+    return None if d is None else _nearest_checkout_dir(d, bound)
 
 
 def _declared_code_root(project) -> str | None:
@@ -1031,6 +1037,7 @@ def code_root(project: Path, flag: str | None) -> Path:
     return (project / entry).resolve() if entry else project
 
 
+@functools.cache
 def _code_root_of(base: str) -> str | None:
     """Canonical code root of the project at base: the checkout .code-root names, else base. None: none declared and base holds no .git."""
     entry = _declared_code_root(base)
