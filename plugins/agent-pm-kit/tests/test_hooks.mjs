@@ -724,7 +724,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["UserPromptSubmit", null, "notes-stop.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "intake.mjs", []],
     ["PostToolUse", null, "pace.mjs", ["tool"]],
-    ["PostToolUse", "Read", "notes-context.mjs", []],
+    ["PostToolUse", "Read|Bash|PowerShell", "notes-context.mjs", []],
     ["PostToolUse", "Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel|mcp__t3-code__t3_pending_request|mcp__t3-code__t3_thread_send", "dispatch-log.mjs", ["post-tool"]],
     ["PostToolUse", "Edit|Write|MultiEdit", "state-note.mjs", []],
     ["PreToolUse", "Agent|mcp__t3-code__delegate_task", "dispatch-log.mjs", ["pre-tool"]],
@@ -793,6 +793,23 @@ test("notes-context: the log row carries the tool name: Edit, Write and MultiEdi
   assert.deepEqual(notesLog(f).map((r) => [r.event, r.tool, r.session]), [
     ["PreToolUse", "Edit", SID], ["PreToolUse", "Write", SID], ["PreToolUse", "MultiEdit", SID], ["PostToolUse", "Read", SID], ["PostToolUse", null, SID],
   ]);
+}));
+
+// Claude Bash: literal reads after the output; `&&` pieces each read; a non-read, a redirect write and a cd-first chain give nothing and no row.
+test("notes-context on Claude Bash: `cat a.py && sed -n 1,5p b.py` gives both notes and two Bash rows; git status, a redirect and `cd x && cat` give nothing", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, { "src/a.py": { "A.f": `${CANARY}: a` }, "src/b.py": { "B.f": `${CANARY}: b` } });
+  h.write("host/src/a.py", "x = 1\n");
+  h.write("host/src/b.py", "y = 2\n");
+  const bash = (command) => h.run(NOTES, [], { input: { session_id: SID, cwd: f.proj, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command }, tool_response: "" } });
+  const r = bash("cat src/a.py && sed -n 1,5p src/b.py");
+  assert.equal(r.rc, 0, r.err);
+  const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+  assert.match(text, /S4-CANARY: a/);
+  assert.match(text, /S4-CANARY: b/);
+  assert.deepEqual(notesLog(f).map((row) => [row.event, row.tool, row.outcome]), [["PostToolUse", "Bash", "hit"], ["PostToolUse", "Bash", "hit"]]);
+  for (const command of ["git status", "cat src/a.py > src/out.txt", "cd src && cat a.py"]) assert.equal(bash(command).out, "", command);
+  assert.equal(notesLog(f).length, 2, "non-reads log no row");
 }));
 
 test("notes-context: a project's own file keeps its project-relative key, with .code-root or without git; cwd missing -> the file's own project", () => withHome((h) => {

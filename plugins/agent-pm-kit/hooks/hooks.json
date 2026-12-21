@@ -97,7 +97,7 @@
         ]
       },
       {
-        "matcher": "Read",
+        "matcher": "Read|Bash|PowerShell",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/project-docs/hooks/notes-context.mjs", "--platform", "claude"], "timeout": 130 }
         ]

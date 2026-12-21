@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Shared literal shell-read path extraction for platform adapters (Codex Bash, Antigravity run_command).
+// Shared literal shell-read path extraction for platform adapters (Codex Bash, Antigravity run_command, Claude Bash/PowerShell).
 import fs from "node:fs";
 import path from "node:path";
 
@@ -117,17 +117,48 @@ const SHELL = new Map<string, (args: string[]) => string[] | undefined>([
   ["rg", rg],
 ]);
 
+// cd-like verbs move the cwd: a later relative operand would resolve against the wrong base, so such a command reads nothing.
+const CWD_VERBS = new Set(["cd", "chdir", "pushd", "popd", "set-location", "sl", "push-location", "pop-location"]);
+
+// Split at `&&` outside quotes. A lone `&` stays in its piece and is refused by words().
+function andSegments(s: string): string[] {
+  const out: string[] = [];
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (quote) {
+      if (c === quote) quote = "";
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (c === "&" && s[i + 1] === "&") {
+      out.push(s.slice(start, i));
+      start = i + 2;
+      i++;
+    }
+  }
+  out.push(s.slice(start));
+  return out;
+}
+
 // Literal shell read -> host file paths. Explicit operands only; directories and missing files drop out.
+// `&&` chains: each piece is read on its own (a read runs when its predecessor succeeded). Any other operator, or an unparseable piece, refuses the whole command.
 export function shellFiles(command: unknown, base: string): string[] {
   if (typeof command !== "string" || /[\r\n]/.test(command)) return [];
-  const w = words(command);
-  if (!w?.length) return [];
-  const ops = SHELL.get(w[0]!.toLowerCase())?.(w.slice(1));
-  if (!ops) return [];
+  const pieces: string[][] = [];
+  for (const seg of andSegments(command)) {
+    const w = words(seg);
+    if (!w?.length || CWD_VERBS.has(w[0]!.toLowerCase())) return [];
+    pieces.push(w);
+  }
   const files = new Set<string>();
-  for (const op of ops) {
-    const f = resolveIn(base, op);
-    if (f !== undefined && isFile(f)) files.add(f);
+  for (const w of pieces) {
+    const ops = SHELL.get(w[0]!.toLowerCase())?.(w.slice(1));
+    if (!ops) continue;
+    for (const op of ops) {
+      const f = resolveIn(base, op);
+      if (f !== undefined && isFile(f)) files.add(f);
+    }
   }
   return [...files];
 }
