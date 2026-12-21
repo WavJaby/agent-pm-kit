@@ -59,6 +59,11 @@ def codex_homes():
     return out
 
 
+def t3_caches_dir():
+    """-> ~/.t3/caches at call time: T3's provider model lists (<providerInstanceId>.json), refreshed by T3 itself; tests point HOME at a temp dir."""
+    return os.path.join(os.path.expanduser("~"), ".t3", "caches")
+
+
 STATE = state_root()  # per OS user, shared by every config dir
 LOG = os.path.join(STATE, "usage-log.jsonl")
 SESSION_ACCT = os.path.join(STATE, "session-acct.jsonl")

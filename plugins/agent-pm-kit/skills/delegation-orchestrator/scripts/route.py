@@ -702,7 +702,16 @@ def pick_log_row(run):
     return rl.pick_row(run["now"], res["kind"], rl.caller_project(None), pick, None if p is None else p["P"], None if p is None else p["room"], surplus=surplus)
 
 
+def _refresh_stale_agy(state):
+    """rank / offer: re-read `agy models` when its cached list is older than offer_lib.AGY_CACHE_S; a failed refresh keeps the cache and says so on stderr."""
+    try:
+        offer_lib.refresh_stale_agy(state)
+    except ValueError as e:
+        print(f"antigravity refresh failed, cache kept: {e}", file=sys.stderr)
+
+
 def cmd_rank(a):
+    _refresh_stale_agy(a.state)
     run = run_rank(a)
     rep = report(run)
     try:
@@ -904,6 +913,8 @@ def cmd_offer(a):
             print(f"antigravity: {offer_lib.refresh_agy(a.state)} id(s) cached in {offer_lib.agy_cache(a.state)}")
         except ValueError as e:
             failed = f"antigravity refresh failed, cache unchanged: {e}"
+    else:
+        _refresh_stale_agy(a.state)
     offer, missing = offer_lib.discover(a.state)
     t = offer_lib.agy_cached(a.state)[1]
     if t:
@@ -953,6 +964,7 @@ def session_notices(state=None, now=None):
     """-> PM session-note lines and rewrites the notices file (shown state). New models: each once. Routing inputs (agy list, benchmark download) older than the
     weekly job's interval while that job is not installed: one line per stale period, keyed by the stale dates (the key is stored as `reminded`)."""
     now = time.time() if now is None else now
+    offer_lib.record_new(state)
     doc = offer_lib.read_notices(state)
     lines = [f"new model offered: {m}; trial with route.py trial" for m in doc["new_models"]]
     doc["new_models"] = []

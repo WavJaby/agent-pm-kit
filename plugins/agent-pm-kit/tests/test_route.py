@@ -570,6 +570,7 @@ class TestRouteCli(unittest.TestCase):
                 fh.write(json.dumps({"t": now - 30, "acct": "acct1", "used7": 10, "reset": now + 3 * 86400, "used5": 5, "reset5": now + 3600}) + "\n")
             with open(os.path.join(state, "accounts.json"), "w", encoding="utf-8") as fh:
                 json.dump({"accounts": {"acct1": {"plan": "max5x", "policy": "pace"}}}, fh)
+            ol._paths.write_json(ol.agy_cache(state), {"fetched": int(now), "models": []})  # fresh and empty: rank does not start a real agy
             env = {**os.environ, "HOME": home, "USERPROFILE": home}
             env.pop("CODEX_HOME", None)
             r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "rank", "bounded"], env=env, capture_output=True, text=True, timeout=60)
@@ -987,16 +988,20 @@ class TestRunningAndAccounts(unittest.TestCase):
 
 
 class Family(unittest.TestCase):
-    """quota_parse.family: PRICE families by default; offered=True also the GPT tier and Gemini codename tokens (route.offer only). Expectations written by hand."""
+    """quota_parse.family: PRICE families by default; offered=True derives a family for every other id by rule (vendor and numeric tokens dropped). Expectations written by hand."""
 
     def test_price_families_and_default_unchanged(self):
         self.assertEqual([qp.family(m) for m in ("claude-opus-5-5", "opus-5-5", "claude-fable-5-2", "claude-haiku-5-5")], ["opus", "opus", "fable", "haiku"])
         self.assertIsNone(qp.family("gpt-6.2-sol"))  # no offered family by default: prices, model keys and logs stay PRICE-only
-        self.assertIsNone(qp.family("claude-mythos-5-2", offered=True))  # mythos has no family yet
+        self.assertIsNone(qp.family("gemini-helium"))
+        self.assertIsNone(qp.family("claude-mythos-5-2"))
 
-    def test_offered_tokens_match_whole_dash_dot_tokens(self):
-        ids = ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra", "gemini-4-neon", "gemini-pro-orchestrator-argon", "gemini-3.8-flash", "solar-7")
-        self.assertEqual([qp.family(m, offered=True) for m in ids], ["sol", "terra", "luna", "astra", "neon", "argon", None, None])
+    def test_offered_family_by_rule(self):
+        cases = {"gemini-4-neon": "neon", "gpt-6.2-sol": "sol", "gemini-helium": "helium", "gemini-pro-orchestrator-neon": "pro-orchestrator-neon",
+                 "gpt-6.1-terra": "terra", "gpt-6-luna": "luna", "gemini-3.8-flash": "flash", "solar-7": "solar",
+                 "claude-mythos-5-2": "mythos", "claude-opus-5-5": "opus", "claude-haiku-5-5": "haiku", "gpt-5": None, "": None}
+        for model, want in cases.items():
+            self.assertEqual(qp.family(model, offered=True), want, model)
 
 
 class Discovery(unittest.TestCase):
@@ -1035,9 +1040,55 @@ class Discovery(unittest.TestCase):
                 argv = json.load(f)
             self.assertEqual((argv[0], argv[2:]), ("--log-file", ["models"]))
             offer, missing = ol.discover(d)
-            # claude never listed; the unversioned orchestrator ranks below 4 and 3.8; the hidden gpt-9-sol is not offered
-            self.assertEqual(offer, {"astra": ["gpt-6.2-astra", "gpt-6-astra"], "sol": ["gpt-6.1-sol"], "neon": ["gemini-4-neon", "gemini-3.8-neon", "gemini-pro-orchestrator-neon"]})
+            # agy's claude id is not offered (Claude comes from T3's Claude cache only); the hidden gpt-9-sol is not offered; the orchestrator is its own family
+            self.assertEqual(offer, {"astra": ["gpt-6.2-astra", "gpt-6-astra"], "sol": ["gpt-6.1-sol"], "neon": ["gemini-4-neon", "gemini-3.8-neon"],
+                                     "pro-orchestrator-neon": ["gemini-pro-orchestrator-neon"], "pro-orchestrator": ["gemini-pro-orchestrator"]})
             self.assertEqual(missing, [])
+
+    def test_fallback_lists_offer_every_platform_id_including_helium(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            self.codex(d, ".codex", [{"slug": "gpt-6-astra"}])
+            ol._paths.write_json(ol.agy_cache(d), {"fetched": int(time.time()), "models": ["gemini-helium", "claude-opus-5-5"]})
+            self.assertEqual(ol.discover(d), ({"astra": ["gpt-6-astra"], "helium": ["gemini-helium"]}, []))
+
+    def test_t3_caches_are_the_primary_source_per_platform(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            self.codex(d, ".codex", [{"slug": "gpt-6-astra"}])  # ignored: the T3 codex cache is present
+            caches = os.path.join(d, ".t3", "caches")
+            os.makedirs(caches)
+            for name, slugs in (("codex.json", ["gpt-7-sol"]), ("antigravity.json", ["gemini-helium", "claude-opus-5-5"]),
+                                ("claudeAgent.json", ["claude-opus-5-5", "claude-mythos-5-2"]), ("claudeAgent-2.json", ["claude-sonnet-5-5"]),
+                                ("unknown-provider.json", ["x-9-zed"])):
+                ol._paths.write_json(os.path.join(caches, name), {"checkedAt": "2026-12-21T00:00:00Z", "models": [{"slug": s} for s in slugs]})
+            ol._paths.write_json(ol.agy_cache(d), {"fetched": 1, "models": ["gemini-3-neon"]})  # ignored: the T3 antigravity cache is present
+            offer, missing = ol.discover(d)
+            self.assertEqual(offer, {"sol": ["gpt-7-sol"], "helium": ["gemini-helium"], "opus": ["claude-opus-5-5"],
+                                     "mythos": ["claude-mythos-5-2"], "sonnet": ["claude-sonnet-5-5"]})
+            self.assertEqual(missing, [])
+
+    def test_stale_agy_list_is_reread_fresh_or_t3_skips_it(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            now = time.time()
+            ol._paths.write_json(ol.agy_cache(d), {"fetched": int(now) - 2 * ol.AGY_CACHE_S, "models": ["gemini-3-neon"]})
+            with mock.patch.object(ol._paths, "agy_path", return_value="/x/agy"), mock.patch.object(ol._paths, "run_no_pipes", return_value=(0, "gemini-4-neon\tN\n", "")) as run:
+                self.assertTrue(ol.refresh_stale_agy(d, now=now))
+                self.assertEqual(ol.agy_cached(d)[0], ["gemini-4-neon"])
+                self.assertFalse(ol.refresh_stale_agy(d, now=time.time()))  # fresh: no second call
+                self.assertEqual(run.call_count, 1)
+                ol._paths.write_json(os.path.join(d, ".t3", "caches", "antigravity.json"), {"models": [{"slug": "gemini-helium"}]})
+                ol._paths.write_json(ol.agy_cache(d), {"fetched": 1, "models": []})
+                self.assertFalse(ol.refresh_stale_agy(d, now=time.time()))  # a T3 antigravity cache replaces the agy list: nothing to re-read
+                self.assertEqual(run.call_count, 1)
+
+    def test_record_new_first_list_is_baseline_then_new_ids_once(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            ol._paths.write_json(ol.agy_cache(d), {"fetched": int(time.time()), "models": ["gemini-4-neon"]})
+            ol.record_new(d)
+            self.assertEqual(ol.read_notices(d), {"new_models": [], "reminded": None, "seen": ["gemini-4-neon"]})
+            ol._paths.write_json(ol.agy_cache(d), {"fetched": int(time.time()), "models": ["gemini-4-neon", "gemini-helium"]})
+            ol.record_new(d)
+            ol.record_new(d)
+            self.assertEqual(ol.read_notices(d)["new_models"], ["gemini-helium"])  # once, however often recorded
 
     def test_no_source_is_no_filter_and_names_both(self):
         with tempfile.TemporaryDirectory() as d, self.home(d):
@@ -1057,6 +1108,18 @@ class Discovery(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, why):
                     ol.refresh_agy(d, self.fake(d, out, rc))
             self.assertEqual(ol.agy_cached(d), before)
+
+
+class OfferedRows(unittest.TestCase):
+    """Offered families by rule reach build_table: a Claude family with no PRICE (mythos) and a platform id with no benchmark (helium) get rows, no cost, no crash. Expectations written by hand."""
+
+    def test_unpriced_claude_and_unbenchmarked_platform_ids_get_rows(self):
+        offer = {"mythos": ["claude-mythos-5-2"], "helium": ["gemini-helium"]}
+        table = rp.build_table("bounded", _cfg(), {}, rp.NO_BENCH, rp.fits_view(None), offer=offer)
+        rows = {r["cell"]: r for r in table["rows"]}
+        mythos = rows[("claude-mythos-5-2", "high", "claude-code")]
+        self.assertIsNone(mythos["usd"])  # no PRICE family, no benchmark, no own cost: unpriced, not an error
+        self.assertEqual(rows[("gemini-helium", "high", "antigravity")]["model"], "gemini-helium")
 
 
 class TestRecordAudit(unittest.TestCase):
@@ -1696,6 +1759,10 @@ class WeeklyRefresh(unittest.TestCase):
         self.state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.state, True)
         self.ns = types.SimpleNamespace(state=self.state)
+        for name, value in (("t3_caches_dir", os.path.join(self.state, "no-t3")), ("codex_homes", [])):  # the offered list reads no real T3 or Codex home
+            patcher = mock.patch.object(ol._paths, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def write_agy(self, ids, t):
         ol._paths.write_json(ol.agy_cache(self.state), {"fetched": int(t), "models": ids})
@@ -1746,17 +1813,16 @@ class WeeklyRefresh(unittest.TestCase):
 
     def test_new_model_noticed_once(self):
         self.write_agy(["gpt-6.2-sol"], time.time() - 100)
-        with mock.patch.object(rt._paths, "agy_path", return_value="/x/agy"), mock.patch.object(rt._paths, "run_no_pipes", return_value=(0, "gpt-6.2-sol\tS\ngpt-6.3-sol\tT\n", "")):
-            rt.cmd_refresh(self.ns)
-        self.assertEqual(ol.read_notices(self.state)["new_models"], ["gpt-6.3-sol"])
         with mock.patch.object(rt.schedule_tool, "probe", return_value=(True, "x")):
+            self.assertEqual(rt.session_notices(self.state, now=time.time()), [])  # first list: baseline only
+            self.write_agy(["gpt-6.2-sol", "gpt-6.3-sol", "gemini-helium"], time.time() - 50)
             lines = rt.session_notices(self.state, now=time.time())
-            self.assertEqual(lines, ["new model offered: gpt-6.3-sol; trial with route.py trial"])
+            self.assertEqual(lines, ["new model offered: gpt-6.3-sol; trial with route.py trial", "new model offered: gemini-helium; trial with route.py trial"])
             self.assertEqual(rt.session_notices(self.state, now=time.time()), [])  # shown once
 
     def test_first_list_adds_no_notice(self):
-        with mock.patch.object(rt._paths, "agy_path", return_value="/x/agy"), mock.patch.object(rt._paths, "run_no_pipes", return_value=(0, "gpt-6.2-sol\tS\n", "")):
-            rt.cmd_refresh(self.ns)
+        self.write_agy(["gpt-6.2-sol", "gemini-helium"], time.time())
+        self.assertEqual(rt.session_notices(self.state, now=time.time()), [])
         self.assertEqual(ol.read_notices(self.state)["new_models"], [])
 
     def test_reminder_once_per_stale_period_while_job_not_installed(self):

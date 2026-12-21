@@ -25,16 +25,16 @@ EDGE = 4096  # bytes fingerprinted at the head and before the consumed offset: a
 TOKEN_TYPES = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
 
 
-# Offered families beyond PRICE: GPT tiers (codex), Gemini codenames (antigravity). Dash/dot tokens only: 'sol' must not match inside a longer word.
-OFFERED_TOKENS = ("astra", "sol", "luna", "terra", "carbon", "hydrogen", "neon", "argon")
+# Vendor tokens dropped from an offered id's family; the family list itself comes from the platforms (offer_lib), never from a table here.
+OFFERED_VENDORS = ("claude", "gpt", "gemini")
 
 
 def family(model, offered=False):
-    """Model id -> the PRICE family it contains ('claude-opus-5-5' -> 'opus'). offered=True also takes the GPT tier or Gemini codename token ('gpt-6.2-sol' -> 'sol'), for the offered list only: such an id has no price and keeps its full id as its routing key (route_pick.model_key)."""
+    """Model id -> its family. PRICE families by substring ('claude-opus-5-5' -> 'opus'). offered=True also derives a family for any other id by rule: split on '-' and '.', drop vendor and numeric tokens, join the rest with '-' ('gpt-6.2-sol' -> 'sol', 'gemini-pro-orchestrator-neon' -> 'pro-orchestrator-neon', 'claude-mythos-5-2' -> 'mythos'); no token left -> None. Such an id has no price and keeps its full id as its routing key (route_pick.model_key)."""
     m = (model or "").lower()
     f = next((f for f in PRICE if f in m), None)
     if f is None and offered:
-        f = next((t for t in OFFERED_TOKENS if t in re.split(r"[-.]", m)), None)
+        f = "-".join(t for t in re.split(r"[-.]", m) if t and not t.isdigit() and t not in OFFERED_VENDORS) or None
     return f
 
 
