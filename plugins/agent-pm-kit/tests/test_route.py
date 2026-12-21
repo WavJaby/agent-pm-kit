@@ -10,10 +10,12 @@ import io
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -1685,6 +1687,116 @@ class TestSurplusPick(unittest.TestCase):
                 else:
                     self.assertEqual(res["pick"]["cell"], expect_cell)
                     self.assertFalse(res["pick"]["surplus"])
+
+
+class WeeklyRefresh(unittest.TestCase):
+    """route.py refresh (the weekly job body) and notice (PM session note): skips, exit codes, new models once, the stale reminder once per period. Temp state, fake agy and fetch."""
+
+    def setUp(self):
+        self.state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.state, True)
+        self.ns = types.SimpleNamespace(state=self.state)
+
+    def write_agy(self, ids, t):
+        ol._paths.write_json(ol.agy_cache(self.state), {"fetched": int(t), "models": ids})
+
+    def write_bench(self, fetched):
+        path = bl.local_path(self.state)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        src = {"id": "arena-search", "url": "x", "subset": "x", "licence": "CC-BY-4.0", "attribution": "x", "fetched": fetched, "source_date": fetched,
+               "unit": "x", "ci_level": "95", "scaffold": "x", "scale": "x"}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "optional": [], "sources": [src], "rows": []}, f)
+
+    def run_refresh(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = rt.cmd_refresh(self.ns)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_no_agy_no_download_skips_both_and_fetches_nothing(self):
+        with mock.patch.object(rt._paths, "agy_path", return_value=None), mock.patch.object(rt.bench_fetch, "refresh") as br, \
+                mock.patch.object(rt.bench_fetch, "http_get", side_effect=AssertionError("network")):
+            rc, out, err = self.run_refresh()
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, "offer refresh skipped: agy not found\nbenchmark refresh skipped: no benchmark download\n")
+        br.assert_not_called()
+
+    def test_download_refresh_keeps_recorded_benchlm_choice(self):
+        self.write_bench("2026-12-16")
+        with mock.patch.object(rt._paths, "agy_path", return_value="/x/agy"), mock.patch.object(rt.offer_lib, "refresh_agy", return_value=3) as ra, \
+                mock.patch.object(rt.bench_fetch, "refresh", return_value=(bl.local_path(self.state), ["arena-search: 1 rows"])) as br:
+            rc, out, _ = self.run_refresh()
+        self.assertEqual(rc, 0)
+        ra.assert_called_once_with(self.state)
+        br.assert_called_once()
+        self.assertEqual(br.call_args.args, (self.state,))
+        self.assertNotIn("benchlm", br.call_args.kwargs)  # no flag: the download's own optional list decides
+        self.assertIn("antigravity: 3 id(s)", out)
+
+    def test_failures_exit_1_and_the_other_refresh_still_runs(self):
+        self.write_bench("2026-12-16")
+        with mock.patch.object(rt._paths, "agy_path", return_value="/x/agy"), mock.patch.object(rt.offer_lib, "refresh_agy", side_effect=ValueError("agy exit 1")), \
+                mock.patch.object(rt.bench_fetch, "refresh", side_effect=ValueError("download refused")) as br:
+            rc, out, err = self.run_refresh()
+        self.assertEqual(rc, 1)
+        br.assert_called_once()  # the agy failure does not skip the benchmark refresh
+        self.assertIn("agy exit 1", err)
+        self.assertIn("verdict: FAIL (nothing written)", out)
+
+    def test_new_model_noticed_once(self):
+        self.write_agy(["gpt-6.2-sol"], time.time() - 100)
+        with mock.patch.object(rt._paths, "agy_path", return_value="/x/agy"), mock.patch.object(rt._paths, "run_no_pipes", return_value=(0, "gpt-6.2-sol\tS\ngpt-6.3-sol\tT\n", "")):
+            rt.cmd_refresh(self.ns)
+        self.assertEqual(ol.read_notices(self.state)["new_models"], ["gpt-6.3-sol"])
+        with mock.patch.object(rt.schedule_tool, "probe", return_value=(True, "x")):
+            lines = rt.session_notices(self.state, now=time.time())
+            self.assertEqual(lines, ["new model offered: gpt-6.3-sol; trial with route.py trial"])
+            self.assertEqual(rt.session_notices(self.state, now=time.time()), [])  # shown once
+
+    def test_first_list_adds_no_notice(self):
+        with mock.patch.object(rt._paths, "agy_path", return_value="/x/agy"), mock.patch.object(rt._paths, "run_no_pipes", return_value=(0, "gpt-6.2-sol\tS\n", "")):
+            rt.cmd_refresh(self.ns)
+        self.assertEqual(ol.read_notices(self.state)["new_models"], [])
+
+    def test_reminder_once_per_stale_period_while_job_not_installed(self):
+        self.write_agy(["gpt-6.2-sol"], NOW - 8 * 86400)
+        with mock.patch.object(rt.schedule_tool, "probe", return_value=(False, "agent-pm-kit-weekly: not installed")) as probe:
+            lines = rt.session_notices(self.state, now=NOW)
+            self.assertEqual(len(lines), 1)
+            self.assertTrue(lines[0].startswith("routing inputs stale (offered list "), lines[0])
+            for cmd in ("route.py offer --refresh", "bench_fetch.py refresh", "schedule.py install --job weekly"):
+                self.assertIn(cmd, lines[0])
+            self.assertEqual(rt.session_notices(self.state, now=NOW), [])  # same stale period: silent
+            self.write_agy(["gpt-6.2-sol"], NOW - 1 * 86400)  # refreshed: fresh, reminder re-armed
+            self.assertEqual(rt.session_notices(self.state, now=NOW), [])
+            self.write_agy(["gpt-6.2-sol"], NOW - 8 * 86400)  # stale again: a new period reminds again
+            self.assertEqual(len(rt.session_notices(self.state, now=NOW)), 1)
+        self.assertEqual(probe.call_count, 3)  # the job is asked only when something is stale
+
+    def test_threshold_is_the_weekly_job_interval(self):
+        self.write_agy(["gpt-6.2-sol"], NOW - 6 * 86400)
+        with mock.patch.object(rt.schedule_tool, "probe", return_value=(False, "x")) as probe:
+            self.assertEqual(rt.session_notices(self.state, now=NOW), [])  # 6 days: fresh
+        probe.assert_not_called()
+
+    def test_silent_when_the_job_is_installed(self):
+        self.write_agy(["gpt-6.2-sol"], NOW - 30 * 86400)
+        self.write_bench("2026-11-01")
+        with mock.patch.object(rt.schedule_tool, "probe", return_value=(True, "agent-pm-kit-weekly: Ready")):
+            self.assertEqual(rt.session_notices(self.state, now=NOW), [])
+
+    def test_stale_benchmark_download_reminds(self):
+        self.write_bench("2027-01-01")  # 14 days before NOW
+        with mock.patch.object(rt.schedule_tool, "probe", return_value=(False, "x")):
+            lines = rt.session_notices(self.state, now=NOW)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("benchmark download 2027-01-01", lines[0])
+
+    def test_nothing_without_routing_data(self):
+        with mock.patch.object(rt.schedule_tool, "probe") as probe:
+            self.assertEqual(rt.session_notices(self.state, now=NOW), [])
+        probe.assert_not_called()
 
 
 if __name__ == "__main__":

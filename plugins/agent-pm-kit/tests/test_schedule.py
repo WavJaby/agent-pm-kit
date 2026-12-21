@@ -3,7 +3,7 @@
 Reads: tests/fixtures/schedule/
 Default: read-only (temp home for the cron-path test)
 """
-import contextlib, importlib.util, io, os, shutil, subprocess, tempfile, unittest
+import contextlib, importlib.util, io, json, os, shutil, subprocess, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -68,12 +68,56 @@ class InstallNeedsJob(unittest.TestCase):
                 schedule.main()
         self.assertEqual(cm.exception.code, 2)
         inst.assert_not_called()
-        self.assertIn("install needs --job sample or --job keepalive: one per command", err.getvalue())
+        self.assertIn("install needs --job sample or --job keepalive or --job weekly: one per command", err.getvalue())
 
     def test_install_with_job_reaches_install(self):
         with mock.patch("sys.argv", ["schedule.py", "install", "--job", "sample"]), mock.patch.object(schedule, "install", return_value=0) as inst:
             self.assertEqual(schedule.main(), 0)
         self.assertEqual(inst.call_args.args[1], ["sample"])
+
+
+class Weekly(unittest.TestCase):
+    def test_shape_per_os(self):
+        w = schedule.JOBS["weekly"]
+        self.assertEqual(w["interval_s"], 7 * 86400)
+        xml = schedule.render("windows", "weekly", CTX["windows"])["agent-pm-kit-weekly.xml"]
+        self.assertIn("<Interval>PT10080M</Interval>", xml)
+        self.assertIn("<Arguments>--headless", xml.replace("&quot;", '"'))  # the job is launch.mjs route refresh
+        self.assertIn("route refresh", xml)
+        plist = schedule.render("darwin", "weekly", CTX["darwin"])["agent-pm-kit.weekly.plist"]
+        self.assertIn("<key>RunAtLoad</key>\n  <false/>", plist)  # a login does not start a network refresh
+        self.assertIn("<integer>604800</integer>", plist)
+        timer = schedule.render("linux", "weekly", CTX["linux"])["agent-pm-kit-weekly.timer"]
+        self.assertIn("OnUnitActiveSec=604800", timer)
+        self.assertEqual(schedule.cron_line("weekly", CTX["linux"]).split(" PATH=")[0], "17 4 * * 1")
+
+    def test_probe_reads_installed_state(self):
+        with mock.patch.object(schedule, "run", return_value=subprocess.CompletedProcess([], 1, "", "ERROR: not found")):
+            self.assertEqual(schedule.probe("windows", "weekly"), (False, "agent-pm-kit-weekly: not installed"))
+        row = 'HOST,\\agent-pm-kit-weekly,2027-01-21 04:17:00,Ready,Interactive only,2027-01-14 04:17:00,0'
+        with mock.patch.object(schedule, "run", return_value=subprocess.CompletedProcess([], 0, row + "\n", "")):
+            installed, line = schedule.probe("windows", "weekly")
+        self.assertTrue(installed)
+        self.assertIn("Ready", line)
+
+    def test_install_reports_the_job_and_writes_its_units(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as xdg, mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": xdg}):
+            state = os.path.join(home, ".agent-pm-kit")
+            os.makedirs(state)
+            open(os.path.join(state, "launch.mjs"), "w").close()  # bootstrap is mocked: the file install checks for must exist
+            out = io.StringIO()
+            with mock.patch.object(schedule, "resolve_tools", return_value=dict(CTX["linux"]["tools"], agy="/x/agy")), mock.patch.object(schedule, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as r, \
+                    mock.patch.object(schedule, "has_systemd_user", return_value=True), mock.patch.object(schedule, "linger_line", return_value=None), contextlib.redirect_stdout(out):
+                rc = schedule.install("linux", ["weekly"], "t-test")
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.getvalue().strip(), "installed t-test-weekly: every 604800 s")
+            unit = os.path.join(xdg, "systemd", "user")
+            self.assertTrue(os.path.isfile(os.path.join(unit, "t-test-weekly.timer")))
+            self.assertTrue(os.path.isfile(os.path.join(unit, "t-test-weekly.service")))
+            self.assertIn(["systemctl", "--user", "enable", "--now", "t-test-weekly.timer"], [c.args[0] for c in r.call_args_list])
+            with open(os.path.join(state, "tools.json"), encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["agy"], "/x/agy")  # the optional tool the job uses is stored for its minimal PATH
+
 
 
 class NoSystemd(unittest.TestCase):
@@ -86,7 +130,7 @@ class NoSystemd(unittest.TestCase):
             self.assertEqual(rc, 1)
             state = os.path.join(home, ".agent-pm-kit")
             self.assertTrue(os.path.isfile(os.path.join(state, "launch.mjs")))  # bootstrap ran: the printed lines point at a real file
-            self.assertEqual(out.getvalue().count(os.path.join(state, "launch.mjs")), 2)
+            self.assertEqual(out.getvalue().count(os.path.join(state, "launch.mjs")), len(schedule.JOBS))  # one cron line per job
             self.assertFalse(os.path.exists(os.path.join(home, ".config")))  # no unit written
             self.assertFalse(os.path.exists(os.path.join(state, "setup-nudged")))  # the install's bootstrap run does not use up the setup nudge
 

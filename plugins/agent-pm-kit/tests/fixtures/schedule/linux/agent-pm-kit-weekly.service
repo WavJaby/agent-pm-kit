@@ -1,0 +1,8 @@
+[Unit]
+Description=agent-pm-kit routing refresh: offered model list (agy) and benchmark values (when downloaded), weekly
+
+[Service]
+Type=oneshot
+Environment="PATH=/usr/bin:/home/runner/.local/bin:/usr/local/bin:/bin"
+ExecStart="/usr/bin/node" "/home/runner/.agent-pm-kit/launch.mjs" "route" "refresh"
+TimeoutStartSec=600

@@ -432,13 +432,13 @@ def coverage(doc, models, families):
     return errs
 
 
-def stale(doc, today):
-    """-> warnings for sources fetched more than STALE_DAYS before today; shipped declarations (no download) carry no date, so not checked."""
+def stale(doc, today, days=STALE_DAYS):
+    """-> warnings for sources fetched more than `days` (default STALE_DAYS) before today; shipped declarations (no download) carry no date, so not checked."""
     out = []
     for s in doc["sources"]:
         if not s["fetched"]:
             continue
         age = (today - datetime.date.fromisoformat(s["fetched"])).days
-        if age > STALE_DAYS:
-            out.append(f"source {s['id']}: fetched {s['fetched']}, {age} d ago (> {STALE_DAYS} d): refresh")
+        if age > days:
+            out.append(f"source {s['id']}: fetched {s['fetched']}, {age} d ago (> {days} d): refresh")
     return out

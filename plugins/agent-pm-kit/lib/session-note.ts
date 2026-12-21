@@ -2,10 +2,12 @@
 // SessionStart hook: Worker -> what to load and follow; PM -> Kit tools command prefixes (every platform). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps. Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "./config.ts";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
 import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
+import { toolArgv } from "./run-tool.mjs";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
@@ -169,6 +171,21 @@ function errorLine(): string {
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
 
+/** Routing notices (route.py notice): each new offered model once, a stale-inputs reminder once per stale period. "" with no routing state (no run) or nothing to say.
+ *  One Python run, bounded: the session start waits for it. A failed run is logged and gives no line. */
+function routingLine(root: string): string {
+  if (!fs.existsSync(path.join(stateRoot(), "routing"))) return "";
+  try {
+    const [cmd, ...args] = toolArgv(pluginTools(root).routePy, ["notice"]);
+    const r = spawnSync(cmd!, args, { encoding: "utf8", timeout: 8_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (r.error || r.status !== 0) throw new Error(`route.py notice: ${r.error?.message ?? `exit ${r.status}: ${String(r.stderr).trim()}`}`);
+    return String(r.stdout).trim();
+  } catch (e) {
+    hookError("session-note:routing", e);
+    return "";
+  }
+}
+
 export function main(entryUrl: string, platform: PlatformName): void {
   const root = pluginRoot(entryUrl);
   try {
@@ -185,9 +202,11 @@ export function main(entryUrl: string, platform: PlatformName): void {
         const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
         const tools = kitToolsBlock(root);
         // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
-        const errors = ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
+        const read = ev.event === "SessionStart" && replyIsRead(platform);
+        const errors = read ? errorLine() : "";
+        const routing = read ? routingLine(root) : "";
         const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
-        text = [extra, rootLine, tools, compact, errors].filter(Boolean).join("\n");
+        text = [extra, rootLine, tools, compact, routing, errors].filter(Boolean).join("\n");
       }
       if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
     }

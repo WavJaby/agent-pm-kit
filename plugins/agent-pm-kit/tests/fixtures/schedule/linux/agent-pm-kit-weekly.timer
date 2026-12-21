@@ -1,0 +1,10 @@
+[Unit]
+Description=agent-pm-kit routing refresh: offered model list (agy) and benchmark values (when downloaded), weekly (timer)
+
+[Timer]
+OnActiveSec=604800
+OnUnitActiveSec=604800
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

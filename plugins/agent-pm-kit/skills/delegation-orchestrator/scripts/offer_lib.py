@@ -5,8 +5,8 @@ antigravity: `agy models` is a network call of a few seconds -> never at rank ti
 claude: no list command, and its versions share one model key -> never filtered.
 Order inside a family = parsed version, newest first (neither list's order is documented).
 
-Reads: <codex home>/models_cache.json, <state>/routing/agy-models.json; refresh_agy runs agy
-Writes: refresh_agy only: <state>/routing/agy-models.json, agy's own log to <state>/cache/antigravity/agy-models.log
+Reads: <codex home>/models_cache.json, <state>/routing/agy-models.json, <state>/routing/notices.json; refresh_agy runs agy
+Writes: refresh_agy: <state>/routing/agy-models.json, agy's own log to <state>/cache/antigravity/agy-models.log, and <state>/routing/notices.json (ids the previous list lacked)
 Default: read-only (library; no CLI)
 """
 import os, re, time
@@ -88,8 +88,30 @@ def refresh_agy(state=None, agy=None):
     ids = parse_agy(out)
     if not offerable(ids):
         raise ValueError("agy models listed no Gemini or GPT id")
+    before = agy_cached(state)[0]
+    if before:  # a first list adds nothing the PM has seen before: no notice
+        fresh = [i for i in offerable(ids) if i not in before]
+        if fresh:
+            doc = read_notices(state)
+            doc["new_models"] = list(dict.fromkeys(doc["new_models"] + fresh))
+            write_notices(doc, state)
     _paths.write_json(agy_cache(state), {"fetched": int(time.time()), "models": ids})
     return len(ids)
+
+
+def notices_path(state=None):
+    return os.path.join(state or _paths.state_root(), "routing", "notices.json")
+
+
+def read_notices(state=None):
+    """-> {"new_models": ids not yet shown to the PM, "reminded": stale-period key last shown or None}; a missing or odd file reads as empty."""
+    doc = _paths.read_json(notices_path(state))
+    new, rem = doc.get("new_models"), doc.get("reminded")
+    return {"new_models": [m for m in new if isinstance(m, str)] if isinstance(new, list) else [], "reminded": rem if isinstance(rem, str) else None}
+
+
+def write_notices(doc, state=None):
+    _paths.write_json(notices_path(state), doc)
 
 
 def discover(state=None):
