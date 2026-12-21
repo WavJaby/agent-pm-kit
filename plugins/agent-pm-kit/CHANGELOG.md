@@ -2,6 +2,11 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+- TypeScript language backend (`_lang_ts.py`, `TsBackend` for `.ts`/`.mts`/`.cts` and `TsxBackend` for `.tsx` via `tree-sitter-typescript>=0.23`, registered in `_lang.py#_LANGUAGES` and `lib/paths.ts#SOURCE_SUFFIXES`): subclasses `JsBackend` (`_lang_js.py`) to key `interface`, `type` alias, `enum`, `namespace`/`module`, `abstract` class members, overload signatures (implementation keyed once), and `.d.ts` ambient declarations for `path#Symbol` citations, hidden notes, and `docs_graph.py around` symbol spans.
+
 ## [0.1.33] - 2026-12-22
 
 ### Added

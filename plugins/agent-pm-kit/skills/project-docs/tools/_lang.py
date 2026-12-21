@@ -131,6 +131,8 @@ _LANGUAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("_lang_rust", "RustBackend", (".rs",)),
     ("_lang_c", "CBackend", (".c", ".h")),
     ("_lang_js", "JsBackend", (".js", ".mjs", ".cjs")),
+    ("_lang_ts", "TsBackend", (".ts", ".mts", ".cts")),
+    ("_lang_ts", "TsxBackend", (".tsx",)),
 )
 _UNAVAILABLE: dict[str, str] = {}  # module -> why its grammar did not import
 

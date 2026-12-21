@@ -886,7 +886,8 @@ def citation_keys_leg(tmp: Path) -> None:
     (proj / "src").mkdir()
     cases = {"src/lib.rs": (SHAPES_RUST, SHAPES_RUST_KEYS), "src/K.java": (SHAPES_JAVA, SHAPES_JAVA_KEYS),
              "src/api.h": (C_HEADER, C_HEADER_KEYS), "src/api.c": (C_SOURCE, ["value[decl]", "value", "factory", "recover"]),
-             "src/shapes.mjs": (JS_SHAPES, JS_SHAPES_KEYS), "src/legacy.cjs": (JS_LEGACY, JS_LEGACY_KEYS)}
+             "src/shapes.mjs": (JS_SHAPES, JS_SHAPES_KEYS), "src/legacy.cjs": (JS_LEGACY, JS_LEGACY_KEYS),
+             "src/shapes.ts": (TS_SHAPES, TS_SHAPES_KEYS), "src/types.d.ts": (TS_DTS, TS_DTS_KEYS), "src/comp.tsx": (TS_TSX, TS_TSX_KEYS)}
     for rel, (source, _keys) in cases.items():
         (proj / rel).write_text(source, encoding="utf-8")
     emitted = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c",
@@ -1815,21 +1816,21 @@ def docs_graph_leg(tmp: Path) -> None:
     p_c = tool("docs_graph.py", "around", "src/a.c", cwd=root)
     check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p_c.stdout, p_c.stdout + p_c.stderr)
     check("around a code node: size = file lines", p_c.stdout.splitlines()[0] == "node src/a.c code 1L", p_c.stdout + p_c.stderr)
-    (root / "src" / "u.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    (root / "src" / "u.go").write_text("package main\nfunc x() {}\n", encoding="utf-8")
     p_batch = tool("docs_graph.py", "around", "plan/topic/a.md", "src/a.c", cwd=root)
     check("around multi-id: blocks in order separated by a blank line, matching single calls",
           p_batch.returncode == 0 and p_batch.stdout == p_a.stdout.rstrip("\n") + "\n\n" + p_c.stdout, p_batch.stdout + p_batch.stderr)
-    p_be = tool("docs_graph.py", "around", "--best-effort", "plan/topic/a.md", "no/such.md", "src/u.ts#x", "src/a.c", cwd=root)
+    p_be = tool("docs_graph.py", "around", "--best-effort", "plan/topic/a.md", "no/such.md", "src/u.go#x", "src/a.c", cwd=root)
     blocks = p_be.stdout.strip().split("\n\n")
     check("around --best-effort: inline errors for missing + unsupported-symbol ids, later ids still print, exit 0",
           p_be.returncode == 0 and len(blocks) == 4 and blocks[0] == p_a.stdout.strip()
-          and blocks[1].startswith("error no/such.md:") and blocks[2].startswith("error src/u.ts#x:")
+          and blocks[1].startswith("error no/such.md:") and blocks[2].startswith("error src/u.go#x:")
           and "no language backend" in blocks[2] and blocks[3] == p_c.stdout.strip(), p_be.stdout + p_be.stderr)
     p_strict = tool("docs_graph.py", "around", "plan/topic/a.md", "no/such.md", cwd=root)
-    p_strict_ts = tool("docs_graph.py", "around", "src/u.ts#x", cwd=root)
+    p_strict_go = tool("docs_graph.py", "around", "src/u.go#x", cwd=root)
     check("around without --best-effort: missing or unsupported-symbol id still exits non-zero",
-          p_strict.returncode != 0 and p_strict_ts.returncode != 0, p_strict.stderr + p_strict_ts.stderr)
-    (root / "src" / "u.ts").unlink()
+          p_strict.returncode != 0 and p_strict_go.returncode != 0, p_strict.stderr + p_strict_go.stderr)
+    (root / "src" / "u.go").unlink()
     p = tool("docs_graph.py", "around", f"docs/{PRIVATE}/plan/topic/b.md#S1", cwd=root)
     check("around doc#Section: size = L<first>-<end>, its read line, parent = its doc, inbound link", p.stdout.splitlines()[:3] == ["node plan/topic/b.md#S1 section L3-6", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=3 limit=4", "up plan/topic/b.md"]
           and "1 in link plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
@@ -4791,7 +4792,133 @@ def js_leg(tmp: Path) -> None:
     check("JS stale reports only the damaged declaration's lines, in the stripped file (28-30 minus the 3 note lines above it)", "PARTIAL src/shapes.mjs\n        unparsed lines, no keys there: 25-27\n" in stale.stdout, stale.stdout + stale.stderr)
 
 
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+TS_SHAPES = """/** @@ ts file note */
+import type { Opts } from "./types.js";
+
+/** @@ iface note */
+export interface Config {
+    host: string;
+    connect(timeout: number): Promise<void>;
+}
+
+export type Mode = "fast" | "safe";
+
+export enum Color {
+    Red,
+    Green = 1,
+}
+
+export namespace Ns {
+    export function helper(): number {
+        return 1;
+    }
+}
+
+export module Mod {
+    export const version = 2;
+}
+
+export abstract class Base {
+    abstract run(): void;
+    abstract label: string;
+    /** @@ method note */
+    concrete(x: number): number {
+        return x;
+    }
+}
+
+/** @@ overload note */
+export function parse(x: string): string;
+export function parse(x: number): number;
+export function parse(x: string | number): string | number {
+    return x;
+}
+
+export class Formatter {
+    fmt(x: string): string;
+    fmt(x: number): string;
+    fmt(x: string | number): string {
+        return String(x);
+    }
+}
+
+/** @@ unreadable ts */ function broken(@) {
+    return 3;
+}
+
+/** @@ ts body damage */ export function tolerant(a: number): number {
+    @;
+    return a;
+}
+"""
+TS_SHAPES_KEYS = [
+    "Config", "Config.host", "Config.connect", "Mode", "Color", "Color.Red", "Color.Green",
+    "Ns", "Ns.helper", "Mod", "Mod.version", "Base", "Base.run", "Base.label", "Base.concrete",
+    "parse", "Formatter", "Formatter.fmt", "tolerant",
+]
+TS_SHAPES_STRIPPED = (TS_SHAPES.replace("/** @@ ts file note */\n", "").replace("/** @@ iface note */\n", "")
+                      .replace("    /** @@ method note */\n", "").replace("/** @@ overload note */\n", "")
+                      .replace("/** @@ ts body damage */ ", ""))
+TS_DTS = """/** @@ dts note */
+export declare function ext(x: string): void;
+export declare class Client {
+    ping(): void;
+}
+export interface Opts {
+    retry: boolean;
+}
+"""
+TS_DTS_KEYS = ["ext", "Client", "Client.ping", "Opts", "Opts.retry"]
+TS_DTS_STRIPPED = TS_DTS.replace("/** @@ dts note */\n", "")
+TS_TSX = """/** @@ tsx note */
+export function Badge(props: { label: string }) {
+    return <span>{props.label}</span>;
+}
+"""
+TS_TSX_KEYS = ["Badge"]
+TS_TSX_STRIPPED = TS_TSX.replace("/** @@ tsx note */\n", "")
+NO_TS = NO_JAVA.replace("tree_sitter_java", "tree_sitter_typescript")
+
+
+def ts_leg(tmp: Path) -> None:
+    """TypeScript hidden notes and graph intake: TS-only declarations, overload deduplication, .d.ts, .tsx, partial errors, and missing grammar refusal."""
+    root = git_repo(tmp / "ts-proj")
+    (root / "docs" / PRIVATE).mkdir(parents=True)
+    (root / "src").mkdir()
+    shapes, dts, tsx = root / "src" / "shapes.ts", root / "src" / "types.d.ts", root / "src" / "comp.tsx"
+    shapes.write_bytes(TS_SHAPES.encode())
+    dts.write_bytes(TS_DTS.encode())
+    tsx.write_bytes(TS_TSX.encode())
+    around = [("src/shapes.ts#Config", 5, 8), ("src/shapes.ts#Mode", 10, 10), ("src/shapes.ts#Color", 12, 15),
+              ("src/shapes.ts#Ns.helper", 18, 20), ("src/shapes.ts#Mod.version", 24, 24), ("src/shapes.ts#Base.run", 28, 28),
+              ("src/shapes.ts#Base.concrete", 31, 33), ("src/shapes.ts#parse", 39, 41), ("src/shapes.ts#Formatter.fmt", 46, 48),
+              ("src/types.d.ts#ext", 2, 2), ("src/types.d.ts#Client.ping", 4, 4), ("src/comp.tsx#Badge", 2, 4)]
+    for key, first, last in around:
+        p = tool("docs_graph.py", "around", key, cwd=root)
+        path = key.partition("#")[0]
+        want = [f"node {key} code L{first}-{last}", f"read: Read {path} offset={first} limit={last - first + 1}"]
+        check(f"TS intake: {key} spans L{first}-{last}", p.stdout.splitlines()[:2] == want, p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "src/shapes.ts#broken", cwd=root)
+    check("TS intake: a damaged declaration beside good ones is not a symbol", p.returncode == 0 and "symbol not found" in p.stdout.splitlines()[0], p.stdout + p.stderr)
+    result = tool("notes.py", "extract", "--write", cwd=root)
+    check("TS extraction writes all three stores", result.returncode == 0 and "wrote 3 .note files" in result.stdout, result.stdout + result.stderr)
+    check("TS strip keeps every undocumented byte", shapes.read_bytes() == TS_SHAPES_STRIPPED.encode() and dts.read_bytes() == TS_DTS_STRIPPED.encode() and tsx.read_bytes() == TS_TSX_STRIPPED.encode())
+    notes = tool("notes.py", "query", "--all", cwd=root)
+    for key, body in [("src/shapes.ts", "ts file note"), ("src/shapes.ts#Config", "iface note"), ("src/shapes.ts#Base.concrete", "method note"),
+                      ("src/shapes.ts#parse", "overload note"), ("src/shapes.ts#tolerant", "ts body damage"), ("src/types.d.ts#ext", "dts note"), ("src/comp.tsx#Badge", "tsx note")]:
+        check(f"TS note under {key}", f"=== {key} ===\n{body}\n" in notes.stdout, notes.stdout + notes.stderr)
+    check("TS marker on a damaged declaration attaches to nothing", "unreadable ts" not in notes.stdout, notes.stdout + notes.stderr)
+    stale = tool("notes.py", "stale", cwd=root)
+    check("TS stale reports only the damaged declaration's lines", "PARTIAL src/shapes.ts\n        unparsed lines, no keys there: 47-49\n" in stale.stdout, stale.stdout + stale.stderr)
+    hub = root / "docs" / NOTES
+    before = [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")]
+    script = (tmp / "no_ts.py").resolve()
+    script.write_text(NO_TS, encoding="utf-8")
+    done = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", str(script), str(TOOLS), "stale"], root)
+    check("TS missing grammar refuses the run and touches nothing", done.returncode != 0 and "its grammar does not import" in done.stderr and [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before, done.stdout + done.stderr)
+
+
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
