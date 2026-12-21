@@ -859,7 +859,7 @@ export function classifyRoutingOffer(out: RunOutput, ctx?: FixCtx): Outcome {
 }
 
 const runRoutingOffer = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.py"), ["offer"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(toolArgv(path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.py"), ["offer", "--cached"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRoutingOffer(result, ctx);
 });
 

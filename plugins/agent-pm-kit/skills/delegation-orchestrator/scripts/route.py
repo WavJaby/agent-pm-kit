@@ -906,14 +906,14 @@ def cmd_trial(a):
 
 
 def cmd_offer(a):
-    """Prints the discovered offered list; --refresh first re-reads `agy models`. A failed refresh keeps the cache and exits 1."""
+    """Prints the discovered offered list; --refresh first re-reads `agy models`, --cached never runs agy (read-only callers: doctor). A failed refresh keeps the cache and exits 1."""
     failed = None
     if a.refresh:
         try:
             print(f"antigravity: {offer_lib.refresh_agy(a.state)} id(s) cached in {offer_lib.agy_cache(a.state)}")
         except ValueError as e:
             failed = f"antigravity refresh failed, cache unchanged: {e}"
-    else:
+    elif not a.cached:
         _refresh_stale_agy(a.state)
     offer, missing = offer_lib.discover(a.state)
     t = offer_lib.agy_cached(a.state)[1]
@@ -1051,6 +1051,7 @@ def main(argv=None):
     t.set_defaults(run=cmd_trial)
     o = sub.add_parser("offer", help="print the offered model list; --refresh re-reads `agy models`")
     o.add_argument("--refresh", action="store_true", help="run `agy models` (network, a few seconds) and cache its ids")
+    o.add_argument("--cached", action="store_true", help="read the cached lists only: no `agy models` run even when the cache is stale")
     o.set_defaults(run=cmd_offer)
     f = sub.add_parser("refresh", help="weekly job body: offer --refresh when agy is installed, then bench_fetch refresh when a download exists")
     f.set_defaults(run=cmd_refresh)
