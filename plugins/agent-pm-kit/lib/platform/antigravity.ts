@@ -274,6 +274,19 @@ export function configDir(_env: NodeJS.ProcessEnv = process.env): string {
   return path.join(home(), ".gemini", "config");
 }
 
+// quota_lib.T3_GROUPS + NO_GROUP: Antigravity quota group of a model = its budget key (route budget_of, usage-log acct); a model no group names -> "(no group)".
+export function quotaGroup(model: string | null): string {
+  const m = (model ?? "").toLowerCase();
+  if (m.includes("gemini")) return "Gemini Models";
+  if (m.includes("claude") || m.includes("gpt")) return "Claude and GPT models";
+  return "(no group)";
+}
+
+// The session's model is fixed at SessionStart (probe rows carry modelName there); a later model switch is not recorded.
+export function sessionAccount(ev: HookEvent): { acct: string; cfg: string } {
+  return { acct: quotaGroup(ev.model), cfg: path.basename(configDir()) };
+}
+
 const PROJECT_MDS = ["AGENTS.md", path.join(".agents", "AGENTS.md"), "GEMINI.md"];
 
 /** Antigravity user and project instruction files for cwd (project: outermost first, user excluded). */
@@ -297,4 +310,4 @@ export const editHooksAtPostToolUse = true;
 export const projectRulesByHook = false;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { projectRulesByHook, editHooksAtPostToolUse, sandboxed, workerNoteLines, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { projectRulesByHook, editHooksAtPostToolUse, sandboxed, workerNoteLines, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, sessionAccount };

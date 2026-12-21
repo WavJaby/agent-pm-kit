@@ -109,6 +109,8 @@ export interface Platform {
   configDir(env?: NodeJS.ProcessEnv): string;
   ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };
   transcriptAt(ref: string): Transcript;
+  // session-acct row of a SessionStart: acct = the budget key quota readers use, cfg = config dir's basename. Absent = Claude's CLAUDE_CONFIG_DIR login (lib/session-acct.ts).
+  sessionAccount?(ev: HookEvent): { acct: string; cfg: string };
 }
 
 export interface MappedHookEvent {

@@ -228,6 +228,13 @@ export function replyIsRead(_env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /** Codex config dir: CODEX_HOME resolved, else ~/.codex. */
+// quota_lib.CODEX_ACCT (tests/test_parity.py): one Codex account per CODEX_HOME, no account id -> the budget key quota_status and route use.
+export const CODEX_ACCT = "codex";
+
+export function sessionAccount(): { acct: string; cfg: string } {
+  return { acct: CODEX_ACCT, cfg: path.basename(configDir()) };
+}
+
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(home(), ".codex");
 }
@@ -257,4 +264,4 @@ export function transcriptAt(ref: string): Transcript {
 export const projectRulesByHook = true;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { projectRulesByHook, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { projectRulesByHook, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, sessionAccount };

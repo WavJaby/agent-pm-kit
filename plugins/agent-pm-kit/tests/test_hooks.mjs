@@ -46,6 +46,20 @@ test("session-acct --platform codex: the Codex budget key and CODEX_HOME's dir n
   assert.deepEqual({ ...rows(path.join(state, "session-acct.jsonl"))[0], t: 0 }, { t: 0, session_id: SID, acct: "codex", cfg: ".codex-b", source: "startup", thread: "" });
 }));
 
+test("session-acct --platform antigravity: the session model's quota group and the config dir's name, never the Claude login", () => withHome(({ home, state, run, write }) => {
+  write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
+  const conv = "55555555-5555-4555-8555-555555555555";
+  for (const modelName of ["gemini-4-neon-low", "claude-opus-5-5", undefined]) {
+    const payload = { hookEventName: "SessionStart", conversationId: conv, rootConversationId: conv, cwd: home, ...(modelName ? { modelName } : {}) };
+    assert.equal(run(hook("session-acct.mjs"), [], { input: payload, platform: "antigravity" }).rc, 0);
+  }
+  assert.deepEqual(rows(path.join(state, "session-acct.jsonl")).map(({ t, ...r }) => r), [
+    { session_id: conv, acct: "Gemini Models", cfg: "config", source: "startup", thread: "" },
+    { session_id: conv, acct: "Claude and GPT models", cfg: "config", source: "startup", thread: "" },
+    { session_id: conv, acct: "(no group)", cfg: "config", source: "startup", thread: "" },
+  ]);
+}));
+
 test("last-stop: epoch seconds per session; ids that are not a UUID write nothing", () => withHome(({ home, state, run }) => {
   const t0 = Math.floor(Date.now() / 1000);
   assert.equal(run(hook("last-stop.mjs"), [], { input: stopPayload(home) }).rc, 0);
