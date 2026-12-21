@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.33] - 2026-12-22
 
 ### Added
 - Weekly routing refresh job (`tools/schedule.py install --job weekly`, opt-in at setup step 7): `route.py refresh` re-reads `agy models` when agy is installed and refreshes the benchmark download when one exists (its BenchLM choice kept). `route.py notice` feeds the PM session note: a newly offered model once, and a reminder once per stale period while the job is not installed (threshold = the job's interval).
