@@ -109,15 +109,22 @@ def refresh_agy(state=None, agy=None):
 
 
 def refresh_stale_agy(state=None, now=None):
-    """-> True when agy was re-read: agy installed, no T3 antigravity cache, cached list missing or older than AGY_CACHE_S. A failed refresh raises ValueError and keeps the cache."""
+    """-> True when agy was re-read: agy installed, no T3 antigravity cache, cached list and last attempt both older than AGY_CACHE_S (or absent). A failed refresh raises ValueError and keeps the cache.
+    Attempt time kept apart from the fetch time: a failing agy (up to AGY_TIMEOUT_S) is retried once per AGY_CACHE_S, not on every rank."""
     if _paths.agy_path() is None or "antigravity" in t3_lists():
         return False
     now = time.time() if now is None else now
-    t = agy_cached(state)[1]
-    if t is not None and now - t < AGY_CACHE_S:
+    tried = _paths.read_json(agy_tried(state)).get("t")
+    times = [t for t in (agy_cached(state)[1], tried) if isinstance(t, (int, float))]
+    if times and now - max(times) < AGY_CACHE_S:
         return False
+    _paths.write_json(agy_tried(state), {"t": int(now)})
     refresh_agy(state)
     return True
+
+
+def agy_tried(state=None):
+    return os.path.join(state or _paths.state_root(), "routing", "agy-models-tried.json")
 
 
 def notices_path(state=None):

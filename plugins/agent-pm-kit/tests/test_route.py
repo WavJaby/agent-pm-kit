@@ -1080,6 +1080,17 @@ class Discovery(unittest.TestCase):
                 self.assertFalse(ol.refresh_stale_agy(d, now=time.time()))  # a T3 antigravity cache replaces the agy list: nothing to re-read
                 self.assertEqual(run.call_count, 1)
 
+    def test_failing_agy_retried_once_per_cache_period(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            now = time.time()
+            with mock.patch.object(ol._paths, "agy_path", return_value="/x/agy"), mock.patch.object(ol._paths, "run_no_pipes", return_value=(1, "", "")) as run:
+                with self.assertRaises(ValueError):
+                    ol.refresh_stale_agy(d, now=now)
+                self.assertFalse(ol.refresh_stale_agy(d, now=now + 1))  # attempt recorded: no second 40 s wait
+                with self.assertRaises(ValueError):
+                    ol.refresh_stale_agy(d, now=now + ol.AGY_CACHE_S)
+                self.assertEqual(run.call_count, 2)
+
     def test_record_new_first_list_is_baseline_then_new_ids_once(self):
         with tempfile.TemporaryDirectory() as d, self.home(d):
             ol._paths.write_json(ol.agy_cache(d), {"fetched": int(time.time()), "models": ["gemini-4-neon"]})
