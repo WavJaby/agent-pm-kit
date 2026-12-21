@@ -140,14 +140,52 @@ def _backend(path: Path) -> Backend:
 
 
 @functools.cache
-def _registry(checkout: Path) -> dict[str, _Mod]:
-    """Every annotatable file by key path, for a run whose code files are read from `checkout`. Later trees win: the checkout over the primary underneath it."""
+def _walk_roots(checkout: Path) -> tuple[tuple[Path, bool, tuple[Path, ...], bool], ...]:
+    """Per walk tree in `_walks(checkout)`: (root, overlay, inner_roots, is_code_tree). Validates code-root dirs once."""
     walks = _walks(checkout)
-    out: dict[str, _Mod] = {}
+    separate_code = not _same(CODE, PROJECT)
+    out = []
     for root, overlay in walks:
         if len(walks) > 1 and not root.is_dir():
             raise SystemExit(f"{root} is not a directory (docs/.agent/.code-root names the code root)")
-        inner = [r for r, _o in walks if r != root and r.is_relative_to(root)]  # a code root nested in the project is swept by its own walk
+        inner = tuple(r for r, _o in walks if r != root and r.is_relative_to(root))  # a code root nested in the project is swept by its own walk
+        is_code_tree = separate_code and (_same(root, CODE) or _same(root, checkout))
+        out.append((root, overlay, inner, is_code_tree))
+    return tuple(out)
+
+
+@functools.cache
+def _resolve_key(key: str, checkout: Path) -> _Mod | None:
+    """Resolve one note key path directly to its `_Mod` (inverse of `_key`), without walking the repo. Later trees in `_walks(checkout)` win."""
+    is_code_key = key.startswith(f"{CODE_PREFIX}/")
+    rel = key.removeprefix(f"{CODE_PREFIX}/") if is_code_key else key
+    if not rel or not rel.endswith(SOURCE_SUFFIXES):
+        return None
+    for root, overlay, inner, is_code_tree in reversed(_walk_roots(checkout)):
+        if is_code_key != is_code_tree:
+            continue
+        path = root / rel
+        if any(path.is_relative_to(r) for r in inner):
+            continue
+        if not path.is_file():
+            continue
+        backend = _backend(path)
+        if backend.skip(path):
+            continue
+        return _Mod(path, backend, root, overlay)
+    return None
+
+
+def _resolve(key: str) -> _Mod | None:
+    return _resolve_key(key, CHECKOUT)
+
+
+@functools.cache
+def _registry(checkout: Path) -> dict[str, _Mod]:
+    """Every annotatable file by key path, for a run whose code files are read from `checkout`. Later trees win: the checkout over the primary underneath it."""
+    walks = _walk_roots(checkout)
+    out: dict[str, _Mod] = {}
+    for root, overlay, inner, _is_code_tree in walks:
         for path in code_files(root, suffixes=SOURCE_SUFFIXES):
             if any(path.is_relative_to(r) for r in inner):
                 continue
@@ -193,8 +231,8 @@ def _default_package() -> str | None:
 
 
 def _src_path(key: str, checkout: Path) -> Path:
-    entry = _registry(checkout).get(key)
-    # A key that is not in the registry has no source file; returning a path that cannot exist keeps every `.exists()` caller working without a second code path.
+    entry = _resolve_key(key, checkout)
+    # A key that resolves to no source file returns a path that cannot exist, keeping every `.exists()` caller working without a second code path.
     return entry.source if entry else PROJECT / "\0nonexistent"
 
 
@@ -210,7 +248,9 @@ def _parse(backend: Backend, path: Path, key: str) -> dict[str, Symbol]:
 
 
 def _load_src(key: str) -> dict[str, Symbol]:
-    return _parse(_reg()[key].backend, _src_path(key, CHECKOUT), key)
+    entry = _resolve(key)
+    assert entry is not None
+    return _parse(entry.backend, entry.source, key)
 
 
 def _modules(prefix: str) -> list[str]:
@@ -235,7 +275,7 @@ def _symbol(name: str) -> str:
 
 def _store_order(key: str, notes: dict[str, str]) -> list[str]:
     """Names in source order. One the source no longer has (renamed, file gone) goes last, in the order given."""
-    symbols = _load_src(key) if key in _reg() else {}
+    symbols = _load_src(key) if _resolve(key) else {}
     return sorted(notes, key=lambda n: (0, symbols[n].lineno) if n in symbols else (1, 0))
 
 
@@ -490,7 +530,7 @@ def cmd_move(args: argparse.Namespace) -> int:
     retire: set[str] = set()
     for old, new in pairs:
         module = _file(new)
-        if module not in _reg():
+        if not _resolve(module):
             raise SystemExit(f"no source file under '{new}'")
         _move(old, new, module, store, affirmed, retire, where="move")
     print(f"\n{len(pairs)} move(s)")
@@ -551,7 +591,7 @@ def cmd_drop(args: argparse.Namespace) -> int:
         if key is None:
             missing.append(name)
             continue
-        if key not in _reg():
+        if not _resolve(key):
             continue
         notes = store.setdefault(key, _store_read(key))
         print(f"drop    {name}\n        {notes[name].strip().splitlines()[0]}")
@@ -573,7 +613,7 @@ def _stale_names() -> list[str]:
     index = json.loads(INDEX.read_text(encoding="utf-8"))
     out = []
     for key, notes in index.items():
-        if key not in _reg():
+        if not _resolve(key):
             continue
         current = _spans(key)
         out += [n for n in notes if n in stored and n in current and stored[n] != current[n]]
@@ -699,7 +739,7 @@ def _stranded() -> list[tuple[Path, str]]:
 
     A renamed or deleted file leaves its `.note` file holding every note in it under a path no source answers to: not lost so much as unreachable, and nothing else reports it.
     """
-    return [(path, module) for module, path in sorted(_note_paths().items()) if module not in _reg()]
+    return [(path, module) for module, path in sorted(_note_paths().items()) if not _resolve(module)]
 
 
 def _report_stranded() -> int:
@@ -732,7 +772,7 @@ def _publish_index() -> dict[str, dict[str, str]]:
     index: dict[str, dict[str, str]] = {}
     # A stranded .note file has no source to key an index entry on or to digest. Skipping it here keeps the index publishable; _report_stranded is what makes it visible.
     for key in sorted(_note_paths()):
-        if key in _reg() and (notes := _store_read(key)):
+        if _resolve(key) and (notes := _store_read(key)):
             index[key] = notes
     write_doc(INDEX, json.dumps(index, indent=1, ensure_ascii=False))
     return index
@@ -843,11 +883,12 @@ def cmd_stale(args: argparse.Namespace) -> int:
     stranded = _report_stranded()
     hits = 0
     for key, notes in index.items():
-        if key not in _reg():
+        mod = _resolve(key)
+        if mod is None:
             continue
         current = _spans(key)
         # A file the grammar read only in part has no key for what sits in its ERROR ranges: a note there would otherwise read LOST with no hint why.
-        gaps = _reg()[key].backend.partial(_read(_src_path(key, CHECKOUT)))
+        gaps = mod.backend.partial(_read(mod.source))
         if gaps:
             spans = ", ".join(f"{a}-{z}" if z > a else str(a) for a, z in gaps)
             print(f"PARTIAL {key}\n        unparsed lines, no keys there: {spans}")
@@ -913,7 +954,7 @@ def _lost_notes() -> dict[str, str]:
     lost: dict[str, str] = {}
     for module in sorted(_note_paths()):
         notes = _store_read(module)
-        if module not in _reg():
+        if not _resolve(module):
             lost.update(notes)
             continue
         current = _spans(module)
@@ -959,7 +1000,7 @@ def cmd_renames(args: argparse.Namespace) -> int:
     retire: set[str] = set()
     for old, new, _why in proposals:
         module = _file(new)
-        if module not in _reg():
+        if not _resolve(module):
             print(f"skip {old}: no source file under {new}")
             continue
         _move(old, new, module, store, affirmed, retire, where="renames --accept")

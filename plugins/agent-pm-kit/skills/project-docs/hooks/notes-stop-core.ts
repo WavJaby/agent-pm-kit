@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
+import { runTool, runToolBounded } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
@@ -373,7 +373,7 @@ function say(message: string): NoticeOutcome {
 // mode: "stop" | "prompt". Drift + one_line are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn):
 // at Stop they started an extra model turn the UI collapses. A worker gets one prompt (its brief) -> its checks stay at Stop, so it fixes its own
 // links before handing back. Notes stay at Stop for both: they can lose data.
-export function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { statePrefix?: string; mode?: "stop" | "prompt" } = {}): Outcome | undefined {
+export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { statePrefix?: string; mode?: "stop" | "prompt" } = {}): Promise<Outcome | undefined> {
   const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return undefined;
   const pm = pmSession(ev);
@@ -389,7 +389,7 @@ export function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { 
   }
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
   // corpus on the next turn; a stranded .note file holding the only copy of a note is not.
-  const notes = notesCheck(root, ev, ctx);
+  const notes = await notesCheck(root, ev, ctx);
   if (pm || notes?.kind === "block") return notes;
   const notesMessage = notes as MessageOutcome | undefined;
   // A worker's notes notice does not skip its drift check (a standing notice, e.g. a missing gate, would skip it at every Stop): a block wins and carries the notice.
@@ -418,14 +418,14 @@ export function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { 
 // reaches a stopping point. This reports; it does not act.
 //
 // ! do not defer indefinitely. A marker sits in a human-facing doc block (docstring, Javadoc) and is one `--no-verify` from shipping. A session is fine; a month is not.
-function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | undefined {
+async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promise<Outcome | undefined> {
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return undefined;
 
   // Drift in notes that already exist is the half that loses data, so it still blocks, and it
   // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
   // reminder.
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
-    const { report = "", failure } = runStale(root, ctx);
+    const { report = "", failure } = await runStale(root, ctx);
     // A run that fails checks nothing, so it is a notes state to repair, never silence.
     if (failure) return blockOnce(root, failure, `project-docs: \`notes.py stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
     // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
@@ -469,18 +469,22 @@ function staleInputs(root: string): string {
   ])).digest("hex");
 }
 
+const STALE_TIMEOUT_MS = 120_000;
+
 // `notes.py stale` -> {report} | {failure}. A failure is logged once and remembered with its inputs: the same inputs start no second uv run.
-function runStale(root: string, ctx: StopContext): { report?: string; failure?: string } {
+// Bounded runner: on timeout the whole uv -> python process tree is killed so Windows never leaves an orphan holding cwd or hammering 9P.
+async function runStale(root: string, ctx: StopContext): Promise<{ report?: string; failure?: string }> {
   const stamp = stampPath(root, ctx.prefix);
   const state = readStamp(stamp);
   if (state.failed && state.failed.inputs === staleInputs(root)) return { failure: state.failed.text };
-  const s = runTool(NOTES_PY, ["stale"], { cwd: root, encoding: "utf8", timeout: 120000 });
-  if (s.status === 0) {
+  const s = await runToolBounded(NOTES_PY, ["stale"], { cwd: root, timeoutMs: STALE_TIMEOUT_MS });
+  if (s.status === 0 && !s.timedOut && !s.error) {
     if (state.failed) writeFileSync(stamp, JSON.stringify({ ...state, failed: undefined }));
     return { report: `${s.stdout || ""}`.trim() };
   }
-  const err = `${s.stderr || s.error?.message || ""}`.trim();
-  const text = `notes.py stale failed (${s.status ?? (s.error as NodeJS.ErrnoException | undefined)?.code ?? s.signal}): ${err.slice(-2000)}`;
+  const err = (s.timedOut ? s.stderr.trim() || `timed out after ${Math.round(STALE_TIMEOUT_MS / 1000)} s` : `${s.stderr || s.error || ""}`).trim();
+  const why = s.timedOut ? "ETIMEDOUT" : (s.status ?? s.error ?? "unknown");
+  const text = `notes.py stale failed (${why}): ${err.slice(-2000)}`;
   hookError("notes-stop.stale", new Error(`notes.py stale failed: ${err.split(/\r?\n/).at(-1)}`)); // a traceback's cause is its last line
   writeFileSync(stamp, JSON.stringify({ ...state, failed: { inputs: staleInputs(root), text } }));
   return { failure: text };
@@ -834,7 +838,7 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
 // `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: selftest
 // compares it with _project.code_files, so "the two walkers agree" is a gate instead of a comment.
 // Not called at import: a test that imports this module must not wait on stdin.
-export function main(platform: PlatformName): void {
+export async function main(platform: PlatformName): Promise<void> {
   if (process.argv[2] === "--code-files") {
     process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]!))));
     process.exit(0);
@@ -842,7 +846,7 @@ export function main(platform: PlatformName): void {
   try {
     const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
     const ev = readHookEvent(platform);
-    const outcome = notesStop(ev, { mode });
+    const outcome = await notesStop(ev, { mode });
     if (!outcome) return;
     // Header on model-facing text only. A notice goes to the user's screen.
     const noted = (text: string): string => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);

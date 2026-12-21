@@ -305,9 +305,10 @@ const SPY = `import fs from "node:fs";
 import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 const log = (line) => fs.appendFileSync(process.env.SPY_LOG, line + "\\n");
-const read = fs.readFileSync, spawn = cp.spawnSync;
+const read = fs.readFileSync, spawnSync = cp.spawnSync, spawn = cp.spawn;
 fs.readFileSync = (p, ...a) => { log("read " + String(p)); return read(p, ...a); };
-cp.spawnSync = (cmd, args, ...a) => { log("spawn " + [cmd, ...(Array.isArray(args) ? args : [])].join(" ")); return spawn(cmd, args, ...a); };
+cp.spawnSync = (cmd, args, ...a) => { log("spawn " + [cmd, ...(Array.isArray(args) ? args : [])].join(" ")); return spawnSync(cmd, args, ...a); };
+cp.spawn = (cmd, args, ...a) => { log("spawn " + [cmd, ...(Array.isArray(args) ? args : [])].join(" ")); return spawn(cmd, args, ...a); };
 syncBuiltinESMExports();
 `;
 function projFixture(h, repo) {

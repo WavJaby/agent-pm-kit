@@ -4729,7 +4729,7 @@ def js_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
@@ -4844,6 +4844,79 @@ def change_times_leg(tmp: Path) -> None:
     check("change_times: the hand-resolved merge is the last change of data.csv (its day 4, not main's day 3)",
           when[root / "data.csv"] == epoch(4), f"{when[root / 'data.csv']} != {epoch(4)}")
     check("change_times: a file no merge touched keeps its base commit's time", when[root / "other.txt"] == epoch(1), str(when))
+
+
+STALE_DIRECT_COUNT = """import sys
+tools = sys.argv[1]
+sys.path.insert(0, tools)
+import _project, notes
+reg_calls = [0]
+walk_calls = [0]
+real_reg = notes._registry
+real_cf = _project.code_files
+def counted_reg(*a, **k):
+    reg_calls[0] += 1
+    return real_reg(*a, **k)
+def counted_cf(*a, **k):
+    walk_calls[0] += 1
+    return real_cf(*a, **k)
+notes._registry = counted_reg
+_project.code_files = counted_cf
+notes.code_files = counted_cf
+sys.argv = [str(notes.__file__), *sys.argv[2:]]
+try:
+    rc = notes.main()
+finally:
+    print(f"registry_calls={reg_calls[0]} code_files_calls={walk_calls[0]}", file=sys.stderr)
+raise SystemExit(rc)
+"""
+
+
+def stale_direct_leg(tmp: Path) -> None:
+    """`notes.py stale` resolves each `.note` key directly without calling `_registry()` or `code_files()`, while still detecting stale, lost and stranded notes across project and `@code/` trees."""
+    print("\nstale: direct key resolution without _registry or code_files")
+    proj, code = tmp / "sd-proj", tmp / "sd-code"
+    (proj / "docs" / PRIVATE).mkdir(parents=True)
+    (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
+    git_repo(code)
+    (proj / "src").mkdir()
+    (proj / "src" / "keep.py").write_text('def f():\n    """@@ note f"""\n    return 1\n\ndef g():\n    """@@ note g"""\n    return 2\n', encoding="utf-8")
+    (proj / "src" / "gone.py").write_text('def h():\n    """@@ note h"""\n    return 3\n', encoding="utf-8")
+    (proj / "archive" / "unrelated").mkdir(parents=True)
+    (proj / "archive" / "unrelated" / "junk.py").write_text("x = 1\n", encoding="utf-8")
+    (code / "src").mkdir()
+    (code / "src" / "remote.py").write_text('def r():\n    """@@ note r"""\n    return 4\n', encoding="utf-8")
+    ext = tool("notes.py", "extract", "--write", cwd=proj)
+    check("stale_direct: extract seeds notes across project and @code/", ext.returncode == 0, ext.stdout + ext.stderr)
+
+    def run_counted(*args: str) -> tuple[subprocess.CompletedProcess, int, int]:
+        p = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c", STALE_DIRECT_COUNT, str(TOOLS), *args], proj)
+        rm = re.search(r"registry_calls=(\d+)", p.stderr)
+        cm = re.search(r"code_files_calls=(\d+)", p.stderr)
+        return p, (int(rm.group(1)) if rm else -1), (int(cm.group(1)) if cm else -1)
+
+    hub = proj / "docs" / NOTES
+    (hub / ".notes-index.json").unlink()  # force _publish_index on the stale path too
+    clean, rc_reg, rc_cf = run_counted("stale")
+    check("stale_direct: clean stale + index rebuild skips _registry and code_files",
+          clean.returncode == 0 and "0 stale, 0 lost, 0 stranded" in clean.stdout and rc_reg == 0 and rc_cf == 0 and (hub / ".notes-index.json").is_file(),
+          f"reg={rc_reg} cf={rc_cf}\n{clean.stdout}{clean.stderr}")
+
+    (proj / "src" / "keep.py").write_text("def f():\n    return 10\n\ndef g():\n    return 2\n", encoding="utf-8")
+    (code / "src" / "remote.py").write_text("def r():\n    return 40\n", encoding="utf-8")
+    stale, rc_reg, rc_cf = run_counted("stale")
+    check("stale_direct: detects STALE in project and @code/ without _registry or code_files",
+          stale.returncode == 0 and "STALE   src/keep.py#f" in stale.stdout and "STALE   @code/src/remote.py#r" in stale.stdout
+          and "2 stale, 0 lost, 0 stranded" in stale.stdout and rc_reg == 0 and rc_cf == 0,
+          f"reg={rc_reg} cf={rc_cf}\n{stale.stdout}{stale.stderr}")
+
+    (proj / "src" / "keep.py").write_text("def f():\n    return 10\n", encoding="utf-8")
+    (proj / "src" / "gone.py").unlink()
+    lost = tool("notes.py", "stale", cwd=proj)
+    check("stale_direct: detects STALE, LOST and STRANDED",
+          lost.returncode == 0 and "STALE   src/keep.py#f" in lost.stdout and "LOST    src/keep.py#g" in lost.stdout
+          and "STRANDED src/gone.py" in lost.stdout and "2 stale, 1 lost, 1 stranded" in lost.stdout,
+          lost.stdout + lost.stderr)
 
 
 def _leg_call(name: str, tmp: Path) -> None:
