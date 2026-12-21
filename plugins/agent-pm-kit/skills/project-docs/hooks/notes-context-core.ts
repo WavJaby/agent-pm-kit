@@ -1,5 +1,5 @@
 // Surface a file's hidden notes at the moment they can still change what happens:
-// PreToolUse on Edit/Write (before the change is written) and PostToolUse on Read.
+// PreToolUse on Edit/Write (before the change is written) and PostToolUse on Read, Bash and PowerShell (their literal reads).
 //
 // Reads only docs/.agent/hidden-note/.notes-index.json -- no uv, no Python, no parser. This runs on every
 // Read and every Edit, so anything slower than a small JSON read would cost more than the
@@ -10,7 +10,7 @@
 // Key = indexKey (lib/paths.ts): @code/<rel> for a checkout or worktree of a declared code root other than the project; project-relative for the project's own checkouts and worktrees.
 // Each source file, and each corpus .md an Edit/Write/MultiEdit targets, appends one row to its project's docs/.agent/.hook-log (where docs/.agent exists):
 // {time, session, transcript, event, tool, file, checkout, outcome}; outcome hit | no-notes | no-index | unmapped | truncated | error:<where> | doc (a corpus .md, no notes lookup).
-// tool = the tool name (Edit, Write, MultiEdit, Read). notes-stop reads the edit rows: this session's, for the code-root files it must check for @@ markers (P-c);
+// tool = the tool name (Edit, Write, MultiEdit, Read, Bash, PowerShell). notes-stop reads the edit rows: this session's, for the code-root files it must check for @@ markers (P-c);
 // every session's, for the latest writer of a file -- a file another live session (transcript recently written) wrote is that session's to be reminded of.
 // A failure never blocks an edit: it is logged, and the output stays empty.
 //

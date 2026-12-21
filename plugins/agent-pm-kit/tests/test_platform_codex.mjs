@@ -279,6 +279,22 @@ test("claude adapter sets tool.paths from file_path (notes-context input)", () =
   assert.deepEqual(ev({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "cat x" } }), []);
 });
 
+test("claude adapter: Bash and PowerShell paths are the literal reads against the hook cwd; other commands and redirects read nothing", () => withHome((h) => {
+  const claude = platformAdapter("claude");
+  const cwd = path.join(h.home, "host");
+  h.write("host/src/a.py", "x = 1\n");
+  h.write("host/src/b.py", "y = 2\n");
+  const paths = (tool_name, command, extra = {}) => claude.readEvent(JSON.stringify({ hook_event_name: "PostToolUse", tool_name, tool_input: { command }, cwd, ...extra })).tool?.paths;
+  assert.deepEqual(paths("Bash", "cat src/a.py && sed -n 1,5p src/b.py"), [path.join(cwd, "src", "a.py"), path.join(cwd, "src", "b.py")]);
+  assert.deepEqual(paths("Bash", "git status"), []);
+  assert.deepEqual(paths("Bash", "cat src/a.py > src/out.txt"), []);
+  assert.deepEqual(paths("Bash", "cd src && cat a.py"), []);
+  assert.deepEqual(paths("Bash", "cat src/a.py", { cwd: undefined }), []);
+  assert.deepEqual(paths("PowerShell", "Get-Content -LiteralPath 'src/b.py'"), [path.join(cwd, "src", "b.py")]);
+  assert.deepEqual(claude.tools.read, ["Read", "Bash", "PowerShell"]);
+  assert.equal(claude.tools.edit.includes("Bash"), false, "a Bash read row is not an edit row");
+}));
+
 test("transcript_path strips \\\\?\\ prefix and sessionKey uses last 8 hex of UUIDv7", () => {
   const rawWin = `\\\\?\\C:\\work\\codex\\sessions\\2026\\12\\13\\${ROLLOUT_NAME_A}`;
   const cleanWin = `C:\\work\\codex\\sessions\\2026\\12\\13\\${ROLLOUT_NAME_A}`;

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { home } from "../paths.ts";
 import { claudeTranscript } from "./claude-transcript.ts";
+import { shellFiles, usableCwd } from "./shell-reads.ts";
 import { PLATFORM_SESSION_ENV, type HookEvent, type HookEventName, type HookOutput, type ToolKind, type Transcript } from "./types.ts";
 
 export const sessionEnv = PLATFORM_SESSION_ENV.claude;
@@ -14,7 +15,7 @@ export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
   "cancel-t3": ["mcp__t3-code__task_cancel"],
   "pending-t3": ["mcp__t3-code__t3_pending_request"],
   "send-t3": ["mcp__t3-code__t3_thread_send"],
-  read: ["Read"],
+  read: ["Read", "Bash", "PowerShell"], // Bash/PowerShell: literal reads (shellFiles); PowerShell parses Get-Content only
   edit: ["Edit", "Write", "MultiEdit"],
 };
 
@@ -48,6 +49,14 @@ function filePaths(input: unknown): string[] {
   return typeof fp === "string" && fp !== "" ? [fp] : [];
 }
 
+// Bash and PowerShell name a command, not a file: its literal reads (cwd = the hook's cwd; Bash has no workdir) are the paths.
+function toolPaths(name: string | undefined, input: unknown, cwd: string | null): string[] {
+  if (name !== "Bash" && name !== "PowerShell") return filePaths(input);
+  const base = usableCwd(cwd);
+  const command = (input as { command?: unknown } | null | undefined)?.command;
+  return base === undefined ? [] : shellFiles(command, base);
+}
+
 export function readEvent(stdin: string): HookEvent {
   const parsed: unknown = JSON.parse(stdin || "{}");
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -62,7 +71,7 @@ export function readEvent(stdin: string): HookEvent {
     cwd: p.cwd ?? null,
     source: p.source ?? null,
     prompt: p.prompt == null && p.prompt_id == null ? null : { text: p.prompt ?? "", id: p.prompt_id ?? null },
-    tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null, paths: filePaths(p.tool_input) } : null,
+    tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null, paths: toolPaths(p.tool_name, p.tool_input, p.cwd ?? null) } : null,
     subagent: p.agent_id == null && p.agent_type == null && p.agent_transcript_path == null
       ? null
       : {
