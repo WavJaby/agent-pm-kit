@@ -6,6 +6,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - TypeScript language backend (`_lang_ts.py`, `TsBackend` for `.ts`/`.mts`/`.cts` and `TsxBackend` for `.tsx` via `tree-sitter-typescript>=0.23`, registered in `_lang.py#_LANGUAGES` and `lib/paths.ts#SOURCE_SUFFIXES`): subclasses `JsBackend` (`_lang_js.py`) to key `interface`, `type` alias, `enum`, `namespace`/`module`, `abstract` class members, overload signatures (implementation keyed once), and `.d.ts` ambient declarations for `path#Symbol` citations, hidden notes, and `docs_graph.py around` symbol spans.
+- `dispatch_cost.py --id` anomalies for wasted worker reads: `re-read <path> xN` (the same file + offset/limit read again in a later response with no write to it between; threshold `cost.reread_n`, default 1) and `whole read where span given <path> xN` (a whole Read of a file the brief's `Nodes:` line names a `#` id in).
+
+### Fixed
+- `dispatch_cost.py` counted a tool_use block once per transcript record logging it: Claude logs the same block (same id) more than once, which inflated calls, `whole read` counts and `top`. Deduped by tool_use id.
 
 ## [0.1.33] - 2026-12-22
 

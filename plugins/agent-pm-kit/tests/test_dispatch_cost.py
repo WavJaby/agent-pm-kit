@@ -17,7 +17,7 @@ import dispatch_cost as dc  # noqa: E402
 
 with open(os.path.join(SKILL_DIR, "config.defaults.json"), encoding="utf-8") as f:
     DEFAULTS = json.load(f)
-CFG = {k: DEFAULTS[f"cost.{k}"]["value"] for k in ("gate_responses_n", "read_chars_n", "repeat_n", "repeat_min_n", "output_max_k", "top_n", "test_re")}
+CFG = {k: DEFAULTS[f"cost.{k}"]["value"] for k in ("gate_responses_n", "read_chars_n", "repeat_n", "reread_n", "repeat_min_n", "output_max_k", "top_n", "test_re")}
 GATE = "bash .tmp/t/gate.sh"
 BRIEF = f"Role: implementer\nState note: notes/w-state.md (outside the repo).\nGate: {GATE}\nDo the thing.\n"
 T0 = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc).timestamp()
@@ -145,6 +145,47 @@ class Anomalies(unittest.TestCase):
         for n, flagged in ((k, True), (k - 1, False)):
             res = analyze_case([resp(1000, bash(f"c{i}", cmd)) for i in range(n)])
             self.assertEqual(any(a.startswith("repeat python tool.py") for a in res["anoms"]), flagged)
+
+    def test_tool_use_logged_twice_counts_once(self):
+        # Claude logs one tool_use block in more than one record (same id): one call, one whole read, one top entry
+        n = CFG["read_chars_n"]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "worker.jsonl")
+            write_transcript(path, BRIEF, [resp(1000, tu("r", "Read", file_path="a.py"), chars=n + 1)])
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines[:2] + [lines[1]] + lines[2:]) + "\n")  # the response record again, before its result
+            res = dc.analyze(path, BRIEF, CFG)
+        self.assertEqual(res["total"]["calls"], 1)
+        self.assertEqual(len(res["top"]), 1)
+        self.assertIn(f"whole read > {n} ch x1", res["anoms"])
+
+    def test_reread_threshold(self):
+        k = CFG["reread_n"]
+        for n, flagged in ((k, True), (k - 1, False)):
+            res = analyze_case([resp(1000, tu(f"r{i}", "Read", file_path="a.py")) for i in range(n + 1)])
+            self.assertEqual(f"re-read a.py x{n}" in res["anoms"], flagged)
+
+    def test_reread_not_flagged(self):
+        cases = {
+            "same response": [resp(1000, tu("r1", "Read", file_path="a.py"), tu("r2", "Read", file_path="a.py"))],
+            "other range": [resp(1000, tu("r1", "Read", file_path="a.py")), resp(2000, tu("r2", "Read", file_path="a.py", offset=5, limit=10))],
+            "write between": [resp(1000, tu("r1", "Read", file_path="a.py")), resp(2000, tu("e1", "Edit", file_path="a.py")), resp(3000, tu("r2", "Read", file_path="a.py"))],
+        }
+        for case, rs in cases.items():
+            self.assertFalse(any(a.startswith("re-read") for a in analyze_case(rs)["anoms"]), case)
+
+    def test_whole_read_where_span_given(self):
+        brief = BRIEF + "Nodes: req:1 src/a.py#f docs/x.md\n"
+        res = analyze_case([resp(1000, tu("r1", "Read", file_path="/wt/src/a.py"))], brief)
+        self.assertEqual([a for a in res["anoms"] if a.startswith("whole read where span given")], [f"whole read where span given {SPAN_SHOWN} x1"])
+        for case, inp in {"ranged": {"file_path": "/wt/src/a.py", "offset": 1, "limit": 9}, "no # id": {"file_path": "/wt/docs/x.md"}, "other file": {"file_path": "/wt/src/b.py"}}.items():
+            res = analyze_case([resp(1000, tu("r1", "Read", **inp))], brief)
+            self.assertFalse(any(a.startswith("whole read where span given") for a in res["anoms"]), case)
+
+
+SPAN_SHOWN = "src/a.py" if os.path.isabs("/wt") else "/wt/src/a.py"  # the span anomaly path: relative to the run's cwd /wt where the OS treats /wt as absolute, else as logged
 
 
 if __name__ == "__main__":
