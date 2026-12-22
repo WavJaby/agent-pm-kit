@@ -253,7 +253,20 @@ async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutc
   };
 }
 
-// PM-session variables stripped from headless claude-code workers (plus T3CODE_*); user settings like CLAUDE_CODE_GIT_BASH_PATH stay.
+// PM-session variables every worker drops: T3CODE_* (else session-acct records the PM's T3 thread as the worker's) + any inherited AGENT_PM_KIT_WORKER (set fresh below).
+// Shared by all harnesses so a new harness cannot inherit the PM's identity.
+function workerEnv(run: HarnessRun, strip: ReadonlySet<string> = new Set()): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const win = process.platform === "win32";
+  for (const key of Object.keys(env)) {
+    const norm = win ? key.toUpperCase() : key; // Windows env keys are case-insensitive
+    if (norm === "AGENT_PM_KIT_WORKER" || norm.startsWith("T3CODE_") || strip.has(norm)) delete env[key];
+  }
+  env.AGENT_PM_KIT_WORKER = run.id; // session-acct.ts tags the worker's session rows with it
+  return env;
+}
+
+// Claude PM-session variables also stripped from headless claude-code workers; user settings like CLAUDE_CODE_GIT_BASH_PATH stay.
 const CLAUDE_STRIP_ENV = new Set([
   "CLAUDECODE",
   "CLAUDE_EFFORT",
@@ -270,18 +283,11 @@ const CLAUDE_STRIP_ENV = new Set([
   "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
   "CLAUDE_AGENT_SDK_VERSION",
   "CLAUDE_CONFIG_DIR",
-  "AGENT_PM_KIT_WORKER",
 ]);
 
 function claudeEnv(run: HarnessRun): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  const win = process.platform === "win32";
-  for (const key of Object.keys(env)) {
-    const norm = win ? key.toUpperCase() : key;
-    if (CLAUDE_STRIP_ENV.has(norm) || norm.startsWith("T3CODE_")) delete env[key];
-  }
+  const env = workerEnv(run, CLAUDE_STRIP_ENV);
   if (run.account?.cfg) env.CLAUDE_CONFIG_DIR = run.account.cfg;
-  env.AGENT_PM_KIT_WORKER = run.id;
   return env;
 }
 
@@ -372,7 +378,7 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
     injectsWorkerNote: true,
     injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_CODEX", "codex"),
-    env: () => ({ ...process.env }),
+    env: (run) => workerEnv(run),
     startArgs: (dir, run) => [...codexCommonArgs(dir, run), "-C", run.cwd, "-"],
     resumeArgs: (dir, run, session) => [...codexCommonArgs(dir, run), "resume", session, "-"],
     readOutcome: readCodexOutcome,
@@ -383,7 +389,7 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
     injectsWorkerNote: false,
     injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_AGY", "agy"),
-    env: () => ({ ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
+    env: (run) => ({ ...workerEnv(run), AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
     startArgs: (_dir, run) => agyBaseArgs(run),
     resumeArgs: (_dir, run, session) => [...agyBaseArgs(run), "--conversation", session],
     readOutcome: readAgyOutcome,

@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { acquire, release } from "../lib/lockfile.ts";
+import { HARNESS_TABLE } from "../lib/worker-harness.ts";
 import { killProcessTree } from "../lib/run-tool.mjs";
 import { PLUGIN, loadedMs, rows, withHome } from "./harness.mjs";
 
@@ -1125,6 +1126,23 @@ test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) 
   assert.deepEqual(f.result(`${a1.id}.2`).escalations, []);
   assert.match(a2Wait.out, /escalations=none/);
 }));
+
+test("every harness env drops the PM's T3CODE_* and inherited AGENT_PM_KIT_WORKER and sets the run's own", () => {
+  const pm = { T3CODE_THREAD_ID: "mcp:pm-thread", T3CODE_EXTRA: "drop-me", AGENT_PM_KIT_WORKER: "pm-run", KEEP_ME: "kept" };
+  const saved = Object.fromEntries(Object.keys(pm).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, pm);
+  try {
+    for (const [name, spec] of Object.entries(HARNESS_TABLE)) {
+      const env = spec.env({ id: "run-42", account: null });
+      assert.deepEqual(Object.keys(env).filter((k) => k.toUpperCase().startsWith("T3CODE_")), [], name);
+      assert.equal(env.AGENT_PM_KIT_WORKER, "run-42", name);
+      assert.equal(env.KEEP_ME, "kept", name);
+    }
+    assert.equal(HARNESS_TABLE.antigravity.env({ id: "run-42", account: null }).AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
 
 test("claude-code: argv, child env, unchanged brief, account lookup, resume, routing, self-commit and outcomes", () => fixture(async (f) => {
   f.enable(["codex", "antigravity", "claude-code"]);
