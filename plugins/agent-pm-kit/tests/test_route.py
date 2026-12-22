@@ -691,7 +691,7 @@ TB = ("tb", 1.0, [("claude-opus-5-5", "max", "claude-code", 60.0), ("claude-haik
 
 
 class TestPrior(unittest.TestCase):
-    """Benchmark prior (ported from the 0.1.23 route_model tests). Expected values hand-derived: logits of 60 / 40 %, n0 by quality."""
+    """Benchmark prior (ported from the 0.1.23 route_model tests). Expected values hand-derived: logits of 60 / 40 %."""
 
     def test_arena_cost_fills_only_cells_without_a_benchlm_cost(self):
         doc = _bdoc(TB)
@@ -700,23 +700,23 @@ class TestPrior(unittest.TestCase):
         doc["task_cost"] = [{"model": "claude-opus-5-5", "effort": "high", "per": "task", "usd": 0.4}]
         self.assertEqual(rp.bench_view(doc)["task_cost"], {("opus", "high"): (0.4, "task"), ("gpt-6.2-sol", "low"): (0.11, "arena")})
 
-    def test_centred_logit_and_fair_n0(self):
-        # scores 60 / 40 -> logits +-0.405465 around the anchor midpoint -> z = +-0.405465; fair -> n0 10
-        z, n0, src = rp.prior(_bview(TB), "bounded", ("opus", "max", "claude-code"))
+    def test_centred_logit(self):
+        # scores 60 / 40 -> logits +-0.405465 around the anchor midpoint -> z = +-0.405465
+        z, src = rp.prior(_bview(TB), "bounded", ("opus", "max", "claude-code"))
         self.assertAlmostEqual(z, LOGIT_60, places=12)
-        self.assertEqual((n0, src), (10, "tb"))
+        self.assertEqual(src, "tb")
         self.assertAlmostEqual(rp.prior(_bview(TB), "bounded", ("haiku", "max", "claude-code"))[0], -LOGIT_60, places=12)
 
-    def test_inexact_match_is_poor(self):
-        # effort without a row -> same model's rows, poor (n0 3), label marked '~'
-        z, n0, src = rp.prior(_bview(TB), "bounded", ("opus", "low", "claude-code"))
+    def test_inexact_match_is_marked(self):
+        # effort without a row -> same model's rows, label marked '~'
+        z, src = rp.prior(_bview(TB), "bounded", ("opus", "low", "claude-code"))
         self.assertAlmostEqual(z, LOGIT_60, places=12)
-        self.assertEqual((n0, src), (3, "tb~"))
+        self.assertEqual(src, "tb~")
 
     def test_unscored_takes_lowest_of_vendor(self):
-        self.assertEqual(rp.prior(_bview(TB), "bounded", ("sonnet", "max", "claude-code"))[1:], (3, "unscored"))
+        self.assertEqual(rp.prior(_bview(TB), "bounded", ("sonnet", "max", "claude-code"))[1], "unscored")
         self.assertAlmostEqual(rp.prior(_bview(TB), "bounded", ("sonnet", "max", "claude-code"))[0], -LOGIT_60, places=12)
-        self.assertEqual(rp.prior(_bview(TB), "bounded", ("gemini-4-neon", "high", "antigravity")), (0.0, 0, "none"))
+        self.assertEqual(rp.prior(_bview(TB), "bounded", ("gemini-4-neon", "high", "antigravity")), (0.0, "none"))
 
     def test_weights_renormalise_over_sources_with_a_row(self):
         # source b scores opus only: its table is {opus: 0} (centred on itself); opus z = (0.5 x 0.405465 + 0.5 x 0) / 1; haiku only in tb
@@ -725,29 +725,29 @@ class TestPrior(unittest.TestCase):
         self.assertAlmostEqual(rp.prior(b, "bounded", ("haiku", "max", "claude-code"))[0], -LOGIT_60, places=12)
 
     def test_no_file_or_kind_is_no_prior(self):
-        self.assertEqual(rp.prior(rp.NO_BENCH, "bounded", ("opus", "max", "claude-code")), (0.0, 0, "none"))
-        self.assertEqual(rp.prior(_bview(TB), "design", ("opus", "max", "claude-code")), (0.0, 0, "none"))
+        self.assertEqual(rp.prior(rp.NO_BENCH, "bounded", ("opus", "max", "claude-code")), (0.0, "none"))
+        self.assertEqual(rp.prior(_bview(TB), "design", ("opus", "max", "claude-code")), (0.0, "none"))
 
     def test_fallback_only_for_a_model_without_board_row(self):
         # board tb: opus 60 / haiku 40 (midpoint 0). Fallback f (percent): opus 50, haiku 50, sonnet 80 -> sonnet logit(0.8) = ln 4.
-        # opus has a board row -> board value, never mixed; sonnet only in f -> ln 4, poor, label fallback:f
+        # opus has a board row -> board value, never mixed; sonnet only in f -> ln 4, label fallback:f
         b = _bview(TB, fallback=[("f", 1.0, [("claude-opus-5-5", "max", "claude-code", 50.0), ("claude-haiku-5-5", "max", "claude-code", 50.0),
                                              ("claude-sonnet-5-5", "max", "claude-code", 80.0)])])
         self.assertAlmostEqual(rp.prior(b, "bounded", ("opus", "max", "claude-code"))[0], LOGIT_60, places=12)
-        z, n0, src = rp.prior(b, "bounded", ("sonnet", "max", "claude-code"))
+        z, src = rp.prior(b, "bounded", ("sonnet", "max", "claude-code"))
         self.assertAlmostEqual(z, math.log(4), places=12)
-        self.assertEqual((n0, src), (3, "fallback:f"))
+        self.assertEqual(src, "fallback:f")
 
     def test_harness_any_row_is_exact(self):
         b = _bview(("tb", 1.0, [("claude-opus-5-5", "max", "any", 60.0), ("claude-haiku-5-5", "max", "any", 40.0)]))
-        self.assertEqual(rp.prior(b, "bounded", ("opus", "max", "codex"))[1:], (10, "tb"))
+        self.assertEqual(rp.prior(b, "bounded", ("opus", "max", "codex"))[1], "tb")
 
     def test_no_download_no_prior_on_any_kind(self):
         # no download: the shipped file has no rows, so no kind's board source holds data: rank runs on own outcomes only
         with tempfile.TemporaryDirectory() as d:
             v = rp.bench_view(bl.load(state=d)[0])
         self.assertEqual({k for k in bl.KINDS if rp.no_prior(v, k)}, set(bl.KINDS))
-        self.assertEqual(rp.prior(v, "design", ("opus", "high", "claude-code")), (0.0, 0, "none"))
+        self.assertEqual(rp.prior(v, "design", ("opus", "high", "claude-code")), (0.0, "none"))
 
     def test_download_design_prior_on_one_scale(self):
         # steering anchors (fixture download): opus high 0.1427, haiku high 0.0097 -> opus sits at +logit_gap / 2 = +0.47 (anchor midpoint 0)
@@ -758,9 +758,9 @@ class TestPrior(unittest.TestCase):
             with open(bl.local_path(d), "w", encoding="utf-8") as f:
                 json.dump({"v": 1, "sources": [dict(s, fetched="2026-12-02", source_date="2026-11-22") for s in bl.read_doc(bl.SHIPPED)["sources"]], "rows": rows}, f)
             v = rp.bench_view(bl.load(state=d)[0])
-        z, n0, src = rp.prior(v, "design", ("opus", "high", "claude-code"))
+        z, src = rp.prior(v, "design", ("opus", "high", "claude-code"))
         self.assertAlmostEqual(z, 0.47, places=12)
-        self.assertEqual((n0, src), (3, "arena-agent-steering"))
+        self.assertEqual(src, "arena-agent-steering")
         self.assertAlmostEqual(rp.prior(v, "design", ("haiku", "high", "claude-code"))[0], -0.47, places=9)
 
 

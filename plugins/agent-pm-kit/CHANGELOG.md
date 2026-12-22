@@ -11,6 +11,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Fixed
 - `dispatch_cost.py` counted a tool_use block once per transcript record logging it: Claude logs the same block (same id) more than once, which inflated calls, `whole read` counts and `top`. Deduped by tool_use id.
 
+### Removed
+- Per-quality benchmark prior weight (`route_pick.N0`, good 24 / fair 10 / poor 3): the pass-rate pick always used `N0_PRIOR` = 3, and the good/fair weights rested on an assumed transfer SD, never measured. `route_pick.prior` now returns `(z, label)`; `_prior_detail` and its unused effort flag and raw scores are gone.
+
 ## [0.1.33] - 2026-12-22
 
 ### Added
