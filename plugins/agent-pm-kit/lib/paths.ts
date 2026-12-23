@@ -139,7 +139,8 @@ export function findRoot(cwd: string, markers: readonly string[], bound: string 
 // the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Mirror of _project.repo_root.
 // The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout, cwd mapped to the same relative dir there. Except a worktree
 // whose docs/.agent is a worktree of the main docs/.agent's repo: own content, so the worktree is the root (state: projectStateRoot). Any other docs/.agent in
-// a linked worktree is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout).
+// a linked worktree is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout). A linked worktree of the corpus repo
+// itself at any path (e.g. <proj>/.worktrees/<x>-docs): its main checkout is <proj>/docs/.agent, so the project is the one owning that corpus.
 export function projectRoot(cwd: string): string | null {
   const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
   cwd = realPath(cwd); // the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var); = Path.resolve() in _project
@@ -147,6 +148,7 @@ export function projectRoot(cwd: string): string | null {
   let start = cwd;
   const main = git === null ? null : mainCheckout(git);
   if (main !== null && main !== git) {
+    if (isPrivateRepo(main)) return projectRoot(main); // main is excluded from its own walk -> no loop
     const own = findRoot(cwd, [corpus], git);
     if (own !== null && sameRepo(path.join(own, corpus), path.join(main, path.relative(git as string, own), corpus))) return own;
     [start, git] = [path.join(main, path.relative(git as string, cwd)), main];

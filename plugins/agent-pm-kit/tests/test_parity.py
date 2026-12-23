@@ -861,6 +861,9 @@ class DocsLayout(unittest.TestCase):
             for i, tree in enumerate((wt, plain, foreign)):
                 git(main, "worktree", "add", "-q", "-b", f"t{i}", tree)
             git(corpus, "worktree", "add", "-q", "-b", "t0", os.path.join(wt, "docs", ".agent"))
+            docs_wt = os.path.join(main, ".worktrees", "x-docs")  # a corpus worktree outside any docs/.agent path -> the project owning the corpus
+            git(corpus, "worktree", "add", "-q", "-b", "t1", docs_wt)
+            os.makedirs(os.path.join(docs_wt, "plan", "deep"))
             for tree in (plain, foreign):
                 os.makedirs(os.path.join(tree, "docs", ".agent"))
             git(os.path.join(foreign, "docs", ".agent"), "init", "-q")
@@ -869,6 +872,8 @@ class DocsLayout(unittest.TestCase):
             want_ledger, want_lock = (norm(os.path.join(corpus, n)) for n in (".ledger.jsonl", ".ledger.lock"))
             for cwd in (wt, os.path.join(wt, "src"), os.path.join(wt, "docs", ".agent")):
                 self.assertEqual(norm(_project.project_root(cwd)), norm(wt), cwd)
+            for cwd in (docs_wt, os.path.join(docs_wt, "plan", "deep")):
+                self.assertEqual(norm(_project.project_root(cwd)), norm(main), cwd)
             docs = _project.Path(wt) / "docs"
             self.assertEqual(norm(_project.ledger_path(docs)), want_ledger)
             with _project.ledger_lock(docs):
@@ -880,9 +885,9 @@ class DocsLayout(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     _project.project_root(tree)
 
-            roots = [wt, os.path.join(wt, "src"), plain, foreign]
+            roots = [wt, os.path.join(wt, "src"), plain, foreign, docs_wt, os.path.join(docs_wt, "plan", "deep")]
             js = self.node("[" + ",".join(f"p.projectRoot({json.dumps(c)})" for c in roots) + "]")
-            self.assertEqual([norm(p) for p in js], [norm(wt), norm(wt), norm(main), norm(main)])
+            self.assertEqual([norm(p) for p in js], [norm(wt), norm(wt), norm(main), norm(main), norm(main), norm(main)])
             w = json.dumps(wt)
             got = self.node(f"[p.projectStateRoot({w}), p.projectStateRoot({json.dumps(main)}), p.docsPaths({w}).ledger, p.docsPaths({w}).ledgerLock, p.docsPaths({w}).optIn]")
             self.assertEqual([norm(p) for p in got], [norm(main), norm(main), want_ledger, want_lock, norm(os.path.join(wt, "docs", ".agent", ".project-docs"))])

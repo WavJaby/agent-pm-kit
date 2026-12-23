@@ -11,6 +11,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Fixed
 - `dispatch_cost.py` counted a tool_use block once per transcript record logging it: Claude logs the same block (same id) more than once, which inflated calls, `whole read` counts and `top`. Deduped by tool_use id.
 - `worker_run` Codex and Antigravity workers inherited the PM's environment, so a Codex worker started from a T3 PM logged the PM's `T3CODE_THREAD_ID` as its `thread` in `session-acct.jsonl` (quota and dispatch-cost tools then read it as the PM's session). Every harness env now comes from one builder (`worker-harness.ts#workerEnv`): drops `T3CODE_*` and any inherited `AGENT_PM_KIT_WORKER`, sets `AGENT_PM_KIT_WORKER` to the run id; claude-code keeps its own strip list.
+- Project root from a cwd inside a linked worktree of the `docs/.agent` repo placed outside a `docs/.agent` path (e.g. a worktree set's docs member at `<proj>/.worktrees/<x>-docs`): the hooks took the corpus checkout `<proj>/docs/.agent` as the project, so `project-state` reported no project state and asked the init question; `_project.project_root` raised ValueError there. Both now resolve the project owning that corpus.
 
 ### Removed
 - Per-quality benchmark prior weight (`route_pick.N0`, good 24 / fair 10 / poor 3): the pass-rate pick always used `N0_PRIOR` = 3, and the good/fair weights rested on an assumed transfer SD, never measured. `route_pick.prior` now returns `(z, label)`; `_prior_detail` and its unused effort flag and raw scores are gone.

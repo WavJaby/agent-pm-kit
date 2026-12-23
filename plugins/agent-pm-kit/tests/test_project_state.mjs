@@ -546,6 +546,31 @@ test("project-state prompt: git project, no marker -> the I6 question once, full
   assert.equal(ask(h, plain).out, ""); // no git: never asked
 }));
 
+test("project-state: cwd inside docs/.agent (its own git repo), deeper, or in a worktree of that repo elsewhere resolves the enclosing project: state found, no question; a project with no marker still asked", () => withHome((h) => {
+  const p = project(h, []);
+  const corpus = path.join(p.proj, "docs", ".agent");
+  const git = (...a) => { const r = spawnSync("git", ["-C", corpus, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  git("init", "-q");
+  git("add", ".project-docs");
+  git("commit", "-q", "-m", "init");
+  const docsWt = path.join(p.proj, ".worktrees", "x-docs"); // a worktree set's docs member outside any docs/.agent path
+  git("worktree", "add", "-q", "-b", "x", docsWt);
+  const deep = path.join(corpus, "report", "evidence");
+  fs.mkdirSync(deep, { recursive: true });
+  fs.mkdirSync(path.join(docsWt, "plan", "deep"), { recursive: true });
+  for (const cwd of [corpus, deep, docsWt, path.join(docsWt, "plan", "deep")]) {
+    assert.doesNotMatch(ask(h, p.proj, { cwd }).out, /no project state yet/);
+    const r = sessionStart(h, { ...p, proj: cwd }, "startup");
+    assert.equal(r.rc, 0, r.err);
+    assert.ok(startContext(r).includes(`\n\n$ ${DOCS_STATE_CMD("show")}\n`), r.out.slice(0, 300));
+  }
+  const none = bare(h, "nomarker");
+  const nested = path.join(none, "docs", ".agent");
+  fs.mkdirSync(nested, { recursive: true });
+  assert.equal(spawnSync("git", ["init", "-q", nested], { encoding: "utf8" }).status, 0);
+  assert.match(ctx(ask(h, nested)), /no project state yet/);
+}));
+
 test("project-state prompt: own docs (tracked docs/*.md or a docs-site config) -> dispatch-only recommended first", () => withHome((h) => {
   const site = bare(h, "site", { "mkdocs.yml": "site_name: x\n" });
   assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `uv run --no-project --quiet ".*" init --layout off`/s);
