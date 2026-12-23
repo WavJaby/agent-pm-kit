@@ -13,7 +13,7 @@ const PRIVATE = ["docs/.agent", ".agents"];
 const LIMIT = loadedMs(20); // one test = up to ~100 git processes
 const real = (p) => fs.realpathSync.native(p);
 
-// Temp HOME: no global git config, set root under <home>/.agent-pm-kit/worktrees. Main checkout: two private repos (branches differ: the default is read, not
+// Temp HOME: no global git config. Main checkout: two private repos (branches differ: the default is read, not
 // assumed), one ignored repo with a remote, one repo a level below an ignored dir.
 const fixture = (fn, { docs = true } = {}) => () => withHome(({ home, write, run, exec }) => {
   const env = {
@@ -83,10 +83,10 @@ test("private repos = ignored dirs with their own .git and no remote, also under
   }
 });
 
-test("create: locked outer at <root>/<project>/<id>, a member per private repo on the set's branch; rerun adds only what is missing", { timeout: LIMIT },
+test("create: locked outer at <main>/.worktrees/<id>, a member per private repo on the set's branch; rerun adds only what is missing", { timeout: LIMIT },
   fixture(({ home, project, main, git, tryGit, ok, create, head, trees }) => {
     const wt = create("task-1");
-    assert.equal(real(wt), real(path.join(home, ".agent-pm-kit", "worktrees", "proj", "task-1")));
+    assert.equal(real(wt), real(path.join(project, ".worktrees", "task-1")));
     for (const p of [".", ...PRIVATE]) assert.equal(git(path.join(wt, p), "symbolic-ref", "--short", "HEAD"), "task-1", p);
     for (const p of PRIVATE) {
       assert.equal(head(path.join(wt, p)), head(main(p)), p);
@@ -113,7 +113,7 @@ test("create: a failure removes what it made and nothing it did not", { timeout:
   const stale = head(main(".agents"));
   git(main(".agents"), "branch", "task-1");
   fails(["create", "task-1"], /already exists/);
-  assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "worktrees", "proj", "task-1")), false);
+  assert.equal(fs.existsSync(path.join(project, ".worktrees", "task-1")), false);
   assert.equal(git(project, "branch", "--list", "task-1"), "");
   assert.equal(git(main("docs/.agent"), "branch", "--list", "task-1"), "");
   assert.equal(head(main(".agents"), "task-1"), stale);
@@ -269,6 +269,59 @@ test("a set made by another tool: commit, land and remove take it as is (an unlo
     ok(["remove", wt]);
     assert.equal(fs.existsSync(wt), false);
     assert.deepEqual(JSON.parse(ok(["prune"])).unlocked, []);
+  }));
+
+test("create: /.worktrees/ goes into the clone's info/exclude once; main stays clean and its private repos unchanged", { timeout: LIMIT },
+  fixture(({ project, git, ok, create }) => {
+    const exclude = path.join(project, ".git", "info", "exclude");
+    fs.writeFileSync(exclude, "# own\n*.own"); // no trailing newline: the line still goes on its own
+    create("task-1");
+    create("task-2");
+    assert.equal(fs.readFileSync(exclude, "utf8"), "# own\n*.own\n/.worktrees/\n");
+    assert.equal(git(project, "status", "--porcelain", "--untracked-files=all"), "");
+    assert.equal(fs.readFileSync(path.join(project, ".gitignore"), "utf8"), "/docs/.agent/\n/.agents/\n/vendored/\n/node_modules/\n");
+    assert.deepEqual(JSON.parse(ok(["repos"])).sort(), [".agents", "docs/.agent"]);
+  }));
+
+test("create from inside a set or its member: the new set goes under the main checkout, never nested", { timeout: LIMIT },
+  fixture(({ project, git, ok, create }) => {
+    const wt = create("task-1");
+    for (const [cwd, id] of [[wt, "task-2"], [path.join(wt, "docs/.agent/plan"), "task-3"]]) {
+      const made = ok(["create", id], { cwd });
+      assert.equal(real(made), real(path.join(project, ".worktrees", id)), cwd);
+      assert.equal(git(path.join(made, "docs/.agent"), "symbolic-ref", "--short", "HEAD"), id);
+    }
+    assert.equal(fs.existsSync(path.join(wt, ".worktrees")), false);
+  }));
+
+test("a set at the former home location: commit, land and remove still take it", { timeout: LIMIT },
+  fixture(({ home, project, main, git, ok, head, trees }) => {
+    const wt = path.join(home, ".agent-pm-kit", "worktrees", "proj", "old-1");
+    git(project, "worktree", "add", "-q", "-b", "old-1", wt);
+    git(project, "worktree", "lock", "--reason", "agent-pm-kit-set", wt);
+    for (const p of PRIVATE) git(main(p), "worktree", "add", "-q", "-b", "old-1", path.join(wt, p));
+    edit(wt, "docs/.agent/plan/b.md", "old\n");
+    ok(["commit", wt, "wip"]);
+    assert.deepEqual(Object.keys(JSON.parse(ok(["land", wt])).landed), ["docs/.agent"]);
+    assert.equal(head(main("docs/.agent")), head(path.join(wt, "docs/.agent")));
+    ok(["remove", wt]);
+    assert.equal(fs.existsSync(wt), false);
+    assert.doesNotMatch(trees(project), /old-1/);
+  }));
+
+test("remove unlinks ignored links in and out of the set, never their targets", { timeout: LIMIT },
+  fixture(({ home, project, ok, create }) => {
+    const wt = create("task-1");
+    const outside = path.join(home, "outside");
+    edit(outside, "keep.txt", "original\n");
+    const type = process.platform === "win32" ? "junction" : "dir"; // a junction: the link kind git's delete follows
+    fs.symlinkSync(path.join(wt, "docs"), path.join(wt, "node_modules"), type); // into the set, ignored: status stays clean
+    fs.symlinkSync(outside, path.join(wt, "vendored"), type); // out of the set, ignored
+    fs.symlinkSync(outside, path.join(wt, "docs/.agent/.ledger.lock"), type); // in a member
+    ok(["remove", wt]);
+    assert.equal(fs.existsSync(wt), false);
+    assert.equal(fs.readFileSync(path.join(outside, "keep.txt"), "utf8"), "original\n");
+    assert.ok(fs.existsSync(path.join(project, "docs", "public.md")));
   }));
 
 test("prune: cleans up landed member branches of removed sets and reports unlanded branches", { timeout: LIMIT },

@@ -6,23 +6,21 @@
 // CLI: tools/worktree_set.mjs. Claude native worktrees: hooks/worktree.mjs (hookMain).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { effective } from "./config.ts";
 import { locked } from "./lockfile.ts";
 import { DOCS_TABLE, home, isPrivateRepo, mainCheckout, NAME, projectRoot, projectStateRoot } from "./paths.ts";
 import { generate } from "./project-rules.ts";
-import { SKILL } from "./worker-harness.ts";
 
 export const LOCK_REASON = `${NAME}-set`;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/; // one path segment and one branch name
 const INCLUDE_FILE = ".worktreeinclude";
 const USAGE = `Usage:
-  worktree_set create ID [--from BRANCH] [--project DIR]   make the set, print its path (rerun: adds what is missing); copies the ignored files .worktreeinclude lists
+  worktree_set create ID [--from BRANCH] [--project DIR]   make the set at <main checkout>/.worktrees/ID, print its path (rerun: adds what is missing);
+                                                           copies the ignored files .worktreeinclude lists; adds /.worktrees/ to the clone's info/exclude
   worktree_set commit SET MESSAGE                          commit every dirty checkout of the set
   worktree_set land SET                                    fast-forward main's private repos to the set's branches (not the code repo)
-  worktree_set remove SET                                  remove a clean set (a T3 set after its thread settled); branches stay
+  worktree_set remove SET                                  remove a clean set (a T3 set after its thread settled); untracked links go, never their targets; branches stay
   worktree_set prune [--project DIR]                       prune stale entries and landed member branches; list unlocked worktrees and unmerged private branches
   worktree_set repos [--project DIR]                       the private repos`;
 
@@ -57,11 +55,21 @@ const commonDir = (dir: string): string => git(dir, "rev-parse", "--path-format=
 
 export const worktreeLock = (common: string): string => path.join(common, "agent-pm-kit-worktree.lock");
 
-/** Where the checkout of run or set `id` of the project goes, for every launcher: <worker.headless_root>/<project name>/<id>. */
-export function setPath(project: string, id: string): string {
-  const configured = String(effective(SKILL)["worker.headless_root"]);
-  const parent = configured.startsWith("~/") || configured.startsWith("~\\") ? path.join(os.homedir(), configured.slice(2)) : path.resolve(project, configured);
-  return path.join(parent, path.basename(project), id);
+export const SETS_DIR = ".worktrees";
+
+/** Where the checkout of run or set `id` goes, for every launcher: <main checkout>/.worktrees/<id>, kept out of git by the common dir's info/exclude (ensureExcluded). */
+export function setPath(main: string, id: string): string {
+  return path.join(main, SETS_DIR, id);
+}
+
+// `/.worktrees/` in <common dir>/info/exclude unless git already ignores it: local to the clone, shared by every worktree; never a tracked .gitignore line.
+// Unignored, every set shows as untracked content of main: `git status`, `ls-files --others` walkers (lint_public, docs_links).
+function ensureExcluded(main: string): void {
+  if (succeeds(main, "check-ignore", "-q", "--no-index", `${SETS_DIR}/`)) return;
+  const file = path.join(commonDir(main), "info", "exclude");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}/${SETS_DIR}/\n`);
 }
 
 /** The code repo's default branch as a start ref; undefined when origin/HEAD, main and master are all absent. */
@@ -166,13 +174,16 @@ function copyIncluded(main: string, wt: string): void {
   }
 }
 
-export function create(main: string, id: string, from?: string): string {
+// project: any dir of the project (main, a set, a member); the set goes under its main checkout, so sets never nest.
+export function create(project: string, id: string, from?: string): string {
   if (!ID_RE.test(id)) throw new UsageError(`not a set id (letters, digits, . _ -): ${id}`);
+  const main = projectMain(project);
   git(main, "check-ref-format", `refs/heads/${id}`);
   if (from !== undefined && !branchExists(main, from)) throw new UsageError(`--from: no local branch "${from}"`);
   const wt = setPath(main, id);
-  const repos = privateRepos(main);
   return locked(worktreeLock(commonDir(main)), () => {
+    ensureExcluded(main);
+    const repos = privateRepos(main);
     let tree = worktrees(main).find((t) => samePath(t.path, wt));
     const fresh = !tree;
     const made: string[] = []; // repos whose branch `id` this call created
@@ -279,6 +290,25 @@ export function land(set: string): Landed {
   return out;
 }
 
+// Unlinks every symlink and junction below wt that git does not track (ignored ones too: status never lists them): the link only, never its target.
+// `git worktree remove` deletes recursively and on Windows follows a junction: one into the set fails it half-way ("Directory not empty"), one out of it
+// empties the original. A tracked symlink stays: git knows it is a link. checkouts: "." + member paths. Keys unresolved: real() would follow the link.
+function unlinkUntracked(wt: string, checkouts: string[]): void {
+  const key = (p: string): string => process.platform === "win32" ? path.normalize(p).toLowerCase() : path.normalize(p);
+  const tracked = new Set(checkouts.flatMap((p) => git(path.join(wt, p), "ls-files", "-s", "-z").split("\0")
+    .filter((e) => e.startsWith("120000 ")).map((e) => key(path.join(wt, p, e.slice(e.indexOf("\t") + 1))))));
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isSymbolicLink()) { if (!tracked.has(key(p))) fs.unlinkSync(p); } // Node lists a junction as a symlink
+      else if (e.isDirectory() && e.name !== ".git") walk(p);
+    }
+  };
+  walk(wt);
+}
+
 // Members first, the outer last, never --force: git refuses a dirty checkout, and checking all of them first leaves no half-removed set behind a refusal.
 function removeSet(main: string, wt: string): void {
   const tree = worktrees(main).find((t) => samePath(t.path, wt));
@@ -287,6 +317,7 @@ function removeSet(main: string, wt: string): void {
   const nested = members(main, wt).sort((a, b) => b.length - a.length); // deepest first
   const unclean = [".", ...nested].filter((p) => dirty(path.join(wt, p)));
   if (unclean.length) throw new Error(`uncommitted changes in ${unclean.join(", ")}: commit first; nothing removed`);
+  unlinkUntracked(wt, [".", ...nested]);
   for (const p of nested) git(path.join(main, p), "worktree", "remove", path.join(wt, p));
   if (tree.locked !== null) git(main, "worktree", "unlock", wt);
   try { git(main, "worktree", "remove", wt); }
@@ -381,7 +412,7 @@ export function main(): void {
     if (command === undefined || arity[command] !== args.length) throw new UsageError(USAGE);
     const print = (value: unknown) => console.log(JSON.stringify(value));
     switch (command) {
-      case "create": console.log(create(project(), args[0]!, values.from)); break;
+      case "create": console.log(create(values.project ?? process.cwd(), args[0]!, values.from)); break;
       case "commit": {
         const out = commit(args[0]!, args[1]!);
         print(out);
@@ -413,7 +444,7 @@ export function hookMain(kind: string, payload: { name?: unknown; cwd?: unknown;
       return v;
     };
     if (kind === "create") {
-      console.log(create(projectMain(str(payload.cwd, "cwd")), str(payload.name, "name")));
+      console.log(create(str(payload.cwd, "cwd"), str(payload.name, "name")));
     } else if (kind === "remove") {
       const wt = str(payload.worktree_path, "worktree_path");
       const out = commit(wt, "chore(worktree): commit before the session leaves the worktree");

@@ -4,6 +4,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+None.
+
+### Fixed
+- `worktree_set create` (and `worker_run`, the Claude `WorktreeCreate` hook) put new sets under the home dir (`~/.agent-pm-kit/worktrees/<project>/<id>`), which filled the home drive; a set now goes to `<main checkout>/.worktrees/<id>`, from any dir of the project (sets never nest), and `create` adds `/.worktrees/` to the clone's `info/exclude` when git does not ignore it yet. The `worker.headless_root` setting is gone. Sets already elsewhere stay where they are; `commit`, `land`, `remove`, `prune` and doctor's inventory still take them.
+- `worktree_set remove` let `git worktree remove` follow an untracked junction on Windows: one into the set failed the removal half-way, one out of it emptied its target. It now unlinks every untracked symlink and junction in the set (the link only) before git deletes anything.
+
+### Action needed
+- A `worker.headless_root` value in `~/.agent-pm-kit/delegation-orchestrator/config.json` is now ignored: delete it. Existing sets under `~/.agent-pm-kit/worktrees` are not moved; remove them with `worktree_set remove` once landed.
+
 ## [0.1.34] - 2026-12-23
 
 ### Added

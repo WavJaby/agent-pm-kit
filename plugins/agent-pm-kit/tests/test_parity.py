@@ -815,13 +815,14 @@ class DocsLayout(unittest.TestCase):
             d = os.path.realpath(d)
             T = d.replace("\\", "/")
             for rel in ("main/.git/worktrees/w", "main/docs/.agent/plan", "main/sub/docs/.agent", "main/.git/modules/m", "wt/sub/src", "wt/src", "main/m/src",
-                        "bare.git/worktrees/b", "bw/src"):
+                        "bare.git/worktrees/b", "bw/src", "main/.git/worktrees/s", "main/.worktrees/s/src", "main/.worktrees/s/sub/src"):
                 os.makedirs(os.path.join(d, rel))
             for rel, text in (("wt/.git", f"gitdir: {T}/main/.git/worktrees/w\n"), ("main/m/.git", f"gitdir: {T}/main/.git/modules/m\n"),
-                              ("bw/.git", f"gitdir: {T}/bare.git/worktrees/b\n")):
+                              ("bw/.git", f"gitdir: {T}/bare.git/worktrees/b\n"), ("main/.worktrees/s/.git", f"gitdir: {T}/main/.git/worktrees/s\n")):
                 with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
                     f.write(text)
-            cases = [("wt/src", "main"), ("wt", "main"), ("wt/sub/src", "main/sub"), ("main/m/src", "main/m"), ("bw/src", "bw")]
+            cases = [("wt/src", "main"), ("wt", "main"), ("wt/sub/src", "main/sub"), ("main/m/src", "main/m"), ("bw/src", "bw"),
+                     ("main/.worktrees/s/src", "main"), ("main/.worktrees/s/sub/src", "main/sub")]  # a set below main (worktree_set) = one elsewhere
             js = self.node("[" + ",".join(f"p.projectRoot({json.dumps(os.path.join(d, c))})" for c, _ in cases) + "]")
             py = []
             prev = os.getcwd()
@@ -858,9 +859,11 @@ class DocsLayout(unittest.TestCase):
                     f.write(text)
                 git(repo, "add", name)
                 git(repo, "commit", "-q", "-m", "init")
-            for i, tree in enumerate((wt, plain, foreign)):
+            inner = os.path.join(main, ".worktrees", "s")  # a worktree_set set below main: same answers as wt
+            for i, tree in enumerate((wt, plain, foreign, inner)):
                 git(main, "worktree", "add", "-q", "-b", f"t{i}", tree)
             git(corpus, "worktree", "add", "-q", "-b", "t0", os.path.join(wt, "docs", ".agent"))
+            git(corpus, "worktree", "add", "-q", "-b", "t3", os.path.join(inner, "docs", ".agent"))
             docs_wt = os.path.join(main, ".worktrees", "x-docs")  # a corpus worktree outside any docs/.agent path -> the project owning the corpus
             git(corpus, "worktree", "add", "-q", "-b", "t1", docs_wt)
             os.makedirs(os.path.join(docs_wt, "plan", "deep"))
@@ -870,8 +873,10 @@ class DocsLayout(unittest.TestCase):
             os.makedirs(os.path.join(wt, "src"))
 
             want_ledger, want_lock = (norm(os.path.join(corpus, n)) for n in (".ledger.jsonl", ".ledger.lock"))
-            for cwd in (wt, os.path.join(wt, "src"), os.path.join(wt, "docs", ".agent")):
-                self.assertEqual(norm(_project.project_root(cwd)), norm(wt), cwd)
+            for tree in (wt, inner):
+                for cwd in (tree, os.path.join(tree, "docs", ".agent")):
+                    self.assertEqual(norm(_project.project_root(cwd)), norm(tree), cwd)
+            self.assertEqual(norm(_project.project_root(os.path.join(wt, "src"))), norm(wt))
             for cwd in (docs_wt, os.path.join(docs_wt, "plan", "deep")):
                 self.assertEqual(norm(_project.project_root(cwd)), norm(main), cwd)
             docs = _project.Path(wt) / "docs"
@@ -885,9 +890,9 @@ class DocsLayout(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     _project.project_root(tree)
 
-            roots = [wt, os.path.join(wt, "src"), plain, foreign, docs_wt, os.path.join(docs_wt, "plan", "deep")]
+            roots = [wt, os.path.join(wt, "src"), plain, foreign, docs_wt, os.path.join(docs_wt, "plan", "deep"), inner, os.path.join(inner, "docs", ".agent")]
             js = self.node("[" + ",".join(f"p.projectRoot({json.dumps(c)})" for c in roots) + "]")
-            self.assertEqual([norm(p) for p in js], [norm(wt), norm(wt), norm(main), norm(main), norm(main), norm(main)])
+            self.assertEqual([norm(p) for p in js], [norm(wt), norm(wt), norm(main), norm(main), norm(main), norm(main), norm(inner), norm(inner)])
             w = json.dumps(wt)
             got = self.node(f"[p.projectStateRoot({w}), p.projectStateRoot({json.dumps(main)}), p.docsPaths({w}).ledger, p.docsPaths({w}).ledgerLock, p.docsPaths({w}).optIn]")
             self.assertEqual([norm(p) for p in got], [norm(main), norm(main), want_ledger, want_lock, norm(os.path.join(wt, "docs", ".agent", ".project-docs"))])

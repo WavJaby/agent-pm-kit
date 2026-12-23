@@ -338,7 +338,7 @@ test("configuration hint, invalid brief and unknown run leave no worktrees or ru
   assert.equal((await f.wait("unknown-1")).code, 2);
   assert.equal(fs.existsSync(f.runs), false);
   assert.equal(fs.existsSync(f.ledger), false);
-  assert.equal(fs.existsSync(path.join(f.home, ".agent-pm-kit", "worktrees")), false);
+  assert.equal(fs.existsSync(path.join(f.project, ".worktrees")), false);
   assert.equal(f.git("worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
   assert.equal(f.git("branch", "--format=%(refname:short)"), "main");
 }));
@@ -442,7 +442,7 @@ test("success passes the exact brief and argv, commits the change and records di
   assert.equal(run.role, "implementer");
   assert.equal(run.branch, run.id);
   assert.equal(run.base, base);
-  assert.equal(real(run.worktree), real(path.join(f.home, ".agent-pm-kit", "worktrees", path.basename(f.project), run.id)));
+  assert.equal(real(run.worktree), real(path.join(f.project, ".worktrees", run.id)));
   assert.equal(result.status, "completed");
   assert.equal(result.exit, 0);
   assert.equal(result.session, CODEX_SESSION);
