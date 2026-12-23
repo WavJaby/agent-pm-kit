@@ -20,6 +20,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Removed
 - Per-quality benchmark prior weight (`route_pick.N0`, good 24 / fair 10 / poor 3): the pass-rate pick always used `N0_PRIOR` = 3, and the good/fair weights rested on an assumed transfer SD, never measured. `route_pick.prior` now returns `(z, label)`; `_prior_detail` and its unused effort flag and raw scores are gone.
 
+### Action needed
+None.
+
 ## [0.1.33] - 2026-12-22
 
 ### Added
