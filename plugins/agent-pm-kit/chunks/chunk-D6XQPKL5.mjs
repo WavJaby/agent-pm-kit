@@ -3,10 +3,10 @@ import {
   projectRoot,
   projectStateRoot,
   stateNotePath
-} from "./chunk-ODCDA5YS.mjs";
+} from "./chunk-JUWPWXLU.mjs";
 import {
   writeFileAtomic
-} from "./chunk-VAAM7KGE.mjs";
+} from "./chunk-UVTIYA2T.mjs";
 import {
   WORKER,
   parseBrief,
@@ -14,7 +14,7 @@ import {
   readHookEvent,
   role,
   stripSenderHeader
-} from "./chunk-5CMZVLPN.mjs";
+} from "./chunk-I4GEWSOI.mjs";
 
 // plugins/agent-pm-kit/lib/state-note.ts
 import fs from "node:fs";
@@ -110,4 +110,4 @@ export {
   mirrorStateNote,
   main
 };
-//# sourceMappingURL=chunk-LZTEVNOK.mjs.map
+//# sourceMappingURL=chunk-D6XQPKL5.mjs.map

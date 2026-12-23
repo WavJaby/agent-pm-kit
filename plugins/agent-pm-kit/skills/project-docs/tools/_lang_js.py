@@ -88,13 +88,13 @@ def _braces_close(body: Node) -> bool:
     return False
 
 
-def _verified(site: Node, bodies: list[Node]) -> bool:
+def _verified(site: Node, bodies: list[Node], braces: set[str] = _BRACES) -> bool:
     """A declaration that tree-sitter read with errors counts only when each body closes on its own and the header is error-free."""
     if not site.has_error:
         return True
     if not bodies:
         return False
-    if not all(_braces_close(b) if b.type in _BRACES else not (b.has_error or b.is_missing) for b in bodies):
+    if not all(_braces_close(b) if b.type in braces else not (b.has_error or b.is_missing) for b in bodies):
         return False
     skip = {b.id for b in bodies}
     stack = [site]
@@ -141,11 +141,25 @@ def _nodes(root: Node):
 
 
 class _Scan:
+    def _unwrap(self, node: Node | None) -> Node | None:
+        return _unwrap(node)
+
+    def _body(self, value: Node) -> Node | None:
+        if value.type in self._FUNCTIONS or value.type in self._CLASSES:
+            return value.child_by_field_name("body")
+        return value
+
     def __init__(self) -> None:
         self.entries: list[tuple] = []  # (owner, name, tags, kind, lineno, endlineno, body_lineno, doc)
         self.good: list[tuple[int, int]] = []  # keyed items: they cover error ranges they sit in
         self.errors: list[tuple[int, int]] = []  # ERROR nodes
         self.skipped: list[tuple[int, int]] = []  # damaged items that were not keyed: reported even inside a keyed container
+
+    _DECLS = _DECLS
+    _FUNCTIONS = _FUNCTIONS
+    _CLASSES = _CLASSES
+    _EXPORTED_VALUES = _EXPORTED_VALUES
+    _BRACES = _BRACES
 
     def container(self, node: Node, owner: str) -> None:
         for child in node.children:
@@ -176,22 +190,22 @@ class _Scan:
             for d in inner.children:
                 name = d.child_by_field_name("name")
                 if d.type == "variable_declarator" and name is not None and name.type == "identifier":
-                    out.append((owner, _text(name), (), _unwrap(d.child_by_field_name("value")), False))
+                    out.append((owner, _text(name), (), self._unwrap(d.child_by_field_name("value")), False))
             return out
-        if t in _DECLS or t in _EXPORTED_VALUES:  # `export default <value>` binds the anonymous name `default`
+        if t in self._DECLS or t in self._EXPORTED_VALUES:  # `export default <value>` binds the anonymous name `default`
             name = _text(inner.child_by_field_name("name")) or anon
             return [(owner, name, (), inner, False)] if name else []
         if t == "method_definition":
             return [(owner, _text(inner.child_by_field_name("name")), _tags(inner), inner, False)]
         if t == "field_definition":
-            return [(owner, _text(inner.child_by_field_name("property")), _tags(inner), _unwrap(inner.child_by_field_name("value")), False)]
+            return [(owner, _text(inner.child_by_field_name("property")), _tags(inner), self._unwrap(inner.child_by_field_name("value")), False)]
         if t == "pair":
-            return [(owner, _text(inner.child_by_field_name("key")), (), _unwrap(inner.child_by_field_name("value")), False)]
+            return [(owner, _text(inner.child_by_field_name("key")), (), self._unwrap(inner.child_by_field_name("value")), False)]
         if t == "expression_statement" and inner.named_child_count:
             expr = inner.named_children[0]
             if expr.type == "assignment_expression":
                 target = _target(expr.child_by_field_name("left"))
-                right = _unwrap(expr.child_by_field_name("right"))
+                right = self._unwrap(expr.child_by_field_name("right"))
                 if target is None or right is None:
                     return []
                 if right.type == "object" and expr.child_by_field_name("left").text == b"module.exports":
@@ -204,8 +218,8 @@ class _Scan:
         found = [b for b in self.bindings(site, inner, owner, anon) if b[1] is not None or b[4]]
         if not found:
             return not (site.has_error or site.is_error or site.is_missing)
-        bodies = [b for b in (_body(v) for _, _, _, v, _ in found if v is not None) if b is not None]
-        if site.has_error and not _verified(site, bodies):
+        bodies = [b for b in (self._body(v) for _, _, _, v, _ in found if v is not None) if b is not None]
+        if site.has_error and not _verified(site, bodies, self._BRACES):
             return False
         self.good.append(_rows(site))
         end = max((b.end_point.row + 1 for b in bodies), default=0) if site.has_error else _rows(site)[1]
@@ -214,15 +228,15 @@ class _Scan:
                 self.container(value, "")
                 continue
             kind, body_line = "attribute", None
-            if value is not None and value.type in _FUNCTIONS:
+            if value is not None and value.type in self._FUNCTIONS:
                 kind = "function"
-                body = _body(value)
+                body = self._body(value)
                 body_line = None if body is None else body.start_point.row + (2 if body.type == "statement_block" else 1)
-            elif value is not None and value.type in _CLASSES:
+            elif value is not None and value.type in self._CLASSES:
                 kind = "class"
             self.entries.append((o, name, tags, kind, _rows(site)[0], end, body_line, _doc_of(site) if n == 0 else None))
             if value is not None and (kind == "class" or value.type == "object"):
-                self.container(_body(value), qualify(o, name))
+                self.container(self._body(value), qualify(o, name))
         return True
 
 
@@ -265,10 +279,12 @@ def _ranges(rows) -> tuple[tuple[int, int], ...]:
 
 class JsBackend(Backend):
     name = "js"
+    _parser = _PARSER
+    _scan_cls = _Scan
 
     def _scan(self, text: str):
-        root = _PARSER.parse(text.encode("utf-8")).root_node
-        scan = _Scan()
+        root = self._parser.parse(text.encode("utf-8")).root_node
+        scan = self._scan_cls()
         scan.container(root, "")
         return root, scan
 
@@ -285,9 +301,9 @@ class JsBackend(Backend):
         return _ranges(rows | {r for a, b in scan.skipped for r in range(a, b + 1)})
 
     def strip(self, text: str, cuts: list[Cut]) -> str:
-        root = _PARSER.parse(text.encode("utf-8")).root_node
+        root = self._parser.parse(text.encode("utf-8")).root_node
         return strip_block_docs(text, cuts, (n for n in _nodes(root) if _is_doc(n)))
 
     def shape(self, text: str) -> str:
-        root = _PARSER.parse(text.encode("utf-8")).root_node
+        root = self._parser.parse(text.encode("utf-8")).root_node
         return repr([n.text for n in _nodes(root) if not n.child_count and not _is_doc(n)])

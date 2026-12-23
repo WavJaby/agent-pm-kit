@@ -11,7 +11,7 @@ import {
   stateRoot,
   unreportedHookErrors,
   uvRun
-} from "./chunk-ODCDA5YS.mjs";
+} from "./chunk-JUWPWXLU.mjs";
 import {
   CAP_ROWS
 } from "./chunk-OTSJPZ26.mjs";
@@ -21,27 +21,27 @@ import {
   effective,
   family,
   forFamily
-} from "./chunk-YP7NMHX5.mjs";
+} from "./chunk-IBXOHYV3.mjs";
 import {
   pluginRoot
 } from "./chunk-A2FJXY6R.mjs";
 import {
   toolArgv
-} from "./chunk-QPRYKG7W.mjs";
+} from "./chunk-DBTIKLNY.mjs";
 import {
   NOTE_MAX,
   fitRules,
   nativeRuleFiles,
   preSplit,
   workerRules
-} from "./chunk-IGC7ZAJI.mjs";
+} from "./chunk-74EZTOT7.mjs";
 import {
   claudeImported,
   claudePreSplitImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "./chunk-L4I65BMM.mjs";
+} from "./chunk-7GRMYZ55.mjs";
 import {
   WORKER,
   addContext,
@@ -50,7 +50,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "./chunk-5CMZVLPN.mjs";
+} from "./chunk-I4GEWSOI.mjs";
 
 // plugins/agent-pm-kit/lib/session-note.ts
 import { spawnSync } from "node:child_process";
@@ -232,4 +232,4 @@ export {
   workerNote,
   main
 };
-//# sourceMappingURL=chunk-Q63PDAEQ.mjs.map
+//# sourceMappingURL=chunk-YCF5HHI2.mjs.map

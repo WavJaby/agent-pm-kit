@@ -111,6 +111,12 @@ private static final int MAX_RETRIES = 3;
 - Not keyed: statements inside bodies, destructured bindings, values wrapped in a call (`Object.freeze({...})`), IIFEs, `exports[expr]`, assignments to targets other than `exports`, `module.exports`, `X.prototype`.
 - Damaged declaration: keyed only when its body braces close on their own and its header is error-free. Otherwise its lines are `PARTIAL` in `stale` and its marker stays in source. A damaged `export { x as null }` declares no key: only its line is partial.
 
+### TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`; `tools/_lang_ts.py`)
+
+- Subclasses `JsBackend` (`_lang_js.py`) using `tree-sitter-typescript` (`language_typescript` for `.ts`/`.mts`/`.cts`, `language_tsx` for `.tsx`); shares JSDoc, CommonJS, collision and `PARTIAL` rules.
+- TS-only declarations keyed: `interface` (`Interface.prop`, `Interface.method`), `type` alias, `enum` (`Enum.Member`), `namespace`/`module` (`Ns.member`), `abstract` classes and members, `public_field_definition`, and `.d.ts` ambient (`declare ...`) declarations.
+- Overload signatures (`function_signature`, `method_signature`) are dropped when an implementation with the same `(owner, name, tags)` exists (inheriting the first overload's JSDoc when the implementation has none), and keyed normally when bodiless (interfaces, `.d.ts`).
+
 ## Lookup: which notes a file gets
 
 Read hook (`hooks/notes-context-core.ts#record`; `notesProject` and `indexKey` in `lib/paths.ts`), per source file:
@@ -203,7 +209,7 @@ A project whose `.notes-hashes.json` or index still holds dotted keys (`src.a.b.
 
 `tools/_lang.py` is the `Backend` contract:
 
-- `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (C, Rust and JavaScript report skipped syntax through `partial`; JavaScript never raises).
+- `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (C, Rust, JavaScript and TypeScript report skipped syntax through `partial`; JavaScript and TypeScript never raise).
 - `partial(text)`: line ranges that `parse` skipped.
 - `strip(text, cuts)`: removes the note half of each doc block, keeps the human half.
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.

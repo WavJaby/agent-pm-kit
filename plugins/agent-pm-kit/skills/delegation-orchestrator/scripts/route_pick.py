@@ -18,8 +18,7 @@ from quota_lib import OWN_MIN_N  # noqa: F401 - re-exported for pick/board calle
 HARNESS_OF = {"claude": "claude-code", "gpt": "codex", "gemini": "antigravity"}
 PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigravity"}
 FREE_POLICIES = ("burn", "unlimited")
-N0 = {"good": 24, "fair": 10, "poor": 3, "none": 0}
-N0_PRIOR = 3  # weight of a poor prior in P = (N0_PRIOR * p0 + pass) / (N0_PRIOR + pass + fail)
+N0_PRIOR = 3  # benchmark prior weight in own results, P = (N0_PRIOR * p0 + pass) / (N0_PRIOR + pass + fail); = 4 / tau^2 - 1 at p 0.5, assumed board-to-task logit SD tau 1.0 (unmeasured)
 N0_COST = 3  # Existing calibration: benchmark cost carries the weight of three own tasks in log space.
 N0_WALL = 1  # Within-pair log-wall variance / prior-error variance = 1.13 / 1.31 = 0.86, rounded (175 walls, 2026-12-13).
 P_REF = 0.9  # assumed pass rate of the kind's fallback cell
@@ -114,25 +113,22 @@ def no_prior(view, kind):
     return not kp or not any(view["tabs"].get(x["id"]) for x in kp.get("sources", []))
 
 
-def _prior_detail(view, kind, cell):
-    """-> z, prior weight, label, effort-measured flag and raw scores by contributing source."""
+def prior(view, kind, cell):
+    """-> (z, label) of cell in kind; board sources, fallback sources, vendor floor, then none.
+    No weight here: every prior weighs N0_PRIOR (no proxy quality grade is measured)."""
     if no_prior(view, kind):
-        return 0.0, N0["none"], "none", False, {}
+        return 0.0, "none"
     kp = view["kind_proxy"][kind]
     z, exact, used = _mix(view, kp["sources"], cell)
     if used:
-        scores = {sid: _lookup(view.get("scores", {}).get(sid, {}), cell)[0] for sid in used}
-        scores = {sid: score for sid, score in scores.items() if score is not None}
-        return z, N0[kp["quality"] if exact else "poor"], "+".join(used) + ("" if exact else "~"), exact, scores
-    z, exact, used = _mix(view, kp.get("fallback", []), cell)
+        return z, "+".join(used) + ("" if exact else "~")
+    z, _exact, used = _mix(view, kp.get("fallback", []), cell)
     if used:
-        scores = {sid: _lookup(view.get("scores", {}).get(sid, {}), cell)[0] for sid in used}
-        scores = {sid: score for sid, score in scores.items() if score is not None}
-        return z, N0["poor"], "fallback:" + "+".join(used), exact, scores
+        return z, "fallback:" + "+".join(used)
     low = [v for x in kp["sources"] + kp.get("fallback", []) for c, v in view["tabs"].get(x["id"], {}).items() if vendor(c[0]) == vendor(cell[0])]
     if low:
-        return min(low), N0["poor"], "unscored", False, {}
-    return 0.0, N0["none"], "none", False, {}
+        return min(low), "unscored"
+    return 0.0, "none"
 
 
 def _source_scores(view, cell):
@@ -144,11 +140,6 @@ def _source_scores(view, cell):
             scores[source] = score
             measured = measured or exact
     return scores, measured
-
-
-def prior(view, kind, cell):
-    """-> (z, n0, label) of cell in kind; board sources, fallback sources, vendor floor, then none."""
-    return _prior_detail(view, kind, cell)[:3]
 
 
 # ---- observations & costs -----------------------------------------------------------------------------------------
@@ -294,12 +285,12 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
 
     plans = fits.get("plans", {})
     wall_prior, wall_by_pair = wall if wall is not None else (None, {})
-    fallback_z = _prior_detail(bench, kind, fallback)[0]
+    fallback_z = prior(bench, kind, fallback)[0]
     by_cell, by_model = {}, {}
     for cell, meta in cells.items():
         model, effort, harness = cell
         passed, failed = own.get((cell, kind), (0.0, 0.0))
-        prior_z, _n0, source, _source_effort, _prior_scores = _prior_detail(bench, kind, cell)
+        prior_z, source = prior(bench, kind, cell)
         source_scores, measured_effort = _source_scores(bench, cell)
         p0 = sig(math.log(P_REF / (1.0 - P_REF)) + prior_z - fallback_z)
         probability = fuse(p0, N0_PRIOR, (passed, passed + failed))

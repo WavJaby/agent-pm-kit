@@ -7,20 +7,20 @@ import {
   projectRoot,
   projectStateRoot,
   stateRoot
-} from "./chunk-ODCDA5YS.mjs";
+} from "./chunk-JUWPWXLU.mjs";
 import {
   generate
-} from "./chunk-PHIETHYF.mjs";
+} from "./chunk-KAGPQ25E.mjs";
 import {
   effective
-} from "./chunk-YP7NMHX5.mjs";
+} from "./chunk-IBXOHYV3.mjs";
 import {
   locked
-} from "./chunk-VAAM7KGE.mjs";
+} from "./chunk-UVTIYA2T.mjs";
 import {
   cliTranscriptPath,
   escalationsSince
-} from "./chunk-5CMZVLPN.mjs";
+} from "./chunk-I4GEWSOI.mjs";
 
 // plugins/agent-pm-kit/lib/worktree-set.ts
 import { spawnSync } from "node:child_process";
@@ -302,6 +302,16 @@ async function readAgyOutcome(dir, run2) {
     missingCompletionError: "missing result event"
   };
 }
+function workerEnv(run2, strip = /* @__PURE__ */ new Set()) {
+  const env = { ...process.env };
+  const win = process.platform === "win32";
+  for (const key of Object.keys(env)) {
+    const norm = win ? key.toUpperCase() : key;
+    if (norm === "AGENT_PM_KIT_WORKER" || norm.startsWith("T3CODE_") || strip.has(norm)) delete env[key];
+  }
+  env.AGENT_PM_KIT_WORKER = run2.id;
+  return env;
+}
 var CLAUDE_STRIP_ENV = /* @__PURE__ */ new Set([
   "CLAUDECODE",
   "CLAUDE_EFFORT",
@@ -317,18 +327,11 @@ var CLAUDE_STRIP_ENV = /* @__PURE__ */ new Set([
   "CLAUDE_CODE_MESSAGING_TOKEN",
   "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
   "CLAUDE_AGENT_SDK_VERSION",
-  "CLAUDE_CONFIG_DIR",
-  "AGENT_PM_KIT_WORKER"
+  "CLAUDE_CONFIG_DIR"
 ]);
 function claudeEnv(run2) {
-  const env = { ...process.env };
-  const win = process.platform === "win32";
-  for (const key of Object.keys(env)) {
-    const norm = win ? key.toUpperCase() : key;
-    if (CLAUDE_STRIP_ENV.has(norm) || norm.startsWith("T3CODE_")) delete env[key];
-  }
+  const env = workerEnv(run2, CLAUDE_STRIP_ENV);
   if (run2.account?.cfg) env.CLAUDE_CONFIG_DIR = run2.account.cfg;
-  env.AGENT_PM_KIT_WORKER = run2.id;
   return env;
 }
 function claudeBaseArgs(run2) {
@@ -422,7 +425,7 @@ var HARNESS_TABLE = {
     injectsWorkerNote: true,
     injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_CODEX", "codex"),
-    env: () => ({ ...process.env }),
+    env: (run2) => workerEnv(run2),
     startArgs: (dir, run2) => [...codexCommonArgs(dir, run2), "-C", run2.cwd, "-"],
     resumeArgs: (dir, run2, session) => [...codexCommonArgs(dir, run2), "resume", session, "-"],
     readOutcome: readCodexOutcome
@@ -433,7 +436,7 @@ var HARNESS_TABLE = {
     injectsWorkerNote: false,
     injectsWorktreeNote: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_AGY", "agy"),
-    env: () => ({ ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
+    env: (run2) => ({ ...workerEnv(run2), AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
     startArgs: (_dir, run2) => agyBaseArgs(run2),
     resumeArgs: (_dir, run2, session) => [...agyBaseArgs(run2), "--conversation", session],
     readOutcome: readAgyOutcome
@@ -862,4 +865,4 @@ export {
   main,
   hookMain
 };
-//# sourceMappingURL=chunk-ECXXEH2C.mjs.map
+//# sourceMappingURL=chunk-BL2SAKB4.mjs.map

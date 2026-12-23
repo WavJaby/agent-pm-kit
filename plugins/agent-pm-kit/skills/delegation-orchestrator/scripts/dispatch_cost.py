@@ -20,7 +20,8 @@ Stages of one worker run (analyze), per response in order; a work write = Edit /
   W  no write, after the last G (no G: after the last work write)
   T  no write, before that point, a shell call matching cost.test_re
   E  the rest after the first work write
-Anomalies: no Gate: line (implementer / tester); no gate call (after a write); gate responses > cost.gate_responses_n; whole Read > cost.read_chars_n; tool output > cost.output_max_k K tokens; a command key run >= cost.repeat_n times with mean length >= cost.repeat_min_n.
+Anomalies: no Gate: line (implementer / tester); no gate call (after a write); gate responses > cost.gate_responses_n; whole Read > cost.read_chars_n; tool output > cost.output_max_k K tokens; a command key run >= cost.repeat_n times with mean length >= cost.repeat_min_n;
+  a file + range Read again in a later response with no write to it between, >= cost.reread_n times; a whole Read of a file the brief's `Nodes:` line names a `#` id in (the intake gave its span).
 Top results: the cost.top_n largest tool results; est re-read = chars / CHARS_PER_TOKEN x later responses. Notes: `Now: <phrase>` lines of the responses (never a stage input).
 
 Reads: <project>/docs/.agent/.ledger.jsonl (--cwd's project; a worktree reads its main checkout's), <cfg>/projects/**/*.jsonl (via quota_lib.load_usage), <state>/session-acct.jsonl, --transcript FILE
@@ -43,7 +44,7 @@ import quota_lib as q  # noqa: E402
 import quota_parse as qp  # noqa: E402
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill: the ledger's one reader and path (appended: this dir's modules win)
-from _project import ledger_path, project_root, read_ledger  # noqa: E402
+from _project import brief_nodes, ledger_path, project_root, read_ledger  # noqa: E402
 
 SKILL = "delegation-orchestrator"
 DISPATCH_TOOLS = ("Agent", "mcp__t3-code__delegate_task")  # the dispatch-log hook's matcher (lib/dispatch-log.ts)
@@ -62,7 +63,7 @@ NOW_RE = re.compile(r"^Now: (.+?)\s*$", re.M)
 CHARS_PER_TOKEN = 2.8
 PARTS = ("A", "C1", "I", "D")  # dispatch-row parts with token sums (quota_report reads them)
 STAGES = ("I", "E", "T", "G", "W")
-COST_KEYS = ("gate_responses_n", "read_chars_n", "repeat_n", "repeat_min_n", "output_max_k", "top_n", "test_re")  # config cost.<key>
+COST_KEYS = ("gate_responses_n", "read_chars_n", "repeat_n", "reread_n", "repeat_min_n", "output_max_k", "top_n", "test_re")  # config cost.<key>
 UUID8_RE = re.compile(r'"(?:uuid|promptId)":"([0-9a-f]{8})')
 
 
@@ -130,14 +131,14 @@ def norm(p):
 
 
 def state_notes(brief):
-    """Normalised paths the brief names as its state note: absolute, or relative to the worker's checkout (matched as a path suffix, is_note)."""
+    """Normalised paths the brief names as its state note: absolute, or relative to the worker's checkout (matched as a path suffix, path_in)."""
     return {norm((m.group(1) or m.group(2)).rstrip(".")) for m in STATE_NOTE_RE.finditer(brief or "")}
 
 
-def is_note(target, notes):
-    """True when a write target is one of the brief's state notes (an absolute one equal, a relative one its trailing path)."""
+def path_in(target, paths):
+    """True when target is one of the normalised paths (an absolute one equal, a relative one its trailing path)."""
     p = norm(target)
-    return any(p == n or p.endswith(os.sep + n) for n in notes)
+    return any(p == n or p.endswith(os.sep + n) for n in paths)
 
 
 def _scratch(target, cwd):
@@ -159,8 +160,9 @@ def _chars(content):
 
 def _responses(path):
     """One Claude transcript -> (first record epoch, [response], {tool_use id: result chars}).
-    A response = the records sharing (message id, requestId), as quota_parse dedupes: usage from its first record, content blocks from all of them."""
-    first, rs, by_key, chars = None, [], {}, {}
+    A response = the records sharing (message id, requestId), as quota_parse dedupes: usage from its first record, content blocks from all of them.
+    A tool_use block logged in several records (same tool_use id) counts once, in the response of its first record."""
+    first, rs, by_key, chars, seen = None, [], {}, {}, set()
     for o, _ in _records(path, lambda line: True):
         t = _epoch(o.get("timestamp"))
         if first is None and t is not None:
@@ -180,6 +182,11 @@ def _responses(path):
             rs.append(by_key[key])
         for b in _blocks(o):
             if b.get("type") == "tool_use":
+                uid = b.get("id")
+                if uid is not None:
+                    if uid in seen:
+                        continue
+                    seen.add(uid)
                 by_key[key]["tools"].append((b.get("id"), b.get("name") or "", b.get("input") or {}))
             elif b.get("type") == "text":
                 by_key[key]["text"].append(b.get("text") or "")
@@ -190,7 +197,7 @@ def _work_write(r, notes):
     for _, name, inp in r["tools"]:
         if _short(name) in WRITE_TOOLS:
             target = inp.get("file_path") or inp.get("notebook_path")
-            if isinstance(target, str) and (_scratch(target, r["cwd"]) or is_note(target, notes)):
+            if isinstance(target, str) and (_scratch(target, r["cwd"]) or path_in(target, notes)):
                 continue
             return True
         if name in SHELL_TOOLS and COMMIT_RE.search(str(inp.get("command") or "")):
@@ -293,9 +300,40 @@ def _target(inp):
     return " ".join(str(inp.get("pattern") or inp.get("command") or "").split())[:40]
 
 
+def _shown(p, cwd):
+    """A path for an anomaly line: relative to the run's cwd when under it, else as logged."""
+    if cwd and os.path.isabs(p):
+        try:
+            rel = os.path.relpath(p, cwd)
+        except ValueError:  # another drive
+            return p
+        if not rel.startswith(".."):
+            return rel.replace(os.sep, "/")
+    return p
+
+
+def _rereads(rs):
+    """{shown path: n} of Reads repeating an earlier response's Read of the same file and range (offset, limit; None = whole) with no write to the file in between.
+    A repeat inside one response is not a re-read (parallel calls share one prompt)."""
+    first, n = {}, collections.Counter()  # first: norm path -> {(offset, limit): response index}
+    for k, r in enumerate(rs):
+        for _, name, inp in r["tools"]:
+            target = inp.get("file_path") or inp.get("notebook_path")
+            if not isinstance(target, str):
+                continue
+            if _short(name) in WRITE_TOOLS:
+                first.pop(norm(target), None)
+            elif _short(name) == "Read":
+                seen = first.setdefault(norm(target), {})
+                k0 = seen.setdefault((inp.get("offset"), inp.get("limit")), k)
+                if k0 < k:
+                    n[_shown(target, r["cwd"])] += 1
+    return n
+
+
 def analyze(path, brief, cfg):
     """One worker transcript -> {role, gate, model, resp, total, stages {I,E,T,G,W: _agg or None}, wall_I, anoms [str], top [str], notes [str]}.
-    brief = the brief text (Gate:, Role:, State note lines); cfg = cost_cfg(). wall_I = first record to the first write (None: no write)."""
+    brief = the brief text (Gate:, Role:, State note, Nodes: lines); cfg = cost_cfg(). wall_I = first record to the first write (None: no write)."""
     first, rs, chars = _responses(path)
     notes, gate, role = state_notes(brief), _line_value(GATE_RE, brief), q.role_of(brief)
     lab = _labels(rs, notes, gate, cfg["test_re"])
@@ -313,6 +351,12 @@ def analyze(path, brief, cfg):
     whole = [1 for r in rs for i, name, inp in r["tools"] if _short(name) == "Read" and "offset" not in inp and "limit" not in inp and chars.get(i, 0) > cfg["read_chars_n"]]
     if whole:
         anoms.append(f"whole read > {cfg['read_chars_n']} ch x{len(whole)}")
+    rereads = _rereads(rs)
+    anoms += [f"re-read {p} x{n}" for p, n in rereads.items() if n >= cfg["reread_n"]]
+    spans = {norm(n.split("#", 1)[0]) for n in brief_nodes(brief or "") if "#" in n}  # path#Symbol / doc#Section: intake printed a read: span for it
+    wide = collections.Counter(_shown(inp["file_path"], r["cwd"]) for r in rs for _, name, inp in r["tools"]
+                               if _short(name) == "Read" and isinstance(inp.get("file_path"), str) and "offset" not in inp and "limit" not in inp and path_in(inp["file_path"], spans))
+    anoms += [f"whole read where span given {p} x{n}" for p, n in wide.items()]
     limit = cfg["output_max_k"] * 1000 * CHARS_PER_TOKEN  # chars
     big = [(chars[i], k) for k, r in enumerate(rs) for i, _, _ in r["tools"] if chars.get(i, 0) > limit]
     if big:

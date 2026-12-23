@@ -2,7 +2,7 @@ import {
   __export,
   home,
   hookError
-} from "./chunk-ODCDA5YS.mjs";
+} from "./chunk-JUWPWXLU.mjs";
 
 // plugins/agent-pm-kit/lib/platform/types.ts
 var PLATFORM_NAMES = ["claude", "codex", "antigravity"];
@@ -1714,4 +1714,4 @@ export {
   latestAgentDispatches,
   configDir2 as configDir
 };
-//# sourceMappingURL=chunk-5CMZVLPN.mjs.map
+//# sourceMappingURL=chunk-I4GEWSOI.mjs.map

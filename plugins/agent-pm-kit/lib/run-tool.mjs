@@ -43,7 +43,7 @@ var DOCS_TABLE = Object.freeze({
   ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"]
   // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd
 });
-var SOURCE_SUFFIXES = Object.freeze([".py", ".java", ".rs", ".c", ".h", ".js", ".mjs", ".cjs"]);
+var SOURCE_SUFFIXES = Object.freeze([".py", ".java", ".rs", ".c", ".h", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx"]);
 
 // plugins/agent-pm-kit/lib/run-tool.mjs
 function uv() {

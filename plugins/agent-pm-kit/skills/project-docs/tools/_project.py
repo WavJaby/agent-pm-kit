@@ -371,12 +371,15 @@ def project_root(cwd: Path | None = None) -> Path | None:
     """The project root of cwd (default: the process cwd); None when no marker is above it. Twin: paths.ts projectRoot.
     The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout (cwd mapped to the same relative dir there).
     Except a worktree whose docs/.agent is a worktree of the main docs/.agent's repo: own content, so the worktree is the root (state: project_state_root).
-    Any other docs/.agent in a linked worktree (plain dir, foreign repo) is never read: refused (SystemExit), its contents belong in the main corpus."""
+    Any other docs/.agent in a linked worktree (plain dir, foreign repo) is never read: refused (SystemExit), its contents belong in the main corpus.
+    A linked worktree of the corpus repo itself at any path (e.g. <proj>/.worktrees/<x>-docs): its main checkout is <proj>/docs/.agent -> the project owning that corpus."""
     cwd = Path(cwd if cwd is not None else Path.cwd()).resolve()  # the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var)
     corpus, repo, project = ROOT_MARKERS
     git = _find_root((repo,), None, cwd)  # the nearest .git that is not the corpus's own
     start = cwd
     if git is not None and (main := main_checkout(git)) != git:
+        if _private_repo(main):
+            return project_root(main)  # main is excluded from its own walk -> no loop
         if own := _find_root((corpus,), git, cwd):
             theirs = main / own.relative_to(git) / "docs" / PRIVATE
             if same_repo(own / "docs" / PRIVATE, theirs):

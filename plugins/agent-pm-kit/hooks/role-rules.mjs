@@ -2,7 +2,7 @@
 import {
   hookError,
   stateRoot
-} from "../chunks/chunk-ODCDA5YS.mjs";
+} from "../chunks/chunk-JUWPWXLU.mjs";
 import {
   pluginRoot
 } from "../chunks/chunk-A2FJXY6R.mjs";
@@ -11,13 +11,13 @@ import {
   audienceRules,
   fitRules,
   preSplit
-} from "../chunks/chunk-IGC7ZAJI.mjs";
+} from "../chunks/chunk-74EZTOT7.mjs";
 import {
   claudeImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "../chunks/chunk-L4I65BMM.mjs";
+} from "../chunks/chunk-7GRMYZ55.mjs";
 import {
   WORKER,
   addContext,
@@ -25,7 +25,7 @@ import {
   readHookEvent,
   role,
   sticky
-} from "../chunks/chunk-5CMZVLPN.mjs";
+} from "../chunks/chunk-I4GEWSOI.mjs";
 
 // plugins/agent-pm-kit/lib/role-rules.ts
 function main(entryUrl, platform) {

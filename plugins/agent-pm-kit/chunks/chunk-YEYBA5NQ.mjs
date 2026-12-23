@@ -9,15 +9,15 @@ import {
   projectRoot,
   stateOn,
   uvRun
-} from "./chunk-ODCDA5YS.mjs";
+} from "./chunk-JUWPWXLU.mjs";
 import {
   acquire,
   release
-} from "./chunk-VAAM7KGE.mjs";
+} from "./chunk-UVTIYA2T.mjs";
 import {
   runTool,
   runToolBounded
-} from "./chunk-QPRYKG7W.mjs";
+} from "./chunk-DBTIKLNY.mjs";
 import {
   KIND_LINE,
   NODES_LINE,
@@ -30,7 +30,7 @@ import {
   readHookEvent,
   role,
   sticky
-} from "./chunk-5CMZVLPN.mjs";
+} from "./chunk-I4GEWSOI.mjs";
 
 // plugins/agent-pm-kit/lib/dispatch-log.ts
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -78,6 +78,11 @@ function routingInput(p, ts = Date.now()) {
     cwd: p.cwd ?? process.cwd(),
     id: dispatchId(p) ?? void 0
   };
+}
+function lookupCall(p) {
+  if (p.tool?.kind !== "dispatch-native") return false;
+  const type = p.tool.input?.subagent_type;
+  return !ROLE_LINE.test(briefText(p)) && !(typeof type === "string" && type.startsWith("agent-pm-kit:"));
 }
 function dispatchId(p) {
   if (p.tool?.kind === "dispatch-native") {
@@ -278,6 +283,7 @@ async function briefWarnings(root, text) {
   const allNodes = rawNodes?.split(NODES_SEP).filter(Boolean) ?? [];
   const first = allNodes[0];
   if (rawNodes !== void 0 && !first) out.push("Nodes: has no first item; this dispatch row will have no item to validate.");
+  if (first && !allNodes.some((n) => n.includes("#"))) out.push(`Nodes names no \`path#Symbol\` or \`doc#Section\`: run \`${uvRun(TOOLS.docsGraphPy, `around ${first}`)}\` and add the part the worker will read.`);
   if (!first || !root) return out.join("\n");
   const ids = allNodes.slice(1).filter((n) => n.includes("#"));
   const r = await runToolBounded(STATE, ["context", "--work", first, ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });
@@ -401,7 +407,7 @@ async function record(event, obj, ts = (/* @__PURE__ */ new Date()).toISOString(
 async function runMode(mode, platform) {
   if (mode !== "stop" && mode !== "post-tool" && mode !== "pre-tool") throw new Error(`unknown mode ${mode}`);
   const p = readHookEvent(platform);
-  if (role(p) !== PM) return;
+  if (role(p) !== PM || lookupCall(p)) return;
   if (mode === "pre-tool") {
     if (p.tool?.kind !== "dispatch-native" && p.tool?.kind !== "dispatch-t3") return;
     const root = projectRoot(p.cwd ?? process.cwd());
@@ -475,4 +481,4 @@ export {
   record,
   main
 };
-//# sourceMappingURL=chunk-VBIGYGTL.mjs.map
+//# sourceMappingURL=chunk-YEYBA5NQ.mjs.map

@@ -4,18 +4,18 @@ import {
   findRoot,
   hookError,
   projectRoot
-} from "./chunk-ODCDA5YS.mjs";
+} from "./chunk-JUWPWXLU.mjs";
 import {
   NOTE_MAX,
   fitRules
-} from "./chunk-IGC7ZAJI.mjs";
+} from "./chunk-74EZTOT7.mjs";
 import {
   addContext,
   dispatchedPlatform,
   readHookEvent,
   role,
   sticky
-} from "./chunk-5CMZVLPN.mjs";
+} from "./chunk-I4GEWSOI.mjs";
 
 // plugins/agent-pm-kit/lib/project-rules.ts
 import fs from "node:fs";
@@ -211,4 +211,4 @@ export {
   hook,
   main
 };
-//# sourceMappingURL=chunk-PHIETHYF.mjs.map
+//# sourceMappingURL=chunk-KAGPQ25E.mjs.map

@@ -7,16 +7,16 @@ import {
   stateNotePath,
   stateRoot,
   uvRun
-} from "./chunk-ODCDA5YS.mjs";
+} from "./chunk-JUWPWXLU.mjs";
 import {
   pluginRoot
 } from "./chunk-A2FJXY6R.mjs";
 import {
   runToolBounded
-} from "./chunk-QPRYKG7W.mjs";
+} from "./chunk-DBTIKLNY.mjs";
 import {
   NOTE_MAX
-} from "./chunk-IGC7ZAJI.mjs";
+} from "./chunk-74EZTOT7.mjs";
 import {
   WORKER,
   addContext,
@@ -27,7 +27,7 @@ import {
   role,
   sticky,
   stripSenderHeader
-} from "./chunk-5CMZVLPN.mjs";
+} from "./chunk-I4GEWSOI.mjs";
 
 // plugins/agent-pm-kit/lib/intake.ts
 import { spawnSync } from "node:child_process";
@@ -251,4 +251,4 @@ export {
   intakeBlock,
   main
 };
-//# sourceMappingURL=chunk-2VHKIZ7Q.mjs.map
+//# sourceMappingURL=chunk-AM3P675U.mjs.map
