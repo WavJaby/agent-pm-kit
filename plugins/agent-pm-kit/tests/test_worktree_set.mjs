@@ -315,6 +315,7 @@ test("remove unlinks ignored links in and out of the set, never their targets", 
     const outside = path.join(home, "outside");
     edit(outside, "keep.txt", "original\n");
     const type = process.platform === "win32" ? "junction" : "dir"; // a junction: the link kind git's delete follows
+    fs.appendFileSync(path.join(project, ".git/info/exclude"), "/node_modules\n/vendored\n"); // POSIX: `/x/` never matches a symlink x, the set would be dirty
     fs.symlinkSync(path.join(wt, "docs"), path.join(wt, "node_modules"), type); // into the set, ignored: status stays clean
     fs.symlinkSync(outside, path.join(wt, "vendored"), type); // out of the set, ignored
     fs.symlinkSync(outside, path.join(wt, "docs/.agent/.ledger.lock"), type); // in a member
