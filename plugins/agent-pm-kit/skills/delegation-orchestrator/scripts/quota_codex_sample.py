@@ -7,6 +7,7 @@ Default: one active read of account/rateLimits/read through `codex app-server` (
 A failed read (cannot start, timeout, not signed in, error reply, no codex 5h/7d window): no row, one stderr line, exit 1; quota_sample retries at its cadence. No passive fallback.
 --backfill: one row per change of reading in every plain rollout, at that reading's time (t = read_t). It needs --log: a backfill never targets the default log.
 Row fields: t, platform, acct, read_t, then the quota_lib QUOTAS fields (used5, reset5, used7, reset). A window the reading lacks, or whose reset is at or before now, is None (an old window).
+Live rows also: banked = sorted expiry times (epoch s) of the available full resets (rateLimitResetCredits, resetType codexRateLimits: weekly + 5 h), banked_at = read_t; absent when the reply has no readable credit list, [] = none.
 
 Reads: codex app-server over stdio (network: the Codex backend, through the sign-in in $CODEX_HOME/auth.json; the call makes no model call); $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl (--backfill only)
 Writes: with --write, appends rows to the usage log (default <state>/usage-log.jsonl)
@@ -36,15 +37,32 @@ def codex_argv():
     return [path, "app-server"]
 
 
-def codex_row(t, read_t, windows, now):
-    """-> usage-log row. windows: {quota: (used_percent, resets_at)}; a window the reading lacks, or whose reset is at or before now, is None (an old window)."""
+def codex_row(t, read_t, windows, now, banked=None):
+    """-> usage-log row. windows: {quota: (used_percent, resets_at)}; a window the reading lacks, or whose reset is at or before now, is None (an old window). banked None = not read: no bank fields."""
     row = {"t": int(t), "platform": "codex", "acct": q.CODEX_ACCT, "read_t": int(read_t)}
     for quota, (used_key, reset_key) in q.QUOTAS.items():
         used, reset = windows.get(quota, (None, None))
         if reset is None or reset <= now:
             used, reset = None, None
         row[used_key], row[reset_key] = used, reset
+    if banked is not None:
+        row["banked"], row["banked_at"] = banked, int(read_t)
     return row
+
+
+def banked_of(result, now):
+    """account/rateLimits/read result -> sorted expiries (epoch s) of available, unexpired codexRateLimits (full: weekly + 5 h) credits; None when the reply has no readable list.
+    credits null with availableCount 0 is a read of none -> []."""
+    rc = result.get("rateLimitResetCredits") if isinstance(result, dict) else None
+    if not isinstance(rc, dict):
+        return None
+    credits = rc.get("credits")
+    if credits is None:
+        return [] if rc.get("availableCount") == 0 else None
+    if not isinstance(credits, list):
+        return None
+    return sorted(int(c["expiresAt"]) for c in credits if isinstance(c, dict) and c.get("status") == "available" and c.get("resetType") == "codexRateLimits"
+                  and isinstance(c.get("expiresAt"), (int, float)) and c["expiresAt"] > now)
 
 
 def backfill_rows(root):
@@ -150,7 +168,7 @@ def exchange(argv, root, bound):
         _send(proc, {"id": ID_INIT, "method": "initialize", "params": {"clientInfo": {"name": "quota-sample", "version": "1"}}})
         _reply(lines, tail, ID_INIT, deadline, bound)
         _send(proc, {"method": "initialized"})
-        _send(proc, {"id": ID_READ, "method": "account/rateLimits/read", "params": {"excludeResetCreditDetails": True}})
+        _send(proc, {"id": ID_READ, "method": "account/rateLimits/read", "params": {}})  # credit details kept: banked_of reads their expiries
         return _reply(lines, tail, ID_READ, deadline, bound)
     finally:
         if proc.poll() is None:
@@ -168,7 +186,7 @@ def active_row(root, argv=None, bound=EXCHANGE_S, now=None):
     windows = windows_of(snap)
     if not windows:
         raise ReadError("codex limit has no 5h or 7d window")
-    return codex_row(now, now, windows, now)
+    return codex_row(now, now, windows, now, banked_of(result, now))
 
 
 def run(a, argv=None, bound=EXCHANGE_S):
@@ -197,12 +215,19 @@ def run(a, argv=None, bound=EXCHANGE_S):
 
 # selftest: no network; the fake app-server speaks the same stdio protocol. FIXTURE_REPLY = the live reply of the 2026-11-26 dry run (t = FIXTURE_NOW) cut to the codex
 # snapshot: accountId, credits, reset-credit counts and upsell dropped. Shape: GetAccountRateLimitsResponse, codex-cli 0.172.0.
+# FIXTURE_CREDITS: rateLimitResetCredits in the shape of the 2026-12-24 live reply (R77 evidence codex.out), ids and times invented.
 FIXTURE_NOW = 1795697830
 FIXTURE_SNAP = {"limitId": "codex", "primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": 1795715830},
                 "secondary": {"usedPercent": 31, "windowDurationMins": 10080, "resetsAt": 1795890418}}
 FIXTURE_REPLY = {"rateLimits": FIXTURE_SNAP, "rateLimitsByLimitId": {"codex": FIXTURE_SNAP}}
 FIXTURE_WINDOWS = {"5h": (0, 1795715830), "7d": (31, 1795890418)}
 FIXTURE_ROW = {"t": FIXTURE_NOW, "platform": "codex", "acct": "codex", "read_t": FIXTURE_NOW, "used5": 0, "reset5": 1795715830, "used7": 31, "reset": 1795890418}
+FIXTURE_CREDITS = {"availableCount": 4, "credits": [
+    {"id": "c1", "resetType": "codexRateLimits", "status": "available", "grantedAt": FIXTURE_NOW - 100, "expiresAt": FIXTURE_NOW + 2000, "title": "Full reset (Weekly + 5 hr)"},
+    {"id": "c2", "resetType": "codexRateLimits", "status": "available", "grantedAt": FIXTURE_NOW - 100, "expiresAt": FIXTURE_NOW + 1000, "title": "Full reset (Weekly + 5 hr)"},
+    {"id": "c3", "resetType": "codexRateLimits", "status": "redeemed", "grantedAt": FIXTURE_NOW - 100, "expiresAt": FIXTURE_NOW + 3000},
+    {"id": "c4", "resetType": "codexRateLimits", "status": "available", "grantedAt": FIXTURE_NOW - 900, "expiresAt": FIXTURE_NOW - 1},
+    {"id": "c5", "resetType": "other", "status": "available", "grantedAt": FIXTURE_NOW - 100, "expiresAt": FIXTURE_NOW + 4000}]}
 FAKE_SERVER = '''import json, sys, time
 mode, result = sys.argv[1], json.loads(sys.argv[2])
 inited = False
@@ -222,7 +247,9 @@ for line in sys.stdin:
         if mode == "noise":
             say({"method": "account/rateLimits/updated", "params": {}})
             say({"id": 99, "result": {}})
-        if not inited:
+        if mode == "strict" and m.get("params"):
+            say({"id": 2, "error": {"code": -32602, "message": "unexpected params"}})
+        elif not inited:
             say({"id": 2, "error": {"code": -32002, "message": "not initialized"}})
         elif mode == "error":
             say({"id": 2, "error": {"code": -32001, "message": "not signed in"}})
@@ -306,6 +333,17 @@ def selftest():
                 lambda: active_row(d, argv("ok"), now=FIXTURE_NOW) == FIXTURE_ROW)
         verdict("handshake: initialized sent before the read; notification and foreign-id reply skipped",
                 lambda: active_row(d, argv("noise"), now=FIXTURE_NOW) == FIXTURE_ROW)
+        verdict("credits: available codexRateLimits, unexpired, sorted; redeemed / expired / other type out",
+                lambda: banked_of({"rateLimitResetCredits": FIXTURE_CREDITS}, FIXTURE_NOW) == [FIXTURE_NOW + 1000, FIXTURE_NOW + 2000])
+        verdict("credits: none held -> []; details excluded (credits null, count > 0) or block missing -> None",
+                lambda: banked_of({"rateLimitResetCredits": {"availableCount": 0, "credits": None}}, FIXTURE_NOW) == []
+                and banked_of({"rateLimitResetCredits": {"availableCount": 1, "credits": None}}, FIXTURE_NOW) is None and banked_of({}, FIXTURE_NOW) is None)
+        verdict("live row with credits: banked + banked_at = read_t",
+                lambda: active_row(d, argv("ok", {**FIXTURE_REPLY, "rateLimitResetCredits": FIXTURE_CREDITS}), now=FIXTURE_NOW)
+                == {**FIXTURE_ROW, "banked": [FIXTURE_NOW + 1000, FIXTURE_NOW + 2000], "banked_at": FIXTURE_NOW})
+        verdict("live row, unreadable credits block: row lands without bank fields",
+                lambda: active_row(d, argv("ok", {**FIXTURE_REPLY, "rateLimitResetCredits": {"availableCount": 2, "credits": "x"}}), now=FIXTURE_NOW) == FIXTURE_ROW)
+        verdict("read request sends no excludeResetCreditDetails", lambda: active_row(d, argv("strict"), now=FIXTURE_NOW) == FIXTURE_ROW)
         verdict("error reply -> ReadError carries the server's message",
                 lambda: "not signed in" in (read_error(root=d, argv=argv("error"), now=FIXTURE_NOW) or ""))
         verdict("reply without a codex 5h/7d window -> ReadError",

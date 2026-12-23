@@ -75,6 +75,20 @@ test("stdin write keeps scoped/scoped_weekly of usage-now.json", () => {
   }
 });
 
+test("stdin write keeps the bank keys of usage-now.json", () => {
+  const c = caseNamed("full-stdin");
+  const ws = makeWorkspace({ ...c, usage_now: "shared" });
+  try {
+    const file = path.join(ws.dir, "usage-now.json");
+    const bank = { banked: [1800600000, 1800700000], banked_at: 1799999000, bank_tried_at: 1799999500 };
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), ...bank }));
+    const { usage } = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => [], git: gitOf(c) });
+    for (const [k, v] of Object.entries(bank)) assert.deepEqual(usage[k], v);
+  } finally {
+    ws.cleanup();
+  }
+});
+
 test("tokens: k.25 / k.75 exact ties go half-even, the rest one decimal", () => {
   const expected = [
     [999, "999"],

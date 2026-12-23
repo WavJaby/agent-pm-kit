@@ -3,13 +3,15 @@
 // Laptop row: ⚡ before the directory when an ancestor runs with --dangerously-skip-permissions (POSIX only: no cheap read on Windows).
 // Not implemented: extra-usage row and its API/OAuth fallback; Waybar quota-graph file.
 // Entry: launch.mjs `statusline` (state root) or `node lib/statusline.mjs`. Output has no trailing newline.
-// usage-now.json keeps scoped/scoped_weekly from usage_refresh.py: rewriting it without them makes per-model limits vanish until the next poll.
+// usage-now.json keeps KEPT from usage_refresh.py: without scoped* per-model limits vanish until the next poll; without the bank keys the hourly bank read reruns each poll (the endpoint answers 429).
 // Fixtures: tests/fixtures/statusline/cases.json (recorded with the clock pinned); tests/test_statusline.mjs compares.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { acquire, release, writeFileAtomic } from "./lockfile.ts";
 import { configDir as claudeConfigDir } from "./platform/claude.ts";
+
+const KEPT = ["scoped", "scoped_weekly", "banked", "banked_at", "bank_tried_at"]; // usage_refresh.py fields the statusLine has no source for
 
 const ESC = "\u001b";
 type GitState = { branch: string; dirty: string };
@@ -269,7 +271,7 @@ export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancest
       session_id: j?.session_id ?? null,
       source: "statusline",
     };
-    for (const k of ["scoped", "scoped_weekly"]) if (file && k in file) usage[k] = file[k];
+    for (const k of KEPT) if (file && k in file) usage[k] = file[k];
   }
   return { out, usage };
 }
