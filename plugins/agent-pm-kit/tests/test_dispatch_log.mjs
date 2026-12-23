@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/platform/claude-transcript.ts";
-import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
+import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
 import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -283,17 +283,33 @@ test("dispatch-log legacyNodes: the real --legacy run of a list with no legacy n
   assert.equal(r.out.trim(), "{}");
 }));
 
-test("dispatch-log post-tool: a brief with no Role / Task / Nodes line -> role implementer, task null, nodes []", () => withHome((h) => {
+test("dispatch-log post-tool: a kit worker type with no Role / Task / Nodes line -> role implementer, task null, nodes []", () => withHome((h) => {
   const p = project(h);
-  postTool(h, p, payload("payload-post-tool-agent-background-1.json"));
+  const base = payload("payload-post-tool-agent-background-1.json");
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, subagent_type: "agent-pm-kit:implementer" } });
   const [row] = p.ledger();
   assert.deepEqual([row.role, row.task, row.nodes], ["implementer", null, []]);
   assert.equal("isolation" in row, false); // absent -> omitted
 }));
 
-test("dispatch-log post-tool: foreground Agent -> dispatch then report completed, same id", () => withHome((h) => {
+test("dispatch-log: a Role-less lookup Agent (Explore, general-purpose) -> no ledger row, so no implementer hand-back anomaly and no --clean reason", () => withHome((h) => {
   const p = project(h);
-  postTool(h, p, payload("payload-post-tool-agent-foreground-3.json"));
+  for (const type of ["Explore", "general-purpose", undefined]) {
+    const base = payload("payload-post-tool-agent-foreground-3.json");
+    const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Find where X is defined.\nNodes: plan/x.md#S1", subagent_type: type } });
+    assert.equal(r.rc, 0);
+    assert.equal(r.out, "");
+  }
+  assert.equal(p.ledger().length, 0);
+  assert.equal(p.errors().length, 0);
+  assert.equal(lookupCall(claudeEvent({ tool_name: "Agent", tool_input: { subagent_type: "Explore", prompt: "Role: implementer\nTask: t\n" } })), false);
+  assert.equal(lookupCall(claudeEvent({ tool_name: "mcp__t3-code__delegate_task", tool_input: { task: "no role" } })), false);
+}));
+
+test("dispatch-log post-tool: foreground Role: implementer Agent -> dispatch then report completed, same id", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-foreground-3.json");
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\n\nReply with the single word OK" } });
   assert.deepEqual(p.ledger().map(noTs), [
     { t: "dispatch", session: "<uuid:f038ff71>", tool: "Agent", id: "a9324718b940a995d", task: null, role: "implementer", nodes: [], model: "claude-haiku-5-5" },
     { t: "report", session: "<uuid:f038ff71>", id: "a9324718b940a995d", status: "completed" },
@@ -336,7 +352,7 @@ test("dispatch-log post-tool: unparsable result text (block array or string), a 
     { ...bad, tool_response: "not json" },
     { ...bad, tool_response: "{}" },
     { ...bad, tool_response: undefined },
-    { ...payload("payload-post-tool-agent-background-1.json"), tool_response: {} },
+    { ...payload("payload-post-tool-agent-background-1.json"), tool_input: { prompt: "Role: implementer\n", subagent_type: "general-purpose" }, tool_response: {} },
     "{not json",
   ];
   for (const [i, input] of cases.entries()) {
@@ -530,11 +546,11 @@ test("dispatch-log post-tool: codex and antigravity delegate_task -> harness, ef
 test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing row still lands; a Task-less brief or a providerInstanceId with no harness -> one hookError row each, its ledger row kept", () => withHome((h) => {
   const bare = project(h, { corpus: false });
   const base = payload("payload-post-tool-agent-background-1.json");
-  postTool(h, bare, { ...base, tool_input: { ...base.tool_input, prompt: "Task: solo\nKind: research" } });
+  postTool(h, bare, { ...base, tool_input: { ...base.tool_input, prompt: "Role: researcher\nTask: solo\nKind: research" } });
   assert.equal(fs.existsSync(path.join(bare.proj, "docs")), false);
   assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.harness]), [["solo", "research", "claude-code"]]);
   const p = project(h);
-  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Nodes: plan/x.md#S1\nKind: research\n" } }); // no Task: line -> route_log refuses it; a Nodes line does not stand in for it
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: researcher\nNodes: plan/x.md#S1\nKind: research\n" } }); // no Task: line -> route_log refuses it; a Nodes line does not stand in for it
   postTool(h, p, waitedPayload((r) => r, { task: "Task: x\nKind: review", target: { providerInstanceId: "cursor", model: "x-1" } })); // no route_log.PROVIDERS prefix
   assert.equal(p.errors().length, 2);
   assert.equal(rows(ROUTING(h)).length, 1);

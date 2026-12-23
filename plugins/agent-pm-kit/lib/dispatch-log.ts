@@ -91,6 +91,15 @@ export function routingInput(p: Pick<HookEvent, "tool" | "sessionId" | "cwd">, t
   };
 }
 
+/** A native Agent call to a lookup agent (Explore, web-fetch, claude-code-guide, ...): prompt without a `Role:` line, subagent_type outside the kit's `agent-pm-kit:` namespace.
+ *  Ordinary tool use, not a dispatch -> no ledger row, routing row or reminder; else its completion reads as an implementer hand-back with no commit.
+ *  Kit worker types stay dispatches without a Role line (no role = implementer); delegate_task always dispatches a worker. */
+export function lookupCall(p: Pick<HookEvent, "tool">): boolean {
+  if (p.tool?.kind !== "dispatch-native") return false;
+  const type = (p.tool.input as { subagent_type?: unknown } | undefined)?.subagent_type;
+  return !ROLE_LINE.test(briefText(p)) && !(typeof type === "string" && type.startsWith("agent-pm-kit:"));
+}
+
 /** Agent agentId or delegate_task taskId; null for a result without one. */
 function dispatchId(p: Pick<HookEvent, "tool">): string | null {
   if (p.tool?.kind === "dispatch-native") {
@@ -447,7 +456,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
 async function runMode(mode: string, platform: PlatformName): Promise<void> {
   if (mode !== "stop" && mode !== "post-tool" && mode !== "pre-tool") throw new Error(`unknown mode ${mode}`);
   const p = readHookEvent(platform);
-  if (role(p) !== PM) return;
+  if (role(p) !== PM || lookupCall(p)) return;
   if (mode === "pre-tool") {
     if (p.tool?.kind !== "dispatch-native" && p.tool?.kind !== "dispatch-t3") return;
     const root = projectRoot(p.cwd ?? process.cwd());
