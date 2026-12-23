@@ -109,6 +109,16 @@ class StateAndLine(unittest.TestCase):
         got = qs.line(dict(r, state=qs.state_of(r)))
         self.assertEqual(got, f"aaaa00000001 [work, prov_w] open room 1.00 left 50 % time-left 50 % used5 10 used7 50 r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % full - 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
 
+    def test_line_of_a_bank_derived_reset_keeps_the_provider_reset(self):
+        # bank-derived reset_at 10 h ahead (expiry 20 h) replaces the provider's 84 h as the reset in force; both print, plus the redeem time
+        b = {"reset_at": NOW + 10 * H, "n": 2, "expires": NOW + 20 * H, "now": False, "spent": 0}
+        r = row(acct(reset_at=NOW + 10 * H, bank=b))
+        got = qs.line(dict(r, state=qs.state_of(r)))
+        self.assertTrue(got.endswith(f" 7d reset {when(NOW + 10 * H)} (provider {when(NOW + 84 * H)}) bank 2 redeem {when(NOW + 10 * H)} (expires {when(NOW + 20 * H)}) 5h reset {when(NOW + 2 * H)}"), got)
+        self.assertEqual((r["reset7"], r["reset7_provider"], r["bank"]), (NOW + 10 * H, NOW + 84 * H, b))  # --json carries the same facts
+        full = row(acct(used7=100.0, reset_at=NOW, bank=dict(b, reset_at=NOW, now=True)))  # L = 0: redeem now; reset_at = now is no longer ahead -> provider reset in force
+        self.assertIn(f" 7d reset {when(NOW + 84 * H)} bank 2 redeem now (expires {when(NOW + 20 * H)}) ", qs.line(dict(full, state=qs.state_of(full))))
+
     def test_line_of_a_closed_account_without_a_reading_prints_dashes(self):
         a = acct(used7=None)
         r = row(a)

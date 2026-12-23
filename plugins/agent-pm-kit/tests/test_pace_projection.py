@@ -197,5 +197,107 @@ class WiringTest(unittest.TestCase):
         self.assertIs(rp.OWN_MIN_N, ql.OWN_MIN_N)
 
 
+H = 3600
+
+
+def _bank_row(used7, reset_h, banks_h, t_h=0.0, banked_at_h=0.0, platform=None):
+    """One usage-log row at NOW + t_h h; reset and bank expiries in hours from NOW."""
+    r = {"acct": "a1", "t": NOW + t_h * H, "used7": used7, "reset": NOW + reset_h * H, "banked": [NOW + b * H for b in banks_h], "banked_at": NOW + banked_at_h * H}
+    if platform:
+        r["platform"] = platform
+    return r
+
+
+class BankResetTest(unittest.TestCase):
+    """quota_lib.reset_plan / bank_plan (req:416): when to redeem the next banked reset. Expected values derived by hand in each comment."""
+
+    def plan(self, rows, k=None, pol=None):
+        return ql.reset_plan(pol or {}, "a1", NOW, rows, k)
+
+    def test_a_claude_bank_after_reset_counts_and_rate_caps_at_m(self):
+        # L = 13, R = now + 35.42 h, E = R + 2 h, k = 0.128 -> m = 100 x 0.128 / 5 = 2.56 %/h.
+        # gain now = min(100, 2.56 x 35.42 - 13) = 90.6752 - 13 = 77.6752 > keep = min(100, 2.56 x 2) = 5.12 -> counted, n = 1.
+        # D = [R, R]: rate = max(13 / 35.42, 113 / 35.42 = 3.190) -> capped 2.56; reset_at = min(now + 13 / 2.56 h = 5.078125 h, R).
+        at, b = self.plan([_bank_row(87, 35.42, [37.42])], k=0.128)
+        self.assertAlmostEqual(at, NOW + 5.078125 * H, places=3)
+        self.assertEqual((b["n"], b["expires"], b["now"], b["spent"]), (1, NOW + 37.42 * H, False, 0))
+
+    def test_b_claude_bank_late_in_window_is_kept(self):
+        # L = 11, R = now + 2.42 h, E = R + 35 h, k = 0.134 -> m = 2.68; gain now = max(0, 2.68 x 2.42 - 11 = -4.51) = 0 < keep 93.8 -> none.
+        self.assertEqual(self.plan([_bank_row(89, 2.42, [37.42])], k=0.134), (None, None))
+
+    def test_c_claude_next_window_redeems_at_expiry(self):
+        # L = 100, R = now + 168 h, E = now + 35 h <= R -> counted. D = [35, 168]: rates 100/35 = 2.857, 200/168 = 1.190 -> 2.857,
+        # capped m = 2.68 -> now + 100 / 2.68 = 37.31 h, after D_0 -> reset_at = now + 35 h.
+        at, b = self.plan([_bank_row(0, 168, [35])], k=0.134)
+        self.assertAlmostEqual(at, NOW + 35 * H, places=3)
+        self.assertEqual(b["n"], 1)
+
+    def test_d_codex_redeems_at_expiry_before_reset(self):
+        # Codex: E_1 = now + 58.5 h < R = now + 100 h -> reset_at = E_1; an E_1 after R -> none.
+        at, b = self.plan([_bank_row(40, 100, [58.5], platform="codex")])
+        self.assertEqual((at, b["expires"]), (NOW + 58.5 * H, NOW + 58.5 * H))
+        self.assertEqual(self.plan([_bank_row(40, 100, [120], platform="codex")]), (None, None))
+
+    def test_e_two_claude_banks_before_reset_bind_on_the_second(self):
+        # L = 50, R = now + 100 h, E = [20 h, 30 h], k unknown (no cap). D = [20, 30, 100]: 50/20 = 2.5, 150/30 = 5.0, 250/100 = 2.5 -> 5.0;
+        # reset_at = min(now + 50 / 5 h = 10 h, D_0 = 20 h) = now + 10 h.
+        at, b = self.plan([_bank_row(50, 100, [20, 30])])
+        self.assertAlmostEqual(at, NOW + 10 * H, places=3)
+        self.assertEqual((b["n"], b["expires"]), (2, NOW + 20 * H))
+
+    def test_e_manual_reset_at_wins(self):
+        self.assertEqual(self.plan([_bank_row(0, 168, [35])], k=0.134, pol={"a1": {"reset_at": NOW + 5 * H}}), (NOW + 5 * H, None))
+        self.assertEqual(ql.reset_at_of({"a1": {"reset_at": NOW + 5 * H}}, "a1", NOW), NOW + 5 * H)  # no rows: manual only
+
+    def test_e_no_banks(self):
+        self.assertEqual(self.plan([_bank_row(50, 100, [])]), (None, None))
+        self.assertEqual(self.plan([{"acct": "a1", "t": NOW, "used7": 50, "reset": NOW + 100 * H}]), (None, None))
+        self.assertEqual(self.plan([_bank_row(50, 100, [-1])]), (None, None))  # expired bank
+        self.assertEqual(self.plan(None), (None, None))
+
+    def test_e_k_unknown_counts_only_banks_before_reset(self):
+        # case a without k: E = R + 2 h > R -> not counted.
+        self.assertEqual(self.plan([_bank_row(87, 35.42, [37.42])]), (None, None))
+
+    def test_e_claude_redeem_after_bank_read_spends_the_earliest(self):
+        # Bank read at -3 h lists [20 h, 30 h]; used7 90 -> 95 -> 5 within one window = a redeem -> E = [30 h].
+        # L = 90, R = 100 h: D = [30, 100]: 90/30 = 3.0, 190/100 = 1.9 -> 3.0; reset_at = min(now + 30 h, 30 h) = now + 30 h.
+        rows = [_bank_row(90, 100, [20, 30], -3, -3), _bank_row(95, 100, [20, 30], -2, -3), _bank_row(5, 100, [20, 30], -1, -3), _bank_row(10, 100, [20, 30], 0, -3)]
+        at, b = self.plan(rows)
+        self.assertAlmostEqual(at, NOW + 30 * H, places=3)
+        self.assertEqual((b["expires"], b["spent"]), (NOW + 30 * H, 1))
+        # a 1-point drop (91 -> 90) is rounding, not a redeem: both banks still count. L = 10, D = [20, 30, 100]:
+        # 10/20 = 0.5, 110/30 = 3.667, 210/100 = 2.1 -> 3.667; reset_at = min(now + 10 / 3.667 h = 2.727 h, 20 h).
+        noisy = [_bank_row(91, 100, [20, 30], -1, -3), _bank_row(90, 100, [20, 30], 0, -3)]
+        at, b = self.plan(noisy)
+        self.assertEqual(b["spent"], 0)
+        self.assertAlmostEqual(at, NOW + 10 / (110 / 30) * H, places=3)
+
+    def test_e_codex_redeem_moves_reset_and_spends_the_earliest(self):
+        # Bank read at -2 h: [40 h, 60 h], reset 50 h; at 0 the reset is 168 h, before the old one passed -> redeem: E = [60 h] < R = 168 h.
+        rows = [_bank_row(70, 50, [40, 60], -2, -2, "codex"), _bank_row(0, 168, [40, 60], 0, -2, "codex")]
+        at, b = self.plan(rows)
+        self.assertEqual((at, b["spent"]), (NOW + 60 * H, 1))
+
+    def test_e_redeem_now_when_full(self):
+        # Claude L = 0, E = 5 h <= R = 10 h -> counted; reset_at = now + 0 / rate = now.
+        at, b = self.plan([_bank_row(100, 10, [5])])
+        self.assertEqual((at, b["now"]), (NOW, True))
+
+    def test_stop_even_ends_toward_the_bank_reset(self):
+        # Codex, R = now + 84 h (half the week elapsed: start = now - 84 h), E = now + 28 h -> reset_at = now + 28 h.
+        # even share without banks = 84/168 = 50 %; toward reset_at = 84 / (84 + 28) = 75 %. used 70: kept without rows, ended with them.
+        def entries():
+            return {"a1": {"policy": "stop", "policy_end": "even", "policy_until": NOW + 84 * H}}
+        latest = {"a1": {"used": 70, "reset": NOW + 84 * H}}
+        rows = {"a1": [_bank_row(70, 84, [28], platform="codex")]}
+        e = entries()
+        self.assertFalse(ql.end_at_even_rate(e, latest, NOW))
+        e = entries()
+        self.assertTrue(ql.end_at_even_rate(e, latest, NOW, rows))
+        self.assertEqual(e, {})
+
+
 if __name__ == "__main__":
     unittest.main()

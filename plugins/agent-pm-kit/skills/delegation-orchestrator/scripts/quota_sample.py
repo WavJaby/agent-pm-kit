@@ -204,11 +204,12 @@ def end_window_overrides(accounts, log, now):
     latest = q.latest_7d(pending, log, platform=None)
     if not latest:
         return False
+    bank = {a: q.bank_rows(latest[a]["row"], log) for a in pending if q.stop_even(entries, a) and a in latest}  # a bank-derived reset_at moves the even share
     with _paths.locked(accounts):
         obj = _paths.read_json(accounts)
         if not isinstance(obj.get("accounts"), dict):
             return False
-        ended = [q.end_at_window_reset(obj["accounts"], latest), q.end_at_even_rate(obj["accounts"], latest, now)]  # both run: each rule ends its own overrides
+        ended = [q.end_at_window_reset(obj["accounts"], latest), q.end_at_even_rate(obj["accounts"], latest, now, bank)]  # both run: each rule ends its own overrides
         if not any(ended):
             return False
         _paths.write_json(accounts, obj)

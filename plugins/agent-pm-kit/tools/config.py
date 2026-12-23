@@ -22,8 +22,8 @@ Budget policy: <state>/accounts.json "accounts" {budget_key: {plan, policy, poli
                             Keep burn across a reset: set it again after the reset, or --until "" for a permanent one. With --until or --for it is an override: the account reads pace once its end has passed.
                             WHEN: HH:MM (local; today, or tomorrow once that time has passed) or an ISO-8601 datetime still in the future (else exit 2). DURATION: 30m, 3h or 2d from now.
                             --until "" or --for "" removes the end (permanent). --until or --for without --policy: exit 2.
-                            --reset-at WHEN: the manager will reset the budget's 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
-                            none -> the sampler fills it from the next reading); it ends when WHEN passes or the window resets. WHEN after the provider's own 7 d reset of the latest reading: exit 2. "" removes it. Independent of --policy.
+                            --reset-at WHEN: override of the early 7 d reset the kit derives from the budget's banked resets (quota_lib.reset_plan, read-time, never stored; listed as "reset-at <when> (bank)"): the manager will reset the 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
+                            none -> the sampler fills it from the next reading); it ends when WHEN passes or the window resets, then the derived one applies again. WHEN after the provider's own 7 d reset of the latest reading: exit 2. "" removes it. Independent of --policy.
                             Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset (and stop's even-rate end) within a minute of the reading; the next config.py write drops every expired override, its policy included, and every passed reset_at. Both write under <state>/accounts.json.lock.
 Hooks deliver the result: the PM's session start names every non-default value and each budget's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
 
@@ -296,8 +296,9 @@ def cmd_accounts(name, fields, expiry, now, reset_at=None):
             budget = target["acct"]
             if budget:
                 e = entries.get(budget, {})
-                ra = q.reset_at_of(entries, budget, now)
-                print(f"{target['name']:<12} {budget} " + policy_text(entries, budget, now) + (f" reset-at {local_when(ra, now)}" if ra else "") + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)))
+                row = (q.latest_7d([budget], platform=target["platform"]).get(budget) or {}).get("row")
+                ra, bank = q.reset_plan(entries, budget, now, q.bank_rows(row))  # k unknown here: a Claude bank expiring after the 7 d reset is not counted
+                print(f"{target['name']:<12} {budget} " + policy_text(entries, budget, now) + (f" reset-at {local_when(ra, now)}" + (" (bank)" if bank else "") if ra else "") + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)))
         return 0
     matches = [target for target in targets if target["name"] == name]
     if len(matches) > 1:
@@ -393,7 +394,7 @@ def main(argv=None):
     end = p.add_mutually_exclusive_group()
     end.add_argument("--until", metavar="WHEN", help="the override ends at WHEN: HH:MM (local; today, or tomorrow once passed) or an ISO-8601 datetime in the future; empty removes the end")
     end.add_argument("--for", dest="duration", metavar="DURATION", help="the override ends DURATION from now: count + m, h or d (30m, 3h, 2d); empty removes the end")
-    p.add_argument("--reset-at", dest="reset_at", metavar="WHEN", help="the manager resets the 7 d window early at WHEN (as --until); quota_status paces toward it until it passes or the window resets; empty removes")
+    p.add_argument("--reset-at", dest="reset_at", metavar="WHEN", help="override of the bank-derived early reset: the manager resets the 7 d window early at WHEN (as --until); quota_status paces toward it until it passes or the window resets; empty removes")
     p.add_argument("--plan", help="plan label (pooling key, e.g. max5x); empty removes")
     p.add_argument("--provider", help="T3 provider instance id; empty removes")
     a = ap.parse_args(argv)

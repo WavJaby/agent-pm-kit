@@ -5,7 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-None.
+- Banked resets set the early 7 d reset: `quota_status`, `route`, the quota report and `config.py accounts` derive each Claude and Codex account's `reset_at` (when to redeem the next bank) from the banked resets on its newest reading, so the week paces toward it without `--reset-at`. Codex redeems at the first bank expiring before its 7 d reset; Claude counts every bank expiring before the reset, and one expiring after it when using it now gains more than keeping it, and sets the redeem time at the pace that uses them all and ends at 0 at the reset, capped at every 5 h window full. The `quota_status` line adds `bank <n> redeem <when> (expires <when>)` (`redeem now` once 7 d use is full) and `(provider <when>)` beside the 7 d reset in force. A bank redeemed since the last bank read is no longer counted. `--reset-at` is now only an override.
 
 ### Fixed
 - `worktree_set create` (and `worker_run`, the Claude `WorktreeCreate` hook) put new sets under the home dir (`~/.agent-pm-kit/worktrees/<project>/<id>`), which filled the home drive; a set now goes to `<main checkout>/.worktrees/<id>`, from any dir of the project (sets never nest), and `create` adds `/.worktrees/` to the clone's `info/exclude` when git does not ignore it yet. The `worker.headless_root` setting is gone. Sets already elsewhere stay where they are; `commit`, `land`, `remove`, `prune` and doctor's inventory still take them.
