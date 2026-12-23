@@ -103,14 +103,15 @@ def grant_kind(g):
 
 def banked_claude(body, now):
     """/api/oauth/usage body -> sorted expiries (epoch s) of usable weekly/full resets, one per resets_left; ValueError on another shape.
-    cedar_ember null or not eligible -> []. A grant without ends_at has no expiry to pace to: left out."""
+    cedar_ember null or not eligible -> []. A grant without ends_at has no expiry to pace to: left out.
+    usable_now ignored: it is the moment's redeem gate (e.g. usage still too low), not whether the bank exists; pacing plans to redeem later."""
     try:
         ce = body["cedar_ember"]
         if ce is None or not ce["eligible"]:
             return []
         out = []
         for g in ce.get("grants") or []:
-            if not isinstance(g, dict) or g.get("paused") or not g.get("usable_now") or grant_kind(g) not in BANK_KINDS or not g.get("ends_at"):
+            if not isinstance(g, dict) or g.get("paused") or grant_kind(g) not in BANK_KINDS or not g.get("ends_at"):
                 continue
             end = int(datetime.fromisoformat(g["ends_at"].replace("Z", "+00:00")).timestamp())
             if end > now:
@@ -405,10 +406,11 @@ def selftest():
             grant(clears=["seven_day"]),                                             # weekly by clears
             grant(clears=["five_hour"]), grant(type="session"),                      # 5 h only: out
             grant(type="full", gives_back_weekly=True),                              # fable: out
-            grant(type="full", paused=True), grant(type="full", usable_now=False),   # not usable: out
+            grant(type="full", paused=True),                                         # paused: out
+            grant(type="full", usable_now=False),                                    # not redeemable yet: in, 2e9 + 160_000
             grant(type="full", resets_left=0), grant(type="full", ends_at=None),     # none left / no expiry: out
             grant(type="full", ends_at="2033-05-18T00:00:00Z")]}}                    # expired: out
-        verdict("banked: weekly/full, usable, one per reset, sorted", banked_claude(body, now) == [2_000_160_000, 2_000_160_000, 2_000_246_400, 2_000_246_400])
+        verdict("banked: weekly/full, not paused, one per reset, sorted", banked_claude(body, now) == [2_000_160_000, 2_000_160_000, 2_000_160_000, 2_000_246_400, 2_000_246_400])
         verdict("banked: not eligible or null -> []", banked_claude({"cedar_ember": {"eligible": False}}, now) == [] and banked_claude({"cedar_ember": None}, now) == [])
         try:
             banked_claude({"other": 1}, now)
