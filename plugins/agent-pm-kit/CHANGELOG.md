@@ -4,7 +4,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.1.34] - 2026-12-23
+
 ### Added
+- Dispatch hook warning: a brief whose `Nodes:` line names no `path#Symbol` or `doc#Section` gets a line pointing at `docs_graph.py around <item>` (intake can only expand whole docs and files in file order without one); delegation-orchestrator §4 Line 3 asks for at least one such id.
 - TypeScript language backend (`_lang_ts.py`, `TsBackend` for `.ts`/`.mts`/`.cts` and `TsxBackend` for `.tsx` via `tree-sitter-typescript>=0.23`, registered in `_lang.py#_LANGUAGES` and `lib/paths.ts#SOURCE_SUFFIXES`): subclasses `JsBackend` (`_lang_js.py`) to key `interface`, `type` alias, `enum`, `namespace`/`module`, `abstract` class members, overload signatures (implementation keyed once), and `.d.ts` ambient declarations for `path#Symbol` citations, hidden notes, and `docs_graph.py around` symbol spans.
 - `dispatch_cost.py --id` anomalies for wasted worker reads: `re-read <path> xN` (the same file + offset/limit read again in a later response with no write to it between; threshold `cost.reread_n`, default 1) and `whole read where span given <path> xN` (a whole Read of a file the brief's `Nodes:` line names a `#` id in).
 
