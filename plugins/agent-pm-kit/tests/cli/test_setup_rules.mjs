@@ -510,18 +510,18 @@ cases("own-rules scan", {
     assert.deepEqual([rows[ca].text, rows[ca].signals, rows[ca].state, rows[ca].recorded], ["# Shell\n\n- use pwsh for scripts and bash for pipes", [], "new", null]);
     assert.deepEqual(rows[tools].signals, [["antigravity", ".gemini"], ["antigravity", "GEMINI.md"], ["codex", "apply_patch"]].map(([platform, name]) => ({ kind: "platform", platform, name })));
     assert.deepEqual(rows[intro].signals, [{ kind: "model", name: "haiku" }]);
-    assert.deepEqual(rows[git].signals.filter((s) => s.kind === "kit").map((s) => s.rule.split("/")[1]), ["git"]);
+    assert.deepEqual(rows[git].signals.filter((s) => s.kind === "kit").map((s) => s.rule), ["shared/git"]);  // pm/git has the same heading
 
     h.write(`${STATE}/setup.json`, { ...h.record(), own_rules: { [ca]: { sha: same, answer: "shared" }, [cx]: { sha: "stale", answer: "platform" } } });
     const later = await scan();
     assert.deepEqual([ca, cx, ag].map((k) => [later[k].state, later[k].recorded]), [["answered", "shared"], ["changed", "platform"], ["new", null]]);
   },
-  // an empty name set would drop the platform signals silently
+  // an empty name set would drop the platform signals silently; setup.py only: the TypeScript scan has the table compiled in
   "a plugin without its tool-name table, or with an empty platform in it: refused": async (h) => {
     h.mkdir(".claude");
     const root = h.p("plugin");
     fs.cpSync(PLUGIN, root, { recursive: true, filter: (f) => !["tests", "node_modules", "__pycache__"].includes(path.basename(f)) });
-    const table = "plugin/lib/platform/tools.json", names = h.json(table), scan = (rc) => h.run(["own-rules", "scan"], { rc, root });
+    const table = "plugin/lib/platform/tools.json", names = h.json(table), scan = (rc) => h.run(["own-rules", "scan"], { rc, root, impl: "py" });
     assert.deepEqual(await scan(0), []);
     for (const platform of ["claude", "antigravity", "codex"]) {
       h.write(table, { ...names, [platform]: { read: [], edit: [] } });

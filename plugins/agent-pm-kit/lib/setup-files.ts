@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: MIT
+// What every setup step writes through: bytes, link tests, all-or-nothing write sets, backups, setup.json under its lock, markdown sections. Knows no rule and no platform.
+import fs from "node:fs";
+import path from "node:path";
+import { readJson } from "./config.ts";
+import { locked, renameRetry, writeFileAtomic } from "./lockfile.ts";
+import { stateRoot } from "./paths.ts";
+
+/** The user's input or files stop the step: message on stderr, exit 1, nothing written. */
+export class Refusal extends Error {}
+export type Json = Record<string, any>;
+
+const NT = process.platform === "win32";
+const fold = (p: string): string => (NT ? p.toLowerCase() : p);
+const code = (e: unknown): string | undefined => (e as NodeJS.ErrnoException).code;
+export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** Code-point order, never the locale's. */
+export const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+// ---- paths
+
+/** Path as compared without touching the disk: absolute, case-folded on Windows. */
+export const keyOf = (p: string): string => fold(path.resolve(p));
+/** Path as setup.json keys it: links resolved as far as they exist, case-folded on Windows. */
+export const canon = (p: string): string => fold(real(path.resolve(p)));
+function real(p: string): string {
+  try { return fs.realpathSync.native(p); } catch (e) {
+    if (code(e) !== "ENOENT" && code(e) !== "ENOTDIR") return p;
+  }
+  if (isLink(p)) return real(path.resolve(path.dirname(p), fs.readlinkSync(p)));
+  const up = path.dirname(p);
+  return up === p ? p : path.join(real(up), path.basename(p));
+}
+const lstat = (p: string): fs.Stats | null => { try { return fs.lstatSync(p); } catch { return null; } };
+const stat = (p: string): fs.Stats | null => { try { return fs.statSync(p); } catch { return null; } };
+/** Something is at p, a broken link included. */
+export const present = (p: string): boolean => lstat(p) !== null;
+export const isFile = (p: string): boolean => stat(p)?.isFile() ?? false;
+export const isDir = (p: string): boolean => stat(p)?.isDirectory() ?? false;
+/** Symlink or Windows junction. */
+export const isLink = (p: string): boolean => lstat(p)?.isSymbolicLink() ?? false;
+/** Removes the link itself, never its target; a junction may refuse unlink. */
+export function removeLink(p: string): void {
+  try { fs.unlinkSync(p); } catch { fs.rmdirSync(p); }
+}
+/** Where link p points (keyOf form, resolving or not); null = no link. */
+export function linkTarget(p: string): string | null {
+  return isLink(p) ? keyOf(path.resolve(path.dirname(p), fs.readlinkSync(p).replace(/^\\\\\?\\/, ""))) : null;
+}
+/** *.md of dir, sorted by path, dot names left out; deep = below it too, through links, each real directory once. */
+export function mdFiles(dir: string, { deep = false }: { deep?: boolean } = {}): string[] {
+  const seen = new Set<string>(), out: string[] = [];
+  const walk = (d: string): void => {
+    if (!isDir(d) || seen.has(canon(d))) return;
+    seen.add(canon(d));
+    for (const n of fs.readdirSync(d)) {
+      const f = path.join(d, n);
+      if (n.startsWith(".")) continue;
+      if (deep && isDir(f)) walk(f);
+      else if (n.endsWith(".md")) out.push(f);
+    }
+  };
+  walk(dir);
+  return out.sort(byText);
+}
+
+// ---- bytes
+
+/** null = no such file; any other failure throws. */
+export function readBytes(p: string): Buffer | null {
+  try { return fs.readFileSync(p); } catch (e) {
+    if (code(e) === "ENOENT" || code(e) === "ENOTDIR") return null;
+    throw e;
+  }
+}
+/** Text without BOM, LF line ends; "" when absent. Throws on bytes that are no UTF-8. */
+export const readText = (p: string): string => new TextDecoder("utf-8", { fatal: true }).decode(readBytes(p) ?? Buffer.alloc(0)).replaceAll("\r\n", "\n");
+const same = (a: Buffer | null, b: Buffer | null): boolean => (a === null || b === null ? a === b : a.equals(b));
+
+/** -> true when written. A hard link is written in place: a replace would give this name its own file and split it from its other names. */
+export function writeIfChanged(p: string, data: Buffer | string): boolean {
+  const want = Buffer.from(data as string);
+  if (same(readBytes(p), want)) return false;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  if ((stat(p)?.nlink ?? 0) > 1) {
+    const fd = fs.openSync(p, "r+");
+    try {
+      fs.writeSync(fd, want, 0, want.length, 0);
+      fs.ftruncateSync(fd, want.length);
+    } finally { fs.closeSync(fd); }
+  } else writeFileAtomic(p, want);
+  return true;
+}
+
+/** Runs every named action even when one fails, then throws with all failures. */
+function each<T>(actions: readonly (readonly [string, () => T])[]): Record<string, T> {
+  const done: Record<string, T> = {}, errors: string[] = [];
+  for (const [p, act] of actions) try { done[p] = act(); } catch (e) { errors.push(`${p}: ${message(e)}`); }
+  if (errors.length) throw new Error(errors.join("; "));
+  return done;
+}
+
+const failing = new Set<string>();
+/** Tests only (--fail-write): a write set that reaches p fails there. */
+export const failWrite = (p: string): void => { failing.add(canon(p)); };
+
+export type Plan = readonly (readonly [file: string, data: Buffer | string | null])[];
+/** Writes the plan (null = delete), then verifies it; a failure puts every file back, removes the directories made, and throws. -> files changed. */
+export function writeSet(plan: Plan): string[] {
+  const prev = plan.map(([p]) => [p, readBytes(p)] as const), made: string[] = [], changed: string[] = [];
+  for (const [p] of plan) for (let d = path.dirname(p); !isDir(d) && !made.includes(d); d = path.dirname(d)) made.push(d);
+  try {
+    for (const [p, data] of plan) {
+      if (failing.has(canon(p))) throw new Error(`${p}: --fail-write`);
+      if (data !== null) { if (writeIfChanged(p, data)) changed.push(p); }
+      else if (present(p)) { fs.unlinkSync(p); changed.push(p); }
+    }
+    const bad = plan.filter(([p, data]) => !same(readBytes(p), data === null ? null : Buffer.from(data as string))).map(([p]) => p);
+    if (bad.length) throw new Error(`verify failed: ${bad.join(", ")}`);
+  } catch (e) {
+    const back = (p: string, was: Buffer | null) => () => { if (was !== null) writeIfChanged(p, was); else if (present(p)) fs.unlinkSync(p); };
+    try {
+      each([
+        ...prev.toSorted((a, b) => Number(a[1] === null) - Number(b[1] === null)).map(([p, was]) => [p, back(p, was)] as const), // originals first: a kill in between loses no text
+        ...made.toSorted((a, b) => b.length - a.length).map((d) => [d, () => { if (isDir(d) && !fs.readdirSync(d).length) fs.rmdirSync(d); }] as const),
+      ]);
+    } catch (r) { throw new Error(`${message(e)}; rollback incomplete: ${message(r)}`); }
+    throw e;
+  }
+  return changed;
+}
+
+// ---- backup / restore
+
+/** Fresh <state>/backup/<local time>/; -n when two runs share a second. */
+function backupDir(): string {
+  const t = new Date(), two = (n: number): string => String(n).padStart(2, "0");
+  const stamp = path.join(stateRoot(), "backup", `${t.getFullYear()}${two(t.getMonth() + 1)}${two(t.getDate())}-${two(t.getHours())}${two(t.getMinutes())}${two(t.getSeconds())}`);
+  let dir = stamp;
+  for (let n = 2; fs.existsSync(dir); n++) dir = `${stamp}-${n}`;
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+const copy = (src: string, dst: string): void => { fs.copyFileSync(src, dst); const s = fs.statSync(src); fs.utimesSync(dst, s.atime, s.mtime); };
+const saveManifest = (dir: string, m: Json): string => { fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(m, null, 1)); return dir; };
+
+/** Copies the named files of a Claude config dir. -> the backup dir. */
+export function backupConfig(cfg: string, names: readonly string[]): string {
+  const dir = backupDir(), files: Record<string, boolean> = {};
+  for (const n of names) if ((files[n] = readBytes(path.join(cfg, n)) !== null)) copy(path.join(cfg, n), path.join(dir, n));
+  return saveManifest(dir, { config_dir: path.resolve(cfg), files });
+}
+/** Copies any files, absent ones noted. -> the backup dir. */
+export function backupFiles(files: readonly string[]): string {
+  const dir = backupDir();
+  return saveManifest(dir, { kind: "files", files: files.map((p, k) => {
+    const row = { path: path.resolve(p), existed: readBytes(p) !== null };
+    if (!row.existed) return row;
+    const saved = `f${k}-${path.basename(p)}`;
+    copy(p, path.join(dir, saved));
+    return { ...row, saved };
+  }) });
+}
+/** Puts a backup's files back byte-identical and removes those that did not exist; every file is tried. A hard link is replaced, not written through. */
+export function restore(dir: string): Record<string, string> {
+  const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Json;
+  if (m.kind === "links") throw new Refusal(`${dir} is a config-links backup: restore it with setup.py`);
+  const rows: { name: string; to: string; from: string; existed: boolean }[] = m.kind === "files"
+    ? m.files.map((f: Json) => ({ name: f.path, to: f.path, from: path.join(dir, f.saved ?? ""), existed: f.existed }))
+    : Object.entries<boolean>(m.files).map(([n, existed]) => ({ name: n, to: path.join(m.config_dir, n), from: path.join(dir, n), existed }));
+  return each(rows.toSorted((a, b) => Number(b.existed) - Number(a.existed)).map(({ name, to, from, existed }) => [name, () => {
+    if (!existed) {
+      if (!present(to)) return "absent";
+      fs.unlinkSync(to);
+      return "removed";
+    }
+    if (!same(readBytes(to), fs.readFileSync(from))) {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      const tmp = `${to}.${process.pid}.tmp`;
+      copy(from, tmp);
+      renameRetry(tmp, to);
+    }
+    return "restored";
+  }] as const));
+}
+
+// ---- <state>/setup.json
+
+const recordFile = (): string => path.join(stateRoot(), "setup.json");
+export const record = (): Json => readJson(recordFile());
+/** Caller holds the record's lock; anything else goes through updateRecord. */
+export const writeRecord = (rec: Json): void => { writeIfChanged(recordFile(), `${JSON.stringify(rec, null, 1)}\n`); };
+/** body under the record's lock, which is not re-entrant: body never calls updateRecord. */
+export function withRecordLock<T>(body: () => T): T {
+  fs.mkdirSync(stateRoot(), { recursive: true });
+  return locked(`${recordFile()}.lock`, body);
+}
+/** setup.json = change(the record as it is now): the one read-modify-write. */
+export const updateRecord = (change: (rec: Json) => Json): void => withRecordLock(() => writeRecord(change(record())));
+
+// ---- markdown sections
+
+export type Span = { title: string; head: number | null; start: number; end: number };
+/** Splits at ATX headings outside fenced code; the first span is the preamble (title "", head null). start..end = the body lines. */
+export function spans(lines: readonly string[]): Span[] {
+  const out: Span[] = [];
+  let title = "", head: number | null = null, start = 0, fence = false;
+  lines.forEach((line, i) => {
+    if (line.trimStart().startsWith("```")) fence = !fence;
+    const m = fence ? null : /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    if (!m) return;
+    out.push({ title, head, start, end: i });
+    [title, head, start] = [m[1]!, i, i + 1];
+  });
+  return [...out, { title, head, start, end: lines.length }];
+}
+export function sections(text: string): { title: string; body: string[] }[] {
+  const lines = text.split("\n");
+  return spans(lines).map(({ title, start, end }) => ({ title, body: lines.slice(start, end) })).filter(({ title, body }) => title || body.some((l) => l.trim()));
+}
+/** A line as compared: spacing, list marker and case do not count. */
+export const norm = (line: string): string => line.trim().replace(/\s+/g, " ").replace(/^(?:[-*+]|\d+\.)\s+/, "").toLowerCase();
+export const normLines = (lines: readonly string[]): string[] => lines.map(norm).filter(Boolean);

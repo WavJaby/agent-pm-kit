@@ -8,7 +8,7 @@ import { configDir as claudeConfigDir } from "./platform/claude.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 type ModuleEntry = { group?: unknown; default?: unknown; [key: string]: unknown };
-type ModuleManifest = Record<string, ModuleEntry>;
+export type ModuleManifest = Record<string, ModuleEntry>;
 type SetupRecord = Record<string, unknown>;
 
 /** <state>/setup.json parsed; null when absent or unreadable. */
@@ -18,14 +18,14 @@ export function setupRecord(state: string = stateRoot()): unknown {
 
 const isRecord = (r: unknown): r is SetupRecord => r !== null && typeof r === "object" && !Array.isArray(r);
 
-/** rules/modules.json of root: {name: entry}. Unreadable -> throws (setup.py manifest refuses it too). */
-export function manifestOf(root: string = PLUGIN_ROOT): ModuleManifest {
-  return JSON.parse(fs.readFileSync(path.join(root, "rules", "modules.json"), "utf8")) as ModuleManifest;
+/** modules.json of modDir (default root's rules/): {name: entry}. Unreadable -> throws (setup.py manifest refuses it too). */
+export function manifestOf(root: string = PLUGIN_ROOT, modDir: string = path.join(root, "rules")): ModuleManifest {
+  return JSON.parse(fs.readFileSync(path.join(modDir, "modules.json"), "utf8")) as ModuleManifest;
 }
 
 /** Whether a record counts module name, choice aside (tools/setup.py counted_in decides the same). rec {} = no record.
  *  A group no member of rec.offered belongs to -> its default member; else rec.modules; no "modules" -> every non-group module. */
-function counted(name: string, m: ModuleManifest, rec: SetupRecord): boolean {
+export function counted(name: string, m: ModuleManifest, rec: SetupRecord): boolean {
   const e = (Object.hasOwn(m, name) ? m[name] : {}) as ModuleEntry;
   const offered = Array.isArray(rec.offered) ? rec.offered : [];
   if (e.group !== undefined && !offered.some((o) => Object.hasOwn(m, o) && (m[o] as ModuleEntry).group === e.group)) return e.default === true;
@@ -35,9 +35,8 @@ function counted(name: string, m: ModuleManifest, rec: SetupRecord): boolean {
 
 /** Module choice recorded (setup.json has "modules") -> on iff rules imported (choice import) and the set counts name; declined rules switch every module off.
  * No choice recorded (no setup yet, a record from before modules, an unreadable record) -> the fresh-install default: non-group modules and each group's default member. */
-export function moduleOn(name: string, state: string = stateRoot(), root: string = PLUGIN_ROOT): boolean {
+export function moduleOn(name: string, state: string = stateRoot(), root: string = PLUGIN_ROOT, m: ModuleManifest = manifestOf(root)): boolean {
   const rec = setupRecord(state);
-  const m = manifestOf(root);
   if (!isRecord(rec) || !Object.hasOwn(rec, "modules")) return counted(name, m, {});
   return rec.choice === "import" && counted(name, m, rec);
 }

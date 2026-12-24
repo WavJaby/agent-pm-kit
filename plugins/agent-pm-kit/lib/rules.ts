@@ -4,7 +4,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { manifestOf } from "./modules.ts";
+import { manifestOf, type ModuleManifest } from "./modules.ts";
 import { NAME } from "./paths.ts";
 
 type Audience = "shared" | "pm" | "worker";
@@ -12,10 +12,10 @@ type RulePart = { file: string; text: string };
 type ModuleOn = (name: string) => boolean;
 
 const AUDIENCES: Audience[] = ["shared", "pm", "worker"]; // one dir each, the same in <state>/rules; only shared/ is linked or generated into a platform's global rules (= setup.py AUDIENCES)
-const BINDS_DIR: Record<string, Audience> = { all: "shared", pm: "pm", workers: "worker" }; // a module's binds -> its audience dir (= setup.py BINDS_DIR)
+export const BINDS_DIR: Record<string, Audience> = { all: "shared", pm: "pm", workers: "worker" }; // a module's binds -> its audience dir (= setup.py BINDS_DIR)
 
 /** Core rule files of root as [installed name "<audience>/<stem>", path], sorted by name (= setup.py rule_files). */
-function coreRules(root: string): [string, string][] {
+export function coreRules(root: string): [string, string][] {
   const files: [string, string][] = AUDIENCES.flatMap((a) => {
     const dir = path.join(root, "rules", a);
     return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".md")).map((f): [string, string] => [`${a}/${f.slice(0, -3)}`, path.join(dir, f)]) : [];
@@ -23,8 +23,8 @@ function coreRules(root: string): [string, string][] {
   return files.sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-export function rulesSha(root: string, modules: string[] = []): string {
-  const dir = path.join(root, "rules");
+/** modDir: where modules.json and modules/ lie, root's rules/ but in setup's tests. */
+export function rulesSha(root: string, modules: string[] = [], modDir: string = path.join(root, "rules")): string {
   const h = crypto.createHash("sha256");
   const put = (name: string, file: string): void => {
     h.update(Buffer.from(name + "\0"));
@@ -32,10 +32,10 @@ export function rulesSha(root: string, modules: string[] = []): string {
     h.update(Buffer.from("\0"));
   };
   for (const [n, f] of coreRules(root)) put(`${n}.md`, f);
-  const manifest = path.join(dir, "modules.json");
+  const manifest = path.join(modDir, "modules.json");
   put("modules.json", manifest);
   const listed = JSON.parse(fs.readFileSync(manifest, "utf8"));
-  for (const m of [...new Set(modules)].filter((m) => Object.hasOwn(listed, m)).sort()) put(`modules/${m}.md`, path.join(dir, "modules", `${m}.md`));
+  for (const m of [...new Set(modules)].filter((m) => Object.hasOwn(listed, m)).sort()) put(`modules/${m}.md`, path.join(modDir, "modules", `${m}.md`));
   return h.digest("hex");
 }
 
@@ -74,9 +74,8 @@ export function codexStale(state: string, rec: any): { sync: string[]; blocked: 
 
 /** True when root ships the rule set setup.json rec installed: rec.offered == the manifest's module names (no new module question) and rec.installed == core names + rec.modules in manifest order, each "<audience>/<stem>".
  *  Then only texts changed: `setup.py sync` applies them and no setup nudge is due. tools/setup.py set_unchanged decides the same (tests/test_parity.py). */
-export function setUnchanged(root: string, rec: any): boolean {
+export function setUnchanged(root: string, rec: any, listed: ModuleManifest = manifestOf(root)): boolean {
   if (!["installed", "modules", "offered"].every((k) => Array.isArray(rec?.[k]))) return false;
-  const listed = manifestOf(root);
   const offered = Object.keys(listed);
   const same = (a: any[], b: any[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
   return same(rec.offered, offered) && same(rec.installed, [...coreRules(root).map(([n]) => n), ...offered.filter((m) => rec.modules.includes(m)).map((m) => `${BINDS_DIR[listed[m]!.binds as string]}/${m}`)]);
