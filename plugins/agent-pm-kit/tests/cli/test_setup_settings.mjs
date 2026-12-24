@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MIT
+// setup: settings snippets and the module that owns a key, config links between Claude config dirs, project memory switches, the recorded answers. Black-box through tests/tool.mjs on temp homes.
+// Expected values are literals or worked out from the shipped files, never a run of the tool.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { NAME } from "../../lib/paths.ts";
+import { PLUGIN } from "../harness.mjs";
+import { cases, dirLink, exists, normal, samePlace, STATE } from "../setup_home.mjs";
+
+const CFG = ".claude/settings.json";
+
+cases("settings", {
+  // attribution belongs to the module commits: the key follows it, every other key stays
+  "a module's key: skipped while off, merged while on, setup's own value reverted when switched off": async (h) => {
+    h.mkdir(".claude");
+    const off = [{ key: "attribution", module: "commits" }];
+    await h.run(["apply", "--choice", "import", "--modules", "language"]);
+    assert.deepEqual((await h.run(["settings"])).skipped, off);
+    assert.ok(!("attribution" in h.json(CFG)) && "permissions" in h.json(CFG));
+    await h.run(["apply", "--choice", "import", "--modules", "language,commits"]);
+    assert.ok(!("skipped" in await h.run(["settings"])));
+    assert.deepEqual(h.json(CFG).attribution, { commit: "", pr: "" });
+    await h.run(["apply", "--choice", "import", "--modules", "language"]);
+    const s = await h.run(["settings", "--keys", "attribution"]);
+    assert.deepEqual([s.skipped, s.off_reverted.reverted], [off, ["attribution"]]);
+    assert.ok(!("attribution" in h.json(CFG)));
+    const { ops } = h.record().settings[normal(h.p(".claude"))];
+    assert.deepEqual([...new Set(ops.map((o) => o.path[0]))].sort(), ["permissions", "statusLine"]);
+    assert.deepEqual((await h.run(["settings"])).off_reverted, { reverted: [], kept: [] });
+  },
+  "rules declined: a chosen module's key is skipped too": async (h) => {
+    h.mkdir(".claude");
+    await h.run(["apply", "--choice", "skip", "--modules", "commits"]);
+    assert.deepEqual((await h.run(["settings"])).skipped, [{ key: "attribution", module: "commits" }]);
+  },
+});
+
+cases("answers", {
+  "t3: recorded, kept by a later apply": async (h) => {
+    h.mkdir(".claude");
+    await h.run(["apply", "--choice", "skip"]);
+    assert.deepEqual(await h.run(["t3", "no"]), { t3: false });
+    assert.equal(h.record().rules, "declined");
+    await h.run(["apply", "--choice", "skip"]);
+    assert.equal(h.record().t3, false);
+    assert.deepEqual(await h.run(["t3", "yes"]), { t3: true });
+    assert.equal(h.record().t3, true);
+  },
+  "language: set, show, none": async (h) => {
+    const opts = `${STATE}/options.json`;
+    assert.deepEqual(await h.run(["language", "zh-TW"]), { reply_language: "zh-TW" });
+    assert.deepEqual(h.json(opts), { reply_language: "zh-TW" });
+    assert.deepEqual(await h.run(["language"]), { reply_language: "zh-TW" });
+    assert.deepEqual(await h.run(["language", ""]), { reply_language: "" });
+    assert.deepEqual(h.json(opts), { reply_language: "" });
+  },
+  "antigravity: detect, yes, no; kept by a later apply": async (h) => {
+    h.mkdir(".claude");
+    const agy = h.write("fake-agy.exe", "");
+    h.write(`${STATE}/tools.json`, { uv: "kept", agy });  // the stored path wins over PATH: the host may have a real agy
+    assert.deepEqual(await h.run(["antigravity"]), { agy });
+    assert.deepEqual(await h.run(["antigravity", "yes"]), { antigravity: true, agy });
+    assert.deepEqual(h.json(`${STATE}/tools.json`), { uv: "kept", agy });
+    await h.run(["apply", "--choice", "skip"]);
+    assert.equal(h.record().antigravity, true);
+    assert.deepEqual(await h.run(["antigravity", "no"]), { antigravity: false, agy: null });
+    assert.equal(h.record().antigravity, false);
+    await h.run(["antigravity", "maybe"], { rc: 2 });
+  },
+});
+
+// ---- config links: primary ~/.claude, mirror ~/.claude-mirror
+
+const OWN = { "CLAUDE.md": "# Shared\n", "settings.json": '{"model": "x"}\n', "plugins/installed.json": "{}\n", "skills/a/SKILL.md": "skill a\n", "agents/x.md": "agent x\n" };
+function linksHome(h) {
+  for (const [rel, text] of Object.entries(OWN)) h.write(`.claude/${rel}`, text);
+  h.write(`${STATE}/root`, PLUGIN);  // with launch.mjs: what a session start leaves, links apply runs its relink through it
+  fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), h.p(STATE, "launch.mjs"));
+  h.write(".claude-mirror/.claude.json", "{}");  // makes a ~/.claude-* sibling a config dir
+  return [h.p(".claude"), h.p(".claude-mirror")];
+}
+const under = (tree, key) => Object.fromEntries(Object.entries(tree).filter(([k]) => k === key || k.startsWith(`${key}/`)));
+const NEW = { "CLAUDE.md": "new", "settings.json": "new", plugins: "new", skills: "new", agents: "new", commands: "absent" };
+const LINKED = { "CLAUDE.md": "linked", "settings.json": "linked", plugins: "linked", skills: "linked", agents: "linked", commands: "absent" };
+const UNTOUCHED = { "CLAUDE.md": "absent", "settings.json": "absent", plugins: "absent", skills: "absent", agents: "absent", commands: "absent" };
+const LINK_CASES = {
+  "a fresh mirror": { status: NEW, rc: 0, after: LINKED, mirrored: true },
+  "differing settings": {
+    make(h) {
+      h.write(".claude-mirror/CLAUDE.md", OWN["CLAUDE.md"]);
+      h.write(".claude-mirror/settings.json", '{"model": "y"}\n');
+      h.mkdir(".claude-mirror/agents");
+    },
+    status: { ...NEW, "CLAUDE.md": "identical", "settings.json": "differs", agents: "empty-dir" }, rc: 1, after: { ...LINKED, "settings.json": "kept" }, mirrored: true,
+  },
+  "a real skills dir": {
+    make(h) {
+      h.write(".claude-mirror/skills/own.md", "own\n");
+      h.write(".claude-mirror/commands/c.md", "cmd\n");  // the primary has no commands dir
+    },
+    status: { ...NEW, skills: "real-dir", commands: "primary-lacks" }, rc: 1, after: { ...LINKED, skills: "kept", commands: "kept" }, mirrored: true,
+  },
+  "a link of the user's": {
+    make(h) {
+      h.write("other-agents/o.md", "o\n");
+      dirLink(h.p("other-agents"), h.p(".claude-mirror/agents"));
+    },
+    status: { ...NEW, agents: "foreign-link" }, rc: 0, after: { ...UNTOUCHED, agents: "kept" }, mirrored: false,
+  },
+  "a mirror on another volume": { status: NEW, rc: 0, after: UNTOUCHED, mirrored: false, otherVolume: true },
+};
+const linkCase = (want) => async (h) => {
+  const [primary, mirror] = linksHome(h);
+  want.make?.(h);
+  const links = (step, opt) => h.run(["links", step, "--primary", primary, ...(want.otherVolume ? ["--fake-volume", mirror] : [])], opt);
+  const before = h.tree();
+  const plan = await links("plan");
+  assert.equal(plan.needed, true);
+  const [m] = plan.mirrors;
+  assert.deepEqual(Object.fromEntries(m.items.map((r) => [r.item, r.status])), want.status);
+  assert.equal(Boolean(m.excluded), !want.mirrored);
+  const differs = m.items.find((r) => r.status === "differs");
+  if (differs) assert.deepEqual([differs.primary_text, differs.mirror_text], ['{"model": "x"}\n', '{"model": "y"}\n']);
+  assert.deepEqual(h.tree(), before);
+
+  const first = await links("apply", { rc: want.rc });
+  const after = h.tree();
+  assert.ok(first.backup.startsWith(h.home), first.backup);
+  assert.deepEqual(under(after, ".claude"), under(before, ".claude"));  // the primary never changes
+  for (const [item, how] of Object.entries(want.after)) {
+    const key = `.claude-mirror/${item}`;
+    if (how === "linked") assert.ok(samePlace(path.join(primary, item), path.join(mirror, item)), `${item} not linked`);
+    else assert.deepEqual(under(after, key), how === "absent" ? {} : under(before, key), `${item} not ${how}`);
+  }
+  const man = h.json(`${STATE}/config-links.json`);
+  assert.deepEqual(man.mirrors.map(normal), want.mirrored ? [normal(mirror)] : []);
+  assert.deepEqual([man.hardlinks, man.junctions], [["CLAUDE.md", "settings.json"], ["plugins", "skills", "agents"]]);
+
+  const second = await links("apply", { rc: want.rc });
+  assert.deepEqual([second.backup, second.manifest_changed], [null, false]);
+  assert.deepEqual(h.tree(), after);
+  await h.run(["restore", first.backup]);
+  assert.deepEqual(h.tree(), before);
+};
+
+cases("config links", {
+  ...Object.fromEntries(Object.entries(LINK_CASES).map(([name, want]) => [`${name}: plan, apply, second apply, restore`, linkCase(want)])),
+  "a backup from before the link: its restore does not write through the hard link": async (h) => {
+    const [primary, mirror] = linksHome(h);
+    LINK_CASES["differing settings"].make(h);
+    const old = (await h.run(["backup", "--config-dir", mirror])).trim();
+    await h.run(["links", "apply", "--primary", primary], { rc: 1 });
+    fs.writeFileSync(h.p(".claude/CLAUDE.md"), "# Edited after linking\n");  // in place: the file both dirs share
+    assert.equal(h.bytes(".claude-mirror/CLAUDE.md"), "# Edited after linking\n");
+    await h.run(["restore", old]);
+    assert.equal(h.bytes(".claude/CLAUDE.md"), "# Edited after linking\n");
+  },
+  "login state is never shared; apply needs --primary": async (h) => {
+    const [primary] = linksHome(h);
+    assert.match(await h.run(["links", "plan", "--primary", primary, "--share", ".credentials.json"], { rc: 2 }), /not shareable: \.credentials\.json/);
+    assert.match(await h.run(["links", "apply"], { rc: 2 }), /needs --primary/);
+  },
+  "one config dir: nothing to link": async (h) => {
+    assert.equal((await h.run(["links", "apply", "--primary", h.mkdir(".claude")])).needed, false);
+  },
+});
+
+// ---- project memory
+
+const OFF_ONLY = '{\n  "autoMemoryEnabled": false\n}\n';
+const claudeOff = (h, dir, opt) => h.run(["memory", "off", "--platform", "claude", "--config-dir", h.p(dir)], opt);
+/** settings.json before -> after `memory off`: members, order, indent and line ends kept. */
+const FORMATS = {
+  "nested, indented": ['{\n  "model": "x",\n  "permissions": {\n    "deny": ["Bash(rm -rf /)"]\n  }\n}\n', '{\n  "model": "x",\n  "permissions": {\n    "deny": ["Bash(rm -rf /)"]\n  },\n  "autoMemoryEnabled": false\n}\n'],
+  "one line": ['{"model":"x"}', '{"model":"x","autoMemoryEnabled":false}'],
+  "empty object": ["{\n}\n", OFF_ONLY],
+  CRLF: ['{\r\n  "model": "x"\r\n}\r\n', '{\r\n  "model": "x",\r\n  "autoMemoryEnabled": false\r\n}\r\n'],
+};
+const MEMORIES = "[memories]\ngenerate_memories = false\nuse_memories = false\n";
+/** config.toml before -> after. */
+const TOMLS = {
+  "empty file": ["", `[features]\nmemories = false\n\n${MEMORIES}`],
+  "no line end at the end": ["model = 'x'", `model = 'x'\n\n[features]\nmemories = false\n\n${MEMORIES}`],
+  "the table is there": ["[features]\nother = 1\n[x]\n", `[features]\nmemories = false\nother = 1\n[x]\n\n${MEMORIES}`],
+  "the key is there, CRLF": ["[features]\r\nmemories = true\r\n", `[features]\nmemories = false\n\n${MEMORIES}`.replaceAll("\n", "\r\n")],
+  "the key is there": ["[features]\nmemories = true\n", `[features]\nmemories = false\n\n${MEMORIES}`],
+};
+
+cases("memory", {
+  "status, list, delete: the project's Claude store and its settings layers": async (h) => {
+    const root = h.mkdir("proj");
+    const fact = h.write(`.claude/projects/${root.replace(/[^A-Za-z0-9]/g, "-")}/memory/fact.md`, "x\n");  // Claude Code's dir name for a project
+    const memory = (mode, ...more) => h.run(["memory", mode, "--project", root, ...more]);
+    assert.deepEqual((await memory("status")).claude.map((e) => [e.on, e.files]), [[true, [fact]]]);
+    h.write("proj/.claude/settings.local.json", '{"autoMemoryEnabled": false}\n');
+    assert.deepEqual((await memory("status")).claude.map((e) => e.on), [false]);
+    assert.deepEqual((await memory("list")).claude, [fact]);
+    const other = h.write("other.md", "y\n");
+    assert.match(await h.run(["memory", "delete", "--project", root, "--files", other], { rc: 1 }), /not a file of this project/);
+    assert.ok(exists(other) && exists(fact));
+    const { backup } = await memory("delete", "--files", fact);
+    assert.ok(!exists(fact) && fs.statSync(backup).isDirectory());
+  },
+  "Claude off: settings.json created in the config dir, not in the project; rerun writes nothing; remove deletes it": async (h) => {
+    const root = h.mkdir("proj");
+    h.mkdir(".claude");
+    const off = () => h.run(["memory", "off", "--platform", "claude", "--project", root]);
+    const first = await off();
+    assert.deepEqual([first.written, first.conflicts], [[h.p(CFG)], []]);
+    assert.equal(h.bytes(CFG), OFF_ONLY);
+    assert.deepEqual(h.names("proj"), []);
+    assert.deepEqual((await off()).written, []);
+    assert.deepEqual((await h.run(["memory", "remove"])).reverted, [normal(h.p(CFG))]);
+    assert.ok(!exists(h.p(CFG)));
+  },
+  "Claude off: the user's true is a conflict and stays; invalid JSON is refused": async (h) => {
+    const text = '{\n  "autoMemoryEnabled": true,\n  "model": "x"\n}\n';
+    const file = h.write("cfg-true/settings.json", text);
+    assert.deepEqual((await claudeOff(h, "cfg-true", { rc: 1 })).conflicts, [{ path: file, autoMemoryEnabled: true }]);
+    h.write("cfg-bad/settings.json", "{,\n");
+    assert.match(await claudeOff(h, "cfg-bad", { rc: 1 }), /not valid JSON/);
+    await h.run(["memory", "remove"]);
+    assert.deepEqual([h.bytes("cfg-true/settings.json"), h.bytes("cfg-bad/settings.json")], [text, "{,\n"]);
+  },
+  ...Object.fromEntries(Object.entries(FORMATS).map(([name, [before, after]]) => [`Claude off, ${name}: format kept, no file left beside it; remove restores the bytes`, async (h) => {
+    const file = h.write("cfg/settings.json", before);
+    await claudeOff(h, "cfg");
+    assert.equal(h.bytes(file), after);
+    assert.deepEqual(h.names("cfg"), ["settings.json"]);
+    assert.deepEqual((await h.run(["memory", "remove"])).reverted, [normal(file)]);
+    assert.equal(h.bytes(file), before);
+  }])),
+  // the hard-linked twin is written in place: a replaced file would break the link
+  "Claude off in a config-links group: every dir written, the hard link kept both ways": async (h) => {
+    const one = h.write("grp/settings.json", '{"model":"x"}'), own = h.write("grp-own/settings.json", '{"model":"y"}');
+    h.mkdir("grp-linked");
+    const twin = h.p("grp-linked/settings.json");
+    fs.linkSync(one, twin);
+    h.write(`${STATE}/config-links.json`, { primary: h.p("grp"), mirrors: [h.p("grp-linked"), h.p("grp-own")], hardlinks: ["settings.json"], junctions: [] });
+    assert.deepEqual((await claudeOff(h, "grp")).written, [one, own]);
+    assert.ok(samePlace(one, twin));
+    assert.deepEqual([h.bytes(twin), h.bytes(own)], ['{"model":"x","autoMemoryEnabled":false}', '{"model":"y","autoMemoryEnabled":false}']);
+    assert.deepEqual((await h.run(["memory", "remove"])).kept, []);
+    assert.ok(samePlace(one, twin));
+    assert.deepEqual([h.bytes(twin), h.bytes(own)], ['{"model":"x"}', '{"model":"y"}']);
+  },
+  ...Object.fromEntries(Object.entries(TOMLS).map(([name, [before, after]]) => [`Codex off, ${name}: the global keys, other lines kept; remove restores the bytes`, async (h) => {
+    const root = h.mkdir("proj"), file = h.write(".codex/config.toml", before);
+    const memory = (mode) => h.run(["memory", mode, "--platform", "codex", "--project", root]);
+    assert.deepEqual((await memory("status")).codex.homes.map((x) => x.on), [before.includes("memories = true")]);
+    assert.deepEqual((await memory("off")).written, [file]);
+    assert.equal(h.bytes(file), after);
+    assert.deepEqual(h.names("proj"), []);
+    assert.deepEqual((await memory("status")).codex.homes.map((x) => x.on), [false]);
+    assert.deepEqual((await memory("off")).written, []);
+    assert.deepEqual((await h.run(["memory", "remove"])).reverted, [normal(file)]);
+    assert.equal(h.bytes(file), before);
+  }])),
+  "Antigravity off: the workspace rule; remove deletes it": async (h) => {
+    const root = h.mkdir("proj"), rule = h.p("proj/.agents/rules", `${NAME}-memory.md`);
+    assert.deepEqual((await h.run(["memory", "off", "--platform", "antigravity", "--project", root])).written, [rule]);
+    assert.equal(h.bytes(rule), "---\ntrigger: always_on\n---\n\nDo not store facts about this project in Antigravity's native memory (Knowledge Items, the memory_write tool, MEMORY.md): they live in docs/.agent of this project, where every platform's agent reads them.\n");
+    assert.deepEqual((await h.run(["memory", "remove"])).reverted, [normal(rule)]);
+    assert.ok(!exists(rule));
+  },
+});
