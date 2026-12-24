@@ -26,7 +26,7 @@ HOME = _paths.HOME
 LOG = _paths.LOG
 SESSION_ACCT = _paths.SESSION_ACCT
 DEFAULT_CFG = ".claude"
-# other machines on the same account: <state>/quota-remote/<host>/ = output of scripts/export_usage.py (transcript-shaped, usage only)
+# other machines on the same account: <state>/quota-remote/<host>/ = output of scripts/export_usage.mjs (transcript-shaped, usage only)
 REMOTE = _paths.REMOTE
 LOCAL = "local"
 
