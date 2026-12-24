@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { indexStale } from "../lib/personal.ts";
 import { NAME } from "../lib/paths.ts";
-import { CHILD_WAIT_MS, currentRecord, hook, startPayload, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, hook, startPayload, withHome } from "./harness.mjs";
 
 const T0 = new Date("2026-12-01T00:00:00Z"), T1 = new Date("2026-12-02T00:00:00Z");
 const ENTRY = "---\nname: who\ndescription: the manager\ntype: user\n---\n\nfact\n";
@@ -28,7 +28,6 @@ test("indexStale: no store / no entries -> false; entry newer than INDEX.md or n
 }));
 
 test("bootstrap: a PM start with a stale index runs personal.py sync (detached), which writes the entry's line", () => withHome(({ home, state, run, write }) => {
-  write(`.${NAME}/migrations.json`, currentRecord(home)); // no detached migrate child to join
   const e = write(`.${NAME}/personal/entries/who.md`, ENTRY);
   const i = write(`.${NAME}/personal/index/INDEX.md`, INDEX_HEAD);
   fs.utimesSync(e, T1, T1);

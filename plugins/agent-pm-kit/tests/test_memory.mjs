@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { tomlFlat } from "../lib/memory.ts";
 import { NAME, projectKey } from "../lib/paths.ts";
-import { currentRecord, hook, startPayload, withHome } from "./harness.mjs";
+import { hook, startPayload, withHome } from "./harness.mjs";
 
 test("projectKey: every char but [A-Za-z0-9] -> '-'", () => {
   assert.ok(projectKey(path.resolve("/q/a.b c_d")).endsWith("-q-a-b-c-d"));
@@ -33,12 +33,6 @@ test("codexMemoryOn: a key true in a home's global config.toml -> on; the projec
 
 test("bootstrap: memory notice once per docs/.agent project; off + empty store -> silent; Codex on -> named", () => withHome(({ home, state, run, write }) => {
   const ctx = (cwd) => {
-    // migration record current for cwd: bootstrap starts no detached migrate child (nothing to join, no race with the temp home's removal)
-    const mfile = path.join(state, "migrations.json");
-    const old = fs.existsSync(mfile) ? JSON.parse(fs.readFileSync(mfile, "utf8")) : { projects: {} };
-    const now = currentRecord(cwd);
-    const mrec = { ...now, projects: { ...old.projects, ...now.projects } };
-    write(`.${NAME}/migrations.json`, mrec);
     const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup", { cwd }) });
     assert.equal(r.rc, 0);
     return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
@@ -73,10 +67,6 @@ test("bootstrap: memory notice once per docs/.agent project; off + empty store -
 // S1 (dispatch-only I1, Q2 a): the memory notice follows layoutOn: no marker, or `layout: off`, -> no notice (dispatch-only has no fact home in docs/.agent).
 test("bootstrap: memory notice off for docs/.agent without the marker and for `layout: off`", () => withHome(({ home, state, run, write }) => {
   const ctx = (cwd) => {
-    const mfile = path.join(state, "migrations.json");
-    const old = fs.existsSync(mfile) ? JSON.parse(fs.readFileSync(mfile, "utf8")) : { projects: {} };
-    const now = currentRecord(cwd);
-    write(`.${NAME}/migrations.json`, { ...now, projects: { ...old.projects, ...now.projects } });
     const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup", { cwd }) });
     assert.equal(r.rc, 0);
     return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";

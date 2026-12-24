@@ -67,7 +67,7 @@ const W = { agent_id: "w1" };
 const logWrite = (home, rel, session = SID, proj = path.join(home, "proj")) =>
   fs.appendFileSync(path.join(proj, "docs", ".agent", ".hook-log"), `${JSON.stringify({ session, event: "PreToolUse", tool: "Write", file: path.join(proj, rel) })}\n`);
 
-test("notes-stop: old layout (corpus at docs/, migration 0.1.18_docs_private pending) -> silent for the PM, no file written", () => {
+test("notes-stop: old layout (corpus at docs/) -> silent for the PM, no file written", () => {
   withHome(({ home, run, write }) => {
     write("proj/pyproject.toml", "[project]\nname = \"x\"\n");
     write("proj/docs/NOTES.md", "# H\n\n[gone](missing.md)\n");
