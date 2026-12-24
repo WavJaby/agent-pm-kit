@@ -200,6 +200,60 @@ class WiringTest(unittest.TestCase):
 H = 3600
 
 
+class RefillTest(unittest.TestCase):
+    """A redeemed bank refills a window without moving its reset (2026-12-25: used7 97 -> 0): every rate and interval is measured from the refill on."""
+
+    @staticmethod
+    def rows(points, quota="7d", reset_h=50):
+        used, reset = ql.QUOTAS[quota]
+        return [{"acct": "a1", "t": NOW + t * H, used: u, reset: NOW + reset_h * H} for t, u in points]
+
+    def test_forecast_rate_starts_at_the_refill(self):
+        for quota, rate_s in (("7d", 24 * H), ("5h", 5 * H)):
+            # 0 at -2 h -> 6 at 0 = 3 %/h; across the refill it would be (6 - 90) / 5 h < 0
+            f = qp.forecast(self.rows([(-5, 90), (-3, 97), (-2, 0), (-1, 2), (0, 6)], quota), "a1", quota, rate_s)
+            self.assertEqual((f["t0"], f["u0"]), (NOW - 2 * H, 0))
+            self.assertAlmostEqual(f["rate"], 3.0, places=9)
+            # just refilled: one reading since -> no rate
+            f = qp.forecast(self.rows([(-5, 90), (-1, 97), (0, 0)], quota), "a1", quota, rate_s)
+            self.assertEqual((f["status"], f["rate"]), ("short", None))
+            # a 1-point drop is rounding: the base stays at -5 h: (92 - 90) / 5 h = 0.4 %/h
+            f = qp.forecast(self.rows([(-5, 90), (-3, 92), (-2, 91), (0, 92)], quota), "a1", quota, rate_s)
+            self.assertAlmostEqual(f["rate"], 0.4, places=9)
+
+    def test_forecast_compares_the_meter_not_the_estimate(self):
+        # live estimate steps back 41.5 -> 40.2 while the meter holds 41: no refill, base stays at -2 h: (42 - 38) / 2 h = 2 %/h
+        rows = self.rows([(-2, 38.0), (-1, 41.5), (-0.5, 40.2), (0, 42.0)])
+        for r, m in zip(rows, (38.0, 41.0, 41.0, 42.0)):
+            r["meter7"] = m
+        self.assertAlmostEqual(qp.forecast(rows, "a1", "7d", 24 * H)["rate"], 2.0, places=9)
+
+    def test_intervals_never_cross_a_refill(self):
+        # 1 h intervals: 90 -> 94, [94 -> 97 at +0.5 h cut], refill, 0 -> 3. Without the cut: 94 -> 0 = -94.
+        rows = self.rows([(0, 90), (1, 94), (1.5, 97), (2, 0), (3, 3)])
+        skipped = []
+        got = ql.intervals(rows, {}, "7d", H, skipped)
+        self.assertEqual([(iv[0], iv[1], iv[3]) for iv in got], [(NOW, NOW + H, 4), (NOW + 2 * H, NOW + 3 * H, 3)])
+        self.assertEqual([(s[0], s[1]) for s in skipped], [(NOW + H, NOW + 1.5 * H)])
+        # regrown past the start value before the interval closes (10 -> 0 -> 12): only the refill shows it was cut
+        self.assertEqual(ql.intervals(self.rows([(0, 10), (0.5, 0), (1, 12)]), {}, "7d", H), [])
+
+    def test_clock_hours_never_cross_a_refill(self):
+        h0 = NOW // H  # whole clock hour
+        rows = [{"acct": "a1", "t": h0 * H + t * 60, "used7": u, "reset": NOW + 50 * H} for t, u in ((0, 10), (60, 14), (90, 0), (120, 20), (180, 23))]
+        # hour 0: 4; hour 1 holds the refill (14 -> 0 -> 20, not a rise of 6): skipped; hour 2: 3
+        self.assertEqual([(iv[0] - h0 * H, iv[3]) for iv in ql.intervals(rows, {}, "7d", clock=True)], [(0, 4), (2 * H, 3)])
+
+    def test_window_ratio_splits_at_a_refill(self):
+        # one 5 h window: used5 0 -> 40 with used7 90 -> 96 (d7 6), refill, used5 40 -> 80 with used7 0 -> 4 (d7 4): k = (6 + 4) / (40 + 40) = 0.125.
+        # Unsplit: d7 = 4 - 90 < 0, the window is lost.
+        rows = [{"acct": "a1", "t": NOW + i * 600, "used5": u5, "reset5": NOW + 5 * H, "used7": u7, "reset": NOW + 50 * H}
+                for i, (u5, u7) in enumerate(((0, 90), (40, 96), (40, 0), (80, 4)))]
+        got = qp.window_ratio(rows, pooled=True)
+        self.assertEqual(got["n"], 2)
+        self.assertAlmostEqual(got["value"], 0.125, places=9)
+
+
 def _bank_row(used7, reset_h, banks_h, t_h=0.0, banked_at_h=0.0, platform=None):
     """One usage-log row at NOW + t_h h; reset and bank expiries in hours from NOW."""
     r = {"acct": "a1", "t": NOW + t_h * H, "used7": used7, "reset": NOW + reset_h * H, "banked": [NOW + b * H for b in banks_h], "banked_at": NOW + banked_at_h * H}

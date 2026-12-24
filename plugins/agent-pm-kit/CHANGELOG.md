@@ -4,6 +4,18 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+None.
+
+### Fixed
+- A banked reset redeemed on Claude refills the 7 d window without moving its reset time, and burn rates were measured across the drop (`quota_status` printed `r7 -3.63 %/h`). Rates, %/$ fit intervals, the 7 d / 5 h ratio, live estimates and the running cost of open dispatches now start at the refill, for the 5 h window too; right after one, a rate shows `-` until enough time has passed.
+- `route.py rank` counted a Fable task's cost against Fable's own weekly cap in whole-week units, half its real size. Room is now computed per window in that window's units, with only open Fable dispatches as the cap's running cost, and the tighter window decides room and closing.
+- A `stop` policy without an end is ended at its even rate only by the usage sampler; `route.py` and `quota_status` no longer end it on their own at read time with other inputs.
+- `quota_status.py --help` now says that it updates the transcript cache; it claimed to be read-only.
+
+### Action needed
+None.
+
 ## [0.1.35] - 2026-12-25
 
 ### Added

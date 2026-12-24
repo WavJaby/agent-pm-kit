@@ -317,37 +317,55 @@ class TestRoomAndClosingReasons(unittest.TestCase):
         # 2. stale
         r = rp.eval_cell_on_account(cell, p_info, cost, _acct(stale=True), 0.0, 0.0, 1.5, NOW)
         self.assertTrue(r["closed"].startswith("stale"))
-        # 3. no reading
-        r = rp.eval_cell_on_account(cell, p_info, cost, _acct(used7=None), 0.0, 0.0, 1.5, NOW)
-        self.assertEqual(r["closed"], "no reading")
-        # 4. 7d full (used7 >= 100)
+        # 3. 7d full (used7 >= 100)
         r = rp.eval_cell_on_account(cell, p_info, cost, _acct(used7=100.0), 0.0, 0.0, 1.5, NOW)
         self.assertEqual(r["closed"], "7d full")
-        # 5. 5h full (used5 >= 100)
+        # 4. 5h full (used5 >= 100)
         r = rp.eval_cell_on_account(cell, p_info, cost, _acct(used5=100.0), 0.0, 0.0, 1.5, NOW)
         self.assertEqual(r["closed"], "5h full")
-        # 6. 7d full (left7 <= 0: used7=96 + cost7=5 = 101 -> left7=-1)
+        # 5. 7d full (left7 <= 0: used7=96 + cost7=5 = 101 -> left7=-1)
         r = rp.eval_cell_on_account(cell, p_info, cost, _acct(used7=96.0), 0.0, 0.0, 1.5, NOW)
         self.assertEqual(r["closed"], "7d full")
-        # 7. 5h (fit5 = 75 + 0 + 1.5*20 = 105 > 100)
+        # 6. 5h (fit5 = 75 + 0 + 1.5*20 = 105 > 100)
         r = rp.eval_cell_on_account(cell, p_info, cost, _acct(used5=75.0), 0.0, 0.0, 1.5, NOW)
         self.assertEqual(r["closed"], "5h")
         self.assertAlmostEqual(r["fit5"], 105.0)
         # unlimited skips 5h check
         r_unl = rp.eval_cell_on_account(cell, p_info, cost, _acct(used5=75.0, policy="unlimited"), 0.0, 0.0, 1.5, NOW)
         self.assertEqual(r_unl["closed"], "")
-        # 8. unfitted
+        # 7. unfitted
         unfit = {"usd": None, "usd_src": None, "pct5h": None, "pct7d": None, "band7": None}
         r = rp.eval_cell_on_account(cell, p_info, unfit, _acct(), 0.0, 0.0, 1.5, NOW)
         self.assertEqual(r["closed"], "unfitted")
 
-    def test_fable_takes_fuller_of_used7_and_scoped7(self):
-        # used7=20, scoped7=80 -> fable uses 80 -> left7 = 100 - 80 - 5 = 15; room = 15 / 50 = 0.30
+    def test_fable_room_is_the_tighter_window_in_its_own_units(self):
+        # Fable's cap = 50 % of the week, so 1 % of the week = 100 / 50 = 2 % of the cap. Task cost 5 % of the week; 84 h left = 50 % of the week.
         p_info = (0.95, 5, 0, "s1")
         cost = {"usd": 1.0, "usd_src": "bench", "pct5h": 10.0, "pct7d": 5.0, "band7": None}
-        r = rp.eval_cell_on_account(("fable", "high", "claude-code"), p_info, cost, _acct(used7=20.0, left_h=84.0, scoped7=80.0), 0.0, 0.0, 1.5, NOW)
-        self.assertAlmostEqual(r["used7"], 80.0)
-        self.assertAlmostEqual(r["room"], 0.30, places=4)
+        fable = ("fable", "high", "claude-code")
+
+        def ev(cell, used7, scoped7, *run):
+            run7, run7_fable = run or (0.0, 0.0)
+            return rp.eval_cell_on_account(cell, p_info, cost, _acct(used7=used7, left_h=84.0, scoped7=scoped7), run7, 0.0, 1.5, NOW, run7_fable=run7_fable)
+        # cap: 100 - 80 - 2 x 5 = 10 -> 10 / 50 = 0.20; week: 100 - 20 - 5 = 75 -> 1.50. The cap binds.
+        r = ev(fable, 20.0, 80.0)
+        self.assertEqual((r["used7"], r["left_pct"], r["closed"]), (80.0, 20.0, ""))
+        self.assertAlmostEqual(r["room"], 0.20, places=6)
+        # The higher used % is not always the tighter window: week 100 - 82 - 5 = 13 -> 0.26; cap 100 - 80 - 10 = 10 -> 0.20.
+        r = ev(fable, 82.0, 80.0)
+        self.assertEqual(r["used7"], 80.0)
+        self.assertAlmostEqual(r["room"], 0.20, places=6)
+        # week 100 - 90 - 5 = 5 -> 0.10; cap 10 -> 0.20. The week binds.
+        r = ev(fable, 90.0, 80.0)
+        self.assertEqual(r["used7"], 90.0)
+        self.assertAlmostEqual(r["room"], 0.10, places=6)
+        # running 6 % of the week, 2 % of it Fable's: cap 100 - 80 - 2 x (2 + 5) = 6 -> 0.12; week 100 - 20 - 6 - 5 = 69 -> 1.38.
+        self.assertAlmostEqual(ev(fable, 20.0, 80.0, 6.0, 2.0)["room"], 0.12, places=6)
+        # cap 100 - 90 - 2 x 5 = 0 left -> closed; another model on the same account is not bound by it: 75 / 50 = 1.50.
+        self.assertEqual(ev(fable, 20.0, 90.0)["closed"], "7d full")
+        r = ev(("opus", "high", "claude-code"), 20.0, 90.0)
+        self.assertEqual((r["closed"], r["used7"]), ("", 20.0))
+        self.assertAlmostEqual(r["room"], 1.50, places=6)
 
     def test_fallback_used_when_no_open_good_cell(self):
         # Design has no own results and no ladder rung -> table cells stay closed; fallback is opus medium on a1.
@@ -843,8 +861,59 @@ class TestRunningAndAccounts(unittest.TestCase):
         meters_new = {"claude": [{"t": now - 700, "acct": "a1", "used7": 10.0, "reset": now + 3 * 86400},
                                  {"t": now - 10, "acct": "a1", "used7": 0.1, "reset": now + 9 * 86400}]}
         self.assertAlmostEqual(rt.build_running(rows, accounts, meters_new, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.7, places=9)
+        # refilled inside the window (redeemed bank: 97 -> 0 -> 0.1, reset unmoved): the rise is the meter since the refill: 0.8 - 0.1 = 0.7
+        meters_refill = {"claude": [{"t": now - 700, "acct": "a1", "used7": 97.0, "reset": now + 3 * 86400},
+                                    {"t": now - 200, "acct": "a1", "used7": 0.0, "reset": now + 3 * 86400},
+                                    {"t": now - 10, "acct": "a1", "used7": 0.1, "reset": now + 3 * 86400}]}
+        self.assertAlmostEqual(rt.build_running(rows, accounts, meters_refill, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.7, places=9)
+        self.assertEqual(out["a1"][2], 0.0)  # no Fable dispatch
         # no open dispatch on the account -> no entry
         self.assertEqual(rt.build_running([], accounts, {}, cfg, {}, rp.NO_BENCH, fits, done, {}, now), ({}, {}))
+
+    def test_build_running_counts_fable_dispatches_against_fables_own_meter(self):
+        # Done tasks: opus $2 x w7 0.2 = 0.4 % of the week, fable $2 x w7 1.0 = 2.0 %. Open: opus since -600 s, fable since -300 s.
+        now = NOW
+        cand = lambda model: {"model": model, "effort": "high", "harness": "claude-code", "budget": "a1"}
+        rows = [rl.dispatch_row(now - 600, "t1", "bounded", cand("claude-opus-5-5")), rl.dispatch_row(now - 300, "t2", "bounded", cand("claude-fable-5-2"))]
+        accounts = [{"acct": "a1", "budget": "a1", "harness": "claude-code", "platform": "claude", "plan": "max5x"}]
+        fits = {"plans": {"max5x": {"opus": {"w5": 2.0, "w7": 0.2}, "fable": {"w5": 2.0, "w7": 1.0}}},
+                "tasks": {"done": [{"kind": "bounded", "usd": {"opus": 2.0}}], "done2": [{"kind": "bounded", "usd": {"fable": 2.0}}]}, "ratio": 2.0, "spread": 1.0}
+        done = [("done", "bounded", ("opus", "high", "claude-code")), ("done2", "bounded", ("fable", "high", "claude-code"))]
+
+        def run(*readings):
+            meters = {"claude": [{"t": now + t, "acct": "a1", "used7": u7, "reset": now + 3 * 86400, "scoped": {"Fable": f}} for t, u7, f in readings]}
+            return rt.build_running(rows, accounts, meters, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"]
+        # no reading: run7 = 0.4 + 2.0, run7_fable = 2.0
+        got = run()
+        self.assertAlmostEqual(got[0], 2.4, places=9)
+        self.assertAlmostEqual(got[2], 2.0, places=9)
+        # since the fable start (-300 s) Fable's meter rose 11 -> 13 % of its cap = 2 x 0.5 = 1 % of the week -> 2.0 - 1.0 = 1.0; the 10 -> 11 before it is not this dispatch's
+        self.assertAlmostEqual(run((-700, 20, 10), (-310, 20, 11), (-10, 21, 13))[2], 1.0, places=9)
+        # refilled since then: Fable's meter reads 1 % of its cap = 0.5 % of the week -> 1.5
+        self.assertAlmostEqual(run((-700, 97, 60), (-100, 0, 0), (-10, 0, 1))[2], 1.5, places=9)
+
+    def test_build_accounts_measures_rates_after_a_refill(self):
+        # Live case 2026-12-25: used7 97 -> 0, reset unmoved. 24 h rate from the refill on: 0 at -2 h -> 4 at 0 = 2 %/h, not (4 - 90) / 24 h = -3.58.
+        now, h = NOW, 3600
+        meters = {"claude": [{"t": now + t * h, "acct": "a1", "used7": u, "reset": now + 11 * h, "used5": 5.0, "reset5": now + h}
+                             for t, u in ((-24, 90), (-3, 97), (-2, 0), (-1, 2), (0, 4))]}
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"a1": {"plan": "max5x"}}}, fh)
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                a1, = rt.build_accounts(meters, now, d)
+        self.assertAlmostEqual(a1["r7_24h"], 2.0, places=9)
+
+    def test_build_accounts_leaves_stops_even_rate_end_to_the_sampler(self):
+        # used7 20 is under the even share (84 h of 168 h = 50 %), but the file still says stop: stop until the sampler drops it
+        now = NOW
+        meters = {"claude": [{"t": now, "acct": "a1", "used7": 20.0, "reset": now + 84 * 3600}]}
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "stop", "policy_end": "even", "policy_until": now + 84 * 3600}}}, fh)
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                a1, = rt.build_accounts(meters, now, d)
+        self.assertEqual(a1["policy"], "stop")
 
     def test_build_accounts_reads_latest_reading_age_and_staleness(self):
         now = NOW
@@ -940,7 +1009,7 @@ class TestRunningAndAccounts(unittest.TestCase):
         self.assertAlmostEqual(a1["used5"], 41.3, places=6)
         self.assertEqual((a1["meter5"], a1["err5"]), (41.0, 0.25))
         running, _ = rt.build_running(disps, accounts, meters, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now, spend=spend)
-        run7, run5 = running["a1"]
+        run7, run5, _ = running["a1"]
         self.assertAlmostEqual(run5, 2.1, places=6)
         self.assertAlmostEqual(a1["used5"] + run5, 43.4, places=6)  # est(t0) 40.4 + cost5 3.0
         self.assertAlmostEqual(run7, 0.39, places=6)  # 7d had no crossing -> bare 10 at both t0 and now -> rise7 = 0

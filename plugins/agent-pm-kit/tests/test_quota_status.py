@@ -66,11 +66,6 @@ class AccountRoom(unittest.TestCase):
         self.assertEqual(row(acct(used7=100.0))["room"], 0.0)
         self.assertEqual(row(acct(policy="stop"))["room"], 1.0)  # room is still computed for a stopped account
 
-    def test_no_reading_has_no_room(self):
-        a = acct(used7=None)
-        r = row(a)
-        self.assertEqual((r["closed"], r["room"], r["used5"]), ("no reading", None, None))
-
     def test_reset_passed_counts_the_week_as_fresh(self):
         r = row(acct(reset7_h=-1))  # window over: 0 % used, the full week left (time-left 100 %): room 100 / 100
         self.assertEqual((r["used7"], r["time_left_pct"], r["room"], r["closed"]), (0.0, 100.0, 1.0, ""))
@@ -118,12 +113,6 @@ class StateAndLine(unittest.TestCase):
         self.assertEqual((r["reset7"], r["reset7_provider"], r["bank"]), (NOW + 10 * H, NOW + 84 * H, b))  # --json carries the same facts
         full = row(acct(used7=100.0, reset_at=NOW, bank=dict(b, reset_at=NOW, now=True)))  # L = 0: redeem now; reset_at = now is no longer ahead -> provider reset in force
         self.assertIn(f" 7d reset {when(NOW + 84 * H)} bank 2 redeem now (expires {when(NOW + 20 * H)}) ", qs.line(dict(full, state=qs.state_of(full))))
-
-    def test_line_of_a_closed_account_without_a_reading_prints_dashes(self):
-        a = acct(used7=None)
-        r = row(a)
-        got = qs.line(dict(r, state=qs.state_of(r)))
-        self.assertEqual(got, "aaaa00000001 closed no reading room - left - % time-left - % used5 - used7 - r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % full - 7d reset - 5h reset -")  # route_pick's no-reading row carries no reset
 
     def test_line_live_estimate_rates_and_tags(self):
         # Live estimates (err < 0.5) print <meter> (~<est>); bare integers (err = 0.5) and Antigravity (err = 0) omit (~x).

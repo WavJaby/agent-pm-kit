@@ -8,20 +8,21 @@ One line per account of --platform (default claude). Figures come from route.acc
   state     = first (policy burn / unlimited: filled first) | open | closed <why>: stop, stale <N> m, 7d full, 5h full, 5h (open dispatches past 100 on the 5 h window), no open cell (rank only)
   room      = (min(left7, cap7) - running7) / time-left % (unclamped when cap7 is None): 1 = on the even share of the week, below 1 = ahead (route.room_min is the pace hook's line)
   left %    = 100 - used7 (live estimate); time-left % = share of the 7 d window left
-  used5 / used7 = <meter> (~<est>) when a live fractional estimate exists, else <meter> (or "-" when absent)
-  r5 / r7   = trailing 5 h (60 min) and 7 d (24 h) meter rates (%/h); projection uses max(r5, r7 / k), where k is the 7d/5h ratio
+  used5 / used7 = <meter> (~<est>) when a live fractional estimate exists, else <meter> (used5 "-" when absent)
+  r5 / r7   = trailing 5 h (60 min) and 7 d (24 h) meter rates (%/h), from the last reset or refill (redeemed bank) on, "-" until the readings since span enough time; projection uses max(r5, r7 / k), where k is the 7d/5h ratio
   now7      = P / T (%/h); target = left7 / T (%/h); clamp = min(left7, cap7) / T (%/h)
   at-reset = min(100, used7 + P); full = when used7 + cumulative projected use reaches 100 before reset, with each 5 h window capped at 100; optional tag surplus | bind5
   7d / 5h reset = the reset time in force: an early 7 d reset (the manager's --reset-at, else bank-derived, quota_lib.reset_plan) counts, then "(provider <when>)" shows the provider's own; "-" when none
   bank <n> redeem <when> (expires <when>) = n banked resets count in this window: redeem the earliest-expiring at <when> (the early 7 d reset), "redeem now" once 7 d use is full; none counted or a manual reset_at in force -> absent
-  stop without an end ends when room is back at 1 (quota_lib.stop_even: the sampler's even-share check, applied in route.build_accounts)
+  stop without an end: closed stop until the sampler ends it at the even rate (quota_lib.end_at_even_rate)
   Accounts are rows of the usage log: Claude and Codex accounts (acct = hash), Antigravity quota groups (acct = group).
   --json    = one object per account and quota group (--platform's only, else every platform): route_pick.account_row fields + platform, state
     Fields include used5/used7 live estimates, meter5, meter7, err5, err7, k, k_n, r5, r7_24h, now7, target7, clamp7, cap7, at_reset7, full_at7, surplus, bind5,
     reset7 (in force), reset7_provider, bank ({reset_at, n, expires, now, spent} = quota_lib.bank_plan, or null).
 Exit 1 when no account has a reading.
-Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks), delegation-orchestrator config (route.*)
-Default: read-only
+Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks), delegation-orchestrator config (route.*); once <state>/routing/fits.json holds a plan fit also the transcripts (<config dir>/projects/**/*.jsonl, Codex rollouts) for the live estimates
+Writes: the transcript cache <state>/cache/quota-report/cache.bin, updated by that spend load
+Default: mutating
 """
 import argparse
 import json
