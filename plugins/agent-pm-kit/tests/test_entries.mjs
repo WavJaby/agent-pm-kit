@@ -31,6 +31,7 @@ test("CLAUDE_ env reads stay in platform adapters and allowlisted Claude-specifi
   const claudeEnvModules = new Set([
     "lib/account-core.ts", // Claude account discovery
     "lib/memory.ts", // Claude auto-memory report
+    "lib/export-usage.ts", // standalone over ssh: the Claude adapter needs the plugin root at load
   ]);
   const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
     .filter((file) => !file.startsWith("lib/platform/") && !claudeEnvModules.has(file) && readsClaudeEnv.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
@@ -46,6 +47,7 @@ test("transcript_path reads and JSONL transcript parsing stay in platform adapte
   const parsesTranscriptJsonl = (src) => /\bJSON\.parse\b/.test(src) && transcriptMarker.test(src);
   const transcriptClis = new Set([
     "lib/worker-harness.ts", // headless worker CLI reads Codex rollout-*.jsonl (out of S1 scope)
+    "lib/export-usage.ts", // keeps only the usage block of each record; the Transcript interface exposes content, not usage
   ]);
   const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
     .filter((file) => {
