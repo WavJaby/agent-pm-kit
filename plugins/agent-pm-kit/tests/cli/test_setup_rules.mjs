@@ -534,7 +534,7 @@ cases("own-rules scan", {
 
 // ---- the record's lock
 
-const HOLD_MS = 3000;  // how long the other writer sits between taking the lock and writing: a setup that takes no lock reads and writes inside it (whole run 0.3 s quiet)
+const HOLD_MS = 3000;  // how long the other writer sits between taking the lock and writing: a setup that takes no lock reads and writes inside it (a run takes about 1 s on a fully loaded host); below its 10 s lock wait
 cases("concurrent record updates", {
   "setup waits for the holder of setup.json.lock, then keeps the holder's key, its own and the older one": async (h) => {
     const file = h.write(`${STATE}/setup.json`, { antigravity: false }), lock = h.write(`${file}.lock`, ""), before = h.bytes(file);
