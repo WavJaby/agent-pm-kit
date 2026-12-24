@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { stateRoot } from "./paths.ts";
 
-const BCP47 = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/;
+export const BCP47 = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/;
 
 /** <state>/options.json as an object; {} when missing, unreadable or not an object. */
 export function readOptions(): Record<string, unknown> {
