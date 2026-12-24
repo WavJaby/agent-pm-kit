@@ -10,9 +10,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - INSTALL's uninstall steps removed the whole `.git/hooks/pre-commit`, which other tools share, and left the Codex and Antigravity hooks calling a deleted launcher. They now run `git_hooks.py --uninstall` per project and `setup.py hooks --platform codex|antigravity --remove` while the plugin is installed, and warn that deleting `~/.agent-pm-kit` deletes your personal memory.
-- INSTALL and the setup skill named the wrong place for the reply language (`~/.agent-pm-kit/options.json`, set with `setup.py language <tag>`), worker worktrees (`<main checkout>/.worktrees/<id>`), the ignore line of `docs/.agent` (`.git/info/exclude`) and the linked rules (`~/.agent-pm-kit/rules/shared/`).
+- INSTALL and the setup skill now name the right place for the reply language (`~/.agent-pm-kit/options.json`, set with `setup.py language <tag>`), worker worktrees (`<main checkout>/.worktrees/<id>`), the ignore line of `docs/.agent` (`.git/info/exclude`) and the linked rules (`~/.agent-pm-kit/rules/shared/`).
 - The README support matrix covers Codex and Antigravity as PM in T3 Code, and marks what is only partly supported.
 - The design-principles and delegation-orchestrator skills point to the rules instead of a CLAUDE.md that does not hold them; the Claude Code binding names how to read a headless worker's context size.
+- The docs check after a turn skipped every directory named `src`, so a broken link or a new section under `docs/.agent/reference/src/` was never reported; it now covers them and skips only paper sources (`papers/*/source/`). An edit of `.agents/AGENTS.md` or `.agents/rules/*.md` now triggers the check too.
+- A docs check that failed to run said nothing. It now gives one notice with the error, logs it once, and runs again after the next document change; on a timeout the whole process tree is ended, so Windows keeps no orphan.
 
 ### Action needed
 None.

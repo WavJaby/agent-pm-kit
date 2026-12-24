@@ -619,3 +619,72 @@ test("notes-stop: `layout: off` -> no drift run, no notes reminder, no opt-in of
     assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false);
   });
 });
+
+test("notes-stop: a broken link under reference/src/ is reported", () => withHome((h) => {
+  corpus(h.write, false);
+  h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n");
+  assert.equal(promptRun(h.run, h.home).out, ""); // seeds
+  h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n\n[gone](src-missing.md)\n");
+  assert.match(contextOf(promptRun(h.run, h.home)), /src\/mod\.md: links to `src-missing\.md`/);
+}));
+
+const driftRuns = (r) => r.spawns.filter((s) => /docs_drift\.py/.test(s)).length; // the spy log accumulates over a home
+const workerSpied = (h) => spied(h, HOOK, stopPayload(h.home, { cwd: path.join(h.home, "proj"), agent_id: "w1" })); // a worker's Stop runs drift and one_line
+
+test("notes-stop: an edit under papers/x/source/ starts no drift run and no reminder; one beside it does", () => withHome((h) => {
+  corpus(h.write, false);
+  h.write("proj/docs/.agent/papers/x/source/README.md", "# Template\n");
+  h.write("proj/docs/.agent/papers/x/notes.md", "# Notes\n");
+  const seed = workerSpied(h);
+  assert.equal(driftRuns(seed), 1, seed.err);
+  h.write("proj/docs/.agent/papers/x/source/README.md", "# Template\n\n## Added\n\n[gone](missing-in-source.md)\n");
+  h.write("proj/docs/.agent/papers/x/source/deep/new.md", "# New\n");
+  const source = workerSpied(h);
+  assert.equal(driftRuns(source), 1);
+  assert.equal(source.out, "");
+  h.write("proj/docs/.agent/papers/x/notes.md", "# Notes\n\nMore.\n");
+  assert.equal(driftRuns(workerSpied(h)), 2);
+}));
+
+test("notes-stop: an edit of a rule file or .agents/AGENTS.md runs the check; the finding reaches the PM, and the worker that wrote it", () => withHome((h) => {
+  corpus(h.write, false);
+  h.write("proj/.agents/AGENTS.md", "# Project\n");
+  h.write("proj/.agents/rules/style.md", "# Style\n");
+  assert.equal(promptRun(h.run, h.home).out, ""); // seeds
+  h.write("proj/.agents/rules/style.md", "# Style\n\n[gone](rule-missing.md)\n");
+  assert.match(contextOf(promptRun(h.run, h.home)), /\.agents\/rules\/style\.md: links to `rule-missing\.md`/);
+  h.write("proj/.agents/AGENTS.md", "# Project\n\n[gone](agents-missing.md)\n");
+  logWrite(h.home, ".agents/AGENTS.md", WORKER);
+  assert.match(blockReason(stopRun(h.run, h.home, { session_id: WORKER, ...W })), /\.agents\/AGENTS\.md: links to `agents-missing\.md`/);
+}));
+
+test("notes-stop: a failing drift tool gives one notice and one hook error, is not rerun until a document changes, and never blocks", () => withHome((h) => {
+  corpus(h.write, false);
+  const errors = () => fs.readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8").trim().split("\n");
+  const uv = h.write(".agent-pm-kit/tools.json", { uv: process.execPath }); // `node run ...`: exits 1, as a broken tool does
+  const first = promptRun(h.run, h.home);
+  assert.equal(first.rc, 0, first.err);
+  assert.match(contextOf(first), /the docs check failed[\s\S]*docs_drift\.py failed \(1\)/);
+  for (let i = 0; i < 2; i++) assert.equal(promptRun(h.run, h.home).out, "");
+  assert.equal(errors().length, 1);
+  h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "More.\n");
+  const worker = stopRun(h.run, h.home, W);
+  assert.match(JSON.parse(worker.out).systemMessage, /docs_drift\.py failed/); // a notice, no `decision`
+  assert.equal(JSON.parse(worker.out).decision, undefined);
+  assert.equal(errors().length, 2);
+  fs.rmSync(uv);
+  h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "Even more.\n");
+  assert.equal(promptRun(h.run, h.home).out, ""); // the tool works again: seeds
+  assert.equal(danglingSeeded(h.home), 0);
+}));
+
+test("notes-stop: a one_line snapshot taken with another skip set is re-seeded: docs new to the walk are not reported as created", () => withHome((h) => {
+  corpus(h.write, false);
+  promptRun(h.run, h.home);
+  const file = path.join(privDir(h.home), ".drift-state");
+  const { oneLineSkip, ...before } = driftState(h.home);
+  fs.writeFileSync(file, JSON.stringify(before));
+  h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n");
+  assert.doesNotMatch(promptRun(h.run, h.home).out, REMINDER);
+  assert.ok("docs/.agent/reference/src/mod.md" in driftState(h.home).oneLine);
+}));
