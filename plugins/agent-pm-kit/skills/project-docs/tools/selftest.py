@@ -108,25 +108,69 @@ def seed_test_messages(stdin: str | None, env: dict | None) -> None:
                     f.write("".join(line + "\n" for line in additions))
 
 
-def seed_marks(docs: Path, ts: str | None = None) -> None:
-    """Fixture shorthand: the docs under `docs` spell item state and away markers as `State:` / `! AWAY` lines (readable in the fixture); the shipped
-    0.1.20_state_ledger parser turns them into the ledger rows the tools read. The lines stay in the docs as prose; a row equal to the node's current
-    mark is not appended, so a fixture re-seeds after editing a line."""
-    import importlib.util
+STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")
+AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")
+OPTIN = {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}
 
-    spec = importlib.util.spec_from_file_location("state_ledger", TOOLS.parents[2] / "migrations" / "0.1.20_state_ledger.py")
-    mig = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mig)  # type: ignore[union-attr]
+
+def opt_in(private: Path) -> None:
+    """The project opted in as `init` leaves it: the marker and the ledger's `optin` row (`rec` refuses without either)."""
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    with open(private / ".ledger.jsonl", "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(OPTIN) + "\n")
+
+
+def _marks(docs: Path, now: str) -> list[dict]:
+    """Ledger rows for the `State:` (first per id'd section) and `! AWAY` lines of the live docs, ts = the line's docs-repo commit time (uncommitted: now)."""
+    from _project import HEADING_DECOR, HEADING_HASHES, SECTION_ID_BODY, SECTION_ID_END, is_archived, now_iso
+    section = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
+
+    def written(path: Path, no: int) -> str:
+        r = subprocess.run(["git", "-C", str(path.parent), "blame", "--porcelain", "-L", f"{no},{no}", "--", path.name], capture_output=True, text=True, encoding="utf-8")
+        m = re.search(r"^committer-time (\d+)$", r.stdout, re.M) if r.returncode == 0 and not r.stdout.startswith("0" * 40) else None
+        return now_iso(datetime.fromtimestamp(int(m.group(1)), timezone.utc)) if m else now
+
+    rows = []
+    for path in sorted(docs.rglob("*.md")):
+        rel = path.relative_to(docs).as_posix()
+        if ".git" in path.parts or is_archived(rel):
+            continue
+        around: list[tuple[int, str | None]] = []  # open headings (level, section id)
+        seen, fenced = set(), False
+        for no, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+            if re.match(r"^ {0,3}(`{3,}|~{3,})", line):
+                fenced = not fenced
+            elif fenced:
+                continue
+            elif h := re.match(r"^(#{1,6})\s", line):
+                m = section.match(line)
+                around = [a for a in around if a[0] < len(h.group(1))] + [(len(h.group(1)), m.group(2) if m else None)]
+            else:
+                sid = next((i for _, i in reversed(around) if i), None)
+                node = f"{rel}#{sid}" if sid else rel
+                if m := AWAY_MARK.search(line):
+                    rows.append({"t": "away", "node": node, "date": m.group(1), "text": m.group(2), "ts": written(path, no), "session": None})
+                elif (m := STATE_LINE.match(line)) and sid and sid not in seen:
+                    seen.add(sid)
+                    rows.append({"t": "state", "node": node, "value": m.group(1), "ts": written(path, no), "session": None})
+    return rows
+
+
+def seed_marks(docs: Path, ts: str | None = None) -> None:
+    """Fixture shorthand: the docs under `docs` spell item state and away markers as `State:` / `! AWAY` lines (readable in the fixture), turned here into the ledger rows
+    the tools read. The lines stay in the docs as prose; a row equal to the node's current mark is not appended, so a fixture re-seeds after editing a line."""
+    from _project import now_iso
     ledger = docs / PRIVATE / ".ledger.jsonl"
     rows = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines() if x.strip()] if ledger.is_file() else []
     state = {r["node"]: r.get("value") for r in rows if r.get("t") == "state"}
     away = {(r["node"], r.get("date"), r.get("text")) for r in rows if r.get("t") == "away"}
-    parsed = mig._rows(docs, mig._found(docs), mig._iso(time.time()))
+    now = now_iso(datetime.now(timezone.utc))
+    parsed = _marks(docs, now)
     new = [r for r in parsed if (r["t"] == "state" and state.get(r["node"]) != r["value"]) or (r["t"] == "away" and (r["node"], r["date"], r["text"]) not in away)]
     lines = {r["node"] for r in parsed if r["t"] == "state"}
-    new += [{"t": "state", "node": n, "value": None, "ts": mig._iso(time.time()), "session": None} for n, v in state.items() if v is not None and n not in lines]  # a line the fixture deleted
+    new += [{"t": "state", "node": n, "value": None, "ts": now, "session": None} for n, v in state.items() if v is not None and n not in lines]  # a line the fixture deleted
     for r in new if ts else []:
-        r["ts"] = ts  # `ts`: every new row's time (default: git blame of the line, else now)
+        r["ts"] = ts  # `ts`: every new row's time
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with open(ledger, "a", encoding="utf-8", newline="\n") as f:
         f.write("".join(json.dumps(r) + "\n" for r in new))
@@ -2312,7 +2356,7 @@ def seat_leg(tmp: Path) -> None:
     root = tmp / "seat-proj"
     (root / "docs" / PRIVATE).mkdir(parents=True)
     new_project(root)
-    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    opt_in(root / "docs" / PRIVATE)
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     claude_id = "0e69b4ff-1111-4222-8333-444455556666"
     agy_id = "11111111-1111-4111-8111-111111111111"
@@ -2332,7 +2376,7 @@ def seat_leg(tmp: Path) -> None:
     check("seat: rec without any session env -> exit 0, one seat line", p.returncode == 0 and p.stderr.count(SEAT_UNKNOWN) == 1, p.stderr)
     p = rec({**unset, "CLAUDE_CODE_SESSION_ID": claude_id}, {"msgs": {"e5e5e5e5.00000005": None}})
     check("seat: a key of another session id is stamped with the writer's id", p.returncode == 0, p.stderr)
-    got = [(r["t"], r["session"], r.get("key")) for r in [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]]
+    got = [(r["t"], r["session"], r.get("key")) for r in [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()] if r["t"] != "optin"]
     check("seat: rows carry the env's full id; without it the key's 8-char prefix; msg keys keep 8 chars",
           got == [("req", claude_id, None), ("msg", claude_id, "a1b2c3d4.00000001"), ("msg", agy_id, "11111111.00000001"),
                   ("msg", codex_id, "22222222.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", claude_id, "e5e5e5e5.00000005")], str(got))
@@ -2510,7 +2554,7 @@ def docs_request_leg(tmp: Path) -> None:
         return {str(f.relative_to(root)): f.read_bytes() for f in (root / "docs").rglob("*") if f.is_file()}
 
     def rows() -> list[dict]:
-        return [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+        return [r for ln in ledger.read_text(encoding="utf-8").splitlines() if (r := json.loads(ln))["t"] != "optin"] if ledger.exists() else []
 
     def py(code: str, stdin: str = "") -> subprocess.CompletedProcess:
         """Code run in the project's cwd with the tools importable: docs_links binds ROOT at import, one project per process."""
@@ -2520,7 +2564,7 @@ def docs_request_leg(tmp: Path) -> None:
     before = snapshot()
     p = rec({"msgs": {"a1b2c3d4.00000001": None}})
     check("rec without the opt-in marker -> exit 2, nothing written", p.returncode == 2 and "not opted in" in p.stderr and snapshot() == before, p.stderr)
-    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    opt_in(root / "docs" / PRIVATE)
     check("the `adopt` subcommand is gone", tool("docs_state.py", "adopt", cwd=root).returncode == 2)
 
     # --- the Q8 example: requests (closed with a record / open attached), ack, item state set / replaced / deleted, commit by sha prefix
@@ -3161,7 +3205,7 @@ def owed_leg(tmp: Path) -> None:
     (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
     for cmd in (["git", "init", "-q", "-b", "main", "."], ["git", "config", "user.email", "t@example.com"], ["git", "config", "user.name", "t"]):
         run(cmd, root, check=True)
-    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    opt_in(root / "docs" / PRIVATE)
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
 
     def rec(payload: object) -> subprocess.CompletedProcess:
@@ -3277,6 +3321,8 @@ def derived_landing_leg(tmp: Path) -> None:
     git_at(D_WRITE0, ["commit", "-qm", "plan"], agent)
     wt = lambda path: {"path": str(alias / path.relative_to(real)) if path.is_relative_to(real) else str(path)}  # noqa: E731
     ledger_rows = [
+        OPTIN,
+        {"t": "state", "node": f"{N}#A1", "value": None, "ts": OPTIN["ts"], "session": None},  # item state lives in the ledger: the fixture's `State:` lines are prose
         {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
         {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a")]},
         {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b")]},
@@ -3503,7 +3549,8 @@ def shared_corpus_leg(tmp: Path) -> None:
     plan = main / "docs" / PRIVATE / "plan"
     plan.mkdir(parents=True)
     (plan / "p.md").write_text("# Plan\n\n## P2 Shared item\nState: queued\n\nbody\n", encoding="utf-8")
-    (main / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # opt in from the main checkout
+    opt_in(main / "docs" / PRIVATE)  # from the main checkout
+    seed_marks(main / "docs")
     run(["git", "worktree", "add", "-q", str(wt), "-b", "feat"], main, check=True)
     (wt / "src").mkdir()
     probe = bounded([sys.executable, "-c", "import _project; print(_project.repo_root())"], wt / "src", env={**os.environ, "PYTHONPATH": str(TOOLS)})
@@ -3640,6 +3687,7 @@ def drain_leg(tmp: Path) -> None:
     put("report/R1.md", "---\nkind: plan\none_line: kind contradicts the path\n---\n\n# R1\n")  # legacy, maps to no module
     put("plan/u/b.md", "# b\n\n### P1 cites v\nState: queued\n\nSee `v/x.py`.\n")  # legacy (no one_line), maps to v/ through its citation; an open item, so not plan-closed
     opt = agent / ".project-docs"
+    opt_in(agent)
     opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\n")
 
     def drain() -> list[str]:
@@ -3696,6 +3744,7 @@ def incremental_migration_leg(tmp: Path) -> None:
     put("archive/plan/t/old.md", "---\nkind: working-state\none_line: archived as-is, kind kept\nstatus: done\n---\n\n# old\n")  # history: not legacy
     put("archive/legacy/HANDOFF.md", "---\nkind: archive\n---\n\n# Handoff\n")  # older layout, never re-sorted: not legacy
     opt = agent / ".project-docs"
+    opt_in(agent)
     opt.write_bytes(b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n")
 
     def migration_lines(*extra: str) -> list[str]:
@@ -3919,6 +3968,7 @@ def routing_landing_leg(tmp: Path) -> None:
     (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # the opt-in marker: rec refuses without it
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     ledger.write_text("".join(json.dumps(r) + "\n" for r in [
+        OPTIN,
         {"t": "dispatch", "id": "d-a", "task": "land-a", "role": "implementer", "nodes": [f"{P}#S1"]},
         {"t": "report", "id": "d-a", "status": "completed"},
         {"t": "dispatch", "id": "d-run", "task": "land-run", "role": "implementer", "nodes": [f"{P}#S1"]},  # still running on S1
@@ -4297,8 +4347,8 @@ def init_leg(tmp: Path) -> None:
         (repo / "docs" / "plan" / "a.md").write_text("# A\n", encoding="utf-8")
         before = files(repo)
         p = init(repo)
-        check("init: a pre-0.1.18 layout (docs/plan in public docs/) -> refused naming migration 0.1.18_docs_private, nothing written",
-              p.returncode == 2 and "0.1.18_docs_private" in p.stderr and files(repo) == before, p.stdout + p.stderr)
+        check("init: docs/plan in public docs/ -> refused naming where it goes, nothing written",
+              p.returncode == 2 and "docs/plan: a private-only name" in p.stderr and files(repo) == before, p.stdout + p.stderr)
         repo = git_repo(tmp / "init-pyhook")
         hook = repo / ".git" / "hooks" / "pre-commit"
         hook.write_text("#!/usr/bin/env python3\nprint('x')\n", encoding="utf-8", newline="\n")
