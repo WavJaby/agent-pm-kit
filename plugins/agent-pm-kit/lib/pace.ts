@@ -3,7 +3,7 @@
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.ts storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
 // Numbers and rules have one home each: context band = context_usage.py --state (its BANDS rule), account state and room = lib/routing/accounts.ts, in this process.
-// Accounts come from the meter readings alone (meterRows): no transcript is opened, so no prompt or tool call waits for a cold store. A used % is then up to half a meter step off quota_status's estimate.
+// Accounts come from the meter readings alone (meterRows): no spend, since this session's own transcript has always changed since the last read, so every call would parse it again, and a cold store all of them. A used % is then up to half a meter step off quota_status's estimate.
 // Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.ts); never blocks a prompt or a tool.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s

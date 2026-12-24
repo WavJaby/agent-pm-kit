@@ -246,6 +246,20 @@ test("pace hook: with an account in the log, the direct run measures without a s
   if (r.out) assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[hook:pace -> PM/);
 }));
 
+// Every transcript read leaves one file in the store (<state>/cache/quota-report/v3), so its files count the reads. A plan fit + spend of the last day: what makes quota_status open transcripts.
+test("pace hook: accounts are answered from the meters; no transcript is parsed, on an empty store too", () => withHome(({ home, state, run, write }) => {
+  const now = Math.floor(Date.now() / 1000), acct = "aaaa00000001", store = path.join(state, "cache", "quota-report", "v3");
+  write(".agent-pm-kit/usage-log.jsonl", [1000, 900, 0].map((ago) => JSON.stringify({ t: now - ago, acct, used5: ago > 900 ? 9 : 10, reset5: now + 7200, used7: ago > 900 ? 79 : 80, reset: now + 84 * 3600 }) + "\n").join("")); // 20 left / half the week = 0.40
+  write(".agent-pm-kit/accounts.json", { accounts: { [acct]: { plan: "pro" } } });
+  write(".agent-pm-kit/routing/fits.json", { plans: { pro: { opus: { w5: 0.5, w7: 0.1 } } }, k75: { pro: { value: 0.2, lo: 0.2, hi: 0.2, n: 30 } }, tasks: [], ratio: 2, spread: 2 });
+  write(".agent-pm-kit/session-acct.jsonl", JSON.stringify({ t: now - 5000, session_id: "s1", acct, cfg: ".claude" }) + "\n");
+  write(".claude/projects/p/s1.jsonl", JSON.stringify({ type: "assistant", timestamp: new Date((now - 600) * 1000).toISOString(), requestId: "r1", message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 0, output_tokens: 60_000 } } }) + "\n");
+  const r = run(hook("pace.mjs"), ["prompt"], { input: { session_id: SID, cwd: home, transcript_path: path.join(home, "t.jsonl"), prompt: "hi" } });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(fs.existsSync(store), false);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /aaaa00000001 open room 0\.40: room below route\.room_min/);
+}));
+
 // A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
 test("pace: context_usage timing out keeps the previous band, emits no CHANGE, and logs to hook-errors.log", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
