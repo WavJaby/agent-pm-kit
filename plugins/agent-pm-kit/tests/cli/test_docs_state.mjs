@@ -36,25 +36,25 @@ const commit = async (r, dir, name, text = name) => { r.put(`${dir}/${name}`, te
 // The git tier of a code root on a WSL share. Windows only: elsewhere a share path is a relative file name.
 // Stand-in for wsl.exe: CreateProcess and Node both search the cwd first, and a venv's python.exe under that name reads `-d Fake --exec ...` as `python -d` + the script `Fake` in the cwd.
 // FAKE_WSL: live = Git's own sh, git printing worktrees as a distro does (/c/...); else the first frame (the probe) is answered, then the named fault.
-const FAKE_WSL = `import os, subprocess, sys, time
+const FAKE_WSL = String.raw`import os, subprocess, sys, time
 argv, fault = sys.argv[2:], os.environ["FAKE_WSL"]
-with open("wsl.log", "a") as f:
-    f.write(argv[0] + "\\n")
+with open("wsl.log", "a", newline="\n") as f:
+    f.write(argv[0] + "\n")
 if argv[0] == "sh" and fault != "live":
     out = sys.stdout.buffer
     def request():
         for _ in range(int(sys.stdin.buffer.readline())):
             sys.stdin.buffer.readline()
     request()
-    out.write(b"0 12 0\\ngit version\\n")
+    out.write(b"0 12 0\ngit version\n")
     out.flush()
     request()
-    out.write({"header": b"W\\0S\\0L\\0\\n", "short": b"0 10 0\\nabc"}.get(fault, b""))
+    out.write({"header": b"W\0S\0L\0\n", "short": b"0 10 0\nabc"}.get(fault, b""))
     out.flush()
     if fault == "hang":
         time.sleep(600)
     sys.exit()
-wrap = """git() { command git "$@" | sed -E 's#^worktree ([A-Z]):/#worktree /\\\\L\\\\1/#'; return "\\\\${PIPESTATUS[0]}"; }; export -f git; "$@" """
+wrap = r"""git() { [ "$1" = -C ] && { d=$(cygpath -m "$2"); shift 2; set -- -C "$d" "$@"; }; MSYS_NO_PATHCONV=1 command git "$@" | sed -E 's#^worktree ([A-Z]):/#worktree /\L\1/#'; return "$PIPESTATUS"; }; export -f git; "$@" """
 sys.exit(subprocess.call([os.environ["FAKE_SH"], "-c", wrap, "sh", *argv]))
 `;
 const SHARE = (distro, posix, host = "wsl.localhost") => `\\\\${host}\\${distro}${posix.replaceAll("/", "\\")}`;
