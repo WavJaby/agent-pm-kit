@@ -5,7 +5,6 @@
 import { once } from "node:events";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
@@ -17,9 +16,10 @@ export const HELP = `usage: export_usage.mjs [--since DATE]
 Writes this machine's Claude usage records as tar.gz on stdout.
 
 For quota calibration on another machine. No conversation content is written.
-Run it on the remote from that machine's plugin install (node 22+); the script cannot be read from stdin:
-  ssh HOST 'node "$PLUGIN/skills/delegation-orchestrator/scripts/export_usage.mjs"' | tar -xzf - -C ~/.agent-pm-kit/quota-remote/HOST
-  ssh HOST 'node "$PLUGIN/skills/delegation-orchestrator/scripts/export_usage.mjs" --since DATE' | tar -xzf - -C ~/.agent-pm-kit/quota-remote/HOST
+The piped file is the installed plugin's release copy, standalone: any directory on the remote, node 22+, script on stdin:
+  ssh HOST 'node --input-type=module - --since DATE' < export_usage.mjs | tar -xzf - -C ~/.agent-pm-kit/quota-remote/HOST
+  (without --since: ssh HOST 'node --input-type=module -' < export_usage.mjs | tar ...)
+In a checkout the entry imports lib/ and is not standalone: pipe the built file (.build/plugin/...).
 
 Why: the quota (used5/used7) is account-wide, but spend is computed from local transcripts only; a second machine on the same account inflates %/$ unless its usage is imported.
 Assumes the remote runs on the local default account: no session-acct or history rows travel, so its spend lands on that account; a remote on another account is misattributed.
@@ -27,18 +27,19 @@ Fits and quota_report read every <state>/quota-remote/<host>/ (create the dir fi
 Per assistant message it keeps: timestamp, model, message id, requestId and the usage block. Prompts, outputs, tool calls, paths and titles are dropped.
 Project and session names become 16-hex SHA-256 prefixes; a subagents/ layer keeps its name, so the loader still marks those as children.
 Tree: <project-hash>/<session-hash>.jsonl in transcript line shape, so the quota loader reads it like projects/.
---since DATE skips files last modified before DATE (ISO date or datetime, local time; default: all). A file without usage records is not written.
+--since DATE skips files last modified before DATE (ISO date, or datetime with Z or +-hh:mm; a datetime without zone is local time; default: all). A file without usage records is not written.
 Stdout carries only the archive; a progress line goes to stderr. Nothing is written to disk.
 
 Reads: \${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl
 Default: read-only
 
 options:
-  --since DATE  skip files last modified before DATE (ISO date or datetime, local time; default: all)
+  --since DATE  skip files last modified before DATE (ISO date, or datetime with Z or +-hh:mm; a datetime without zone is local time; default: all)
   -h, --help    this text
 `;
 
-const ISO_LOCAL_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?$/;
+// date, or date + time with an optional zone (Z or +-hh:mm, as fromisoformat takes it); a zone needs a time
+const SINCE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /** Name hiding: 16 hex of SHA-256, the same in every export. */
 const hashName = (s: string): string => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
@@ -130,8 +131,7 @@ export async function exportUsage(root: string, out: NodeJS.WritableStream, cut:
       made.add(sub);
       await put(header(sub, 0, now, "5", 0o755));
     }
-    // text-mode newlines, as a text-mode write gives them on each platform
-    const data = Buffer.from(`${kept.join("\n")}\n`.replace(/\n/g, os.EOL), "utf8");
+    const data = Buffer.from(`${kept.join("\n")}\n`, "utf8");
     await put(header(dst.join("/"), data.length, now, "0", 0o644));
     await put(data);
     const pad = (512 - (data.length % 512)) % 512;
@@ -145,16 +145,19 @@ export async function exportUsage(root: string, out: NodeJS.WritableStream, cut:
   return { files, records };
 }
 
-/** `YYYY-MM-DD` or a datetime, local time -> epoch seconds; NaN when not one of those forms. */
+/** `YYYY-MM-DD`, or a datetime with an optional zone -> epoch seconds; a datetime without zone is local time; NaN when not one of those forms. */
 export function sinceSeconds(s: string): number {
-  const m = ISO_LOCAL_RE.exec(s);
+  const m = SINCE_RE.exec(s);
   if (!m) return NaN;
-  const [y, mo, d, H = "0", M = "0", S = "0", frac = "0"] = m.slice(1) as string[];
+  const [y, mo, d, H = "0", M = "0", S = "0", frac = "0", zone] = m.slice(1) as string[];
+  const [year, month, day, hour, minute, second] = [y, mo, d, H, M, S].map(Number) as [number, number, number, number, number, number];
   const ms = Number(frac.padEnd(3, "0").slice(0, 3));
-  if (Number(H) > 23 || Number(M) > 59 || Number(S) > 59) return NaN;
-  const t = new Date(Number(y), Number(mo) - 1, Number(d), Number(H), Number(M), Number(S), ms);
-  if (t.getMonth() !== Number(mo) - 1 || t.getDate() !== Number(d)) return NaN;  // Feb 30 and the like
-  return t.getTime() / 1000;
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second, ms);  // the wall-clock fields as if UTC
+  if (new Date(wall).getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return NaN;  // Feb 30 and the like
+  if (zone === undefined) return new Date(year, month - 1, day, hour, minute, second, ms).getTime() / 1000;
+  if (zone === "Z") return wall / 1000;
+  const off = (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) * 60_000;
+  return (zone[0] === "+" ? wall - off : wall + off) / 1000;
 }
 
 /** CLI: argv after the script name -> exit code (1 no projects dir, 2 usage error). */

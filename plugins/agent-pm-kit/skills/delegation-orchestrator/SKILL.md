@@ -180,12 +180,12 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 - `scripts/` (read-only unless noted; flags: `--help`): `quota_fit.py` (cost per task from the brief's `Task:` line, one report per plan; else per-model %/$ per account, pooled per `plan`, never across plans), `quota_series.py` (per-interval %/$ per account), `context_usage.py` (§7), `dispatch_cost.py` (per ledger dispatch row: PM lookup, brief, worker turn 1, worker intake I (before its first work write), worker total; medians; `--id` = one worker's stages E/T/G/W, anomalies, top results).
 - Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py` (`--selftest`).
 - Hook output carrying a sticky-note header: follow its text.
-- Other machine on the same account: import its usage before a fit or report (`export_usage.py --help`).
+- Other machine on the same account: import its usage before a fit or report (`export_usage.mjs --help`).
 
 ## 10a. Several PM sessions on one repo or resource
 
 - Area ownership: each PM owns named files and docs areas, written in `docs/.agent/.project-docs`: an `owner: <name>` line for the checkout's PM, plus `<area> <owner>` lines (skill project-docs): the drift check then warns instead of reporting a finding in another owner's area. Touching another PM's area -> ask that PM, not edit.
-- Shared resource (a physical device, a build host, a port): lease it before a worker uses it, release when the worker hands back. `scripts/lease.py take <resource> --holder <owner> [--for 2h] [--note ...]` (exit 1 + holder when busy; same holder renews), `release <resource> --holder <owner>`, `show`. One JSON file per resource under `~/.agent-pm-kit/leases/`; sessions on two machines pass `--dir` on a path both read. Busy -> route other work, re-check later; never break a live lease without the manager (`--force`). A brief that needs the resource names the lease holder.
+- Shared resource (a physical device, a build host, a port): lease it before a worker uses it, release when the worker hands back. `scripts/lease.mjs take <resource> --holder <owner> [--for 2h] [--note ...]` (exit 1 + holder when busy; same holder renews), `release <resource> --holder <owner>`, `show`. One JSON file per resource under `~/.agent-pm-kit/leases/`; sessions on two machines pass `--dir` on a path both read. Busy -> route other work, re-check later; never break a live lease without the manager (`--force`). A brief that needs the resource names the lease holder.
 - Version bumps happen only in the integration commit that lands (§5 step 4), never earlier on a work branch: two PMs bumping in parallel collide; a refused landing re-integrates and re-bumps.
 
 ## 11. Platform concepts

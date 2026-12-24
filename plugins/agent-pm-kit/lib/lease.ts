@@ -77,17 +77,23 @@ export function take(dir: string, resource: string, holder: string, lengthMs: nu
   const lease: Lease = { resource, holder, since: renew && typeof cur.since === "string" ? cur.since : iso(t), until: iso(t + lengthMs), note };
   const tmp = path.join(dir, `${resource}.${crypto.randomBytes(6).toString("hex")}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(lease), { mode: LOCK_MODE });
-  if (cur === null && !fs.existsSync(file)) {
-    // first take: the link appears whole and fails if the name exists, so two first takes cannot both win
+  if (cur === null) {
+    // nothing readable: the link appears whole and fails if the name exists, so no taker overwrites a lease another one just linked
     try {
       fs.linkSync(tmp, file);
-    } catch (e) {
       fs.rmSync(tmp, { force: true });
-      if ((e as NodeJS.ErrnoException).code === "EEXIST") return take(dir, resource, holder, lengthMs, note, t);
-      throw e;
+      return [true, lease];
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+      }
+      // the name exists: a live lease linked meanwhile -> take again and see it; unreadable (crashed write) -> free, replace below
+      if (read(file) !== null) {
+        fs.rmSync(tmp, { force: true });
+        return take(dir, resource, holder, lengthMs, note, t);
+      }
     }
-    fs.rmSync(tmp, { force: true });
-    return [true, lease];
   }
   renameRetry(tmp, file);
   return [true, lease];
@@ -141,7 +147,8 @@ export function main(argv: string[]): number {
   } catch (e) {
     return usageError((e as Error).message, cmd);
   }
-  const { values, positionals } = parsed;
+  const { positionals } = parsed;
+  const values = parsed.values as Record<string, string | boolean | undefined>;
   if (values.help) return say(`usage: lease.mjs ${spec.usage}\n`);
   const want = cmd === "show" ? 0 : 1;
   if (positionals.length !== want) return usageError(want ? "the following arguments are required: resource" : `unrecognized arguments: ${positionals.join(" ")}`, cmd);
