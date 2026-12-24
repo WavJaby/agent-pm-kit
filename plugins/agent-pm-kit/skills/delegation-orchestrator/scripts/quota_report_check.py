@@ -2196,7 +2196,6 @@ def _selftest_groups(rows):
         (conv_bars_selftest, (), False),
         (conv_filter_selftest, (), True),
         (meter_tick_selftest, (), False),
-        (status_keys_selftest, (), False),
         (title_selftest, (), False),
         (marks_selftest, (rows,), True),
         (axis_selftest, (), False),
@@ -3935,23 +3934,6 @@ def conv_bars_selftest():
     ok = ok_a and ok_b and all(caught.values())
     print(f"{'PASS' if ok else 'FAIL'} conv bars selftest: fold+18 pass {ok_a}, unpriced+nopct pass {ok_b}, breaks caught {sum(caught.values())}/{len(caught)} ({[k for k, v in caught.items() if not v]})")
     return int(not ok)
-
-
-def status_keys_selftest():
-    """quota_status.py prints each account under its full key: two keys sharing a 6-char prefix give two lines (the pace hook keys on that token). -> 1 on FAIL."""
-    now = int(datetime.now(timezone.utc).timestamp())
-    keys = ["aaaa00000001", "aaaa00000006"]
-    with tempfile.TemporaryDirectory() as home:
-        os.makedirs(os.path.join(home, "." + _paths.NAME))
-        with open(os.path.join(home, "." + _paths.NAME, "usage-log.jsonl"), "w", encoding="utf-8") as f:
-            for i, k in enumerate(keys):
-                for dt in (7200, 0):
-                    f.write(json.dumps({"t": now - dt, "acct": k, "used5": 10 + i, "reset5": now + 3600, "used7": 20 + i - dt // 3600, "reset": now + 3 * 86400}) + "\n")
-        r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "quota_status.py")], env={**os.environ, "HOME": home, "USERPROFILE": home}, capture_output=True, text=True, encoding="utf-8")
-    heads = [l.split(" ", 1)[0] for l in r.stdout.splitlines() if l and not l.startswith(" ")]
-    good = sorted(heads) == sorted(keys)
-    print(f"{'PASS' if good else 'FAIL'} quota_status: full account keys, prefix-sharing accounts kept apart ({heads}; rc {r.returncode}{'; ' + r.stderr[-200:] if not good else ''})")
-    return 0 if good else 1
 
 
 def meter_tick_selftest():

@@ -44,7 +44,7 @@ class Cli(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k not in AMBIENT}
         env.update(HOME=self.home, USERPROFILE=self.home)
         env.pop("CODEX_HOME", None)
-        return subprocess.run([sys.executable, "-I", script, *args], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        return subprocess.run([*(["node"] if script.endswith(".mjs") else [sys.executable, "-I"]), script, *args], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
 
     def user_file(self):
         with open(self.user, encoding="utf-8") as f:
@@ -327,7 +327,7 @@ class Cli(unittest.TestCase):
             f.write(json.dumps(row) + "\n")
 
     def quota_rows(self, platform):
-        r = self.run_script(os.path.join(SCRIPTS, "quota_status.py"), "--json", "--platform", platform)
+        r = self.run_script(os.path.join(SCRIPTS, "quota_status.mjs"), "--json", "--platform", platform)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
