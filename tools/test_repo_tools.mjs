@@ -1,0 +1,481 @@
+// Tests of the repo's own tools: version_check, release_branch, ci_local. Throwaway repositories and a local bare origin only; nothing leaves the machine.
+// Test names start with the tool's name: ci_local.ts runs its own cases first by the pattern ^ci_local. No ci_local case may start ci_local.ts itself: it would run these again without end.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { CiError, NODE_SETUP, parse, plan, runSteps, WORKFLOW } from "./ci_local.ts";
+import { ARTIFACT, checkDrift, driftTag, isLatest, PLUGIN_PREFIX, publish, RELEASE_REF, ReleaseError, snapshot } from "./release_branch.ts";
+import { CHANGELOG, changelog, check, forwardPorted, MANIFEST, notes, PLUGIN } from "./version_check.ts";
+
+const TOOLS = path.dirname(fileURLToPath(import.meta.url));
+const dirs = [];
+after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
+function tempDir() {
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repo-tools-")));
+  dirs.push(d);
+  return d;
+}
+
+const IDENTITY = ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "user.name=selftest", "-c", "user.email=selftest@example.invalid"];
+function git(repo, ...args) {
+  const r = spawnSync("git", [...IDENTITY, ...args], { cwd: repo, encoding: "utf8" });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+function write(root, files) {
+  for (const [rel, text] of Object.entries(files)) {
+    const f = path.join(root, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+  }
+  return root;
+}
+/** A tool as the workflows start it. */
+function cli(tool, args, cwd, env = {}) {
+  const r = spawnSync(process.execPath, [tool, ...args], { cwd, encoding: "utf8", env: { ...process.env, ...env } });
+  return { rc: r.status, out: r.stdout, err: r.stderr };
+}
+
+// version_check
+
+const manifest = (version) => ({ [MANIFEST]: JSON.stringify({ name: "agent-pm-kit", version }) + "\n" });
+const content = (text) => ({ [`${PLUGIN}/x.md`]: text });
+function repoWith(...commits) {
+  const repo = tempDir();
+  git(repo, "init", "-q", "-b", "main");
+  for (const c of commits) commit(repo, ...c);
+  return repo;
+}
+function commit(repo, files, tag) {
+  write(repo, files);
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "x");
+  if (tag) git(repo, "tag", tag);
+}
+
+const FIRST = [{ ...manifest("0.1.0"), ...content("a\n") }, "v0.1.0"];
+for (const [name, ok, verdict, ...commits] of [
+  ["no tag: passes", true, /no release tag yet/, [{ ...manifest("0.1.0"), ...content("a\n") }], [content("b\n")]],
+  ["between releases, version same: passes", true, /between releases/, FIRST, [content("b\n")]],
+  ["version above the tag, not tagged: passes", true, /release in preparation: v0\.1\.1 not tagged/, FIRST, [{ ...manifest("0.1.1"), ...content("b\n") }]],
+  ["release tagged, content after it: passes", true, /version 0\.1\.1 as at v0\.1\.1/, FIRST, [{ ...manifest("0.1.1"), ...content("b\n") }, "v0.1.1"], [content("c\n")]],
+  ["bump untagged, content after it: passes (the tag may sit on a later commit)", true, /release in preparation/, FIRST, [{ ...manifest("0.1.1"), ...content("b\n") }], [content("c\n")]],
+  ["version below the tag's: fails", false, /0\.1\.9 is below 0\.1\.10 of v0\.1\.10/, [{ ...manifest("0.1.10"), ...content("a\n") }, "v0.1.10"], [manifest("0.1.9")]],
+  ["tag without plugin.json: passes", true, /absent at v0\.1\.0/, [content("a\n"), "v0.1.0"], [manifest("0.1.0")]],
+]) {
+  test(`version_check policy: ${name}`, () => {
+    const [got, line] = check(repoWith(...commits));
+    assert.equal(got, ok, line);
+    assert.match(line, verdict);
+  });
+}
+
+test("version_check policy: --base names the revision; a tag on HEAD's own version is reported", () => {
+  const repo = repoWith(FIRST, [{ ...manifest("0.1.1"), ...content("b\n") }, "v0.1.1"]);
+  assert.deepEqual(check(repo, "v0.1.0"), [true, "pass: version 0.1.1 above 0.1.0 of v0.1.0, tagged v0.1.1"]);
+});
+
+const BODY = "### Added\n- a\n\n### Fixed\nNone.\n\n### Action needed\nNone.\n";
+const LOG = `# Changelog\n\n## [0.1.0] - 2026-12-01\n\n${BODY}`;
+const tree = (log, version = "0.1.0") => write(tempDir(), { ...manifest(version), ...(log === null ? {} : { [CHANGELOG]: log }) });
+
+test("version_check changelog: a section for the manifest's version with the three subsections", () => {
+  assert.equal(changelog(tree(LOG))[0], true);
+  assert.equal(changelog(tree(LOG.replaceAll("\n", "\r\n")))[0], true, "a CRLF checkout");
+  for (const [log, why] of [[LOG.replace("0.1.0", "0.0.9"), /no `## \[0\.1\.0\]` section/], [LOG.replace("### Action needed\nNone.\n", ""), /lacks ### Action needed/], [null, /is missing/]]) {
+    const [ok, line] = changelog(tree(log));
+    assert.equal(ok, false, line);
+    assert.match(line, why);
+  }
+});
+
+test("version_check notes: the section body of the tag's version, up to the next version", () => {
+  assert.deepEqual(notes(tree(LOG), "v0.1.0"), [true, BODY]);
+  assert.deepEqual(notes(tree(`${LOG}\n## [0.0.9] - 2026-11-01\n\nold\n`), "v0.1.0"), [true, BODY]);
+});
+
+test("version_check notes: another version in plugin.json, or no section: fails", () => {
+  for (const [root, tag, why] of [[tree(LOG), "v0.1.1", /plugin\.json says 0\.1\.0/], [tree("# Changelog\n"), "v0.1.0", /the release for v0\.1\.0 needs it/]]) {
+    const [ok, line] = notes(root, tag);
+    assert.equal(ok, false, line);
+    assert.match(line, why);
+  }
+});
+
+test("version_check lanes: main needs the section of every v0.1.* tag of the patch branch", () => {
+  const log = (...versions) => ({ [CHANGELOG]: "# Changelog\n" + versions.map((v) => `\n## [${v}] - 2026-12-01\n`).join("") });
+  const repo = repoWith([{ ...manifest("0.1.0"), ...log("0.1.0") }, "v0.1.0"]);
+  git(repo, "branch", "main-lane");
+  commit(repo, { ...manifest("0.1.1"), ...log("0.1.1", "0.1.0") }, "v0.1.1");
+  git(repo, "tag", "v0.1.1-dist");
+  assert.equal(forwardPorted(repo)[0], true, "the patch branch itself");
+  git(repo, "checkout", "-q", "main-lane");
+  assert.equal(forwardPorted(repo)[0], true, "HEAD older on the patch's own line");
+  commit(repo, { ...manifest("0.2.0"), ...log("0.2.0", "0.1.0") }, "v0.2.0");
+  const [ok, line] = forwardPorted(repo);
+  assert.equal(ok, false, "the patch's section is not on main");
+  assert.match(line, /released v0\.1\.1: copy it/);
+  commit(repo, log("0.2.0", "0.1.1", "0.1.0"));
+  assert.equal(forwardPorted(repo)[0], true, "section copied to main");
+});
+
+test("version_check command line: verdict lines and exit codes, --notes on stdout, usage errors exit 2", () => {
+  const repo = repoWith([{ ...manifest("0.1.0"), [CHANGELOG]: LOG }, "v0.1.0"]);
+  for (const f of ["version_check.ts", "repo_cli.ts"]) write(repo, { [`tools/${f}`]: fs.readFileSync(path.join(TOOLS, f)), "package.json": '{"type":"module"}\n' });
+  const run = (...args) => cli(path.join(repo, "tools", "version_check.ts"), args, os.tmpdir()); // its own repository, whatever the current directory
+  const plain = run();
+  assert.equal(plain.rc, 0, plain.err);
+  assert.deepEqual(plain.out.trimEnd().split("\n").map((l) => l.slice(0, 6)), ["pass: ", "pass: ", "pass: "]);
+  const body = run("--notes", "v0.1.0");
+  assert.deepEqual([body.rc, body.out], [0, BODY]);
+  const wrong = run("--notes", "v0.1.1");
+  assert.deepEqual([wrong.rc, wrong.out], [1, ""], "a failure leaves the notes file empty");
+  assert.match(wrong.err, /^FAIL: tag v0\.1\.1/m);
+  assert.equal(run("--nope").rc, 2);
+  write(repo, { [CHANGELOG]: "# Changelog\n" });
+  assert.equal(run().rc, 1, "one failing check fails the run");
+});
+
+// release_branch
+
+/** A source repository with a bare origin. release(tag, base) = one source commit on base, tagged, built and published. */
+function releaseFixture() {
+  const tmp = tempDir();
+  const repo = path.join(tmp, "source"), origin = path.join(tmp, "origin.git");
+  fs.mkdirSync(repo);
+  git(tmp, "init", "--quiet", "--bare", origin);
+  git(repo, "init", "--quiet", "-b", "main");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "config", "user.name", "Release selftest"); // publish commits with the repository's identity: a CI runner has none
+  git(repo, "config", "user.email", "release@example.invalid");
+  git(repo, "config", "maintenance.auto", "false"); // the check after each commit and fetch costs a process and has nothing to do here
+  const build = (text, root = repo) => write(root, { [`${ARTIFACT}/bundle.mjs`]: text });
+  const tag = (name, base) => {
+    if (base) git(repo, "checkout", "--quiet", "--detach", base);
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", `source of ${name}`);
+    git(repo, "tag", "-a", name, "-m", name);
+    build(name);
+  };
+  const tip = (ref) => git(origin, "rev-parse", ref);
+  const dist = (name) => tip(`refs/tags/${name}-dist`);
+  const release = (name, base) => {
+    tag(name, base);
+    publish(repo, name, snapshot(repo));
+    return dist(name);
+  };
+  const parents = (oid) => git(origin, "rev-list", "--parents", "-n", "1", oid).split(" ").slice(1);
+  return { tmp, repo, origin, build, tag, tip, dist, release, parents };
+}
+const refuses = (run, why) => assert.throws(run, (e) => e instanceof ReleaseError && why.test(e.message));
+
+describe("release_branch one lane", () => {
+  const fx = releaseFixture();
+  const { repo, origin, build, tag, tip, dist, release, parents } = fx;
+  let first, second;
+
+  test("no release branch: no drift tag", () => assert.equal(driftTag(repo), null));
+
+  test("the first release is a root commit holding the built tree under the install path", () => {
+    first = release("v1.0.9");
+    assert.equal(tip(RELEASE_REF), first);
+    assert.deepEqual(parents(first), []);
+    assert.equal(git(origin, "show", `${first}:${PLUGIN_PREFIX}bundle.mjs`), "v1.0.9");
+    assert.equal(git(origin, "show", "-s", "--format=%s", first), `release v1.0.9 from ${git(repo, "rev-parse", "HEAD")}`);
+  });
+
+  test("an artifact changed after its tests is refused and nothing is pushed", () => {
+    tag("v1.0.10");
+    const tested = snapshot(repo);
+    build("changed after testing\n");
+    refuses(() => publish(repo, "v1.0.10", tested), /built tree changed since testing/);
+    assert.equal(tip(RELEASE_REF), first);
+    assert.equal(git(origin, "tag", "--list", "v1.0.10-dist"), "");
+    build("v1.0.10");
+    publish(repo, "v1.0.10", tested);
+    second = dist("v1.0.10");
+    assert.equal(tip(RELEASE_REF), second);
+    assert.deepEqual(parents(second), [first]);
+  });
+
+  test("a rerun of the newest release changes nothing; another tree under its name is refused", () => {
+    assert.match(publish(repo, "v1.0.10", snapshot(repo)), /v1\.0\.10-dist already published at/);
+    assert.equal(tip(RELEASE_REF), second);
+    build("other\n");
+    refuses(() => publish(repo, "v1.0.10", snapshot(repo)), /already names a different tree/);
+    build("v1.0.10");
+  });
+
+  test("drift: the rebuilt tree against origin/release, a difference names the file", () => {
+    git(repo, "fetch", "--quiet", "origin");
+    assert.equal(driftTag(repo), "v1.0.10");
+    assert.match(checkDrift(repo), /matches origin\/release/);
+    build("drift\n");
+    refuses(() => checkDrift(repo), new RegExp(`${PLUGIN_PREFIX}bundle\\.mjs`));
+  });
+
+  test("a rerun of an older release leaves both refs", () => {
+    git(repo, "checkout", "--quiet", "--detach", "v1.0.9");
+    build("v1.0.9");
+    publish(repo, "v1.0.9", snapshot(repo));
+    assert.equal(tip(RELEASE_REF), second);
+    assert.equal(dist("v1.0.9"), first);
+    refuses(() => publish(repo, "v1.0.10", snapshot(repo)), /check out the source tag v1\.0\.10/);
+  });
+});
+
+describe("release_branch two lanes: v1.1.0 is out, then the 1.0 line gets a patch", () => {
+  const { tmp, repo, origin, build, tip, dist, release, parents } = releaseFixture();
+  let old, minor, patch, newest;
+
+  test("a lower tag gets only its distribution tag, on the newest distribution below it", () => {
+    old = release("v1.0.10");
+    minor = release("v1.1.0", "v1.0.10");
+    assert.equal(tip(RELEASE_REF), minor);
+    patch = release("v1.0.11", "v1.0.10");
+    assert.equal(tip(RELEASE_REF), minor, "a lower tag moved the release branch");
+    assert.deepEqual(parents(patch), [old]);
+  });
+
+  test("its rerun is a no-op", () => {
+    assert.match(publish(repo, "v1.0.11", snapshot(repo)), /already published/);
+    assert.deepEqual([tip(RELEASE_REF), dist("v1.0.11")], [minor, patch]);
+  });
+
+  test("no distribution below: a root commit", () => assert.deepEqual(parents(release("v1.0.1", "v1.0.10")), []));
+
+  test("the next highest tag advances the release branch", () => {
+    newest = release("v1.1.1", "v1.1.0");
+    assert.equal(tip(RELEASE_REF), newest);
+    assert.deepEqual(parents(newest), [minor]);
+  });
+
+  test("only the highest published version is latest; an unpublished one has no answer", () => {
+    assert.deepEqual(["v1.1.1", "v1.1.0", "v1.0.11"].map((t) => isLatest(repo, t)), [true, false, false]);
+    refuses(() => isLatest(repo, "v1.1.2"), /v1\.1\.2-dist is not published/);
+    refuses(() => isLatest(repo, "v1.1"), /expected a source version tag/);
+  });
+
+  test("the newest distribution outside the release branch is refused", () => {
+    git(repo, "checkout", "--quiet", "--detach", "v1.1.1");
+    build("v1.1.1");
+    git(origin, "update-ref", RELEASE_REF, minor);
+    refuses(() => publish(repo, "v1.1.1", snapshot(repo)), /outside release branch history/);
+    git(origin, "update-ref", RELEASE_REF, newest);
+  });
+
+  test("drift as the workflow runs it: this tool, from outside, on the worktree of a tag that lacks it", () => {
+    const tool = path.join(TOOLS, "release_branch.ts");
+    git(repo, "fetch", "--quiet", "origin");
+    git(repo, "checkout", "--quiet", "main");
+    build("build of main\n");
+    const found = cli(tool, ["drift-tag"], repo);
+    assert.deepEqual([found.rc, found.out], [0, "v1.1.1\n"]);
+    const source = path.join(tmp, "tag-source");
+    git(repo, "worktree", "add", "--quiet", "--detach", source, "refs/tags/v1.1.1");
+    assert.equal(fs.existsSync(path.join(source, "tools")), false);
+    build("v1.1.1", source);
+    const same = cli(tool, ["check-drift"], source);
+    assert.deepEqual([same.rc, same.out], [0, "release drift: rebuilt tree matches origin/release\n"], same.err);
+    const differs = cli(tool, ["check-drift"], repo);
+    assert.deepEqual([differs.rc, differs.out], [1, ""]);
+    assert.match(differs.err, /^release: rebuilt release differs from origin\/release:\nM\t/m);
+  });
+});
+
+test("release_branch command line: ids and answers alone on stdout, refusals exit 1, usage errors exit 2", () => {
+  const { repo, tag, dist } = releaseFixture();
+  const run = (...args) => cli(path.join(TOOLS, "release_branch.ts"), args, repo);
+  const none = run("drift-tag");
+  assert.deepEqual([none.rc, none.out], [0, ""]);
+  assert.match(none.err, /no release branch yet/);
+  assert.equal(run("snapshot").rc, 1, "nothing built");
+  tag("v1.0.0");
+  const id = run("snapshot");
+  assert.match(id.out, /^[0-9a-f]{40}\n$/);
+  const pushed = run("publish", "v1.0.0", id.out.trim());
+  assert.deepEqual([pushed.rc, pushed.out], [0, `release: published v1.0.0-dist at ${dist("v1.0.0")}\n`], pushed.err);
+  const latest = run("is-latest", "v1.0.0");
+  assert.deepEqual([latest.rc, latest.out], [0, "true\n"]);
+  for (const args of [[], ["nope"], ["publish", "v1.0.0"], ["snapshot", "x"]]) assert.equal(run(...args).rc, 2, args.join(" "));
+});
+
+// the workflows that call the tools
+
+const workflow = (name) => fs.readFileSync(path.join(TOOLS, "..", ".github", "workflows", name), "utf8").replaceAll("\r\n", "\n");
+
+test("workflows lanes: neither release line runs ci on its push, release runs queue, the latest mark is the tool's answer", () => {
+  const ignored = /branches-ignore: \[(.*?)\]/.exec(workflow("ci.yml"))[1];
+  assert.deepEqual(ignored.split(",").map((s) => s.trim().replaceAll('"', "")), ["main", "0.1.x"]);
+  const release = workflow("release.yml");
+  assert.match(release, /^concurrency:\n {2}group: release\s.*\n {2}cancel-in-progress: false\n {2}queue: max\s/m);
+  assert.match(release, /latest=\$\(node tools\/release_branch\.ts is-latest "\$GITHUB_REF_NAME"\)/);
+  for (const call of ["edit", "create"]) assert.match(release, new RegExp(`gh release ${call} .*--latest="\\$latest"`));
+});
+
+test("workflows lanes: drift builds the tag in its own worktree and runs this branch's tool on it", () => {
+  const steps = workflow("release-drift.yml").split(/^ {6}- /m);
+  const last = steps.at(-1);
+  assert.match(last, /working-directory: \$\{\{ runner\.temp \}\}\/source/);
+  assert.match(last, /run: node "\$GITHUB_WORKSPACE\/tools\/release_branch\.ts" check-drift/);
+});
+
+test("workflows: node is set up before the first call of a tool in each job", () => {
+  for (const name of ["ci.yml", "release.yml", "release-drift.yml"]) {
+    for (const job of workflow(name).split(/^ {2}(?=[\w-]+:)/m)) {
+      const call = job.search(/node "?(?:\$GITHUB_WORKSPACE\/)?tools\//);
+      if (call >= 0) assert.ok(job.lastIndexOf("actions/setup-node@", call) >= 0, `${name}: ${job.split("\n", 1)[0]}`);
+    }
+  }
+});
+
+// ci_local
+
+const FIXTURE = `\
+name: fx
+on:
+  push:
+env:
+  GREETING: "hi there"  # trailing comment
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          node-version: 22
+      # whole-line comment
+      - run: echo "$GREETING # not a comment" && test "$GREETING" = "hi there"  # comment
+      - name: named
+        run: echo 'x # y'
+  test-linux:
+    env:
+      JOBVAR: j
+    steps:
+      - run: test "$JOBVAR" = j
+      - run: exit 3
+  version:
+    steps:
+      - run: true
+  typecheck:
+    steps: []
+  node-test:
+    steps: []
+  built-tree:
+    steps: []
+  validate:
+    steps:
+      - run: npm install -g thing
+      - run: claude --version
+`;
+const step = (nn, job, cmd, env = {}) => ({ nn, job, cmd, env });
+
+test("ci_local parse: env, comments, quotes, named steps", () => {
+  const { env, jobs } = parse(FIXTURE);
+  assert.deepEqual(env, { GREETING: "hi there" });
+  assert.deepEqual(["test", "test-linux", "version", "validate"].map((j) => jobs.get(j).steps.length), [3, 2, 1, 2]);
+  assert.equal(jobs.get("test").steps[1].run, 'echo "$GREETING # not a comment" && test "$GREETING" = "hi there"');
+  assert.equal(jobs.get("test").steps[2].run, "echo 'x # y'");
+});
+
+test("ci_local plan: validate only with claude, its installer dropped", () => {
+  const without = plan(FIXTURE, false);
+  assert.equal(without.steps.length, 5);
+  assert.deepEqual(without.notes, ["skipped: validate (no claude)"]);
+  const { steps, notes: none } = plan(FIXTURE, true);
+  assert.deepEqual(steps.map((s) => s.cmd).slice(4), ["true", "claude --version"]);
+  assert.deepEqual(none, []);
+  assert.deepEqual(steps[2].env, { GREETING: "hi there", JOBVAR: "j" });
+});
+
+test("ci_local plan: what it cannot run is an error, never a silent skip", () => {
+  const one = (run) => `jobs:\n  test:\n    steps:\n      - ${run}\n`;
+  for (const [bad, why] of [
+    [one("run: |\n          x"), /block scalar/],
+    [one("run: echo ${{ matrix.os }}"), /expression/],
+    [one("run: 'echo"), /unclosed quote/],
+    [one("bogus line"), /not `key: value`/],
+    ["jobs:\n  test-linux:\n    steps: []\n  version:\n    steps: []\n", /job `test` not found/],
+    [`${FIXTURE}  other:\n    steps: []\n`, /job `other` is neither run nor deliberately skipped/],
+  ]) assert.throws(() => plan(bad, true), (e) => e instanceof CiError && why.test(e.message), String(why));
+});
+
+test("ci_local plan: agrees with this repository's ci.yml", () => {
+  const { steps } = plan(fs.readFileSync(WORKFLOW, "utf8"), false);
+  assert.equal(steps.filter((s) => s.cmd === NODE_SETUP).length, 1, "the Node jobs share one dependency install");
+  const suites = steps.filter((s) => s.cmd === "node tools/test_plugin.mjs" || s.cmd.startsWith("node --test "));
+  assert.deepEqual(suites.map((s) => s.job), ["node-test"], "the source Node suite runs once");
+});
+
+test("ci_local run: verdict lines, logs, --only numbering, old run dirs pruned or reported", async () => {
+  const root = tempDir();
+  const base = path.join(root, ".tmp", "st", "ci");
+  const runs = () => fs.readdirSync(base).sort().map((d) => path.join(base, d));
+  const { steps, notes: planNotes } = plan(FIXTURE, false);
+  const all = await runSteps(steps, planNotes, root, "st", { jobs: 3 });
+  const [run1] = runs();
+  assert.equal(all.code, 1);
+  assert.deepEqual(all.lines.slice(0, 2), [`FAIL 04 exit 3 -> ${path.relative(root, path.join(run1, "04.log"))}`, "skipped: validate (no claude)"]);
+  assert.match(all.lines[2], /^ci: 4\/5 pass in \d+s$/);
+  assert.deepEqual(fs.readdirSync(run1).sort(), ["01.log", "02.log", "03.log", "04.log", "05.log", "times.txt"]);
+  assert.match(fs.readFileSync(path.join(run1, "01.log"), "utf8"), /hi there/);
+  assert.match(fs.readFileSync(path.join(run1, "times.txt"), "utf8"), /^04 +\d+\.\ds rc=3 exit 3$/m);
+
+  assert.equal((await runSteps(steps, planNotes, root, "st", { only: "JOBVAR" })).code, 0);
+  const [run2, ...more] = runs();
+  assert.deepEqual(more, [], "the earlier run dir is pruned");
+  assert.notEqual(run2, run1);
+  assert.deepEqual(fs.readdirSync(run2).sort(), ["03.log", "times.txt"], "the filter keeps the numbers");
+
+  // An orphan of the earlier run: its working directory is that run dir, which Windows refuses to delete and POSIX does not.
+  const holder = spawn(process.execPath, ["-e", "console.log('up'); setTimeout(() => {}, 60000)"], { cwd: run2, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    await once(holder.stdout, "data");
+    const { code, lines } = await runSteps(steps, planNotes, root, "st", { only: "JOBVAR" });
+    assert.equal(code, 0, lines.join("\n"));
+    assert.equal(lines.includes(`kept: ${path.relative(root, run2)} (in use)`), process.platform === "win32", lines.join("\n"));
+    const [run3, ...rest] = runs().filter((d) => d !== run2);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(fs.readdirSync(run3).sort(), ["03.log", "times.txt"]);
+  } finally {
+    holder.kill();
+    await once(holder, "exit");
+  }
+});
+
+test("ci_local run: a failed dependency install skips the Node jobs and says so", async () => {
+  const root = write(tempDir(), { "shadow.sh": "npm() { exit 7; }\nbunx() { exit 7; }\n" });
+  const env = { BASH_ENV: path.join(root, "shadow.sh") }; // sourced by bash -c: the functions shadow whatever npm or bunx the host has
+  const steps = [step(1, "test", "true"), step(2, "typecheck", NODE_SETUP, env), step(3, "typecheck", "echo never")];
+  const { code, lines } = await runSteps(steps, [], root, "st");
+  assert.equal(code, 1);
+  assert.match(lines[0], /^FAIL 02 npm ci --ignore-scripts -> /);
+  assert.equal(lines[1], "skipped: Node jobs (npm ci failed)");
+  assert.match(lines[2], /^ci: 1\/2 pass in/);
+});
+
+// A hung step whose grandchild sits in a process group of its own, as the steps' test runners start theirs.
+test("ci_local run: a step past the bound dies with its whole process tree", async () => {
+  const root = write(tempDir(), {
+    "beat.mjs": "import fs from 'node:fs';\nsetInterval(() => fs.appendFileSync('beat', 'x'), 100);\n",
+    "hang.mjs": "import { spawn } from 'node:child_process';\nspawn(process.execPath, ['beat.mjs'], { detached: process.platform !== 'win32', stdio: 'ignore' });\nsetInterval(() => {}, 1000);\n",
+  });
+  const timeoutS = 10; // long enough for bash + two nodes to start on a loaded host
+  const { code, lines } = await runSteps([step(1, "test", '"$NODE" hang.mjs; true', { NODE: process.execPath })], [], root, "st", { timeoutS });
+  assert.equal(code, 1);
+  assert.match(lines[0], /\(timeout after 10 s\)$/);
+  const beat = path.join(root, "beat");
+  const size = fs.statSync(beat).size;
+  await sleep(1000); // ten beats
+  assert.ok(size > 0);
+  assert.equal(fs.statSync(beat).size, size, "the hung step's grandchild outlived the timeout");
+  const [run] = fs.readdirSync(path.join(root, ".tmp", "st", "ci"));
+  assert.match(fs.readFileSync(path.join(root, ".tmp", "st", "ci", run, "01.log"), "utf8"), /ci: timeout after 10 s, killed: /);
+});
