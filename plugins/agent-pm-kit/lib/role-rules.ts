@@ -7,15 +7,15 @@
 import { hookError } from "./hook-errors.ts";
 import { claudeImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
 import { stateRoot } from "./paths.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { NOTE_MAX, audienceRules, fitRules, preSplit } from "./rules.ts";
 import { WORKER, addContext, role, sticky } from "./sticky.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
 
-export function main(entryUrl: string, platform: PlatformName): void {
+export function main(platform: PlatformName): void {
   try {
-    const root = pluginRoot(entryUrl);
+    const root = PLUGIN_ROOT;
     const ev = readHookEvent(platform);
     const imported = platform === "claude" ? claudeImported() : platformImported(platform);
     if (imported && !preSplit(setupRecord())) {

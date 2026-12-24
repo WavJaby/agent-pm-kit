@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { startDetached } from "./detach-core.ts";
-import { toolArgv } from "./run-tool.mjs";
+import { toolArgv } from "./run-tool-core.ts";
 
 const mtime = (f: string): number | null => { try { return fs.statSync(f).mtimeMs; } catch { return null; } };
 

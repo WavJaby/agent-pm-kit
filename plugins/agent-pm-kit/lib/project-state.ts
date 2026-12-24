@@ -10,29 +10,19 @@
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { DOCS_TABLE, docsPaths, optInAt, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { locked, writeFileAtomic } from "./lockfile.ts";
-import { runTool } from "./run-tool.mjs";
+import { runTool } from "./run-tool-core.ts";
 import { readLedger } from "./dispatch-log.ts";
 import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { platformAdapter, readHookEvent, renderHookOutput, transcriptPlatform } from "./platform/index.ts";
 import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./platform/types.ts";
 
-type EntryPaths = { self: string; docsStatePy: string; contextUsagePy: string };
-
-function entryPaths(entryUrl: string): EntryPaths {
-  const tools = pluginTools(pluginRoot(entryUrl));
-  return {
-    self: fileURLToPath(entryUrl).split(sep).join("/"),
-    docsStatePy: tools.docsStatePy,
-    contextUsagePy: tools.contextUsagePy,
-  };
-}
+type EntryPaths = { projectStateMjs: string; docsStatePy: string; contextUsagePy: string };
 // Each tool's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap; the two timeouts sum under hooks.json's 45 s.
 const TOOL_TIMEOUT_MS = 20_000;
 const SESSION_BLOCK_DIFF_LIMIT = 0.7;
@@ -230,7 +220,7 @@ export function sessionStart(p: HookEvent, root: string, paths: EntryPaths, runP
     ? ["--state", "--cwd", root, ...sid]
     : ["--state", "--cwd", root, "--platform", p.platform, ...(p.transcript?.ref ? ["--transcript", p.transcript.ref] : []), ...sid];
   const parts = [lead, `$ ${uvRun(paths.docsStatePy, "show")}` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ ${uvRun(paths.contextUsagePy, "--state")}` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ctxArgs, root)];
-  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId ?? "<session id>"} --messages`)}\`): node "${paths.self}" pending "${p.transcript.ref}"`);
+  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId ?? "<session id>"} --messages`)}\`): node "${paths.projectStateMjs}" pending "${p.transcript.ref}"`);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 
@@ -266,10 +256,10 @@ function pending(transcript: string | undefined): void {
 }
 
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).
-export function main(entryUrl: string, platform: PlatformName): void {
+export function main(platform: PlatformName): void {
   const [mode, arg] = process.argv.slice(2);
   try {
-    const paths = entryPaths(entryUrl);
+    const paths: EntryPaths = pluginTools(PLUGIN_ROOT);
     if (mode === "pending") pending(arg);
     else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readHookEvent(platform), paths);
     else throw new Error(`unknown mode ${mode}`);

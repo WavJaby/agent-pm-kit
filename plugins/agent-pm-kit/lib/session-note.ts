@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: Worker -> what to load and follow; PM -> Kit tools command prefixes (every platform). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps. Never fails the session; an error is logged.
-import { configLine, effective, FAMILIES, family, forFamily } from "./config.ts";
+import { configLine, effective, forFamily } from "./config.ts";
+import { FAMILIES, family } from "./quota/parse.ts";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
 import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
-import { toolArgv } from "./run-tool.mjs";
+import { toolArgv } from "./run-tool-core.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { platformAdapter, readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
 
@@ -186,8 +187,8 @@ function routingLine(root: string): string {
   }
 }
 
-export function main(entryUrl: string, platform: PlatformName): void {
-  const root = pluginRoot(entryUrl);
+export function main(platform: PlatformName): void {
+  const root = PLUGIN_ROOT;
   try {
     const ev = readHookEvent(platform);
     if (ev.event === "SubagentStart") {

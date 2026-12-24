@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Shared by every text-emitting hook: the sticky-note header, the role detector, the T3 text helpers, the hook I/O. Header text and role rule live here only.
-import { ROLE_LINE } from "./brief.ts";
+import { ROLE_LINE, SENDER_LINE } from "./brief.ts";
 import { platformAdapter, renderHookOutput } from "./platform/index.ts";
 import type { HookEvent, PlatformName, Quote } from "./platform/types.ts";
 
@@ -17,7 +17,7 @@ export function sticky(hook: string, role: string, note: string, { oneline = fal
 }
 
 // T3 thread id of a delegated task: the only role signal at SessionStart(startup), before the transcript holds any prompt.
-const DELEGATED_THREAD = /^thread:delegated-task:/;
+export const T3_DELEGATED_PREFIX = "thread:delegated-task:";
 // Brief signals = exactly what the kit's own dispatch paths write, never a bare prefix a person may type ("Act as the reviewer and ...", "Role: ..." in prose):
 // T3's delegate wrapper opens with the sentence below on its own paragraph (same pattern as quota_lib.T3_ROLE_PREAMBLE_RE); a brief sent without the wrapper opens with a `Role: <role>` line naming one of the five worker roles.
 const WRAPPER_HEAD = /^Act as the \S+ sub-agent for this task\.(\r?\n|$)/;
@@ -27,17 +27,14 @@ export function isBrief(prompt: string): boolean {
   return WRAPPER_HEAD.test(t) || ROLE_LINE.test(t.split("\n", 1)[0]!); // Role line on the FIRST line only
 }
 
-// T3 sender line that Codex keeps in a delegated first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`.
-// Only that one leading line goes; callers apply isBrief to the result. role() does so for Claude and Codex: a brief from t3_thread_launch / t3_thread_send arrives with this line in front.
-// Same text as quota_parse_codex.T3_SENDER_RE (the one Python copy); tests/test_parity.py holds them equal.
-const SENDER_LINE = /^\s*\[T3 Code: the agent in T3 thread "[^"\n]*" sent this message, not the user\.\]\r?\n/;
+// Only the one leading T3 sender line goes (SENDER_LINE): that one leading line goes; callers apply isBrief to the result. role() does so for Claude and Codex: a brief from t3_thread_launch / t3_thread_send arrives with this line in front.
 export function stripSenderHeader(text: string): string {
   return text.replace(SENDER_LINE, "");
 }
 
 /** Positive identification of a T3 delegated-task thread only: absent or any other id -> false. */
 export function isDelegatedThread(env: NodeJS.ProcessEnv = process.env): boolean {
-  return DELEGATED_THREAD.test(env.T3CODE_THREAD_ID ?? "");
+  return (env.T3CODE_THREAD_ID ?? "").startsWith(T3_DELEGATED_PREFIX);
 }
 
 /** PM | Worker. p = hook event. No evidence of Worker -> PM, sdk-* entrypoints included: T3 runs the PM through the Agent SDK. */

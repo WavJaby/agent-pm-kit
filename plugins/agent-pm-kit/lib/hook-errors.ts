@@ -4,14 +4,14 @@
 // KEEP = 200 rows: the report reads only rows since the mark, and a failure on every prompt (the 0.1.9 pace bug) writes one row per prompt, so the newest 200 hold a crash loop's tail.
 // Row = ~110 fixed bytes + msg <= 300 + frame <= 200 chars: ~610 bytes of ASCII, so 200 rows ~ 125 KB. Non-ASCII takes up to 3 bytes a char: the row count, not the byte size, is the bound.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { hookErrorLog, hookErrorMark } from "./paths.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 const KEEP = 200;
 const MSG_MAX = 300;
 const FRAME_MAX = 200;
-const PLUGIN_JSON = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".claude-plugin", "plugin.json");
+const PLUGIN_JSON = join(PLUGIN_ROOT, ".claude-plugin", "plugin.json");
 
 type HookErrorRow = { t: string; [key: string]: unknown };
 

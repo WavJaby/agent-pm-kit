@@ -3,7 +3,7 @@
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.ts storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: account state and room, route_pick.account_row); no second copy here.
-// Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
+// Both tools run at once through lib/run-tool-core.ts (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.ts); never blocks a prompt or a tool.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
 // (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k cap for the brief's Kind (lib/worker-caps.ts capSub; forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers and a no-cap Kind (research): silent. No usage log needed.
@@ -12,18 +12,19 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
-import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.ts";
-import { toolArgv } from "./run-tool.mjs";
+import { activeOverrides, activeTemps, configLine, effective, forFamily, localWhen, storedKey } from "./config.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
+import { toolArgv } from "./run-tool-core.ts";
 import { parseBrief } from "./brief.ts";
+import { family } from "./quota/parse.ts";
 import { capSub } from "./worker-caps.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 
-const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
+const SCRIPTS = join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts");
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
 const validSession = (id: string | null | undefined): id is string => /^[0-9a-f-]{36}$/.test(id ?? "");

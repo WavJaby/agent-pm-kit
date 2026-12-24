@@ -134,8 +134,12 @@ const ENTRIES = new Set((() => {
 })());
 
 // Computed `import(<expression>)` sites: file -> the one plugin file its expression names (launch: run-tool.mjs by root + path; notes-stop test: the core by its CORE constant).
+// null: the caller names the module (runInWorker: a library .ts, held to that by tools/build_plugin.ts).
 const COMPUTED_IMPORTS = new Map([
   ["lib/launch.mjs", "lib/run-tool.mjs"],
+  ["lib/run-tool-core.ts", null],
+  ["tests/test_plugin_root.mjs", "lib/plugin-root.ts"],
+  ["tests/test_run_tool.mjs", "lib/run-tool.mjs"],
   ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.ts"],
 ]);
 
@@ -232,5 +236,5 @@ test("thin entries: every computed import() (non-literal specifier) is allowlist
   const found = new Set(files.filter((f) => computed.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")));
   assert.deepEqual([...found].filter((f) => !COMPUTED_IMPORTS.has(f)), []);
   assert.deepEqual([...COMPUTED_IMPORTS.keys()].filter((f) => !found.has(f)), []);
-  assert.deepEqual([...COMPUTED_IMPORTS.values()].filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))), []);
+  assert.deepEqual([...COMPUTED_IMPORTS.values()].filter((t) => t !== null).filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))), []);
 });

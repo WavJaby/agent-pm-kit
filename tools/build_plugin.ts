@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type OutputFile, type Plugin } from "esbuild";
 import { PLATFORM_SESSION_ENV } from "../plugins/agent-pm-kit/lib/platform/types.ts";
+import { WASM_PACKAGES } from "../plugins/agent-pm-kit/lib/plugin-root.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN = path.join(ROOT, "plugins", "agent-pm-kit");
@@ -19,17 +20,9 @@ const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib
 const PATH_LOADED = ["lib/run-tool.mjs"];
 // Standalone entries: copied alone to <state>/launch.mjs (bootstrap), so a chunk import would not resolve there; built with no splitting.
 const STANDALONE = ["lib/launch.mjs"];
-// B1.10 ratchet: non-entry modules still reading import.meta.url, with their use count (code only). Their code sits in a chunk, so the URL is the chunk's.
-// Removed by the A2.2 port (pluginRoot(entry URL) passed down); the check fails on a new name, a stale one, and a count change either way.
-const IMPORT_META_BASELINE = new Map<string, number>([
-  ["plugins/agent-pm-kit/lib/config.ts", 1],
-  ["plugins/agent-pm-kit/lib/detach-core.ts", 1],
-  ["plugins/agent-pm-kit/lib/dispatch-log.ts", 3],
-  ["plugins/agent-pm-kit/lib/hook-errors.ts", 1],
-  ["plugins/agent-pm-kit/lib/modules.ts", 1],
-  ["plugins/agent-pm-kit/lib/pace.ts", 1],
-  ["plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts", 1],
-]);
+// B1.10: the one non-entry module that may read import.meta.url (its marker walk holds from any location). Elsewhere the code sits in a chunk, so the URL is the chunk's.
+const ROOT_MODULE = "plugins/agent-pm-kit/lib/plugin-root.ts";
+const WASM_DIR = "vendor/tree-sitter";
 
 const rel = (p: string): string => path.relative(ROOT, p).split(path.sep).join("/");
 const exists = (p: string): boolean => fs.existsSync(p);
@@ -53,6 +46,33 @@ function keep(src: string): boolean {
 function walk(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]));
 }
+
+// Modules a worker thread loads by path (lib/run-tool-core.ts runInWorker): each needs its own built file beside the chunks. Read from the call sites, so there is no second list; a first argument that is no literal cannot be built.
+function workerModules(): { modules: string[]; bad: string[] } {
+  const modules = new Set<string>(), bad: string[] = [];
+  for (const f of walk(PLUGIN).filter((f) => f.endsWith(".ts"))) {
+    for (const m of codeOnly(fs.readFileSync(f, "utf8")).matchAll(/(?<!function )\brunInWorker\s*(?:<[^()]*>)?\(\s*(?:"([^"]+)")?/g)) {
+      if (m[1]?.endsWith(".ts") && exists(path.join(PLUGIN, m[1]))) modules.add(m[1]);
+      else bad.push(`${rel(f)} -> ${m[1] ?? "no string literal"}`);
+    }
+  }
+  return { modules: [...modules].sort(), bad };
+}
+
+// Vendored WASM: the pinned dev dependencies' own files, each package's licence beside them (MIT: the notice travels with every copy).
+// The runtime also compiles in three ICU headers (tree-sitter lib/src/unicode/) whose licence asks the same; the npm package leaves that notice out -> tools/licenses/icu.LICENSE: the parts of that directory's LICENSE that cover ICU code, without its word-break, time-zone and double-conversion parts.
+function copyWasm(out: string): void {
+  const dir = path.join(out, WASM_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [file, pkg] of Object.entries(WASM_PACKAGES)) {
+    fs.copyFileSync(path.join(ROOT, "node_modules", pkg, file), path.join(dir, file));
+    fs.copyFileSync(path.join(ROOT, "node_modules", pkg, "LICENSE"), path.join(dir, `${pkg}.LICENSE`));
+  }
+  fs.copyFileSync(path.join(ROOT, "tools", "licenses", "icu.LICENSE"), path.join(dir, "icu.LICENSE"));
+}
+
+// Whole-line and block comments removed: a comment naming a call or import.meta.url is no use of it.
+const codeOnly = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
 const regionOf = (text: string): string | undefined => /^\/\/ (\S.*)$/m.exec(text)?.[1];
 const firstRegion = (file: string): string | undefined => regionOf(fs.readFileSync(file, "utf8"));
@@ -166,6 +186,8 @@ async function main(): Promise<number> {
     verdict(`hooks.json, launcher and path-loaded sources exist (${entries.length} + ${PATH_LOADED.length})`, false, listed(absent));
     return summary();
   }
+  const workers = workerModules();
+  verdict(`runInWorker modules are string literals naming plugin sources (${workers.modules.length})`, workers.bad.length === 0, listed(workers.bad));
   const entryAbs = new Set(entries.map((e) => path.normalize(path.join(PLUGIN, e))));
   const entryKeys = new Set([...entryAbs].map(rel));
   const pathAbs = new Set(PATH_LOADED.map((e) => path.normalize(path.join(PLUGIN, e))));
@@ -174,6 +196,7 @@ async function main(): Promise<number> {
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.cpSync(PLUGIN, out, { recursive: true, filter: keep });
+  copyWasm(out);
 
   const common = {
     absWorkingDir: ROOT,
@@ -192,7 +215,7 @@ async function main(): Promise<number> {
   };
   const res = await build({
     ...common,
-    entryPoints: [...entryAbs].filter((e) => !standaloneAbs.has(e)),
+    entryPoints: [...[...entryAbs].filter((e) => !standaloneAbs.has(e)), ...workers.modules.map((m) => path.join(PLUGIN, m))],
     bundle: true,
     splitting: true,
     chunkNames: "chunks/[name]-[hash]",
@@ -211,7 +234,7 @@ async function main(): Promise<number> {
   const chunkOuts = outputs.filter((k) => /\/chunks\/[^/]+\.mjs$/.test(k));
 
   // B1.3 / B1.10: every hooks.json, launcher, CLI and path-loaded entry produced; the bundle carries no node_modules path.
-  const missing = [...entries, ...PATH_LOADED].filter((e) => !exists(path.join(out, e)));
+  const missing = [...entries, ...PATH_LOADED, ...workers.modules.map((m) => m.replace(/\.ts$/, ".mjs"))].filter((e) => !exists(path.join(out, e)));
   verdict(`entries produced (${entries.length} + ${PATH_LOADED.length} path-loaded)`, missing.length === 0, listed(missing));
   const nm = [...outputs, ...pathOuts].filter((k) => fs.readFileSync(path.join(ROOT, k), "utf8").includes("node_modules"));
   verdict("no node_modules path in bundle output", nm.length === 0, listed(nm));
@@ -222,21 +245,9 @@ async function main(): Promise<number> {
   const pref = pathRefs(new Set([...entryAbs, ...pathAbs]));
   verdict("B1.3 .mjs path literals name entries or path-loaded files", pref.length === 0, listed(pref));
 
-  // B1.10: import.meta.url only in entry files (ratchet, see IMPORT_META_BASELINE).
-  // Code only: a whole-line or block comment naming import.meta.url is not a use.
-  const codeOnly = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  const metaUses = new Map<string, number>();
-  for (const k of Object.keys(meta.inputs)) {
-    if (entryKeys.has(k)) continue;
-    const n = codeOnly(fs.readFileSync(path.join(ROOT, k), "utf8")).split("import.meta.url").length - 1;
-    if (n > 0) metaUses.set(k, n);
-  }
-  const metaBad = [
-    ...[...metaUses].filter(([k]) => !IMPORT_META_BASELINE.has(k)).map(([k, n]) => `new ${k} (${n})`),
-    ...[...metaUses].filter(([k, n]) => IMPORT_META_BASELINE.has(k) && n !== IMPORT_META_BASELINE.get(k)).map(([k, n]) => `${k} ${IMPORT_META_BASELINE.get(k)} -> ${n}`),
-    ...[...IMPORT_META_BASELINE.keys()].filter((k) => !metaUses.has(k)).map((k) => `stale ${k}`),
-  ];
-  verdict(`B1.10 import.meta.url only in entries (baseline ${IMPORT_META_BASELINE.size} files, ${[...IMPORT_META_BASELINE.values()].reduce((a, b) => a + b, 0)} uses)`, metaBad.length === 0, metaBad.join(", "));
+  // B1.10: import.meta.url only in entry files and ROOT_MODULE.
+  const metaBad = Object.keys(meta.inputs).filter((k) => !entryKeys.has(k) && k !== ROOT_MODULE && codeOnly(fs.readFileSync(path.join(ROOT, k), "utf8")).includes("import.meta.url"));
+  verdict("B1.10 import.meta.url only in entries and lib/plugin-root.ts", metaBad.length === 0, listed(metaBad));
 
   // N1: the guard is the first code every entry and path-loaded file runs; NODE_MIN matches the bundle target.
   const guardSrc = fs.readFileSync(GUARD, "utf8");
@@ -260,6 +271,8 @@ async function main(): Promise<number> {
   const nameless = Object.keys(PLATFORM_SESSION_ENV).filter((p) => Object.values(names[p] ?? {}).flat().length === 0);
   verdict(`release: ${TOOL_NAMES} names every platform's tools`, nameless.length === 0, listed(nameless));
 
+  const wasmBytes = Object.keys(WASM_PACKAGES).reduce((n, f) => n + fs.statSync(path.join(out, WASM_DIR, f)).size, 0);
+  console.log(`info ${WASM_DIR}: ${Object.keys(WASM_PACKAGES).length} .wasm files, ${(wasmBytes / 1e6).toFixed(2)} MB`);
   const bytes = files.reduce((n, f) => n + fs.statSync(f).size, 0);
   console.log(`info ${path.relative(ROOT, out)}: ${files.length} files, ${(bytes / 1e6).toFixed(2)} MB; ${entryOuts.length} entries, ${pathOuts.length} path-loaded, ${chunkOuts.length} chunks, ${files.filter((f) => f.endsWith(".map")).length} maps`);
 

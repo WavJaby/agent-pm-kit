@@ -4,4 +4,4 @@
 import { main } from "../lib/intake.ts";
 import { platformOf } from "../lib/platform/index.ts";
 
-await main(import.meta.url, platformOf(process.argv));
+await main(platformOf(process.argv));

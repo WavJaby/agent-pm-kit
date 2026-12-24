@@ -5,12 +5,12 @@
 // Account policy: policyOf is the node reader of an accounts.json entry's policy in force; its twin is quota_lib.policy_of (same rule, tests/test_config.py and tests/test_config.mjs).
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { candidates } from "./account-core.ts";
 import { accountsFile, pluginTools, stateRoot, uvRun } from "./paths.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 
-const SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
-const CONFIG_PY = pluginTools(path.resolve(SKILLS, "..")).configPy;
+const SKILLS = path.join(PLUGIN_ROOT, "skills");
+const CONFIG_PY = pluginTools(PLUGIN_ROOT).configPy;
 const DEFAULTS = "config.defaults.json";
 const nowS = () => Date.now() / 1000;
 
@@ -91,10 +91,6 @@ export function effective(skill: string, now = nowS()): Record<string, any> {
 export function activeTemps(now = nowS()): Record<string, { value: any; until: any }> {
   return Object.fromEntries(skills().flatMap((s) => temps(s).filter((t) => live(t.until, now)).map((t) => [`${s}:${t.addr}`, { value: t.value, until: t.until }])));
 }
-
-/** Model families = quota_parse.PRICE keys (tests/test_parity.py holds them equal); family(model) = the first one the id contains, as quota_parse.family. */
-export const FAMILIES = ["fable", "opus", "sonnet", "haiku"];
-export const family = (model: unknown): string | null => FAMILIES.find((f) => String(model ?? "").toLowerCase().includes(f)) ?? null;
 
 /** Per-family value of a `default` + family-entries key = _config.for_family: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off".
  *  runtime (e.g. "native"): an entry `<fam>:<runtime>` goes first, its missing sub-keys from the family's value. */

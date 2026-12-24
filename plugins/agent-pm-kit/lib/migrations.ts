@@ -10,7 +10,7 @@ import path from "node:path";
 import { cmpVersion } from "./changelog.ts";
 import { hookError } from "./hook-errors.ts";
 import { layoutOn, projectRoot, projectStateRoot } from "./paths.ts";
-import { runTool } from "./run-tool.mjs";
+import { runTool } from "./run-tool-core.ts";
 
 const readJson = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 const installedVersion = (root: string): any => readJson(path.join(root, ".claude-plugin", "plugin.json")).version;

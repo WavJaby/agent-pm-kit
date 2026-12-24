@@ -9,9 +9,9 @@ import { NAME, pluginTools, projectRoot, projectStateRoot, stateNotePath, stateR
 import { latestAgentDispatches } from "./platform/claude-transcript.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { NOTE_MAX } from "./rules.ts";
-import { runToolBounded } from "./run-tool.mjs";
+import { runToolBounded } from "./run-tool-core.ts";
 import { WORKER, addContext, isBrief, role, sticky, stripSenderHeader } from "./sticky.ts";
 
 // Internal bound inside hooks.json's 45 s entry timeout so a hung uv/docs_graph run logs and emits a warning before the harness kills the hook.
@@ -223,8 +223,8 @@ async function handleSubagentStart(root: string, ev: HookEvent): Promise<void> {
   addContext(ev, sticky("intake", WORKER, `Intake not injected, run it yourself: ${manual}`));
 }
 
-export async function main(entryUrl: string, platform: PlatformName): Promise<void> {
-  const root = pluginRoot(entryUrl);
+export async function main(platform: PlatformName): Promise<void> {
+  const root = PLUGIN_ROOT;
   try {
     const ev = readHookEvent(platform);
     if (ev.event === "SubagentStart") {
