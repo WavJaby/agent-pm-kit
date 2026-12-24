@@ -35,6 +35,7 @@ Default: mutating
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import re
 import shutil
 import sys
@@ -84,18 +85,25 @@ def _materialized(paper: Path) -> Path:
     return paper
 
 
+def _papers() -> set[str]:
+    """Names of the fetched papers: a source on disk, or one a worktree set left out -- git creates no dir for a paper holding only `source/`, so its dir may not exist."""
+    on_disk = {p.name for p in PAPERS.iterdir() if (p / "source").is_dir()} if PAPERS.is_dir() else set()
+    return on_disk | set(materialize(DOCS, [PAPERS_REL], write=False))
+
+
 def _paper_dir(name: str) -> Path:
-    """Accept a slug, a directory name, or a path; fail with what is actually there. A source a worktree set left out counts as there and is checked out."""
+    """Accept a slug, a directory name, or a path; fail with what is actually there. A source a worktree set left out counts as there; only the match is checked out."""
+    papers = _papers()
     for candidate in (PAPERS / name, Path(name)):
-        if candidate.is_dir() and (_materialized(candidate) / "source").is_dir():
+        if (rel := _docs_rel(candidate)) and rel.rsplit("/", 1)[1] in papers:
+            return _materialized(candidate)
+        if (candidate / "source").is_dir():  # a paper dir outside PAPERS (an archived one)
             return candidate
-    found = [p for p in PAPERS.glob(f"*{name}*") if p.is_dir()] if PAPERS.is_dir() else []
-    left_out = set(materialize(DOCS, [r for p in found if (r := _docs_rel(p))], write=False))
-    matches = [p for p in found if (p / "source").is_dir() or p.name in left_out]
+    matches = sorted(n for n in papers if fnmatch.fnmatch(n, f"*{name}*"))
     if len(matches) == 1:
-        return _materialized(matches[0])
-    known = "\n  ".join(sorted(p.name for p in PAPERS.iterdir() if p.is_dir())) if PAPERS.is_dir() else "(none)"
-    raise SystemExit(f"no paper source for {name!r}. Fetched papers:\n  {known}")
+        return _materialized(PAPERS / matches[0])
+    listed = "\n  ".join(matches if matches else sorted(papers)) or "(none)"
+    raise SystemExit(f"{name!r} matches {len(matches)} papers:\n  {listed}" if matches else f"no paper source for {name!r}. Fetched papers:\n  {listed}")
 
 
 def _tex_files(paper: Path) -> list[Path]:
