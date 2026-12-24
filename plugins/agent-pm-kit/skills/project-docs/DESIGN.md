@@ -90,7 +90,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 ### The selftest
 
-`selftest.py` drives the docs, graph and state tools through their real entry points in a temp directory. Notes (extraction, the store, STALE / LOST / STRANDED, code root, worktrees), every language and the commit gate have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes.mjs`, `test_languages.mjs`, `test_docs_gate.mjs` (also `tool_inventory` and `paper`). Nothing outside temp directories is touched. Run all four before shipping a change to `notes.py` or the hooks.
+`selftest.py` drives the graph and state tools through their real entry points in a temp directory. Notes (extraction, the store, STALE / LOST / STRANDED, code root, worktrees), every language, the commit gate and the tools that write or check documents have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes.mjs`, `test_languages.mjs`, `test_docs_gate.mjs` (also `tool_inventory` and `paper`), `test_docs_tools.mjs`, `test_docs_drift.mjs`. Nothing outside temp directories is touched. Run them all before shipping a change to a tool or the hooks.
 
 ## Tool docstring: measurements
 

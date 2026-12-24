@@ -30,9 +30,10 @@ export async function withRepos(fn) {
   };
   for (const k of DROPPED) delete env[k];
   const at = (rel) => path.join(home, rel);
-  /** Any program, stdin closed -> { rc, out, err, all }, line ends LF. */
-  const exec = (cmd, args, { cwd = ".", extraEnv = {} } = {}) => new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd: at(cwd), env: { ...env, ...extraEnv }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  /** Any program -> { rc, out, err, all }, line ends LF; stdin holds input, closed without one. */
+  const exec = (cmd, args, { cwd = ".", extraEnv = {}, input } = {}) => new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd: at(cwd), env: { ...env, ...extraEnv }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], windowsHide: true });
+    child.stdin?.on("error", () => {}).end(input); // a tool that exits unread closes the pipe: its rc is the verdict
     const text = ["", ""];
     [child.stdout, child.stderr].forEach((s, i) => s.setEncoding("utf8").on("data", (b) => { text[i] += b; }));
     child.on("error", reject);
@@ -52,6 +53,8 @@ export async function withRepos(fn) {
   };
   /** tool("notes", "proj", "extract", "--write") */
   const run = (name, cwd, ...args) => { const [cmd, ...pre] = tool(name); return exec(cmd, [...pre, ...args], { cwd }); };
+  /** As run, value as JSON on stdin. */
+  const feed = (name, cwd, value, ...args) => { const [cmd, ...pre] = tool(name); return exec(cmd, [...pre, ...args], { cwd, input: JSON.stringify(value) }); };
   /** As run, exit 0 required -> stdout. */
   const ok = async (name, cwd, ...args) => {
     const r = await run(name, cwd, ...args);
@@ -73,11 +76,15 @@ export async function withRepos(fn) {
     assert.equal(r.rc, 0, r.all);
   };
   try {
-    return await fn({ home, at, exec, put, read, exists, tryGit, git, run, ok, repo, save, bootstrap });
+    return await fn({ home, at, exec, put, read, exists, tryGit, git, run, feed, ok, repo, save, bootstrap });
   } finally {
     await fs.promises.rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); // a detached child of bootstrap may still write
   }
 }
+
+/** Every needle is (has) or is not (lacks) in text; the failure prints both. */
+export const has = (text, ...needles) => { for (const n of needles) assert.ok(text.includes(n), `missing: ${n}\n--- in\n${text}`); };
+export const lacks = (text, ...needles) => { for (const n of needles) assert.ok(!text.includes(n), `unexpected: ${n}\n--- in\n${text}`); };
 
 /** Independent cases, half the cpus at a time: name -> fn(repos). */
 export function cases(suite, table) {
