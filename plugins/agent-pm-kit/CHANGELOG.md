@@ -4,6 +4,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.1.36] - 2026-12-25
+
 ### Added
 - Setup and INSTALL say, before you agree to the `sample` job, that it reads each Claude config dir's OAuth token from `.credentials.json` and sends it to `api.anthropic.com/api/oauth/usage`, at most once an hour per account, to read banked resets; the token is never stored, logged or refreshed, and nothing is redeemed.
 - INSTALL lists the rule modules `code-search-auto`, `code-search-builtin` and `web-research`, and the Codex and Antigravity hooks setup can install.
