@@ -17,7 +17,8 @@ import { SOURCE_PLUGIN } from "./harness.mjs";
 
 const T = 1_800_000_000, H = 3600, REL = 1e-9;
 const iso = (t) => new Date(t * 1000).toISOString();
-const rng = new n.Random(7), uniform = (a, b) => a + ((b - a) * rng.randrange(2 ** 31)) / 2 ** 31;
+const between = (r) => (a, b) => a + ((b - a) * r.randrange(2 ** 31)) / 2 ** 31;
+const rng = new n.Random(7), uniform = between(rng);
 
 // ---- fixture home
 
@@ -83,7 +84,7 @@ log.sort((a, b) => a.t - b.t);
 for (const t of [T + 10, T + 900]) log.push({ t, platform: "antigravity", group: "Gemini Models", window: "weekly", used_pct: 1.5, reset_t: T + H }, { t, platform: "antigravity", group: "Gemini Models", window: "5h", used_pct: 2, reset_t: null });
 put(".agent-pm-kit/usage-log.jsonl", [...log, { t: 1 }, "{torn"]);
 
-// own draws, so the cases below keep theirs; spend dense enough for fits, on both accounts and on codex (some responses free, some unpriced), and a plan's stored weights with one open dispatch
+// spend dense enough for fits, on both accounts and on codex (some responses free, some unpriced), and a plan's stored weights with one open dispatch
 const NOW = T + 30 * H, own = new n.Random(11), load = (from, step, row) => Array.from({ length: Math.floor((30 * H - from) / step) }, (_, i) => row(T + from + i * step, i));
 for (const [acct, models] of [["aaa", ["claude-opus-5-5", "claude-fable-5-2"]], ["bbb", ["claude-opus-5-5", "claude-sonnet-5"]]]) {
   put(`.claude/projects/C--w-load/s-load-${acct}.jsonl`, load(0, 420, (t, i) => reply(t, `${acct}${i}`, models[i % 5 ? 0 : 1], use(5 + own.randrange(40)))), NOW);
@@ -113,14 +114,16 @@ const FITS = {
   // two families always in one ratio: rank 1 of 2
   twins: [base.map(([a, b, x, du]) => [a, b, { opus: x.opus ?? 0, twin: 2 * (x.opus ?? 0) }, du]), { boots: 40 }],
 };
-const points = (count, step) => { let t = T; return Array.from({ length: count }, () => (t += uniform(0.2, 2) * step)); };
+// own draws: a thin stretch makes a band ill-conditioned, so its points must not move with the cases above
+const bandRng = new n.Random(3), spread = between(bandRng);
+const points = (count, step) => { let t = T; return Array.from({ length: count }, () => (t += spread(0.2, 2) * step)); };
 const tl = points(60, H), clock = points(70, H).map((t) => t % (24 * H)), day = Array.from({ length: 25 }, (_, i) => i * H);
-const some = (v, a, b) => v.map(() => uniform(a, b));
+const some = (v, a, b) => v.map(() => spread(a, b));
 const BANDS = {
   day: [clock, some(clock, 0.2, 2), some(clock, 1, 40), day, { period: 24 * H }], line: [tl, some(tl, 0.2, 2), some(tl, 1, 40), tl.map((t) => t + 600), {}],
   exact: [tl, tl.map(() => 1.5), some(tl, 1, 9), tl, {}], same: [[T, T, T, T + 2 * H], [1, 2, 4, 3], [1, 1, 2, 1], [T, T + H, T + 9 * H], {}], // three points at one time: singular systems
 };
-const RATIOS = { hours: [tl, some(tl, 0, 9), tl.map(() => rng.randrange(4)), tl], sparse: [tl, some(tl, 0, 9), tl.map((_, i) => (i % 9 ? 0 : 1)), tl] };
+const RATIOS = { hours: [tl, some(tl, 0, 9), tl.map(() => bandRng.randrange(4)), tl], sparse: [tl, some(tl, 0, 9), tl.map((_, i) => (i % 9 ? 0 : 1)), tl] };
 const LSTSQ = { zero: [[[1, 0, 2], [3, 0, 1], [2, 0, 5], [4, 0, 4]], [1, 2, 3, 4]], twin: [[[1, 2, 1], [3, 1, 3], [2, 7, 2], [4, 4, 4], [5, 1, 5]], [1, 2, 3, 4, 9]], wide: [[[1, 2, 3], [3, 1, 2]], [1, 2]], point: [[[0.5, 1], [0.7, 1.4], [0.1, 0.2]], [1, 5, 2]], full: [[[1, 2], [3, 1], [2, 7]], [1, 2, 3]] };
 const BANKS = Array.from({ length: 200 }, () => {
   const banked = Array.from({ length: 1 + rng.randrange(4) }, () => T + uniform(-10, 200) * H).sort((a, b) => a - b), platform = rng.randrange(3) ? "claude" : "codex";

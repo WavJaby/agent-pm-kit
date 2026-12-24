@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// quota_status: state, room, live estimate, resets and open dispatches of each account from a temp home's usage log. Black-box through tests/tool.mjs.
+// quota_status and quota_series. quota_status: state, room, live estimate, resets and open dispatches of each account from a temp home's usage log. Black-box through tests/tool.mjs.
 // Expected values are worked out by hand from the fixture numbers beside them. Time-left % = 100 x hours left / 168; room = left % / time-left %.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -18,8 +18,9 @@ const when = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStar
 /** One Claude reading at t; resets in hours from t. */
 const reading = (acct, t, { used7 = 50, used5 = 10, reset7 = 84, reset5 = 2, ...more } = {}) => ({ t, acct, used5, reset5: t + reset5 * H, used7, reset: t + reset7 * H, ...more });
 
-function status(h, ...args) {
-  const [cmd, ...pre] = tool("quota_status"), env = { ...process.env, HOME: h.home, USERPROFILE: h.home };
+function status(h, ...args) { return call(h, "quota_status", args); }
+function call(h, name, args, extra = {}) {
+  const [cmd, ...pre] = tool(name), env = { ...process.env, HOME: h.home, USERPROFILE: h.home, ...extra };
   for (const k of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_THREAD_ID"]) delete env[k];
   const r = spawnSync(cmd, [...pre, ...args], { env, encoding: "utf8" });
   return { rc: r.status, err: r.stderr, lines: r.stdout.split(/\r?\n/).filter(Boolean), out: r.stdout };
@@ -118,4 +119,32 @@ test("nothing to read: exit 1; the missing log and the setup step on stderr; an 
   assert.deepEqual([r.rc, r.out], [1, ""]);
   assert.match(r.err, /no usage log at .*setup SKILL step 7/);
   assert.equal(status(h, "--platform", "other").rc, 2);
+}));
+
+test("a T3 database this Node cannot read is named on stderr, only where Antigravity is asked for", { skip: process.env.AGENT_PM_KIT_TEST_IMPL === "py" && "Node's own limit" }, () => withHome((h) => {
+  h.write(".t3/userdata/statev2.sqlite", "");
+  const without = { NODE_OPTIONS: `--import ${JSON.stringify(`data:text/javascript,${encodeURIComponent("process.getBuiltinModule = () => undefined;")}`)}` };
+  assert.match(call(h, "quota_status", ["--platform", "antigravity"], without).err, /^antigravity: T3 usage not read: needs Node 22\.13 or newer/);
+  assert.doesNotMatch(call(h, "quota_status", ["--platform", "claude"], without).err, /T3 usage/);
+}));
+
+test("quota_series: %/$ per interval above $3 with local and Pacific time, quartiles; antigravity: each changed reading; SINCE is required", () => withHome((h) => {
+  const t = Date.UTC(2026, 0, 10, 20) / 1000, A = "aaaa00000001"; // 12:00 in Los Angeles
+  const agy = (dt, used_pct, reset_t) => ({ t: t + dt, platform: "antigravity", group: "Gemini Models", window: "weekly", used_pct, reset_t });
+  h.write(LOG, jsonl([...[10, 15, 27, 29].map((used5, i) => ({ t: t + i * H, acct: A, used5, reset5: t + 4.5 * H, used7: 1, reset: t + 99 * H })), agy(0, 1.5, t + H), agy(60, 1.5, t + H), agy(120, 2.25, null), agy(180, 2.25, t + H)]));
+  h.write(`${ST}/session-acct.jsonl`, jsonl([{ t: t - 5000, session_id: "s1", acct: A, cfg: ".claude" }]));
+  h.write(".claude/projects/p/s1.jsonl", jsonl([opus(t + 600, "a", 250_000), opus(t + H + 600, "b", 500_000), opus(t + 2 * H + 600, "c", 100_000)])); // $5 for 5 %, $10 for 12 %, $2: below the floor
+  const r = call(h, "quota_series", [String(t)]);
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(r.lines, [
+    `${A} ${when(t)} local / 12:00 PT  $   5.0  +  5%  1.000 %/$`, `${A} ${when(t + H)} local / 13:00 PT  $  10.0  + 12%  1.200 %/$`,
+    `${A} n 2 min 1.000 p25 1.000 median 1.200 p75 1.200 max 1.200`,
+  ]);
+  assert.deepEqual(call(h, "quota_series", ["--platform", "antigravity"]).lines, [
+    `Gemini Models / weekly: 4 readings, latest 2.25 % used at ${when(t + 180)}, reset passed`,
+    `  ${when(t)}    1.50 %  reset ${when(t + H)}`, `  ${when(t + 120)}    2.25 %  reset unknown`, `  ${when(t + 180)}    2.25 %  reset ${when(t + H)}`,
+  ]);
+  const none = call(h, "quota_series", []);
+  assert.equal(none.rc, 2);
+  assert.match(none.err, /SINCE is required/);
 }));
