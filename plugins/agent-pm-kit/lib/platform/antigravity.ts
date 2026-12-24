@@ -5,6 +5,7 @@ import { hookError } from "../hook-errors.ts";
 import { home } from "../paths.ts";
 import { antigravityTranscript, stripT3Wrapper } from "./antigravity-transcript.ts";
 import { hostPath, resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
+import toolNames from "./tools.json" with { type: "json" };
 import { PLATFORM_SESSION_ENV, type DispatchedPlatform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
 
 export const sessionEnv = PLATFORM_SESSION_ENV.antigravity;
@@ -16,15 +17,7 @@ export const workerNoteLines: readonly string[] = [
 
 // dispatch-native is empty (S2 K2 decision 3). T3 MCP tools arrive direct (`mcp_t3-code_<tool>`), via `mcp_t3-code_tool_call`, or wrapped (`call_mcp_tool` -> `ServerName: "t3-code"`).
 // `call_mcp_tool` and `mcp_t3-code_tool_call` sit in every T3 kind so hook-run's matcher translation forwards them; resolveTool inspects their args and unwraps the inner input.
-export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
-  "dispatch-native": [],
-  "dispatch-t3": ["mcp_t3-code_delegate_task", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  "cancel-t3": ["mcp_t3-code_task_cancel", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  "pending-t3": ["mcp_t3-code_t3_pending_request", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  "send-t3": ["mcp_t3-code_t3_thread_send", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  read: ["read_file", "run_command"],
-  edit: ["edit_file", "write_file"],
-};
+export const tools: Readonly<Record<ToolKind, readonly string[]>> = toolNames.antigravity;
 
 const T3_TOOL_KIND: Readonly<Record<string, ToolKind>> = {
   delegate_task: "dispatch-t3",

@@ -37,6 +37,14 @@ test("distribution: installed launcher finds the bundled Python runner", () => w
   assert.match(sample.out, /usage: quota_sample\.py/);
 }));
 
+test("distribution: own-rules scan knows the platforms' tool names", () => withHome(({ exec, write }) => {
+  write(".claude/CLAUDE.md", "# Tools\n\n- patch with apply_patch, read with read_file\n");
+  const scan = exec("python", [path.join(PLUGIN, "tools", "setup.py"), "own-rules", "scan"]);
+  assert.equal(scan.rc, 0, scan.err);
+  const signals = JSON.parse(scan.out).flatMap((row) => row.signals.map((s) => [s.platform, s.name]));
+  assert.deepEqual(signals, [["antigravity", "read_file"], ["codex", "apply_patch"]]);
+}));
+
 test("distribution: detach entry runs the child and reports its exit", () => withHome(({ home, state, run }) => {
   const childExit = 7;
   const result = run(path.join(PLUGIN, "lib", "detach.mjs"), [process.execPath, "-e", `process.exit(${childExit})`], { cwd: home });

@@ -370,14 +370,15 @@ def _apply_locked(S, root):
             raise RuntimeError("; ".join(f"{c['path']}: {c['status']}" for c in conflicts))
     bdir = S.backup_files(_backup_paths(S, data))
     links, rule_dirs = _link_state(S, data["dirs"]), _rule_dirs(S, data)
-    saved_read, saved_write = S.setup_record, S.write_record
+    saved_read, saved_write, saved_update = S.setup_record, S.write_record, S.update_record
     record = _record_after(S, data)
 
     def stage(rec):
         nonlocal record
         record = rec
 
-    S.setup_record, S.write_record = lambda: dict(record), stage
+    # This process holds setup.json's lock (apply): setup's own update_record would wait for it, so updates go to the staged record.
+    S.setup_record, S.write_record, S.update_record = lambda: dict(record), stage, lambda change: stage(change(dict(record)))
     try:
         if data["paths"]:
             S.write_set(data["paths"])
@@ -416,4 +417,4 @@ def _apply_locked(S, root):
             raise RuntimeError(f"{e}; rollback failed: {restore_error}; everything else is put back. Close the program that holds the named file, then rerun (backup: {bdir})") from e
         raise RuntimeError(f"{e}; setup.json, rules and imported platform files put back; Claude links restored (backup: {bdir})") from e
     finally:
-        S.setup_record, S.write_record = saved_read, saved_write
+        S.setup_record, S.write_record, S.update_record = saved_read, saved_write, saved_update

@@ -1,0 +1,29 @@
+{
+  "claude": {
+    "dispatch-native": ["Agent"],
+    "dispatch-t3": ["mcp__t3-code__delegate_task"],
+    "cancel-t3": ["mcp__t3-code__task_cancel"],
+    "pending-t3": ["mcp__t3-code__t3_pending_request"],
+    "send-t3": ["mcp__t3-code__t3_thread_send"],
+    "read": ["Read", "Bash", "PowerShell"],
+    "edit": ["Edit", "Write", "MultiEdit"]
+  },
+  "codex": {
+    "dispatch-native": [],
+    "dispatch-t3": ["mcp__t3_code_direct__delegate_task"],
+    "cancel-t3": ["mcp__t3_code_direct__task_cancel"],
+    "pending-t3": ["mcp__t3_code_direct__t3_pending_request"],
+    "send-t3": ["mcp__t3_code_direct__t3_thread_send"],
+    "read": ["Bash"],
+    "edit": ["apply_patch"]
+  },
+  "antigravity": {
+    "dispatch-native": [],
+    "dispatch-t3": ["mcp_t3-code_delegate_task", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    "cancel-t3": ["mcp_t3-code_task_cancel", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    "pending-t3": ["mcp_t3-code_t3_pending_request", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    "send-t3": ["mcp_t3-code_t3_thread_send", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    "read": ["read_file", "run_command"],
+    "edit": ["edit_file", "write_file"]
+  }
+}

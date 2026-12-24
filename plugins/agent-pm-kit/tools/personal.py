@@ -140,7 +140,7 @@ def codex_sync(delivered=None):
             out.append(ovr)
         homes[setup.canon(h)] = {"inputs_sha": digest}
     if homes != (rec.get("homes") or {}):
-        setup.save_platform("codex", {**rec, "homes": homes})
+        setup.write_record(setup.with_platform(setup.setup_record(), "codex", {**rec, "homes": homes}))
     return out
 
 

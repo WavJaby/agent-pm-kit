@@ -4,6 +4,7 @@ import path from "node:path";
 import { home } from "../paths.ts";
 import { codexTranscript, rolloutFirstPrompt, stripWinLongPrefix } from "./codex-transcript.ts";
 import { resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
+import toolNames from "./tools.json" with { type: "json" };
 import { HOOK_EVENT_NAMES, PLATFORM_SESSION_ENV, type DispatchedPlatform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
 
 export const sessionEnv = PLATFORM_SESSION_ENV.codex;
@@ -11,15 +12,7 @@ export const sandboxed = true;
 
 // C0 measured T3 MCP prefix `mcp__t3_code_direct__` on delegate_task; cancel/pending/send names follow that prefix (not individually probed in C0).
 // dispatch-native is empty (S2 K2 decision 3). read = Bash: its literal reads reach the notes hook as read paths (touchedPaths); without it hook-run drops the Claude Read group.
-export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
-  "dispatch-native": [],
-  "dispatch-t3": ["mcp__t3_code_direct__delegate_task"],
-  "cancel-t3": ["mcp__t3_code_direct__task_cancel"],
-  "pending-t3": ["mcp__t3_code_direct__t3_pending_request"],
-  "send-t3": ["mcp__t3_code_direct__t3_thread_send"],
-  read: ["Bash"],
-  edit: ["apply_patch"],
-};
+export const tools: Readonly<Record<ToolKind, readonly string[]>> = toolNames.codex;
 
 const TOOL_KIND = new Map<string, ToolKind>(
   (Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])),

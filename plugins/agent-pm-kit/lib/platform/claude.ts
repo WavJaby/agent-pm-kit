@@ -4,20 +4,14 @@ import path from "node:path";
 import { home } from "../paths.ts";
 import { claudeTranscript } from "./claude-transcript.ts";
 import { shellFiles, usableCwd } from "./shell-reads.ts";
+import toolNames from "./tools.json" with { type: "json" };
 import { PLATFORM_SESSION_ENV, type HookEvent, type HookEventName, type HookOutput, type ToolKind, type Transcript } from "./types.ts";
 
 export const sessionEnv = PLATFORM_SESSION_ENV.claude;
 export const sandboxed = false;
 
-export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
-  "dispatch-native": ["Agent"],
-  "dispatch-t3": ["mcp__t3-code__delegate_task"],
-  "cancel-t3": ["mcp__t3-code__task_cancel"],
-  "pending-t3": ["mcp__t3-code__t3_pending_request"],
-  "send-t3": ["mcp__t3-code__t3_thread_send"],
-  read: ["Read", "Bash", "PowerShell"], // Bash/PowerShell: literal reads (shellFiles); PowerShell parses Get-Content only
-  edit: ["Edit", "Write", "MultiEdit"],
-};
+// read holds Bash/PowerShell: literal reads (shellFiles); PowerShell parses Get-Content only
+export const tools: Readonly<Record<ToolKind, readonly string[]>> = toolNames.claude;
 
 const TOOL_KIND = new Map<string, ToolKind>(
   (Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])),

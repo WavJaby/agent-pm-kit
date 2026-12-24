@@ -4,6 +4,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+None.
+
+### Fixed
+- `setup.py own-rules scan` of an installed plugin never marked another platform's tool names: it read them from TypeScript sources a release does not carry. The names now live in one data file, `lib/platform/tools.json`, that the hooks and setup both load; a missing table is an error, no longer "no names".
+- Two processes writing `setup.json` at once (a setup step and the `sync` a session start runs) could drop each other's record: every update now reads and writes under one lock.
+- The Stop gate's list of already blocked message keys (`project-state-blocked.json`) is updated under a lock, so parallel sessions no longer lose keys and block twice, and drops sessions whose last block is over 30 days old. The file has a new shape: a session open across the update may be blocked once more for a message it was already blocked on.
+
+### Action needed
+None.
+
 ## [0.1.35] - 2026-12-25
 
 ### Added

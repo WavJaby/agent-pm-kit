@@ -14,6 +14,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "./hook-errors.ts";
 import { DOCS_TABLE, docsPaths, optInAt, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
+import { locked, writeFileAtomic } from "./lockfile.ts";
 import { runTool } from "./run-tool.mjs";
 import { readLedger } from "./dispatch-log.ts";
 import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
@@ -35,7 +36,10 @@ function entryPaths(entryUrl: string): EntryPaths {
 // Each tool's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap; the two timeouts sum under hooks.json's 45 s.
 const TOOL_TIMEOUT_MS = 20_000;
 const SESSION_BLOCK_DIFF_LIMIT = 0.7;
-const SESSION_BLOCK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // Expiry costs one full block; this bounds disk use without changing correctness.
+// Per-session state (state blocks, blocked keys) of a session idle this long goes: 30 days = Claude Code's default transcript retention (cleanupPeriodDays), after which the session cannot be resumed.
+// A session resumed later all the same (longer setting, other platform) costs one full block or one repeated Stop block.
+const SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const BLOCKED_LOCK_WAIT_MS = 5000; // half the Stop hook's 10 s limit (hooks.json): a holder does one read + one write (ms), and the wait must end before the hook is killed
 // PreCompact stdout becomes summary instructions (10,000-character cap per hook).
 function guidance(paths: EntryPaths): string {
   return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${uvRun(paths.docsStatePy, "show")}\` and from the session by \`${uvRun(paths.contextUsagePy, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `
@@ -59,19 +63,28 @@ export function unrecorded(transcript: Transcript | null, rows: ReturnType<typeo
   return (transcript?.managerMessages(since) ?? []).filter((m) => !recorded.has(m.key));
 }
 
-/** Keys the Stop gate has blocked on, ever (one block per key). Per OS user: message keys are session-scoped, so one file serves every project. */
+/** Keys the Stop gate has blocked on (one block per key): {<session id>: {t: ms of its last block, keys}}. Per OS user: message keys are session-scoped, so one file serves every project. */
 export const blockedFile = () => join(stateRoot(), "project-state-blocked.json");
+type Blocked = Record<string, { t: number; keys: string[] } | undefined>;
 
-/** The missing messages not blocked on before; records them as blocked. Unreadable state -> treated as empty (a repeat block, never a lost one). */
-function firstBlocks<T extends { key: string }>(missing: T[]): T[] {
-  let seen: string[] = [];
-  try { seen = JSON.parse(readFileSync(blockedFile(), "utf8")); } catch { /* absent or unreadable */ }
-  const fresh = missing.filter((m) => !seen.includes(m.key));
-  if (fresh.length) {
-    mkdirSync(dirname(blockedFile()), { recursive: true });
-    writeFileSync(blockedFile(), JSON.stringify([...seen, ...fresh.map((m) => m.key)]));
-  }
-  return fresh;
+/** The missing messages of session not blocked on before; records them as blocked and drops sessions whose last block is older than SESSION_RETENTION_MS. Unreadable state -> treated as empty (a repeat block, never a lost one).
+ * Locked: every session's Stop hook rewrites this one file. Lock still busy after BLOCKED_LOCK_WAIT_MS -> throws, the gate fails open (failure policy above). */
+function firstBlocks<T extends { key: string }>(session: string, missing: T[]): T[] {
+  if (!missing.length) return missing;
+  const file = blockedFile();
+  mkdirSync(dirname(file), { recursive: true });
+  return locked(`${file}.lock`, () => {
+    let seen: Blocked = {};
+    try { seen = JSON.parse(readFileSync(file, "utf8")) ?? {}; } catch { /* absent or unreadable */ }
+    const before = seen[session]?.keys ?? [];
+    const fresh = missing.filter((m) => !before.includes(m.key));
+    if (fresh.length) {
+      const now = Date.now();
+      const live = Object.entries(seen).filter(([, s]) => s !== undefined && now - s.t <= SESSION_RETENTION_MS);
+      writeFileAtomic(file, JSON.stringify({ ...Object.fromEntries(live), [session]: { t: now, keys: [...before, ...fresh.map((m) => m.key)] } }));
+    }
+    return fresh;
+  }, BLOCKED_LOCK_WAIT_MS);
 }
 
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
@@ -100,7 +113,7 @@ export function compactBlock(p: HookEvent, contextUsagePy: string, env: NodeJS.P
   if (!m || typeof m.band !== "string" || !BAND_NAME.test(m.band)) return "";
   const { queued, boundary } = p.transcript.compactState(thread);
   if (queued || (boundary && boundary.epoch > m.t)) return "";
-  if (!firstBlocks([{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
+  if (!firstBlocks(p.sessionId ?? "", [{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
   return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`${uvRun(contextUsagePy, `--extend K --session ${p.sessionId}`)}\` (K in thousand tokens), stating the size and reason.`;
 }
 
@@ -201,7 +214,7 @@ function cleanSessionBlocks(dir: string, currentSessionId: string | null | undef
     if (name === `${currentSessionId}.json`) continue;
     const file = join(dir, name);
     try {
-      if (now - statSync(file).mtimeMs > SESSION_BLOCK_RETENTION_MS) unlinkSync(file);
+      if (now - statSync(file).mtimeMs > SESSION_RETENTION_MS) unlinkSync(file);
     } catch { /* stale cleanup is best effort */ }
   }
 }
@@ -232,7 +245,7 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
-    const fresh = a ? firstBlocks(unrecorded(p.transcript, a.rows, a.since)) : [];
+    const fresh = a ? firstBlocks(p.sessionId ?? "", unrecorded(p.transcript, a.rows, a.since)) : [];
     const reasons = [compactBlock(p, paths.contextUsagePy), fresh.length ? blockReason(fresh, paths.docsStatePy) : ""].filter(Boolean);
     if (reasons.length) block(p, reasons.join(" "));
     return;

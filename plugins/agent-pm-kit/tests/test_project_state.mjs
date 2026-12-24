@@ -2,7 +2,7 @@
 // Manager-request gate (graph-state Q8): lib/platform/claude-transcript.ts managerMessages / promptMessage and hooks/project-state.mjs (stop, prompt, pending), on the recorded P0 / P0b transcripts and payloads in fixtures/messages/ (+ fixtures/dispatch/).
 // Fixture uuids are redacted to `<uuid:xxxxxxxx>`; the test restores each to a full uuid whose first 8 chars are the placeholder's, so every expected key is `de5340d9.<8 hex of the record uuid in the fixture>` (the session = the transcript file name).
 // The P0 headless fixtures (manager-plain, paste-only, slash-command-args) were cut without the `uuid` of their user records: `withIds` adds the literal ids `a0000001...` in file order.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +10,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMMANDS, managerMessages, promptMessage } from "../lib/platform/claude-transcript.ts";
 import { MESSAGE_KEY, SCHEDULED_LINE, T3_HEADER } from "../lib/sticky.ts";
-import { PLUGIN, claudeEvent, hook, rows, withHome } from "./harness.mjs";
+import { pause } from "../lib/lockfile.ts";
+import { CHILD_WAIT_MS, PLUGIN, claudeEvent, hook, rows, withHome } from "./harness.mjs";
 
 const DOCS_STATE = path.join(PLUGIN, "skills", "project-docs", "tools", "docs_state.py").split(path.sep).join("/");
 const CTX_USAGE = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py").split(path.sep).join("/");
@@ -252,6 +253,40 @@ test("stop: each unrecorded key blocks once, ever -- stop_hook_active, later Sto
   assert.equal(stop(h, both).out, "");
   const done = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
   assert.equal(stop(h, done).out, "");
+}));
+
+const DAY_MS = 86_400_000;
+const blockedState = (h) => JSON.parse(fs.readFileSync(path.join(h.state, "project-state-blocked.json"), "utf8"));
+
+test("stop: blocked keys of a session whose last block is over 30 days old are dropped, a younger session's stay", () => withHome((h) => {
+  const young = { t: Date.now() - 29 * DAY_MS, keys: ["aaaaaaaa.00000001"] };
+  h.write(path.join(path.basename(h.state), "project-state-blocked.json"), { old: { t: Date.now() - 31 * DAY_MS, keys: ["bbbbbbbb.00000001"] }, young });
+  assert.deepEqual(reasonKeys(stop(h, project(h, LOOP()))), [KEY_HI, KEY_AGAIN]);
+  const { [SESSION]: own, ...others } = blockedState(h);
+  assert.deepEqual(own.keys, [KEY_HI, KEY_AGAIN]);
+  assert.deepEqual(others, { young });
+}));
+
+test("stop: another session updating the blocked keys at the same time loses nothing", () => withHome((h) => {
+  const file = path.join(h.state, "project-state-blocked.json");
+  const other = { t: Date.now(), keys: ["aaaaaaaa.00000001"] };
+  fs.mkdirSync(h.state, { recursive: true });
+  // The other session read the file (absent) and writes HOLD_MS later: a Stop that ignores its lock writes in between and is overwritten.
+  const HOLD_MS = 2000;
+  const code = `const fs = require("node:fs"); const [file, data] = process.argv.slice(1);
+    fs.writeFileSync(file + ".lock", String(process.pid), { flag: "wx" });
+    setTimeout(() => { fs.writeFileSync(file, data); fs.rmSync(file + ".lock"); }, ${HOLD_MS});`;
+  const holder = spawn(process.execPath, ["-e", code, file, JSON.stringify({ other })], { stdio: "ignore", windowsHide: true });
+  try {
+    for (const end = Date.now() + CHILD_WAIT_MS; !fs.existsSync(`${file}.lock`) && Date.now() < end;) pause(20);
+    assert.ok(fs.existsSync(`${file}.lock`), "the other session never took the lock");
+    assert.deepEqual(reasonKeys(stop(h, project(h, LOOP()))), [KEY_HI, KEY_AGAIN]);
+    const state = blockedState(h);
+    assert.deepEqual(state.other, other);
+    assert.deepEqual(state[SESSION].keys, [KEY_HI, KEY_AGAIN]);
+  } finally {
+    holder.kill();
+  }
 }));
 
 test("stop: messages before the opt-in row's ts are never checked", () => withHome((h) => {
