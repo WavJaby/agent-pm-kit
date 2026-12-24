@@ -49,7 +49,6 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_quota_sample_fit.py  # fit clock, detached start, fit.lock, failure isolation; fake samplers and fit commands
       - run: python plugins/agent-pm-kit/tests/test_schedule.py  # renders job files of all 3 OS; never installs
       - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
-
       - run: python plugins/agent-pm-kit/tests/test_docs_state.py  # archive candidates: busy descendants hold a plan; synthetic graphs only
   typecheck:
     runs-on: ubuntu-latest

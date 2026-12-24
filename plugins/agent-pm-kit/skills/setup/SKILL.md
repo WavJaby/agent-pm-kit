@@ -22,11 +22,11 @@ It acts on this session's config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`); `-
 
 Run `D --check prereq` (`D` = `node "${CLAUDE_PLUGIN_ROOT}/skills/doctor/scripts/doctor.mjs"`). `node` not found, or the line `agent-pm-kit: Node 22 or newer is required`: tell the user to install Node 22+ (https://nodejs.org) and stop. Row `fail`: name each missing tool with the page its `fix.action` gives, then stop.
 
-## 2. Backup, then pending migrations
+## 2. Backup, then old layouts
 
 Run `T backup` (copies `CLAUDE.md` and `settings.json` into `~/.agent-pm-kit/backup/<time>/`, prints the dir). Tell the user the dir and the command `T restore <dir>`: it puts back those two files only, byte-identical (a file that did not exist is removed again). The rules and personal links, `~/.agent-pm-kit/rules/` and `setup.json` stay: a full undo is `T remove` first, then `restore`. In a config-links group, a restored file reaches every dir of the group at the next link check.
 
-Then run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/migrate.py" list`, before any compare: a migration brings an older pm-kit layout to this version's, and the later steps read that layout (step 3 refuses while the retired import block of `0.1.19_rules_dir` is in CLAUDE.md). Nothing pending: say nothing. Per pending one: its id, what it changes (older pm-kit layout -> this version's), what stays off until it runs (`WHILE_PENDING`), proposed action; preview with `migrate.py plan <id>`, run `migrate.py apply <id>` only on a yes; one listing `options` is answered by the Manager's pick among them, never the PM's. No leaves it pending: run `migrate.py decline <id>`, then it is not offered again automatically; this step lists it on every run, so the manager can apply it here.
+Then run `node "${CLAUDE_PLUGIN_ROOT}/tools/migrate.mjs" check`, before any compare. Exit 0 and no output: say nothing. Exit 1: this host or project holds a 0.1.x layout this version has no code for; the output names each one (id, scope, what it is) and ends with the one command that converts them on the last 0.1.x release. Show it to the user and run the command only on a yes, then run the check again. While a `global` one is left, setup writes nothing (`apply`, `sync` and `remove` refuse with the same text): stop here after a no.
 
 ## 2b. Reply language
 
@@ -34,7 +34,7 @@ Ask the user the language of their closing messages and reports, as a BCP-47 tag
 
 ## 3. Compare the rules
 
-Run `T compare`. It exits 1 naming migration `0.1.19_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block (declined in step 2): the rules would load twice once linked, so steps 3-4 are skipped until it runs. It also exits 1 when `setup.json` is from before rule modules (a rules choice without a module set, or the retired per-rule merge): migration `0.1.19_rules_modules` converts it; steps 3-4 wait for it the same way. One row per section of the plugin's core rules across `shared/`, `pm/` and `worker/`, and of every rule module in `rules/modules.json` (chosen or not; module rows carry `"module": true`):
+Run `T compare`. One row per section of the plugin's core rules across `shared/`, `pm/` and `worker/`, and of every rule module in `rules/modules.json` (chosen or not; module rows carry `"module": true`):
 
 - `new`: none of its lines is in the user's CLAUDE.md.
 - `same`: every line already present.
