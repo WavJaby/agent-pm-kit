@@ -59,7 +59,7 @@ W, H, PAD_L, PAD_R, PAD_T, PAD_B = 720, 220, 52, 16, 14, 34  # W: server-drawn c
 MIN_CHART_W = 420  # px: below this an hour bar or a time label no longer fits; the card grid wraps to one column first
 TREND_MIN_PTS = 3  # trend needs >= 3 points: per run (hourly) or unflagged hours (time of day); fewer -> no trend line, legend says why
 QUOTA_MIN_PTS = 2  # quota-% line needs 2 samples
-SLOT_IDS = ("over-5h", "over-7d", "tod-5h", "tod-7d")  # per-account chart slots (chart_data); time zone is a page toggle, not a slot; quota_report_check expects exactly these
+SLOT_IDS = ("over-5h", "over-7d", "tod-5h", "tod-7d")  # per-account chart slots (chart_data); time zone is a page toggle, not a slot
 # range presets (key, seconds; None = all) and each chart group's initial selection: 5h charts + hourly spend 24 h, 7d charts a month
 RANGE_PRESETS = [["24h", 86400], ["3d", 3 * 86400], ["7d", 7 * 86400], ["30d", 30 * 86400], ["all", None]]
 DEFAULT_RANGE = _config.get("delegation-orchestrator", "report.default_range")  # initial chart range per quota window
@@ -326,7 +326,7 @@ def svg_icons(names, x, y, size=13):
 
 def slot_div(slot, acct, kind, group, key, platform=q.DEFAULT_PLATFORM, pool=""):
     """Empty chart slot of one pool; the page script renders it from that pool's qdata block (data-pool; "*all" = the All tab's own stacks) when its tab is first shown (kind: line | hourly | tod | spend),
-    stamps data-n / data-trend, and (uPlot kinds) data-stamp = what it drew; quota_report_check re-derives the chart from these."""
+    stamps data-n / data-trend, and (uPlot kinds) data-stamp = what it drew; quota_report_check and its --selftest read these."""
     return f'<figure class="slot" data-slot="{slot}" data-acct="{esc(acct)}" data-kind="{kind}" data-g="{group}" data-key="{esc(key)}" data-platform="{platform}" data-pool="{esc(pool)}" data-scope="{"acct" if acct else "pooled"}" data-place="{"col" if acct else "full"}"></figure>'
 
 
@@ -557,7 +557,7 @@ def details(summary, inner, cls):
 
 
 def pooled(name, inner):
-    """Block that combines both accounts (pooled / all-account data): full width, never inside a column grid (quota_report_check layout rule)."""
+    """Block that combines both accounts (pooled / all-account data): full width, never inside a column grid."""
     return f'<div class="full" data-block="{name}" data-scope="pooled" data-place="full">{inner}</div>'
 
 
@@ -657,7 +657,7 @@ def sub_terms(d, acct=None, fam=None):
 
 
 def dual(ctx, terms, usd_txt, label=None):
-    """Spend figure as two spans: the $ text ($ mode) and the 5h / 7d estimate (quota-estimate mode, default). data-spend and data-basis = the inputs and the weight bases quota_report_check re-derives from."""
+    """Spend figure as two spans: the $ text ($ mode) and the 5h / 7d estimate (quota-estimate mode, default). data-spend and data-basis = the inputs and the weight bases of the estimate."""
     tips, basis, segs = [], [], []
     owners = list(dict.fromkeys(ac for ac, _, _ in terms))
     for ac in owners:  # one segment per account: each account has its own quota, so a % is never summed across accounts
@@ -808,7 +808,7 @@ def fc_verdict(f, now_t):
 
 
 def forecast_html(fcs, multi, rates, now_t=0, platform=q.DEFAULT_PLATFORM):
-    """Forecast table of one platform. Each row carries its inputs and results as data-*; 7d at-reset is min(100, used7 + P). quota_report_check re-derives rows from the log; times are <time data-t> so the page time zone applies."""
+    """Forecast table of one platform. Each row carries its inputs and results as data-*; 7d at-reset is min(100, used7 + P). Times are <time data-t> so the page time zone applies."""
     tm = time_tag
     rows = []
     for f in fcs:
@@ -836,7 +836,7 @@ CAPS = {  # what a platform's source can ever produce (never a data count): kind
     "codex": {"kinds": True, "machines": False, "extra": None, "free": True, "unpriced": True, "dispatch": False},
     "antigravity": {"kinds": True, "machines": False, "extra": "antigravity", "free": False, "unpriced": True, "dispatch": False},
 }
-SECTIONS = (  # THE section list: every tab renders every section and every item, in this order; sec-extra is left out only where no pool of the tab has CAPS extra (quota_report_check keeps its own copy)
+SECTIONS = (  # THE section list: every tab renders every section and every item, in this order; sec-extra is left out only where no pool of the tab has CAPS extra
     ("sec-meters", ("meters",)), ("sec-today", ("today", "split", "dpp")), ("sec-conv", ("conv-filter", "conv-bars", "conv")), ("sec-quota", ("quota",)),
     ("sec-hourly", ("hourly",)), ("sec-tod", ("tod",)), ("sec-stack", ("stack-mtok", "stack-usd", "stack-est")), ("sec-forecast", ("forecast",)),
     ("sec-models", ("model-bars", "model-table", "model-hours")), ("sec-owners", ("owners",)), ("sec-sess", ("sess-bars", "sess-table", "tasks")),
@@ -864,7 +864,7 @@ def owner_label(platform, ac, multi, pol):
 
 
 def meter_tile(platform, ac, qq, f, label, now_t, tier=""):
-    """One quota window of one account or group: used %, left %, time to reset, verdict, age of the reading. data-* = the numbers quota_report_check re-derives from the log."""
+    """One quota window of one account or group: used %, left %, time to reset, verdict, age of the reading. data-* = the numbers behind the texts."""
     head = f'<div class="mk">{icon(*meter_icons(platform, ac), tier=tier)}{esc(label)} · {t(NM[qq])}</div>'
     at = f'data-block="meter" data-platform="{platform}" data-acct="{esc(ac)}" data-quota="{qq}"'
     if f is None:
@@ -1074,7 +1074,7 @@ def meters_item(v, env):
 
 
 def today_item(v, env):
-    """Today's tile of one pool: $ (priced) and MTok, per model, each spend figure with its quota estimate (dual); data-* = the counts quota_report_check adds up."""
+    """Today's tile of one pool: $ (priced) and MTok, per model, each spend figure with its quota estimate (dual); data-* = the counts behind the texts."""
     mid = midnight_of(env["now_t"])
     recs = [r for r in v["recs"] if r[0] >= mid]
     if not recs:
@@ -1124,7 +1124,7 @@ def dpp_item(v, env):
 
 
 def quota_item(v, env):
-    """Used % over time, one column per owner: 5 h row, 7 d row; the pool's sample count and owners as data-* (quota_report_check reads the rows it covers)."""
+    """Used % over time, one column per owner: 5 h row, 7 d row; the pool's sample count and owners as data-*."""
     p, accts, pk = v["platform"], v["accts"], v["key"]
     if not v["rows"]:
         return empty("few", "u_readings", 0, QUOTA_MIN_PTS)
@@ -1395,7 +1395,7 @@ def fit_table_item(v, env):
         ls, smp = fp["ls" + qq[0]], fp["samples"][qq]
         rows += [frow(t("ls_old", k=qq), m, *w, ls[2], ls[1] or 0, smp) for m, w in ls[0].items()]
     fd, fr = fp["fable_d"], fp["fable_r"]
-    if q.FABLE in fd[0]:  # Fable 7 d rows: not estimate weights; their labels stay outside quota_report_check's 5h/7d weight pattern
+    if q.FABLE in fd[0]:  # Fable 7 d rows: not estimate weights
         rows.append(frow(t("fable_lab"), q.FABLE, *fd[0][q.FABLE], fd[2], fd[1] or 0, qp.samples(fp["fab_d"], [q.FABLE])))
     rows += [frow(t("fable_rem_lab"), f, *fr[0][f], fr[2], fr[1] or 0, qp.samples(fp["fab_r"], fr[0])) for f in FAM_ORDER if f in fr[0]]
     row_key = "grp_row" if p in q.WINDOW_PLATFORMS else "acct_row"
@@ -1826,7 +1826,7 @@ def tab_sections(tab, i, env):
 
 
 def controls_html(tz_local):
-    """Sticky controls, one row each, page-wide (every tab): display mode + time zone; 5 h range; 7 d range. quota_report_check: controls_check."""
+    """Sticky controls, one row each, page-wide (every tab): display mode + time zone; 5 h range; 7 d range."""
     return (f'<div class="controls"><div class="ctl-row" id="ctl-mode"><div class="qmode"><span class="muted">{t("ctl_mode")}</span><label for="qm-est">{t("qm_est")}</label><label for="qm-usd">{t("qm_usd")}</label></div>'
             f'<div class="tzpick"><span class="muted">{t("ctl_tz")}</span>' + "".join(f'<button type="button" data-tz="{k}">{t("tz_" + k, tz=tz_local)}</button>' for k in TZ_KEYS) + '</div></div>'
             + f'<div class="ctl-row" id="ctl-range5">{range_row("5h")}</div><div class="ctl-row" id="ctl-range7">{range_row("7d")}</div></div>')
@@ -1986,7 +1986,7 @@ TOK_MAX = 24  # token-type switch: CSS rules for this many models per pool (a po
 TOK_CSS = '.tokpick>input:checked:not([data-i="all"])~.ptok{display:none}' + "".join(f'.tokpick>input[data-i="{i}"]:checked~.ptok[data-i="{i}"]{{display:block}}' for i in range(TOK_MAX))  # each selector carries the same specificity + an attribute more than the hide rule
 
 # Page script: draws every chart slot from qdata for the group's range and the page time zone. Quota, hourly and spend charts are uPlot (inlined; one instance per slot, x shared by a row, synced crosshair);
-# time of day stays SVG in the collapsed detail. Every chart stamps what it drew into data-stamp (quota_report_check reads it back: y max, forecast segment, end label, reset, run-out, now, trend).
+# time of day stays SVG in the collapsed detail. Every chart stamps what it drew into data-stamp (quota_report_check --selftest reads it back: y max, forecast segment, end label, reset, run-out, now, trend).
 # Initial state: DEFAULT_RANGE / TZ_DEFAULT, overridden by the URL hash (#r5=all&r7=7d&tz=utc&theme=dark; custom = r5=<from>-<to> epoch s); #selftest runs the hover check.
 PAGE_JS = r"""(function(){
 const D=JSON.parse(document.getElementById('qdata').textContent),G=D.geom,R=D.rules,T=D.T;
@@ -2356,7 +2356,7 @@ def main():
         return
     set_lang(_paths.reply_language() if a.lang is None else a.lang)
     if not os.path.isfile(_paths.LOG):
-        raise SystemExit(f"quota_report: no usage log at {_paths.LOG}: the sampler has not run yet (tools/schedule.py install --job sample starts it)")
+        raise SystemExit(f"quota_report: no usage log at {_paths.LOG}: the sampler has not run yet (tools/schedule.mjs install --job sample starts it)")
     q.configure(rebuild=a.no_cache)
     if a.ledger is None:
         led = dc.ledger_of(os.getcwd())

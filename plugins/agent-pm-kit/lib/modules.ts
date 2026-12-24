@@ -58,11 +58,6 @@ export function claudeImported(state: string = stateRoot()): boolean {
   return claudeLinkReaches(state, path.join(state, "rules", "shared"));
 }
 
-/** A pre-split Claude session loads the flat rules iff its config link resolves to <state>/rules. */
-export function claudePreSplitImported(state: string = stateRoot()): boolean {
-  return claudeLinkReaches(state, path.join(state, "rules"));
-}
-
 /** Platform rules imported at setup (setup.json "platforms".<platform>.choice = import); no record or an unreadable one -> false. */
 export function platformImported(platform: string, state: string = stateRoot()): boolean {
   return (setupRecord(state) as { platforms?: Record<string, { choice?: unknown }> } | null)?.platforms?.[platform]?.choice === "import";

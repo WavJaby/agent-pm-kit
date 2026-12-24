@@ -5,8 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { registryKey } from "../lib/migrations.ts";
-import { NAME, projectRoot } from "../lib/paths.ts";
+import { NAME } from "../lib/paths.ts";
 import { readEvent } from "../lib/platform/claude.ts";
 
 export const SOURCE_PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
@@ -25,7 +24,7 @@ export const stopPayload = (home, extra = {}) => ({ session_id: SID, transcript_
 export const claudeEvent = (payload) => readEvent(JSON.stringify(payload));
 
 // Ambient variables a developer's shell may carry; each test sets what it needs through extraEnv.
-const AMBIENT = ["CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "AGENT_PM_KIT_WORKER"];
+export const AMBIENT = ["CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "AGENT_PM_KIT_WORKER"];
 
 export function withHome(fn) {
   // .native: expands 8.3 names (TEMP = C:\Users\RUNNER~1 on CI) as projectRoot does; plain realpathSync keeps them -> paths compare unequal
@@ -63,31 +62,3 @@ const LOAD_FACTOR = Number(/^TEST_LOAD_FACTOR = (\d+)/m.exec(fs.readFileSync(pat
 export const loadedMs = (quietS) => quietS * 1000 * LOAD_FACTOR;
 // One detached uv child of bootstrap (personal or setup sync): slowest whole test ending on one, quiet 3.0 s (2026-12-08, Windows 11, 20 cpus; the child alone 0.3-0.45 s).
 export const CHILD_WAIT_MS = loadedMs(3);
-
-/** A migrations.json with nothing pending for a session in cwd, current for the plugin at root: checkNow runs no check (both keys match). */
-export function currentRecord(cwd, root = PLUGIN) {
-  const entry = () => ({ checked: registryKey(root), pending: [] });
-  const project = projectRoot(cwd);
-  return { global: entry(), projects: project === null ? {} : { [project]: entry() } };
-}
-
-// Asserts the record is current for root and cwd and <file>.lock is free. bootstrap's check is synchronous, so both hold when its hook returns (no detached migrate writer left to wait for).
-// A failed check leaves the record stale: throws at the bound, never hangs.
-const JOIN_POLL_MS = 20;
-export function joinMigrate(state, cwd, root = PLUGIN, timeoutMs = CHILD_WAIT_MS) {
-  const file = path.join(state, "migrations.json");
-  const lock = file + ".lock";
-  const project = projectRoot(cwd);
-  const key = registryKey(root);
-  const tick = new Int32Array(new SharedArrayBuffer(4));
-  const end = Date.now() + timeoutMs;
-  for (;;) {
-    let rec;
-    try { rec = JSON.parse(fs.readFileSync(file, "utf8")); } catch { }
-    const checked = [rec?.global?.checked, ...(project === null ? [] : [rec?.projects?.[project]?.checked])];
-    const held = fs.existsSync(lock);
-    if (checked.every((c) => c === key) && !held) return;
-    if (Date.now() >= end) throw new Error(`joinMigrate: ${file} is not checked === ${key} (global, project: ${checked.join(", ")}), lock ${held ? "held" : "free"}, after ${timeoutMs} ms`);
-    Atomics.wait(tick, 0, 0, JOIN_POLL_MS);
-  }
-}

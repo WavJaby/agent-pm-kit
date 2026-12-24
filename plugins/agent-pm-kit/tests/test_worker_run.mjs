@@ -15,7 +15,7 @@ import { killProcessTree } from "../lib/run-tool.mjs";
 import { PLUGIN, loadedMs, rows, withHome } from "./harness.mjs";
 
 const ENTRY = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "worker_run.mjs");
-const CONFIG = path.join(PLUGIN, "tools", "config.py");
+const CONFIG = path.join(PLUGIN, "tools", "config.mjs");
 const MODEL = "gpt-6.2-sol";
 const AGY_MODEL = "gemini-4-neon";
 const CLAUDE_MODEL = "claude-sonnet-5-5";
@@ -254,7 +254,7 @@ async function fixture(body) {
     fs.writeFileSync(brief, text);
     return text;
   };
-  const config = (...args) => exec("python", ["-I", "-B", CONFIG, ...args]);  // -I ignores PYTHONDONTWRITEBYTECODE; -B keeps __pycache__ out of the tested tree
+  const config = (...args) => exec(process.execPath, [CONFIG, ...args]);
   const enable = (harnesses = ["codex"]) => config("set", "worker.headless_harnesses", JSON.stringify(harnesses));
   const startArgs = (args = [], harness = "codex", model = harness === "antigravity" ? AGY_MODEL : harness === "claude-code" ? CLAUDE_MODEL : MODEL) =>
     ["start", "--harness", harness, "--model", model, "--effort", EFFORT, ...args, brief];
@@ -325,7 +325,7 @@ test("configuration hint, invalid brief and unknown run leave no worktrees or ru
   const refused = await f.cli(f.startArgs());
   assert.equal(refused.code, 2, refused.err);
   assert.match(refused.err, /harness "codex" is not enabled/);
-  const match = /^uv run --no-project --quiet (['"])(.+?)\1 set (worker\.headless_harnesses) '(.+)'$/m.exec(refused.err);
+  const match = /^node (['"])(.+?)\1 set (worker\.headless_harnesses) '(.+)'$/m.exec(refused.err);
   assert.ok(match, refused.err);
   assert.equal(path.normalize(match[2]), CONFIG);
   assert.equal(match[4], '["codex"]');

@@ -2,17 +2,10 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Exercise the whole hidden-note lifecycle in a throwaway git repository.
+"""Exercise the docs, graph and state tools in throwaway projects, one leg per subject.
 
-Every case here is a defect that was found by hand, once, and would have shipped silently:
-markers swallowed by the first one in a docstring, a tool's `Default:` deleted by the strip
-that removed the note above it, a note on a private symbol with no key, the notes tree
-itself landing in the first commit. A mechanism whose failures are all quiet needs a suite
-more than most.
-
-It builds a fresh project in a temp directory and drives the real entry points -- `uv run
-notes.py`, `git commit` -- rather than importing anything, because the failures being guarded
-against live in the wiring: what the parser keys, what git stages, what the gate block runs.
+Each leg builds its own project in a temp directory and drives the real entry points (`uv run docs_*.py`, `git commit`): the failures guarded against live in the wiring.
+Notes, languages, the commit gate, `tool_inventory` and `paper` are tested in the plugin's tests/cli/ (`test_notes.mjs`, `test_languages.mjs`, `test_docs_gate.mjs`).
 
 Nothing outside the temp directory is read or written; the current project is untouched. One exception: a run first removes `project-docs-selftest-*`
 temp dirs older than a day (a killed run cannot clean up after itself; `--keep` dirs go the same way).
@@ -108,28 +101,81 @@ def seed_test_messages(stdin: str | None, env: dict | None) -> None:
                     f.write("".join(line + "\n" for line in additions))
 
 
-def seed_marks(docs: Path, ts: str | None = None) -> None:
-    """Fixture shorthand: the docs under `docs` spell item state and away markers as `State:` / `! AWAY` lines (readable in the fixture); the shipped
-    0.1.20_state_ledger parser turns them into the ledger rows the tools read. The lines stay in the docs as prose; a row equal to the node's current
-    mark is not appended, so a fixture re-seeds after editing a line."""
-    import importlib.util
+STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")
+AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")
+OPTIN = {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}
 
-    spec = importlib.util.spec_from_file_location("state_ledger", TOOLS.parents[2] / "migrations" / "0.1.20_state_ledger.py")
-    mig = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mig)  # type: ignore[union-attr]
+
+def opt_in(private: Path) -> None:
+    """The project opted in as `init` leaves it: the marker and the ledger's `optin` row (`rec` refuses without either)."""
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    with open(private / ".ledger.jsonl", "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(OPTIN) + "\n")
+
+
+def _marks(docs: Path, now: str) -> list[dict]:
+    """Ledger rows for the `State:` (first per id'd section) and `! AWAY` lines of the live docs, ts = the line's docs-repo commit time (uncommitted: now)."""
+    from _project import SECTION_HEAD, is_archived, now_iso
+
+    def written(path: Path, no: int) -> str:
+        r = subprocess.run(["git", "-C", str(path.parent), "blame", "--porcelain", "-L", f"{no},{no}", "--", path.name], capture_output=True, text=True, encoding="utf-8")
+        m = re.search(r"^committer-time (\d+)$", r.stdout, re.M) if r.returncode == 0 and not r.stdout.startswith("0" * 40) else None
+        return now_iso(datetime.fromtimestamp(int(m.group(1)), timezone.utc)) if m else now
+
+    rows = []
+    for path in sorted(docs.rglob("*.md")):
+        rel = path.relative_to(docs).as_posix()
+        if ".git" in path.parts or is_archived(rel):
+            continue
+        around: list[tuple[int, str | None]] = []  # open headings (level, section id)
+        seen, fenced = set(), False
+        for no, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+            if re.match(r"^ {0,3}(`{3,}|~{3,})", line):
+                fenced = not fenced
+            elif fenced:
+                continue
+            elif h := re.match(r"^(#{1,6})\s", line):
+                m = SECTION_HEAD.match(line)
+                around = [a for a in around if a[0] < len(h.group(1))] + [(len(h.group(1)), m["id"] if m else None)]
+            else:
+                sid = next((i for _, i in reversed(around) if i), None)
+                node = f"{rel}#{sid}" if sid else rel
+                if m := AWAY_MARK.search(line):
+                    rows.append({"t": "away", "node": node, "date": m.group(1), "text": m.group(2), "ts": written(path, no), "session": None})
+                elif (m := STATE_LINE.match(line)) and sid and sid not in seen:
+                    seen.add(sid)
+                    rows.append({"t": "state", "node": node, "value": m.group(1), "ts": written(path, no), "session": None})
+    return rows
+
+
+def seed_marks(docs: Path, ts: str | None = None) -> None:
+    """Fixture shorthand: the docs under `docs` spell item state and away markers as `State:` / `! AWAY` lines (readable in the fixture), turned here into the ledger rows
+    the tools read. The lines stay in the docs as prose; a row equal to the node's current mark is not appended, so a fixture re-seeds after editing a line."""
+    from _project import now_iso
     ledger = docs / PRIVATE / ".ledger.jsonl"
     rows = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines() if x.strip()] if ledger.is_file() else []
     state = {r["node"]: r.get("value") for r in rows if r.get("t") == "state"}
     away = {(r["node"], r.get("date"), r.get("text")) for r in rows if r.get("t") == "away"}
-    parsed = mig._rows(docs, mig._found(docs), mig._iso(time.time()))
+    now = now_iso(datetime.now(timezone.utc))
+    parsed = _marks(docs, now)
     new = [r for r in parsed if (r["t"] == "state" and state.get(r["node"]) != r["value"]) or (r["t"] == "away" and (r["node"], r["date"], r["text"]) not in away)]
     lines = {r["node"] for r in parsed if r["t"] == "state"}
-    new += [{"t": "state", "node": n, "value": None, "ts": mig._iso(time.time()), "session": None} for n, v in state.items() if v is not None and n not in lines]  # a line the fixture deleted
+    new += [{"t": "state", "node": n, "value": None, "ts": now, "session": None} for n, v in state.items() if v is not None and n not in lines]  # a line the fixture deleted
     for r in new if ts else []:
-        r["ts"] = ts  # `ts`: every new row's time (default: git blame of the line, else now)
+        r["ts"] = ts  # `ts`: every new row's time
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with open(ledger, "a", encoding="utf-8", newline="\n") as f:
         f.write("".join(json.dumps(r) + "\n" for r in new))
+
+
+def write_session(session: str, *message_ids: str, project: str = "selftest") -> list[str]:
+    """Write the local Claude transcript of `session` with one typed manager message per 8-hex id (none: one assistant record) -> their message keys."""
+    path = Path(os.environ["HOME"]) / ".claude" / "projects" / project / f"{session}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [{"type": "user", "uuid": f"{i}-1111-4111-8111-111111111111", "promptId": f"{i}-0000-4000-8000-000000000000", "promptSource": "sdk",
+             "timestamp": "2026-12-02T00:00:00.000Z", "message": {"role": "user", "content": f"message {i}"}} for i in message_ids]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows or [{"type": "assistant", "message": {"role": "assistant", "content": []}}]), encoding="utf-8")
+    return [f"{session[:8]}.{i}" for i in message_ids]
 
 
 def bounded(args: list[str], cwd: Path | None = None, stdin: str | None = None, env: dict | None = None, encoding: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
@@ -190,846 +236,6 @@ def new_project(root: Path) -> None:
     run(["git", "config", "user.name", "t"], root, check=True)
 
 
-SOURCE = '''"""What the module does.
-
-@@ module-level note: measured 41.2 ms on the reference host
-"""
-
-# Declared on purpose: a private function outside `__all__` still keys its note.
-__all__ = ["WINDOW", "widen", "Reader", "Config"]
-
-from dataclasses import dataclass
-
-WINDOW: int = 4096
-"""What the constant is.
-
-@@ attribute note
-"""
-
-
-def widen(x: int) -> int:
-    """Return the widened value.
-
-    @@ first note about widen
-    @@ second note about widen
-    """
-    return x * 2
-
-
-def _private(x: int) -> int:
-    """Internal helper.
-
-    @@ a note on a private symbol
-    """
-    return x
-
-
-class Reader:
-    """Reads."""
-
-    def read(self) -> int:
-        """Read one.
-
-        @@ a note on a method
-        """
-        return 1
-
-    @property
-    def size(self) -> int:
-        """How many are readable.
-
-        @@ a note on a property
-        """
-        return 2
-
-
-@dataclass
-class Config:
-    """Settings."""
-
-    flag: bool = False
-    """Whether to flag.
-
-    @@ a note on a defaulted field
-    """
-'''
-
-TOOL_SOURCE = '''#!/usr/bin/env python
-"""A demo command-line tool.
-
-@@ a trap about this tool
-
-Default: dry-run
-"""
-import argparse
-
-
-def main() -> int:
-    p = argparse.ArgumentParser()
-    p.add_argument("--execute", action="store_true")
-    p.parse_args()
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-'''
-
-
-JAVA_SOURCE = '''/**
- * File-level Javadoc.
- * @@ file note: reads the telemetry table
- */
-package demo;
-
-import java.util.List;
-
-/**
- * A Thing does things.
- *
- * @@ class note: the cache is per-request
- */
-@Service
-public class Thing<T> extends Base {
-    /** Upper bound. @@ mid-line is prose, not a marker */
-    private static final int MAX = 3, MIN = 1;
-
-    /** @@ pure note on a field */
-    @Autowired
-    private Base base;
-
-    @Override
-    public List<String> run(int a, java.util.Map<String, T> b) {
-        return null;
-    }
-
-    /**
-     * Overload.
-     * @@ the no-arg form is what the scheduler calls
-     * @@replace second marker replaces the first
-     */
-    public void run() {
-        int x = 1;
-        int y = 2;
-    }
-
-    Thing(int x) {}
-
-    static class Inner {
-        /**
-         * Human text stays.
-         * @@ tried int here, overflowed
-         */
-        void g() {}
-    }
-
-    enum E { /** @@ A is the default */ A, B; void h() {} }
-
-    record R(int x, String y) { R { } }
-}
-'''
-
-
-def java_leg(root: Path) -> None:
-    """The same lifecycle through the Java backend: Javadoc markers, a `.note` file, stale/lost/stranded, a rename carried across."""
-    src_dir = root / "src" / "main" / "java" / "demo"
-    src_dir.mkdir(parents=True)
-    src = src_dir / "Thing.java"
-    src.write_text(JAVA_SOURCE, encoding="utf-8")
-    N = "notes.py"
-
-    print("\njava: extraction")
-    dry = tool(N, "extract", cwd=root)
-    seen = [line.split()[1] for line in dry.stdout.splitlines() if line.startswith(("append", "replace"))]
-    check("every Javadoc marker is seen, and only markers", len(seen) == 7 and "Thing.MAX" not in "".join(seen), dry.stdout)
-    check("an overloaded method is keyed by its parameter types", any(s.endswith(".run()") for s in seen), str(seen))
-    check("a same-line Javadoc on an enum constant is seen", any(s.endswith(".E.A") for s in seen), str(seen))
-    check("java markers count as pending", tool(N, "pending", cwd=root).returncode == 1)
-    written = tool(N, "extract", "--write", cwd=root)
-    check("java extraction writes", written.returncode == 0, written.stdout + written.stderr)
-    note_path = root / "docs" / NOTES / "src" / "main" / "java" / "demo" / "Thing.java.note"
-    check("the java .note mirrors the repository", note_path.is_file(), str(list((root / "docs").rglob("*"))))
-    note = note_path.read_text(encoding="utf-8") if note_path.is_file() else ""
-    check("every java note under its symbol, in source order, a replaced one keeping only the replacement", note == (
-        "## <module>\nfile note: reads the telemetry table\n\n"
-        "## Thing\nclass note: the cache is per-request\n\n"
-        "## Thing.base\npure note on a field\n\n"
-        "## Thing.run()\nsecond marker replaces the first\n\n"
-        "## Thing.Inner.g\ntried int here, overflowed\n\n"
-        "## Thing.E.A\nA is the default\n"), note)
-    after = src.read_text(encoding="utf-8")
-    check("the java source keeps its human Javadoc", "Human text stays." in after and "A Thing does things." in after, after)
-    check("a Javadoc that was only a note is gone, code intact", "/** @@" not in after and "private Base base;" in after and "enum E { A, B;" in after, after)
-    check("mid-line `@@` is left as prose", "mid-line is prose" in after, after)
-    check("nothing is pending once extracted; prose `@@` does not count", tool(N, "pending", cwd=root).returncode == 0)
-
-    print("\njava: drift")
-    body = after.replace("int y = 2;", "int y = 3;").replace("private Base base;", "private Base core;")
-    src.write_text(body, encoding="utf-8")
-    stale = tool(N, "stale", cwd=root).stdout
-    check("an edited body reports STALE", "STALE   src/main/java/demo/Thing.java#Thing.run()" in stale, stale)
-    check("a renamed field reports LOST", "LOST    src/main/java/demo/Thing.java#Thing.base" in stale, stale)
-    tool(N, "ok", "--all", "--write", cwd=root)
-    tool(N, "move", "src/main/java/demo/Thing.java#Thing.base", "src/main/java/demo/Thing.java#Thing.core", "--write", cwd=root)
-    check("ok + move clear the report", "0 stale, 0 lost, 0 stranded" in tool(N, "stale", cwd=root).stdout)
-
-    run(["git", "add", "-A"], root, check=True)
-    run(["git", "commit", "-qm", "java"], root, check=True)
-    (src_dir / "util").mkdir()
-    run(["git", "mv", "src/main/java/demo/Thing.java", "src/main/java/demo/util/Thing2.java"], root, check=True)
-    stale = tool(N, "stale", cwd=root).stdout
-    check("a moved file reports STRANDED with a git proposal", "STRANDED src/main/java/demo/Thing.java" in stale and "git: file rename" in stale, stale)
-    accepted = tool(N, "renames", "--accept", "--write", cwd=root).stdout
-    # 7 markers, 6 notes: `@@replace` folded two markers on `run()` into one note.
-    check("accepting the proposal carries every note", "6 notes re-homed" in accepted, accepted)
-    check("the old .note file is retired", not note_path.exists() and "0 stranded" in tool(N, "stale", cwd=root).stdout)
-
-
-# One marked item per key row of `_lang_rust.py`'s table; the expected `.note` below spells every key literally.
-RUST_SOURCE = '''//! Demo crate.
-//! @@ file: the crate root note
-
-/// Config holder.
-/// @@ struct: owns the config
-#[derive(Debug)]
-pub struct Config<T> {
-    /// @@ field: seconds, not millis
-    pub timeout: u64,
-    /// @@ raw field: `r#` is not part of the key
-    pub r#type: T,
-}
-
-impl<T> Config<T> {
-    /// @@ inherent: builds the default
-    pub fn new() -> Self { todo!() }
-
-    /// Same name as the field.
-    /// @@ method: reads the field back
-    pub fn timeout(&self) -> u64 { self.timeout }
-}
-
-impl<T> Default for Config<T> {
-    /// @@ trait impl: qualified by the trait
-    fn default() -> Self { todo!() }
-}
-
-/// @@ enum: Fast skips the checksum
-pub enum Mode {
-    /// @@ variant: the default
-    Fast,
-    Slow,
-}
-
-/// @@ union: both views alias
-pub union Bits {
-    /// @@ union field
-    pub raw: u32,
-    pub half: [u16; 2],
-}
-
-/// @@ trait: implemented by every reader
-pub trait Source {
-    /// @@ assoc type
-    type Item;
-    /// @@ assoc const
-    const LIMIT: usize;
-    /// @@ trait method: blocks
-    fn read(&self) -> Self::Item;
-}
-
-/// @@ alias: shared handle
-pub type Handle = std::sync::Arc<u8>;
-
-/// @@ const: bytes
-pub const MAX: usize = 4;
-/// @@ static: process-wide
-pub static COUNTER: u8 = 0;
-/// @@ anonymous const: no key, stays in the source
-const _: () = ();
-
-/// @@ free fn: entry point
-pub fn run() {}
-
-/// @@ raw fn
-pub fn r#match() {}
-
-/// @@ macro: expands twice
-macro_rules! shout {
-    () => {};
-}
-
-pub mod inner {
-    //! @@ inline mod: its own note
-    /// @@ mod fn
-    pub fn helper() {}
-}
-
-/// @@ unix flavour
-#[cfg(unix)]
-pub fn platform() {}
-
-/// @@ windows flavour
-#[cfg(windows)]
-pub fn platform() {}
-
-pub struct Level;
-
-impl From<u8> for Level {
-    /// @@ from u8
-    fn from(_: u8) -> Self { Level }
-}
-
-impl From<u16> for Level {
-    /// @@ from u16
-    fn from(_: u16) -> Self { Level }
-}
-
-unsafe extern "C" {
-    /// @@ ffi fn
-    pub fn puts();
-    /// @@ unread: the grammar has no `safe fn`
-    safe fn getpid() -> i32;
-}
-'''
-
-RUST_KEYS = [
-    "<module>", "Config", "Config.$timeout", "Config.$type", "Config.new", "Config.timeout", "Config<Default>.default",
-    "Mode", "Mode.Fast", "Bits", "Bits.$raw", "Source", "Source.Item", "Source.LIMIT", "Source.read", "Handle", "MAX", "COUNTER",
-    "run", "match", "shout!", "inner", "inner.helper", "platform[cfg(unix)]", "platform[cfg(windows)]",
-    "Level<From<u8>>.from", "Level<From<u16>>.from", "puts",
-]
-RUST_NOTES = [
-    "file: the crate root note", "struct: owns the config", "field: seconds, not millis", "raw field: `r#` is not part of the key",
-    "inherent: builds the default", "method: reads the field back", "trait impl: qualified by the trait",
-    "enum: Fast skips the checksum", "variant: the default", "union: both views alias", "union field",
-    "trait: implemented by every reader", "assoc type", "assoc const", "trait method: blocks", "alias: shared handle",
-    "const: bytes", "static: process-wide", "free fn: entry point", "raw fn", "macro: expands twice",
-    "inline mod: its own note", "mod fn", "unix flavour", "windows flavour", "from u8", "from u16", "ffi fn",
-]
-
-
-def rust_leg(root: Path) -> None:
-    """The Rust backend end to end: every key row from `///` / `//!` runs into a `.note`, the source keeps its human half, a file the grammar reads in part keeps its clean items and says so, a CRLF file keeps its line endings."""
-    src_dir = root / "crates" / "demo" / "src"
-    src_dir.mkdir(parents=True)
-    src = src_dir / "lib.rs"
-    src.write_text(RUST_SOURCE, encoding="utf-8", newline="\n")
-    crlf = src_dir / "crlf.rs"
-    crlf.write_bytes(b"/// kept\r\n/// @@ crlf note\r\n/// second line\r\npub fn f() {}\r\n")
-    N = "notes.py"
-
-    print("\nrust: extraction")
-    dry = tool(N, "extract", cwd=root)
-    seen = [line.split()[1] for line in dry.stdout.splitlines() if line.startswith(("append", "replace"))]
-    check("every marker on a keyed item is seen: 28 + the CRLF file's", len(seen) == 29, dry.stdout)
-    written = tool(N, "extract", "--write", cwd=root)
-    check("rust extraction writes", written.returncode == 0 and "wrote 2 .note files" in written.stdout, written.stdout + written.stderr)
-    note_dir = root / "docs" / NOTES / "crates" / "demo" / "src"
-    note = (note_dir / "lib.rs.note").read_text(encoding="utf-8") if (note_dir / "lib.rs.note").is_file() else ""
-    check("every key row files its note under its literal key, in source order", note == "\n".join(f"## {k}\n{t}\n" for k, t in zip(RUST_KEYS, RUST_NOTES, strict=True)), note)
-    after = src.read_text(encoding="utf-8")
-    check("the source keeps its human doc lines", "/// Config holder.\n#[derive(Debug)]" in after and "/// Same name as the field.\n    pub fn timeout" in after and "//! Demo crate.\n" in after, after)
-    check("a doc that was only a note is gone, code intact", "pub struct Config<T> {\n    pub timeout: u64,\n    pub r#type: T,\n}" in after and "pub mod inner {\n    pub fn helper() {}\n}" in after, after)
-    check("`const _` and an item inside an ERROR range keep their marker and have no key", after.count("@@") == 2 and "no key" in after and "the grammar has no `safe fn`" in after, after)
-    check("the CRLF file keeps its line endings", crlf.read_bytes() == b"/// kept\r\npub fn f() {}\r\n", repr(crlf.read_bytes()))
-    check("its note text is the lines between the marker and the end of the block", "## f\ncrlf note\nsecond line\n" in (note_dir / "crlf.rs.note").read_text(encoding="utf-8"))
-    check("nothing is pending once extracted; the two unkeyed markers are not notes", tool(N, "pending", cwd=root).returncode == 0)
-
-    print("\nrust: query round trip + drift")
-    queried = tool(N, "query", "--all", cwd=root).stdout
-    check("query reads each note back under its key", all(f"=== crates/demo/src/lib.rs#{k} ===\n{t}\n" in queried for k, t in zip(RUST_KEYS[1:], RUST_NOTES[1:], strict=True)), queried)
-    stale = tool(N, "stale", cwd=root).stdout
-    check("a file read in part says so, with the lines", "PARTIAL crates/demo/src/lib.rs\n        unparsed lines, no keys there: " in stale and "0 stale, 0 lost, 0 stranded" in stale, stale)
-    body = after.replace("pub fn run() {}", "pub fn run() { () }").replace("pub timeout: u64", "pub secs: u64")
-    src.write_text(body, encoding="utf-8", newline="\n")
-    stale = tool(N, "stale", cwd=root).stdout
-    check("an edited fn reports STALE, a renamed field LOST", "STALE   crates/demo/src/lib.rs#run" in stale and "LOST    crates/demo/src/lib.rs#Config.$timeout" in stale, stale)
-
-
-C_HEADER = """/** @@ file note */
-#include <stddef.h>
-extern "C" {
-/** Public name.
- * @@ prototype note
- */
-char *lookup(int id);
-}
-typedef struct { int n; } Count;
-typedef struct Tag { int n; } Alias, *AliasPtr;
-typedef int (*Callback)(int);
-enum Mode { OFF, ON };
-int (*variable)(int);
-#if FAST
-int run(void);
-#else
-int run(void);
-#endif
-int forward(void);
-/** @@ shared prototype */ int forward(void);
-struct Pending;
-struct Pending;
-typedef unsigned Size;
-typedef unsigned Size;
-"""
-C_HEADER_KEYS = ["lookup", "Count", "Alias", "AliasPtr", "Tag", "Callback", "Mode", "run[if=FAST]", "run[if=FAST,else]", "forward", "Pending", "Size"]
-C_SOURCE = """int value(void);
-/** @@ definition note */ int value(void) {
-    struct Local { int n; };
-    return BOGUS @;
-}
-/** @@ unreadable */ int broken(@);
-int (*factory(void))(int) { return 0; }
-int value(void);
-/** @@ attributed note */ static IRAM_ATTR void recover(void *p, size_t n _unused_) {
-    const char *delims = "} /*";
-    char open = '{'; // }
-#define OPEN_BRACE \\
-    {
-    BODY_CALL(p); /* } */
-}
-/** @@ unverified */ int uncertain(void) {
-    @;
-#if LEFT
-    {
-#endif
-    }
-}
-"""
-
-
-def c_leg(tmp: Path) -> None:
-    """C hidden notes and graph intake share declaration keys and exact source spans."""
-    root = git_repo(tmp / "c-proj")
-    (root / "docs" / PRIVATE).mkdir(parents=True)
-    header, source = root / "api.h", root / "api.c"
-    header.write_bytes(C_HEADER.replace("\n", "\r\n").encode())
-    source.write_bytes(C_SOURCE.encode())
-    around = tool("docs_graph.py", "around", "api.c#value", cwd=root)
-    check("C intake selects the definition after its prototype", around.stdout.splitlines()[:2] == ["node api.c#value code L2-5", "read: Read api.c offset=2 limit=4"], around.stdout + around.stderr)
-    around = tool("docs_graph.py", "around", "api.h#lookup", cwd=root)
-    check("header prototype spans only its declaration", around.stdout.splitlines()[:2] == ["node api.h#lookup code L7-7", "read: Read api.h offset=7 limit=1"], around.stdout + around.stderr)
-    around = tool("docs_graph.py", "around", "api.h#forward", cwd=root)
-    check("repeated prototype keeps its first span", around.stdout.splitlines()[:1] == ["node api.h#forward code L19-19"], around.stdout + around.stderr)
-    around = tool("docs_graph.py", "around", "api.c#recover", cwd=root)
-    check("attribute macros leave the function's name and verified end intact", around.stdout.splitlines()[:1] == ["node api.c#recover code L9-15"], around.stdout + around.stderr)
-    result = tool("notes.py", "extract", "--write", cwd=root)
-    check("C extraction writes both stores", result.returncode == 0 and "wrote 2 .note files" in result.stdout, result.stdout + result.stderr)
-    expected = C_HEADER.replace("/** @@ file note */\n", "").replace("/** Public name.\n * @@ prototype note\n */", "/** Public name. */").replace("/** @@ shared prototype */ ", "")
-    check("C strip preserves all other header bytes including CRLF", header.read_bytes() == expected.replace("\n", "\r\n").encode())
-    clean = C_SOURCE.replace("/** @@ definition note */ ", "").replace("/** @@ attributed note */ ", "")
-    check("C strip removes only the verified functions' marked comments", source.read_bytes() == clean.encode())
-    notes = tool("notes.py", "query", "--all", cwd=root)
-    for key, body in [("api.h", "file note"), ("api.h#lookup", "prototype note"), ("api.h#forward", "shared prototype"), ("api.c#value", "definition note"), ("api.c#recover", "attributed note")]:
-        check(f"C note under {key}", f"=== {key} ===\n{body}\n" in notes.stdout, notes.stdout + notes.stderr)
-    stale = tool("notes.py", "stale", cwd=root)
-    check("C stale lists only the broken prototype and unverified function", "PARTIAL api.c\n        unparsed lines, no keys there: 6, 16-22\n" in stale.stdout, stale.stdout + stale.stderr)
-
-
-THING_JAVA = "package demo;\n\npublic class Thing {\n    public int run() {\n        return 1;\n    }\n}\n"
-THING_MARKED = THING_JAVA.replace("    public int run", "    /** @@ the scheduler calls this without arguments */\n    public int run")
-HOST_JAVA = "package host;\n\npublic class Host {\n    public void go() {}\n}\n"
-HOST_MARKED = HOST_JAVA.replace("    public void go", "    /** @@ NOTE */\n    public void go")
-
-
-def code_root_leg(tmp: Path) -> None:
-    """A project whose code lives in another repository: its notes under `@code/`, extraction from a worktree of it, `stale` against the primary checkout only."""
-    print("\ncode root: @code/ keys, --checkout, primary-only judgement")
-    N = "notes.py"
-    proj, code, wt = tmp / "cr-proj", tmp / "cr-code", tmp / "cr-wt"
-    thing = Path("src/main/java/demo/Thing.java")
-    declared = proj / "docs" / PRIVATE / ".code-root"
-    declared.parent.mkdir(parents=True)  # no .git in the project: a host dir whose corpus is the marker (docs on the host, code in another repo)
-    declared.write_text(f"{code}\n", encoding="utf-8")
-    (proj / "scripts").mkdir()
-    (proj / "scripts" / "Host.java").write_text(HOST_MARKED.replace("NOTE", "host trap: the exit code is swallowed"), encoding="utf-8")
-    git_repo(code)
-    (code / thing.parent).mkdir(parents=True)
-    (code / thing).write_text(THING_JAVA, encoding="utf-8")
-    (code / "scripts").mkdir()
-    (code / "scripts" / "Host.java").write_text(HOST_JAVA, encoding="utf-8")  # same relative path as the project's own file
-    run(["git", "add", "-A"], code, check=True)
-    run(["git", "commit", "-qm", "base"], code, check=True)
-    run(["git", "worktree", "add", "-q", str(wt), "-b", "feature"], code, check=True)
-    (wt / thing).write_text(THING_MARKED, encoding="utf-8")
-    hub = proj / "docs" / NOTES
-    index_path = hub / ".notes-index.json"
-
-    dry = tool(N, "extract", "--checkout", str(wt), cwd=proj)
-    seen = sorted(line.split()[1] for line in dry.stdout.splitlines() if line.startswith("append"))
-    check("--checkout reads the worktree's markers and the project's own", seen == ["@code/src/main/java/demo/Thing.java#Thing.run", "scripts/Host.java#Host.go"], dry.stdout + dry.stderr)
-    pending = tool(N, "pending", cwd=proj)
-    check("without --checkout the code root's primary checkout is read, and holds no marker", pending.returncode == 1 and "@code" not in pending.stdout, pending.stdout + pending.stderr)
-    written = tool(N, "extract", "--checkout", str(wt), "--write", cwd=proj)
-    check("extraction from the worktree writes", written.returncode == 0, written.stdout + written.stderr)
-    check("the code-root note is filed under @code/, mirroring the checkout", (hub / "@code" / thing.with_name(thing.name + ".note")).is_file(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.note"))))
-    check("the project file's note keeps its project-relative key", (hub / "scripts" / "Host.java.note").is_file() and not (hub / "src").exists(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.note"))))
-    keys = sorted(json.loads(index_path.read_text(encoding="utf-8"))) if index_path.is_file() else []
-    check("the index keys follow the notes tree", keys == ["@code/src/main/java/demo/Thing.java", "scripts/Host.java"], str(keys))
-    check("the worktree source is stripped, the primary checkout untouched", (wt / thing).read_text(encoding="utf-8") == THING_JAVA and (code / thing).read_text(encoding="utf-8") == THING_JAVA)
-
-    print("\ncode root: stale judges the primary checkout only")
-    base = tool(N, "stale", cwd=proj).stdout
-    check("a fresh extraction is not stale", "0 stale, 0 lost, 0 stranded" in base, base)
-    (wt / thing).write_text(THING_JAVA.replace("return 1", "return 2"), encoding="utf-8")
-    check("an edit in the worktree is not judged", "0 stale, 0 lost, 0 stranded" in tool(N, "stale", cwd=proj).stdout)
-    (code / thing).write_text(THING_JAVA.replace("return 1", "return 3"), encoding="utf-8")
-    edited = tool(N, "stale", cwd=proj).stdout
-    check("an edit in the primary checkout is", "STALE   @code/src/main/java/demo/Thing.java#Thing.run\n" in edited, edited)
-    tool(N, "ok", "--all", "--write", cwd=proj)
-    (wt / thing).write_text(THING_JAVA, encoding="utf-8")
-
-    print("\ncode root: one relative path, two files")
-    (wt / "scripts" / "Host.java").write_text(HOST_MARKED.replace("NOTE", "code-root note"), encoding="utf-8")
-    run(["git", "add", "scripts/Host.java"], wt, check=True)
-    (wt / thing).write_text(THING_MARKED, encoding="utf-8")  # unstaged: --staged must not see it
-    staged = tool(N, "pending", "--checkout", str(wt), "--staged", cwd=proj)
-    check("pending --staged reads the worktree's own index", staged.returncode == 1 and "@code/scripts/Host.java" in staged.stdout and "Thing" not in staged.stdout, staged.stdout + staged.stderr)
-    (wt / thing).write_text(THING_JAVA, encoding="utf-8")
-    tool(N, "extract", "--checkout", str(wt), "--write", cwd=proj)
-    index = json.loads(index_path.read_text(encoding="utf-8"))
-    check("scripts/Host.java of the project and of the code root are two keys",
-          "host trap" in json.dumps(index.get("scripts/Host.java")) and "code-root note" in json.dumps(index.get("@code/scripts/Host.java")), str(index))
-
-    print("\ncode root: a rename in the code root pairs under @code/")
-    run(["git", "mv", str(thing), "src/main/java/demo/Thing2.java"], code, check=True)
-    moved = tool(N, "stale", cwd=proj).stdout
-    check("the staged rename is proposed with @code/ keys",
-          "STRANDED @code/src/main/java/demo/Thing.java" in moved and "-> @code/src/main/java/demo/Thing2.java" in moved, moved)
-    accepted = tool(N, "renames", "--accept", "--write", cwd=proj).stdout
-    check("accepting it re-files the note", "1 notes re-homed" in accepted and (hub / "@code" / "src/main/java/demo/Thing2.java.note").is_file() and not (hub / "@code" / thing.with_name(thing.name + ".note")).exists(), accepted)
-
-    print("\ncode root: refusals")
-    foreign = git_repo(tmp / "cr-foreign")
-    (foreign / "Other.java").write_text(HOST_JAVA, encoding="utf-8")
-    refused = tool(N, "pending", "--checkout", str(foreign), cwd=proj)
-    check("a checkout of another repository is refused", refused.returncode != 0 and "not a worktree of the code root" in refused.stdout + refused.stderr, refused.stdout + refused.stderr)
-    declared.write_text(f"{tmp / 'cr-missing'}\n", encoding="utf-8")
-    gone = tool(N, "pending", cwd=proj)
-    check("a code root that is not a directory is an error, not an empty tree", gone.returncode != 0 and "is not a directory" in gone.stdout + gone.stderr, gone.stdout + gone.stderr)
-    declared.write_text(f"{code}\n", encoding="utf-8")
-    (proj / "@code").mkdir()
-    (proj / "@code" / "Bad.java").write_text(HOST_JAVA, encoding="utf-8")
-    clash = tool(N, "pending", cwd=proj)
-    check("a project directory named @code is refused", clash.returncode != 0 and "collides" in clash.stdout + clash.stderr, clash.stdout + clash.stderr)
-
-
-def worktree_gate_leg(tmp: Path) -> None:
-    """Started in a linked worktree, extract / pending / the commit gate read that worktree: its markers and staged set, never the main checkout's."""
-    print("\nworktree cwd: the gate judges the commit being made")
-    N = "notes.py"
-    proj, wt = git_repo(tmp / "wg-proj"), tmp / "wg-wt"
-    (proj / "src").mkdir()
-    (proj / "src" / "m.py").write_text("def f():\n    return 1\n", encoding="utf-8")
-    (proj / "src" / "other.py").write_text("def g():\n    return 2\n", encoding="utf-8")
-    run(["git", "add", "-A"], proj, check=True)
-    run(["git", "commit", "-qm", "base"], proj, check=True)
-    tool("git_hooks.py", "--init", cwd=proj)
-    run(["git", "worktree", "add", "-q", str(wt), "-b", "feature"], proj, check=True)
-    marked = 'def g():\n    """@@ main checkout note"""\n    return 2\n'
-    (proj / "src" / "other.py").write_text(marked, encoding="utf-8")  # the PM's staged marker: no business of a worktree commit
-    run(["git", "add", "src/other.py"], proj, check=True)
-    (wt / "src" / "m.py").write_text('def f():\n    """@@ worktree note"""\n    return 3\n', encoding="utf-8")
-    run(["git", "add", "src/m.py"], wt, check=True)
-    staged = tool(N, "pending", "--staged", cwd=wt)
-    check("pending --staged in a worktree sees its staged marker only", staged.returncode == 1 and "src/m.py#f" in staged.stdout and "src/other.py" not in staged.stdout, staged.stdout + staged.stderr)
-    commit = run(["git", "commit", "-qm", "marked"], wt)
-    check("the commit gate refuses it", commit.returncode != 0 and "worktree note" in commit.stdout + commit.stderr, commit.stdout + commit.stderr)
-    written = tool(N, "extract", "--write", cwd=wt / "src")
-    note = proj / "docs" / NOTES / "src" / "m.py.note"
-    check("extract from the worktree files the note in the main corpus", written.returncode == 0 and note.is_file() and note.read_text(encoding="utf-8") == "## f\nworktree note\n", written.stdout + written.stderr)
-    check("and rewrites the worktree only", "@@" not in (wt / "src" / "m.py").read_text(encoding="utf-8") and (proj / "src" / "other.py").read_text(encoding="utf-8") == marked)
-    run(["git", "add", "src/m.py"], wt, check=True)
-    commit = run(["git", "commit", "-qm", "clean"], wt)
-    check("the extracted commit lands although the main checkout has a staged marker", commit.returncode == 0, commit.stdout + commit.stderr)
-    body = "".join(f"    x{i} = {i}\n" for i in range(12))  # enough unchanged lines for git to pair the rename
-    (wt / "src" / "m.py").write_text(f"def f():\n{body}", encoding="utf-8")
-    run(["git", "commit", "-qam", "body"], wt, check=True)
-    run(["git", "mv", "src/m.py", "src/renamed.py"], wt, check=True)
-    (wt / "src" / "renamed.py").write_text(f'def f():\n    """@@ note in a renamed file"""\n{body}', encoding="utf-8")
-    run(["git", "add", "src/renamed.py"], wt, check=True)
-    status = run(["git", "diff", "--cached", "--name-status"], wt).stdout
-    staged = tool(N, "pending", "--staged", cwd=wt)
-    check("a marker in a staged rename is pending", status.startswith("R") and staged.returncode == 1 and "src/renamed.py#f" in staged.stdout, status + staged.stdout + staged.stderr)
-    (wt / "src" / "two words.py").write_text('def g():\n    """@@ note under a spaced name"""\n    return 1\n', encoding="utf-8")
-    run(["git", "add", "src/two words.py"], wt, check=True)
-    staged = tool(N, "pending", "--staged", cwd=wt)
-    check("a marker in a staged path with a space is pending", staged.returncode == 1 and "src/two words.py#g" in staged.stdout, staged.stdout + staged.stderr)
-
-
-# notes.py with one grammar made unimportable: argv = tools dir, then notes.py's own.
-NO_JAVA = """import sys
-sys.modules["tree_sitter_java"] = None
-sys.path.insert(0, sys.argv.pop(1))
-import notes
-raise SystemExit(notes.main())
-"""
-
-
-def grammar_leg(tmp: Path) -> None:
-    """A grammar that does not import refuses the run: the other language's write must not rebuild the index or digests without it."""
-    print("\nmissing grammar: refused, nothing rewritten")
-    proj = git_repo(tmp / "gm-proj")
-    (proj / "src").mkdir()
-    (proj / "src" / "Thing.java").write_text(THING_MARKED, encoding="utf-8")
-    tool("notes.py", "extract", "--write", cwd=proj)
-    (proj / "src" / "m.py").write_text('def f():\n    """@@ python note"""\n    return 1\n', encoding="utf-8")
-    hub = proj / "docs" / NOTES
-    before = [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")]
-    script = tmp / "no_java.py"
-    script.write_text(NO_JAVA, encoding="utf-8")
-    for command in (("stale",), ("extract", "--write")):
-        done = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", str(script), str(TOOLS), *command], proj)
-        check(f"{command[0]} without the Java grammar fails naming it", done.returncode != 0 and "its grammar does not import" in done.stderr and "STRANDED" not in done.stdout, done.stdout + done.stderr)
-    check("index, digests and the unextracted source are untouched",
-          [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before and "@@" in (proj / "src" / "m.py").read_text(encoding="utf-8"))
-
-
-def index_rename_leg(tmp: Path) -> None:
-    """The untracked index is rebuilt when missing or older than a .note; a rename committed after the note was written is still proposed."""
-    print("\nindex rebuild + committed rename")
-    N = "notes.py"
-    proj = git_repo(tmp / "ir-proj")
-    (proj / "src").mkdir()
-    (proj / "src" / "old.py").write_text('def f():\n    """@@ the note"""\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    return 1\n', encoding="utf-8")
-    (proj / "doc.md").write_text("text\n", encoding="utf-8")
-    run(["git", "add", "doc.md"], proj, check=True)
-    run(["git", "commit", "-qm", "base"], proj, check=True)
-    tool(N, "extract", "--write", cwd=proj)  # stamps a HEAD that does not hold old.py yet, as an extract before the commit does
-    hub = proj / "docs" / NOTES
-    index, hashes = hub / ".notes-index.json", hub / ".notes-hashes.json"
-    index.unlink()
-    stale = tool(N, "stale", cwd=proj)
-    check("stale rebuilds a missing index", stale.returncode == 0 and "0 stale, 0 lost, 0 stranded" in stale.stdout and index.is_file(), stale.stdout + stale.stderr)
-    note = hub / "src" / "old.py.note"
-    note.write_text("## f\nedited by a pull\n", encoding="utf-8")
-    os.utime(index, (note.stat().st_mtime - 10,) * 2)
-    digests = hashes.read_bytes()
-    tool(N, "query", "--all", cwd=proj)
-    check("an index older than a .note is rebuilt by any command, digests untouched",
-          json.loads(index.read_text(encoding="utf-8")) == {"src/old.py": {"src/old.py#f": "edited by a pull"}} and hashes.read_bytes() == digests, index.read_text(encoding="utf-8"))
-    run(["git", "add", "-A", "src"], proj, check=True)
-    run(["git", "commit", "-qm", "add old"], proj, check=True)
-    run(["git", "mv", "src/old.py", "src/new.py"], proj, check=True)
-    (proj / "src" / "new.py").write_text("def f():\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    return 2\n", encoding="utf-8")  # edited too: no body digest can pair it
-    run(["git", "mv", "doc.md", "other.md"], proj, check=True)
-    run(["git", "commit", "-qam", "rename"], proj, check=True)
-    run(["git", "mv", "other.md", "third.md"], proj, check=True)  # staged non-source rename: once stopped the run
-    stale = tool(N, "stale", cwd=proj)
-    check("a committed rename is proposed", stale.returncode == 0 and "proposal: src/old.py\n               -> src/new.py  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
-    (proj / "src" / "x.py").write_text('def h():\n    """@@ unrelated"""\n', encoding="utf-8")
-    tool(N, "extract", "--write", cwd=proj)  # a write while the note is stranded keeps the rename base
-    stale = tool(N, "stale", cwd=proj)
-    check("and still is after an unrelated write", "-> src/new.py  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
-
-
-def same_stem_leg(tmp: Path) -> None:
-    """`a.py` and `a.java` in one directory: two key paths, two `.note` files."""
-    print("\nsame stem, two languages")
-    proj = git_repo(tmp / "ss-proj")
-    (proj / "src").mkdir()
-    (proj / "src" / "a.py").write_text('def f():\n    """@@ python note"""\n    return 1\n', encoding="utf-8")
-    (proj / "src" / "a.java").write_text("class a {\n    /** @@ java note */\n    void g() {}\n}\n", encoding="utf-8")
-    written = tool("notes.py", "extract", "--write", cwd=proj)
-    hub = proj / "docs" / NOTES / "src"
-    got = {p.name: p.read_text(encoding="utf-8") for p in hub.glob("*.note")} if hub.is_dir() else {}
-    check("each source file keeps its own notes", written.returncode == 0 and got == {"a.py.note": "## f\npython note\n", "a.java.note": "## a.g\njava note\n"},
-          f"{got}\n{written.stdout}{written.stderr}")
-    queried = tool("notes.py", "query", "--all", cwd=proj).stdout
-    check("and its own keys", queried == "=== src/a.java#a.g ===\njava note\n\n=== src/a.py#f ===\npython note\n\n", queried)
-
-
-# One item per key shape `_lang_rust` can emit beyond a plain path (generic collisions, non-path self types, macros, cfg suffixes, a cfg parent), then Java's overload spellings. Expected keys are literal.
-SHAPES_RUST = """pub struct Config<T> { pub timeout: u64, t: T }
-pub struct Foo<T>(T);
-impl Foo<u32> { pub fn new() {} }
-impl Foo<u64> { pub fn new() {} }
-pub trait Source { fn read(&self); }
-impl<'a> Source for &'a Config<u8> { fn read(&self) {} }
-impl Source for [u8; 4] { fn read(&self) {} }
-impl Source for (u8, u16) { fn read(&self) {} }
-impl Source for *const u8 { fn read(&self) {} }
-impl<T> Default for Config<T> { fn default() -> Self { todo!() } }
-pub struct Level;
-impl From<Vec<u8>> for Level { fn from(_: Vec<u8>) -> Self { Level } }
-impl From<Vec<u16>> for Level { fn from(_: Vec<u16>) -> Self { Level } }
-macro_rules! shout { () => {}; }
-#[cfg(all(unix, not(target_os = "macos")))]
-pub fn platform() {}
-#[cfg(windows)]
-pub fn platform() {}
-#[cfg(feature = "a")]
-#[cfg(unix)]
-pub fn both() {}
-#[cfg(windows)]
-pub fn both() {}
-#[cfg(unix)]
-pub struct Gate { pub fd: i32 }
-#[cfg(windows)]
-pub struct Gate { pub handle: usize }
-pub mod inner { pub fn helper() {} }
-"""
-SHAPES_RUST_KEYS = [
-    "Config", "Config.$timeout", "Config.$t", "Foo", "Foo<u32>.new", "Foo<u64>.new", "Source", "Source.read",
-    "&'aConfig<u8><Source>.read", "[u8;4]<Source>.read", "(u8,u16)<Source>.read", "*constu8<Source>.read", "Config<Default>.default",
-    "Level", "Level<From<Vec<u8>>>.from", "Level<From<Vec<u16>>>.from", "shout!",
-    'platform[cfg(all(unix,not(target_os="macos")))]', "platform[cfg(windows)]", 'both[cfg(all(feature="a",unix))]', "both[cfg(windows)]",
-    "Gate[cfg(unix)]", "Gate[cfg(unix)].$fd", "Gate[cfg(windows)]", "Gate[cfg(windows)].$handle", "inner", "inner.helper",
-]
-SHAPES_JAVA = "class K<T> {\n    void run() {}\n    void run(int a, String... rest) {}\n    void put(java.util.Map<String, T> m) {}\n    void put(int[] a) {}\n    class In { void g() {} }\n}\n"
-SHAPES_JAVA_KEYS = ["K", "K.run()", "K.run(int,String...)", "K.put(Map<String,T>)", "K.put(int[])", "K.In", "K.In.g"]
-
-
-def citation_keys_leg(tmp: Path) -> None:
-    """Every key shape a backend emits is citable, as a mention and as a link, and resolves to the symbol (one grammar for notes and citations)."""
-    print("\nnote keys are citations")
-    proj = git_repo(tmp / "ck-proj")
-    (proj / "src").mkdir()
-    cases = {"src/lib.rs": (SHAPES_RUST, SHAPES_RUST_KEYS), "src/K.java": (SHAPES_JAVA, SHAPES_JAVA_KEYS),
-             "src/api.h": (C_HEADER, C_HEADER_KEYS), "src/api.c": (C_SOURCE, ["value[decl]", "value", "factory", "recover"]),
-             "src/shapes.mjs": (JS_SHAPES, JS_SHAPES_KEYS), "src/legacy.cjs": (JS_LEGACY, JS_LEGACY_KEYS),
-             "src/shapes.ts": (TS_SHAPES, TS_SHAPES_KEYS), "src/types.d.ts": (TS_DTS, TS_DTS_KEYS), "src/comp.tsx": (TS_TSX, TS_TSX_KEYS)}
-    for rel, (source, _keys) in cases.items():
-        (proj / rel).write_text(source, encoding="utf-8")
-    emitted = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c",
-                   "import json, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from _lang import backend_for; "
-                   "print(json.dumps({f: [k for k in backend_for(Path(f)).parse(Path(f).read_text(encoding='utf-8')) if k] for f in sys.argv[2:]}))",
-                   str(TOOLS), *cases], proj)
-    got = json.loads(emitted.stdout or "{}")
-    for rel, (_source, keys) in cases.items():
-        check(f"{rel}: the backend emits exactly these keys", sorted(got.get(rel, [])) == sorted(keys), f"{got.get(rel)}\n{emitted.stderr}")
-    run(["git", "add", "-A"], proj, check=True)
-    run(["git", "commit", "-qm", "src"], proj, check=True)
-    wanted = {(rel, key, form) for rel, (_s, keys) in cases.items() for key in keys for form in ("mention", "link")}
-    doc = proj / "docs" / PRIVATE / "plan" / "p.md"
-    doc.parent.mkdir(parents=True)
-    doc.write_text("# p\n\n" + "".join(f"- `{rel}#{key}` and [x]({rel}#{key}).\n" for rel, (_s, keys) in cases.items() for key in keys)
-                   + "- [no](src/lib.rs#Gate[cfg(none)].$fd), `src/lib.rs#12`, `src/lib.rs#<symbol>`.\n", encoding="utf-8")
-    out = tool("docs_links.py", "check", "--json", f"docs/{PRIVATE}/plan/p.md", cwd=proj)
-    rows = json.loads(out.stdout or '{"citations": []}')["citations"]
-    ok = {(r["path"], r["symbol"], r["form"]) for r in rows if r["state"] == "OK"}
-    check("each key parses and resolves in both forms", ok == wanted, f"missing {sorted(wanted - ok)}\nextra {sorted(ok - wanted)}\n{out.stderr}")
-    other = [(r["symbol"], r["state"]) for r in rows if (r["path"], r["symbol"], r["form"]) not in wanted]
-    check("a key no symbol has is UNRESOLVED; a line number or placeholder mention is no symbol", other == [("Gate[cfg(none)].$fd", "UNRESOLVED")], str(other))
-
-
-def plain_worktree_leg(tmp: Path) -> None:
-    """A project without .code-root whose own repo has a worktree: the worktree's notes key project-relative, as the primary's (`@code/` is for a declared code root only)."""
-    print("\nplain worktree: project-relative keys, no @code/")
-    N = "notes.py"
-    proj, wt = tmp / "pw-proj", tmp / "pw-wt"
-    thing = Path("src/main/java/demo/Thing.java")
-    git_repo(proj)
-    (proj / thing.parent).mkdir(parents=True)
-    (proj / thing).write_text(THING_JAVA, encoding="utf-8")
-    run(["git", "add", "-A"], proj, check=True)
-    run(["git", "commit", "-qm", "base"], proj, check=True)
-    run(["git", "worktree", "add", "-q", str(wt), "-b", "feature"], proj, check=True)
-    (wt / thing).write_text(THING_MARKED, encoding="utf-8")
-    dry = tool(N, "extract", "--checkout", str(wt), cwd=proj)
-    seen = sorted(line.split()[1] for line in dry.stdout.splitlines() if line.startswith("append"))
-    check("--checkout of a plain project's worktree reads its markers under the project's own keys", seen == ["src/main/java/demo/Thing.java#Thing.run"], dry.stdout + dry.stderr)
-
-
-# The retired stub tree, written literally: what the stub-era extract left behind. Sources have moved on since -- two functions swapped, a field renamed away, one file gone -- so stub order and source order part.
-STORE_PY = 'def second() -> int:\n    return 2\n\n\ndef first() -> int:\n    return 1\n'
-STORE_PYI = ('"""module trap: cold start 3 s"""\n\n'
-             'def first() -> int:\n    """\n    first trap\n    ## not a heading\n    """\n\n'
-             'def second() -> int:\n    """second trap"""\n')
-STORE_THING = 'package demo;\n\npublic class Thing {\n    private int limit = 3;\n\n    public void run() {}\n\n    public void stop() {}\n}\n'
-STORE_THING_STUB = ('package demo;\n\npublic class Thing {\n'
-                    '    /** retry bound */\n    private int max;\n'
-                    '    /**\n     * run trap\n     * ## not a heading\n     * \\## already escaped\n     */\n    public void run();\n'
-                    '    /** stop trap */\n    public void stop();\n}\n')
-STORE_HOST_STUB = 'package host;\n\npublic class Host {\n    /** host trap */\n    public void go();\n}\n'
-# Reads the store through notes.py's own reader; argv: tools dir, cwd: the fixture project.
-STORE_READER = """import json, sys
-sys.path.insert(0, sys.argv[1])
-import notes
-print(json.dumps({name: text for m in sorted(notes._note_paths()) for name, text in notes._store_read(m).items()}))
-"""
-STORE_THING_ID = "@code/src/main/java/demo/Thing.java#Thing"
-STORE_NOTES = {
-    STORE_THING_ID + ".run": "run trap\n## not a heading\n\\## already escaped",
-    STORE_THING_ID + ".stop": "stop trap",
-    STORE_THING_ID + ".max": "retry bound",
-    "scripts/tool.py": "module trap: cold start 3 s",
-    "scripts/tool.py#second": "second trap",
-    "scripts/tool.py#first": "first trap\n## not a heading",
-    "src/main/java/host/Host.java#Host.go": "host trap",
-}
-
-
-def note_store_leg(tmp: Path) -> None:
-    """Retired stubs -> `.note` files: Python, Java and an `@code/` file, with literal file text, the reader's map and `query --all` on the store."""
-    print("\nnote store: migrate-store from the retired stub tree")
-    N = "notes.py"
-    proj, code = tmp / "ns-proj", tmp / "ns-code"
-    (proj / "docs" / PRIVATE).mkdir(parents=True)
-    (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
-    git_repo(code)
-    hub = proj / "docs" / NOTES
-    for path, text in ((proj / "scripts" / "tool.py", STORE_PY), (code / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING),
-                       (hub / "scripts" / "tool.pyi", STORE_PYI), (hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING_STUB),
-                       (hub / "src" / "main" / "java" / "host" / "Host.java", STORE_HOST_STUB)):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    stubs = sorted(p for p in hub.rglob("*") if p.suffix in (".pyi", ".java"))
-    before = [p.read_bytes() for p in stubs]
-    store = [hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java.note", hub / "scripts" / "tool.py.note", hub / "src" / "main" / "java" / "host" / "Host.java.note"]
-    check("before migration no command sees a stub's notes", tool(N, "query", "--all", cwd=proj).stdout == "no notes\n")
-
-    dry = tool(N, "migrate-store", cwd=proj)
-    listing = (f"docs/{NOTES}/@code/src/main/java/demo/Thing.java.note  (3 notes)\n    Thing.run\n    Thing.stop\n    Thing.max\n"
-               f"docs/{NOTES}/scripts/tool.py.note  (3 notes)\n    <module>\n    second\n    first\n"
-               f"docs/{NOTES}/src/main/java/host/Host.java.note  (1 notes)\n    Host.go\n"
-               "\n7 notes in 3 files from 3 stubs; 0 other .note file(s) kept\nread-only; pass --write to write the .note files\n")
-    check("migrate-store lists symbols per file, in source order", dry.stdout == listing, dry.stdout + dry.stderr)
-    check("the dry run writes nothing", not list(hub.rglob("*.note")))
-    planned = tool(N, "migrate-store", "--json", cwd=proj)
-    check("--json is the plan as {note key: text}", planned.returncode == 0 and json.loads(planned.stdout or "null") == STORE_NOTES, planned.stdout + planned.stderr)
-
-    migrated = tool(N, "migrate-store", "--write", cwd=proj)
-    expected = [b"## Thing.run\nrun trap\n\\## not a heading\n\\\\## already escaped\n\n## Thing.stop\nstop trap\n\n## Thing.max\nretry bound\n",
-                b"## <module>\nmodule trap: cold start 3 s\n\n## second\nsecond trap\n\n## first\nfirst trap\n\\## not a heading\n",
-                b"## Host.go\nhost trap\n"]
-    got = [p.read_bytes() if p.is_file() else None for p in store]
-    check("--write writes one .note per annotated file, text literal", migrated.returncode == 0 and got == expected, f"{got}\n{migrated.stdout}{migrated.stderr}")
-    check("the stubs are left as they were", [p.read_bytes() for p in stubs] == before and len(stubs) == 3)
-
-    reader = tmp / "ns-reader.py"
-    reader.write_text(STORE_READER, encoding="utf-8")
-
-    def read_store() -> subprocess.CompletedProcess:
-        return run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / N), "python", str(reader), str(TOOLS)], proj)
-
-    back = read_store()
-    check("the reader returns every note under its key", back.returncode == 0 and json.loads(back.stdout or "null") == STORE_NOTES, back.stdout + back.stderr)
-    queried = tool(N, "query", "--all", cwd=proj).stdout
-    blocks = [f"=== {name} ===\n{text}\n\n" for name, text in STORE_NOTES.items()]
-    check("`query --all` reads the store, the source-less file included", all(b in queried for b in blocks) and len(queried) == sum(map(len, blocks)), queried)
-    stale = tool(N, "stale", cwd=proj).stdout
-    check("the source-less file reads STRANDED", "STRANDED src/main/java/host/Host.java" in stale, stale)
-
-    print("\nnote store: refusals and reruns")
-    for bad, message in (("## Host.go\na\n\n## Host.go\nb\n", "appears twice"), ("stray\n## Host.go\na\n", "before the first")):
-        store[2].write_text(bad, encoding="utf-8")
-        broken = read_store()
-        check(f"a .note with a heading error is refused ({message})", broken.returncode != 0 and message in broken.stderr, broken.stdout + broken.stderr)
-    store[2].write_bytes(expected[2])
-    again = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a rerun changes nothing", again.returncode == 0 and [p.read_bytes() for p in store] == expected, again.stdout + again.stderr)
-    # A user who updated and ran `extract` before the migration: the .note file it started is merged, never overwritten.
-    store[1].write_bytes(expected[1] + b"\n## first.extra\nwritten after the update\n")
-    (hub / "scripts" / "tool.pyi").unlink()
-    kept = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a .note no stub feeds is kept as it is", kept.returncode == 0 and "1 other .note file(s) kept" in kept.stdout
-          and store[1].read_bytes() == expected[1] + b"\n## first.extra\nwritten after the update\n", kept.stdout + kept.stderr)
-    store[0].write_bytes(expected[0].replace(b"stop trap", b"stop trap, edited after the update"))
-    clash = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a name stub and .note hold with different text is refused, store untouched", clash.returncode != 0 and "Thing.java#Thing.stop differ" in clash.stderr
-          and b"edited after the update" in store[0].read_bytes(), clash.stdout + clash.stderr)
-
-
 def docs_move_leg(tmp: Path) -> None:
     """A directory move that also changes depth, cited from outside and from inside itself."""
     print("\ndocs_move: a directory, one level deeper")
@@ -1079,8 +285,8 @@ def docs_move_leg(tmp: Path) -> None:
     (root / "gone").rmdir()
     check("the dangling link exists", os.path.lexists(link), "" if made is None else made.stdout + made.stderr)
     # `uv run --isolated` still uses the script-keyed cached env (docs-drift-<hash> under environments-v2, measured: pyvenv.cfg flipped 3.13 -> 3.11), which concurrent 3.13 legs share;
-    # switching it rebuilds in place -> access denied on Windows. Running as `python <file>` with --with takes the script out of the cached env: a throwaway env, same dependency as docs_drift.py's header.
-    drift = run(["uv", "run", "--isolated", "--no-project", "--python", "3.11", "--with", "griffe>=1.0", "python", str(TOOLS / "docs_drift.py"), "--only", "stale-symbol"], root)
+    # switching it rebuilds in place -> access denied on Windows. Running as `python <file>` takes the script out of the cached env: a throwaway env.
+    drift = run(["uv", "run", "--isolated", "--no-project", "--python", "3.11", "python", str(TOOLS / "docs_drift.py"), "--only", "orphan"], root)
     check("drift survives it", "Traceback" not in drift.stderr and drift.returncode in (0, 1), drift.stderr[-800:])
 
 
@@ -1126,9 +332,9 @@ def docs_archive_leg(tmp: Path) -> None:
 
 
 def sparse_papers_leg(tmp: Path) -> None:
-    """A worktree set's corpus member leaves paper sources out (worktree_set create): paper.py checks one paper out on its first call; docs_move of a paper dir
+    """A worktree set's corpus member leaves paper sources out (worktree_set create): docs_move of a paper dir
     moves its left-out source too (absent, `git rm` would keep it in the index) and rewrites a link into it."""
-    print("\nsparse corpus member: paper.py and docs_move check left-out sources out")
+    print("\nsparse corpus member: docs_move checks left-out sources out")
     root = git_repo(tmp / "sparse-proj")
     (root / ".gitignore").write_text(f"/docs/{PRIVATE}/\n", encoding="utf-8")
     for args in (["add", "-A"], ["commit", "-qm", "base"], ["branch", "-M", "main"]):
@@ -1157,18 +363,6 @@ def sparse_papers_leg(tmp: Path) -> None:
         said = lambda p, base: (p.stdout + p.stderr).replace(str(base), "<root>").replace(str(base).replace(os.sep, "/"), "<root>")
         check(f"{name}: the set reports what main reports", (in_main.returncode, said(in_main, root)) == (in_set.returncode, said(in_set, wt)),
               f"main rc {in_main.returncode}:\n{said(in_main, root)[-1500:]}\nset rc {in_set.returncode}:\n{said(in_set, wt)[-1500:]}")
-
-    out = tool("paper.py", "outline", "2508.21433", cwd=wt)
-    check("paper.py outline of a source-only paper by a partial name checks out its source and reads it",
-          out.returncode == 0 and "Sparse intro" in out.stdout and (member / f"papers/{one}/source/main.tex").is_file(), out.stdout + out.stderr)
-    check("only that paper's source", not (member / f"papers/{two}").exists() and not (member / f"papers/{studied}/source").exists())
-    amb = tool("paper.py", "outline", "trap", cwd=wt)
-    check("an ambiguous name lists the matches and checks nothing out", amb.returncode != 0 and two in amb.stderr and not (member / f"papers/{two}").exists(), amb.stdout + amb.stderr)
-    miss = tool("paper.py", "outline", "nope", cwd=wt)
-    check("an unknown name lists every fetched paper, left-out ones included", miss.returncode != 0 and all(n in miss.stderr for n in (one, two, gone, studied)), miss.stdout + miss.stderr)
-    for what, arg, cwd, paper in (("an absolute path, no dir on disk", str(member / "papers" / two), wt, two), ("a relative path", f"{PRIVATE}/papers/{studied}", wt / "docs", studied)):
-        out = tool("paper.py", "outline", arg, cwd=cwd)
-        check(f"paper.py outline of {what} to a paper whose source is left out", out.returncode == 0 and (member / "papers" / paper / "source/main.tex").is_file(), out.stdout + out.stderr)
 
     mv = tool("docs_move.py", "--write", f"{PRIVATE}/papers/{gone}:{PRIVATE}/archive/papers/{gone}", cwd=wt)
     for args in (["add", "-A", "--sparse"], ["commit", "-qm", "archive"]):
@@ -1241,19 +435,6 @@ def docs_drift_external_leg(tmp: Path) -> None:
     undeclared_rows = link_rows()
     check("docs_links: without the declaration the same citation is UNRESOLVED",
           undeclared_rows.get("tooling/ext_code.py") == "UNRESOLVED", str(undeclared_rows))
-
-
-def docs_index_code_root_leg(tmp: Path) -> None:
-    """docs_index finds the code root like the other tools: a repo whose Python package is not under `src/` indexes without a traceback, and its symbols resolve."""
-    print("\ndocs_index: code root")
-    root = tmp / "index-proj"
-    (root / "docs" / ".agent" / "report").mkdir(parents=True)
-    (root / "pkg").mkdir()
-    (root / "pyproject.toml").write_text('[project]\nname = "idx"\n', encoding="utf-8")
-    (root / "pkg" / "__init__.py").write_text("def widget_maker():\n    pass\n", encoding="utf-8")
-    (root / "docs" / ".agent" / "report" / "R1.md").write_text("`widget_maker` in pkg/__init__.py builds widgets.\n", encoding="utf-8")
-    p = tool("docs_index.py", cwd=root)
-    check("docs_index runs on a repo with no src/ and counts the resolved citation", p.returncode == 0 and "1 resolved code citations" in p.stdout, p.stdout + p.stderr)
 
 
 def docs_drift_links_leg(tmp: Path) -> None:
@@ -1369,11 +550,11 @@ def docs_layout_leg(tmp: Path) -> None:
           p.returncode == 0 and m1.startswith("---\none_line: derived kind\n---") and c.startswith("---\nkind: evidence\n"), p.stdout + p.stderr + m1 + c)
 
 
-def migration_tools_leg(tmp: Path) -> None:
-    """V8a: the tool gaps two real-corpus migrations hit -- frontmatter merge + per-entry refusal, line endings kept by every writer, docs_split
+def doc_writers_leg(tmp: Path) -> None:
+    """What a corpus-wide rewrite needs of the tools: frontmatter merge + per-entry refusal, line endings kept by every writer, docs_split
     links / stub frontmatter / set README, `show` anomaly for a stray queued item, docs_move OLD NEW + bare ledger nodes + rewrite scope + archive
     READMEs, docs_readme root-relative dirs."""
-    print("\nmigration tools: frontmatter merge, line endings, split, show, move, readme")
+    print("\ndoc writers: frontmatter merge, line endings, split, show, move, readme")
     root = tmp / "v8a-proj"
     agent = root / "docs" / PRIVATE
     for d in ("plan/t", "plan/s", "plan/u", "report"):
@@ -1433,6 +614,8 @@ def migration_tools_leg(tmp: Path) -> None:
     rn2 = put(f"docs/{a}/plan/t/rn2.md", "---\nkind: plan\none_line: rn2\n---\n\n## S1 a\n\n## S1 b\n")
     p = tool("docs_renumber.py", "--write", f"{a}/plan/t/rn2.md:8:S2", "--keep", f"{a}/plan/t/rn2.md:*", cwd=root)
     check("docs_renumber: an LF doc stays LF", p.returncode == 0 and "## S2 b" in rn2.read_text(encoding="utf-8") and endings(rn2) == "lf", p.stdout + p.stderr)
+    p = tool("docs_renumber.py", "--write", "--prefix", f"{a}/plan/t/rn2.md:8:S3", "--keep", f"{a}/plan/t/rn2.md:*", cwd=root)
+    check("docs_renumber --prefix: the new id goes in front of the heading text, which stays verbatim", p.returncode == 0 and "\n## S3 -- S2 b\n" in rn2.read_text(encoding="utf-8"), p.stdout + p.stderr)
     data.write_text(json.dumps({f"{a}/plan/t/m3.md": {"one_line": "three again"}}), encoding="utf-8")
     p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
     check("docs_frontmatter: an LF doc it rewrites stays LF", p.returncode == 0 and "three again" in m3.read_text(encoding="utf-8") and endings(m3) == "lf", p.stdout + p.stderr)
@@ -1537,11 +720,11 @@ def migration_tools_leg(tmp: Path) -> None:
           and "next plan/t/note.md" not in p.stdout, p.stdout + p.stderr)
 
 
-def migration_fixes_leg(tmp: Path) -> None:
-    """V8d-2: an untouched over-long one_line no longer refuses an entry and is drift `one-line`; the frontmatter dry run lists only its map;
+def one_line_refresh_leg(tmp: Path) -> None:
+    """An untouched over-long one_line no longer refuses an entry and is drift `one-line`; the frontmatter dry run lists only its map;
     move / frontmatter regenerate the marked READMEs they affect; `docs_move --copied-from` respells copied paths; drift is silent on a project
     file with an invalid escape."""
-    print("\nmigration fixes: one_line, README refresh, copied rows, quiet drift")
+    print("\none_line refresh: over-long one_line, README refresh, copied rows, quiet drift")
     root = tmp / "v8d-proj"
     agent = root / "docs" / PRIVATE
     for d in ("plan/t", "plan/v", "report"):
@@ -1592,11 +775,6 @@ def migration_fixes_leg(tmp: Path) -> None:
     check("docs_move --copied-from: paths written relative to the source respelled for the doc; own, docs-relative and unknown ones kept",
           "`../plan/v/other.md`" in r1 and "[t](../plan/t/long.md)" in r1 and "[up](../plan/v/README.md)" in r1 and "`.agent/plan/t/README.md`" in r1
           and "`nowhere/x.md`" in r1 and "2 reference(s)" in dry.stdout, r1 + dry.stdout + p.stdout + p.stderr)
-
-    (root / "scripts").mkdir()
-    (root / "scripts" / "esc.py").write_text('PATH = "C:\\in"\n', encoding="utf-8")  # '\i' is an invalid escape: a SyntaxWarning on parse
-    d = tool("docs_drift.py", "--only", "stale-symbol", cwd=root)
-    check("drift: no SyntaxWarning from a project file on stderr", "SyntaxWarning" not in d.stderr and "=== stale-symbol" in d.stdout, d.stderr)
 
 
 def docs_landed_leg(tmp: Path) -> None:
@@ -2312,7 +1490,7 @@ def seat_leg(tmp: Path) -> None:
     root = tmp / "seat-proj"
     (root / "docs" / PRIVATE).mkdir(parents=True)
     new_project(root)
-    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    opt_in(root / "docs" / PRIVATE)
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     claude_id = "0e69b4ff-1111-4222-8333-444455556666"
     agy_id = "11111111-1111-4111-8111-111111111111"
@@ -2332,7 +1510,7 @@ def seat_leg(tmp: Path) -> None:
     check("seat: rec without any session env -> exit 0, one seat line", p.returncode == 0 and p.stderr.count(SEAT_UNKNOWN) == 1, p.stderr)
     p = rec({**unset, "CLAUDE_CODE_SESSION_ID": claude_id}, {"msgs": {"e5e5e5e5.00000005": None}})
     check("seat: a key of another session id is stamped with the writer's id", p.returncode == 0, p.stderr)
-    got = [(r["t"], r["session"], r.get("key")) for r in [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]]
+    got = [(r["t"], r["session"], r.get("key")) for r in [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()] if r["t"] != "optin"]
     check("seat: rows carry the env's full id; without it the key's 8-char prefix; msg keys keep 8 chars",
           got == [("req", claude_id, None), ("msg", claude_id, "a1b2c3d4.00000001"), ("msg", agy_id, "11111111.00000001"),
                   ("msg", codex_id, "22222222.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", claude_id, "e5e5e5e5.00000005")], str(got))
@@ -2348,19 +1526,14 @@ def docs_message_gate_leg(tmp: Path) -> None:
     writers = {
         "docs_state.py": (TOOLS / "docs_state.py", {"req", "msg", "state", "away", "commit", "close", "report", "resolve", "optin"}),
         "dispatch-log.ts": (plugin / "lib" / "dispatch-log.ts", {"dispatch", "report", "consult"}),
-        "0.1.20_state_ledger.py": (plugin / "migrations" / "0.1.20_state_ledger.py", {"state", "away"}),
-        "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
-        "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),
-        "0.1.25_fold_decisions.py": (plugin / "migrations" / "0.1.25_fold_decisions.py", {"msg", "close"}),
-        "0.1.33_req_record_retire.py": (plugin / "migrations" / "0.1.33_req_record_retire.py", {"close"}),
     }
     found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
     doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]
     rows = doc.split("Rows:", 1)[1].split("\nA report", 1)[0]
     declared = set(re.findall(r"`([a-z]+)`\s*\{t(?:[, ])", rows))
     expected = {name: types for name, (_path, types) in writers.items()}
-    check("ledger row inventory matches every writer and lists migrations / retired adopt", found == expected and declared == set().union(*expected.values())
-          and "Migrations write `state`, `away`, `optin` and `close` with `session: null`" in doc and "`adopt` is a retired row type and old rows are ignored" in doc,
+    check("ledger row inventory matches every writer and lists migrated rows / retired adopt", found == expected and declared == set().union(*expected.values())
+          and "A row with `session: null` was written by `init` (`optin`) or by a 0.1.x migration" in doc and "`adopt` is a retired row type and old rows are ignored" in doc,
           f"writers={found}; declared={declared}")
 
     root = tmp / f"message-gate-proj-{time.time_ns()}"
@@ -2404,6 +1577,31 @@ def docs_message_gate_leg(tmp: Path) -> None:
         ambiguous.write_text("", encoding="utf-8")
     p = rec("m2ambig0.00000005", seed=False)
     check("ambiguous session transcript -> refused, ledger unchanged", p.returncode == 2 and "found 2" in p.stderr and ledger.read_bytes() == before, p.stderr)
+
+    def clean(session: str) -> tuple[int, str]:
+        p = tool("docs_state.py", "show", "--clean", "--session", session, cwd=root)
+        return p.returncode, p.stdout.strip()
+
+    got = clean("m2test01")
+    check("show --clean derives the session's keys: the recorded one passes, pre-opt-in and notification records are no messages", got == (0, "clean"), str(got))
+    with transcript.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(message("00000006", "one more request", "2026-12-03T00:00:00.000Z")) + "\n")
+    got = clean("m2test01")
+    check("show --clean: a message with no `msg` row -> exit 1 naming its key only", got == (1, "unrecorded manager messages: m2test01.00000006 (record with docs_state.py rec)"), str(got))
+    got = clean("m2miss01")
+    check("show --clean: no transcript -> exit 1, says the check was not made", got == (1, "manager messages not checked: no local transcript of session m2miss01"), str(got))
+    (transcript.parent / "m2broken.jsonl").mkdir()  # found, but node cannot read a directory
+    got = clean("m2broken")
+    check("show --clean: an unreadable transcript -> exit 1, says the check was not made", got[0] == 1 and got[1].startswith("manager messages not checked: session m2broken: sticky.managerMessages failed"), str(got))
+    ledger.write_text("", encoding="utf-8")
+    got = clean("m2test01")
+    check("show --clean: no `optin` row -> exit 1, says the checks were not made", got == (1, "manager messages and hand-backs not checked: the ledger has no `optin` row"), str(got))
+    import docs_state as ds
+    broken = tmp / "broken-git"
+    broken.mkdir()
+    (broken / ".git").write_text("gitdir: nowhere\n", encoding="utf-8")
+    got = ds.git_reasons(broken, {"in_progress": []})
+    check("show --clean: a git that fails in the code root -> a reason, not `no operation in progress`", got == ["git operation in progress not checked: git failed in the code root"], str(got))
 
 
 def docs_around_words_leg(tmp: Path) -> None:
@@ -2510,7 +1708,7 @@ def docs_request_leg(tmp: Path) -> None:
         return {str(f.relative_to(root)): f.read_bytes() for f in (root / "docs").rglob("*") if f.is_file()}
 
     def rows() -> list[dict]:
-        return [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+        return [r for ln in ledger.read_text(encoding="utf-8").splitlines() if (r := json.loads(ln))["t"] != "optin"] if ledger.exists() else []
 
     def py(code: str, stdin: str = "") -> subprocess.CompletedProcess:
         """Code run in the project's cwd with the tools importable: docs_links binds ROOT at import, one project per process."""
@@ -2520,7 +1718,7 @@ def docs_request_leg(tmp: Path) -> None:
     before = snapshot()
     p = rec({"msgs": {"a1b2c3d4.00000001": None}})
     check("rec without the opt-in marker -> exit 2, nothing written", p.returncode == 2 and "not opted in" in p.stderr and snapshot() == before, p.stderr)
-    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    opt_in(root / "docs" / PRIVATE)
     check("the `adopt` subcommand is gone", tool("docs_state.py", "adopt", cwd=root).returncode == 2)
 
     # --- the Q8 example: requests (closed with a record / open attached), ack, item state set / replaced / deleted, commit by sha prefix
@@ -2620,12 +1818,6 @@ def docs_request_leg(tmp: Path) -> None:
     (root / "l3afix" / "x.py").unlink()
     (root / "l3afix" / "T.java").unlink()
     (root / "l3afix").rmdir()
-
-    # --- L3a F3: the head markers the index and the drift check read
-    p = py("from _project import SUPERSEDED_MARK, UNKNOWN_MARK\n"
-           "print(bool(SUPERSEDED_MARK.search('! SUPERSEDED 2026-12-01 by M5')), bool(UNKNOWN_MARK.search('! UNKNOWN 2026-12-01 -- figure wrong')))\n"
-           "print(bool(SUPERSEDED_MARK.search('! superseded 2026-12-01 by M5')), bool(SUPERSEDED_MARK.search('**SUPERSEDED** 2026-12-01')))\n")
-    check("F3: `! SUPERSEDED` and `! UNKNOWN` heads match; `! superseded` does not; bold `**SUPERSEDED**` still matches", p.returncode == 0 and p.stdout.splitlines() == ["True True", "False True"], p.stdout + p.stderr)
 
     # --- the latest commit row per node wins; an unmerged branch is `review`
     p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})
@@ -3128,27 +2320,27 @@ def docs_show_leg(tmp: Path) -> None:
     check("--json: groups + hidden + git_runner", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?", "ask report/R8.md#R8 which way?"]}, "hidden": {"ask": 0}, "git_runner": "host"}, p.stdout + p.stderr)
 
     # --clean: clean / unrecorded message / merge in progress, each shown to fire
-    p = tool("docs_state.py", "show", "--clean", "--session", "sess-me", "--messages", "a1b2c3d4.00000001", cwd=root)
+    SHOW = "sess-show"
+    key = write_session(SHOW, "00000001")[0]
+    with (root / "docs" / PRIVATE / ".ledger.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "msg", "key": key, "session": SHOW, "ts": "2026-12-01T00:00:00.000Z", "reqs": None}) + "\n")
+    p = tool("docs_state.py", "show", "--clean", "--session", SHOW, cwd=root)
     check("--clean, every message recorded -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
     p = tool("docs_state.py", "show", "--clean", cwd=root)
-    check("--clean without --messages or --session -> exit 0 and says both checks were not made", p.returncode == 0 and p.stdout.startswith("clean (routing and hand-backs not checked: pass --session ID; manager messages not checked"), p.stdout + p.stderr)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", "a1b2c3d4.00000002", cwd=root)
-    check("--clean, message a1b2c3d4.00000002 has no ledger `msg` row -> exit 1 naming it", p.returncode == 1 and p.stdout.strip() == "unrecorded manager messages: a1b2c3d4.00000002 (record with docs_state.py rec)", p.stdout + p.stderr)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "m2", cwd=root)
-    check("--clean, malformed key -> exit 2", p.returncode == 2, p.stdout + p.stderr)
+    check("--clean without --session -> exit 2, never `clean`", p.returncode == 2 and p.stdout == "" and "--clean needs --session" in p.stderr, p.stdout + p.stderr)
     run(["git", "checkout", "-qb", "c1"], root, check=True)
     commit("x.txt", "one")
     run(["git", "checkout", "-qb", "c2", "main"], root, check=True)
     commit("x.txt", "two")
     run(["git", "checkout", "-q", "c1"], root, check=True)
     merge = run(["git", "merge", "c2"], root)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", cwd=root)
+    p = tool("docs_state.py", "show", "--clean", "--session", SHOW, cwd=root)
     shown = tool("docs_state.py", "show", "--filter", "git", cwd=root)
     check("--clean, merge in progress (conflicted `git merge`) -> exit 1 naming MERGE_HEAD; the git group lists it first",
           merge.returncode != 0 and p.returncode == 1 and p.stdout.strip() == "git operation in progress in the code root: MERGE_HEAD" and shown.stdout.splitlines()[0] == "git in-progress MERGE_HEAD",
           p.stdout + p.stderr + shown.stdout)
     run(["git", "merge", "--abort"], root, check=True)
-    p = tool("docs_state.py", "show", "--clean", "--session", "sess-me", "--messages", "a1b2c3d4.00000001", cwd=root)
+    p = tool("docs_state.py", "show", "--clean", "--session", SHOW, cwd=root)
     check("--clean after the merge is aborted -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
 
@@ -3161,7 +2353,7 @@ def owed_leg(tmp: Path) -> None:
     (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
     for cmd in (["git", "init", "-q", "-b", "main", "."], ["git", "config", "user.email", "t@example.com"], ["git", "config", "user.name", "t"]):
         run(cmd, root, check=True)
-    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    opt_in(root / "docs" / PRIVATE)
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
 
     def rec(payload: object) -> subprocess.CompletedProcess:
@@ -3277,6 +2469,8 @@ def derived_landing_leg(tmp: Path) -> None:
     git_at(D_WRITE0, ["commit", "-qm", "plan"], agent)
     wt = lambda path: {"path": str(alias / path.relative_to(real)) if path.is_relative_to(real) else str(path)}  # noqa: E731
     ledger_rows = [
+        OPTIN,
+        {"t": "state", "node": f"{N}#A1", "value": None, "ts": OPTIN["ts"], "session": None},  # item state lives in the ledger: the fixture's `State:` lines are prose
         {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
         {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a")]},
         {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b")]},
@@ -3441,44 +2635,6 @@ def docs_drift_leak_leg(tmp: Path) -> None:
     check("--staged with nothing staged -> 0 findings, exit 0", code == 0 and "=== leak: 0 ===" in text, text)
 
 
-def pre_commit_leak_leg(root: Path) -> None:
-    """The installed gate refuses a staged leak, judged on the index blob, not the work tree."""
-    print("\npre-commit: leak")
-    guide = root / "docs" / "guide.md"
-    guide.write_text("See [the plan](.agent/plan/x.md).\n", encoding="utf-8")
-    run(["git", "add", "docs/guide.md"], root, check=True)
-    refused = run(["git", "commit", "-q", "-m", "leak"], root)
-    check("staged leak -> pre-commit exit 1", refused.returncode != 0 and "cites private `.agent/plan/x.md`" in refused.stdout + refused.stderr,
-          refused.stdout + refused.stderr)
-    guide.write_text("See the plan.\n", encoding="utf-8")  # fixed in the tree, not re-staged
-    still = run(["git", "commit", "-q", "-m", "leak"], root)
-    check("the staged blob is judged, not the fixed work tree",
-          still.returncode != 0 and "guide.md:1: cites private" in still.stdout + still.stderr, still.stdout + still.stderr)
-    run(["git", "add", "docs/guide.md"], root, check=True)
-    landed = run(["git", "commit", "-q", "-m", "public guide"], root)
-    check("the fixed doc commits", landed.returncode == 0, landed.stdout + landed.stderr)
-    run(["git", "rm", "-q", "docs/guide.md"], root, check=True)
-    run(["git", "commit", "-q", "-m", "drop guide"], root, check=True)
-
-
-def docs_drift_index_unknown_leg(tmp: Path) -> None:
-    """index-vs-file, UNKNOWN branch: a live index row on a file whose head marks `! UNKNOWN`. SUPERSEDED is tried first and absent here."""
-    print("\ndocs_drift: index-vs-file, `! UNKNOWN` head")
-    root = tmp / "unknown-proj"
-    root.mkdir()
-    new_project(root)
-    docs = root / "docs"
-    docs.mkdir()
-    (docs / "README.md").write_text(
-        "# Index\n\n| Doc | Status |\n|---|---|\n| `held.md` | active |\n| `plain.md` | active |\n", encoding="utf-8")
-    (docs / "held.md").write_text("---\nkind: plan\n---\n\n! UNKNOWN 2026-12-01 -- figure wrong\n\nBody.\n", encoding="utf-8")
-    (docs / "plain.md").write_text("---\nkind: plan\n---\n\nBody.\n", encoding="utf-8")
-    p = tool("docs_drift.py", "--only", "index-vs-file", cwd=root)
-    expected = ("=== index-vs-file: 1 ===\n"
-                "  docs/README.md: calls `held.md` live; the file marks a claim `! UNKNOWN` (known bad)\n")
-    check("live row on a `! UNKNOWN` head -> that one finding, the UNKNOWN text; live plain file -> none", expected in p.stdout, p.stdout + p.stderr)
-
-
 def repo_root_leg(tmp: Path) -> None:
     """docs/.agent holds its own .git; a cwd inside it must still resolve to the project above, not to the private repo."""
     print("\n_project: the private corpus is not a project root")
@@ -3503,7 +2659,8 @@ def shared_corpus_leg(tmp: Path) -> None:
     plan = main / "docs" / PRIVATE / "plan"
     plan.mkdir(parents=True)
     (plan / "p.md").write_text("# Plan\n\n## P2 Shared item\nState: queued\n\nbody\n", encoding="utf-8")
-    (main / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # opt in from the main checkout
+    opt_in(main / "docs" / PRIVATE)  # from the main checkout
+    seed_marks(main / "docs")
     run(["git", "worktree", "add", "-q", str(wt), "-b", "feat"], main, check=True)
     (wt / "src").mkdir()
     probe = bounded([sys.executable, "-c", "import _project; print(_project.repo_root())"], wt / "src", env={**os.environ, "PYTHONPATH": str(TOOLS)})
@@ -3640,6 +2797,7 @@ def drain_leg(tmp: Path) -> None:
     put("report/R1.md", "---\nkind: plan\none_line: kind contradicts the path\n---\n\n# R1\n")  # legacy, maps to no module
     put("plan/u/b.md", "# b\n\n### P1 cites v\nState: queued\n\nSee `v/x.py`.\n")  # legacy (no one_line), maps to v/ through its citation; an open item, so not plan-closed
     opt = agent / ".project-docs"
+    opt_in(agent)
     opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\n")
 
     def drain() -> list[str]:
@@ -3696,6 +2854,7 @@ def incremental_migration_leg(tmp: Path) -> None:
     put("archive/plan/t/old.md", "---\nkind: working-state\none_line: archived as-is, kind kept\nstatus: done\n---\n\n# old\n")  # history: not legacy
     put("archive/legacy/HANDOFF.md", "---\nkind: archive\n---\n\n# Handoff\n")  # older layout, never re-sorted: not legacy
     opt = agent / ".project-docs"
+    opt_in(agent)
     opt.write_bytes(b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n")
 
     def migration_lines(*extra: str) -> list[str]:
@@ -3761,19 +2920,17 @@ def routing_audit_leg(tmp: Path) -> None:
     got = routing()
     check("show: one routing line, 2 open attempts of this project (alpha; beta's opus round; not `other`'s project, not project-less `legacy`), the oldest named, route.py audit named",
           len(got) == 1 and got[0] == "routing 2 open attempt(s), this project; oldest: alpha, beta (route.py audit)", str(got))
-    clean = tool("docs_state.py", "show", "--clean", cwd=root)
-    check("--clean without --session: routing attempts not checked -> exit 0, the output says so", clean.returncode == 0 and clean.stdout.startswith("clean (routing and hand-backs not checked: pass --session ID"), clean.stdout + clean.stderr)
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     with ledger.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"t": "dispatch", "id": "d-alpha-1.0", "ts": "2026-12-10T00:00:00.000Z", "session": ME}) + "\n")
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
-    check("--clean --session: alpha's worker still running (ledger dispatch row, no report row) does not block", clean.returncode == 0 and clean.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", clean.stdout + clean.stderr)
+    check("--clean --session: alpha's worker still running (ledger dispatch row, no report row) does not block", clean.returncode == 0 and clean.stdout.strip() == "clean", clean.stdout + clean.stderr)
     with ledger.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"t": "report", "id": "d-alpha-1.0", "status": "cancelled"}) + "\n")
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
     check("--clean --session: alpha's worker ended (report row, status cancelled: any status counts) with no outcome -> blocks on alpha only, not the other session's (beta's opus round)", clean.returncode == 1 and clean.stdout.strip() == "open routing attempts: 1 (route.py audit)", clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", "sess-new", cwd=root)
-    check("--clean --session of a session with no open rows -> exit 0: other sessions' open attempts never block", clean.returncode == 0 and clean.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", clean.stdout + clean.stderr)
+    check("--clean --session of a session with no open rows -> exit 0: other sessions' open attempts never block", clean.returncode == 0 and clean.stdout.strip() == "clean", clean.stdout + clean.stderr)
     with log.open("a", encoding="utf-8") as f:
         for task, c in (("alpha", c1), ("beta", c2)):
             f.write(json.dumps({"v": 1, "type": "outcome", "t": 5.0, "task": task, "candidate": c, "outcome": "done", **pr}) + "\n")
@@ -3810,8 +2967,6 @@ def routing_audit_leg(tmp: Path) -> None:
             {"t": "resolve", "id": "impl-nodes-done", "reason": "checked by hand"},
             {"t": "dispatch", "id": "impl-nodes-open", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
             {"t": "report", "id": "impl-nodes-open", "status": "completed"}]))
-    clean = tool("docs_state.py", "show", "--clean", cwd=root)
-    check("--clean without --session: hand-backs not checked -> exit 0 (the commit-less ones stay visible in plain show)", clean.returncode == 0 and clean.stdout.startswith("clean (routing and hand-backs not checked"), clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
     check("--clean --session: a resolved commit-less hand-back does not block; this session's unresolved one does; the other session's does not", clean.returncode == 1
           and "implementer hand-back impl-open has no commit row" in clean.stdout and "impl-handback" not in clean.stdout and "impl-nodes" not in clean.stdout, clean.stdout + clean.stderr)
@@ -3836,6 +2991,7 @@ def clean_continuation_leg(tmp: Path) -> None:
     log.parent.mkdir(parents=True, exist_ok=True)
     ledger = private / ".ledger.jsonl"
     ME, OTHER = "sess-me", "sess-other"
+    write_session(ME)  # a transcript with no manager message: the message check passes
     NODE = f"{PRIVATE}/plan/p.md#S1"
     c1 = {"model": "haiku", "effort": "max", "harness": "claude-code", "budget": "aaa"}
     optin = {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}
@@ -3852,11 +3008,11 @@ def clean_continuation_leg(tmp: Path) -> None:
 
     p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "cap-task")])
     check("clean_continuation_pass: later running continuation of same task clears ended routing attempt and commit-less implementer hand-back",
-          p.returncode == 0 and p.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", p.stdout + p.stderr)
+          p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
     p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "cap-task", s=OTHER)])
     check("clean_continuation_pass_other_session: later running continuation from another session of this project also clears both checks",
-          p.returncode == 0 and p.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", p.stdout + p.stderr)
+          p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
     p = run_clean(ended_r, ended_l)
     check("clean_continuation_block_none: no continuation blocks on both open routing attempt and commit-less implementer hand-back",
@@ -3886,9 +3042,8 @@ def clean_continuation_leg(tmp: Path) -> None:
     check("clean_continuation_block_ended_handback_missing_task: ended hand-back with missing task name blocks even with later running dispatches",
           p.returncode == 1 and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
 
-    empty_g, empty_gs = ds.Graph(), {"in_progress": []}
     direct_rows = [optin, ldisp("d1", "2026-12-10T01:00:00.000Z", None), rep("d1"), ldisp("d2", "2026-12-10T02:00:00.000Z", None), ldisp("d3", "2026-12-10T02:00:00.000Z", "cap-task")]
-    direct_reasons = ds.clean_reasons(empty_g, empty_gs, direct_rows, [], [{"task": None, "dispatch": {"id": "d1", "session": ME}}], ME)
+    direct_reasons = ds.clean_reasons(ds.Graph(), direct_rows, [{"task": None, "dispatch": {"id": "d1", "session": ME}}], ME)
     check("clean_continuation_block_attempt_missing_task: routing attempt with missing task name blocks even with later running dispatches",
           "open routing attempts: 1 (route.py audit)" in direct_reasons, str(direct_reasons))
 
@@ -3919,6 +3074,7 @@ def routing_landing_leg(tmp: Path) -> None:
     (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # the opt-in marker: rec refuses without it
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     ledger.write_text("".join(json.dumps(r) + "\n" for r in [
+        OPTIN,
         {"t": "dispatch", "id": "d-a", "task": "land-a", "role": "implementer", "nodes": [f"{P}#S1"]},
         {"t": "report", "id": "d-a", "status": "completed"},
         {"t": "dispatch", "id": "d-run", "task": "land-run", "role": "implementer", "nodes": [f"{P}#S1"]},  # still running on S1
@@ -4093,174 +3249,12 @@ def generated_stale_leg(tmp: Path) -> None:
 
 # Literals of the gate block: the selftest states what the hook must hold; it does not import the text it tests.
 BEGIN_LINE = "# >>> project-docs pre-commit >>>"
-END_LINE = "# <<< project-docs pre-commit <<<"
-LAUNCH_LINE = 'node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?'
-# The whole-file shim of 0.1.17 and older, byte for byte: the fixture the migration converts.
-LEGACY_SHIM = r"""#!/bin/sh
-# project-docs:pre-commit-shim -- installed by `git_hooks.py --init`; do not edit. `git commit --no-verify` skips the gate for one commit.
-c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "$@" || exit $?; fi
-[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: $HOME/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or delete .git/hooks/pre-commit' >&2; exit 1; }
-exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
-"""
-CHAINED_NAME = "pre-commit.project-docs-chained"
-MIGRATION = "0.1.18_precommit_block"
-MIGRATE = TOOLS.parents[2] / "tools" / "migrate.py"
-
-
-def migrate(root: Path, *args: str) -> tuple[int, object]:
-    """tools/migrate.py <args> --project root -> (exit code, parsed stdout)."""
-    p = run([sys.executable, str(MIGRATE), *args, "--project", str(root)], root)
-    return p.returncode, json.loads(p.stdout)
-
-
 def git_repo(root: Path) -> Path:
     """A fresh repository with an identity; returns its root."""
     root.mkdir()
     for args in (["init", "-q", "."], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
         run(["git", *args], root, check=True)
     return root
-
-
-def req_citation_migration_leg(tmp: Path) -> None:
-    """0.1.22_req_citations through migrate.py: a bare-cited open request gets one migrated `close` row, an uncited one stays open, a `(req:n)` record needs no row, a rerun writes nothing."""
-    REQ_MIG = "0.1.22_req_citations"
-    print("\nmigration 0.1.22_req_citations")
-    repo = git_repo(tmp / "req-citations")
-    agent = repo / "docs" / ".agent"
-    agent.mkdir(parents=True)
-    (agent / ".project-docs").write_text("", encoding="utf-8")
-    ledger = agent / ".ledger.jsonl"
-    stamp = "2026-01-02T00:00:00.000Z"
-    rows = [{"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}] + [
-        {"t": "req", "id": f"req:{n}", "ts": stamp, "session": None, "msg": None, "text": text}
-        for n, text in ((1, "bare cited"), (2, "uncited"), (3, "recorded"))]
-    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    (repo / "docs" / "notes").mkdir()
-    (repo / "docs" / "notes" / "a.md").write_text("# A\n\nThe rule is in req:1 only.\n\n- 2026-01-03 [user] keep it (req:3)\n", encoding="utf-8")
-
-    def close_rows() -> list[dict]:
-        return [r for r in (json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()) if r.get("t") == "close"]
-
-    rc, plans = migrate(repo, "plan", REQ_MIG)
-    lines = plans[0]["lines"] if rc == 0 else []
-    check("plan names the one bare-cited open request and writes nothing",
-          rc == 0 and plans[0]["pending"] and len(lines) == 1 and "close req:1" in lines[0] and "notes/a.md" in lines[0] and close_rows() == [], str(plans))
-    check("the migration is listed while pending", REQ_MIG in [m["id"] for m in migrate(repo, "list")[1]])
-    rc, out = migrate(repo, "apply", REQ_MIG)
-    check("apply succeeds", rc == 0 and out == {"applied": [REQ_MIG]}, str(out))
-    got = close_rows()
-    check("one migrated close row for req:1, naming the citing doc; no row for the uncited or the recorded request",
-          [(r["node"], r["reason"], r["session"]) for r in got] == [("req:1", "migrated: cited as req:1 in notes/a.md", None)], str(got))
-    graph = json.loads(tool("docs_graph.py", "json", cwd=repo).stdout)
-    state = {n["id"]: n.get("state") for n in graph["nodes"] if n.get("type") == "request"}
-    check("graph: req:1 closed by 0.1.22, the uncited req:2 open, the parenthesized req:3 stays open until 0.1.33 runs", state == {"req:1": "closed", "req:2": "open", "req:3": "open"}, str(state))
-    before = ledger.read_bytes()
-    rc, out = migrate(repo, "apply", REQ_MIG)
-    check("a second apply writes nothing and nothing is pending", rc == 0 and ledger.read_bytes() == before and migrate(repo, "plan", REQ_MIG)[1][0]["lines"] == [], str(out))
-
-
-def migration_leg(tmp: Path) -> None:
-    """tools/migrate.py on the real registry: the old shim and the chained layout convert; a refused one is left as it was."""
-    print("\nmigration 0.1.18_precommit_block")
-    foreign = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n"
-
-    repo = git_repo(tmp / "mig-shim")
-    (repo / "docs" / ".agent").mkdir(parents=True)
-    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text(json.dumps({"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")  # opted in past 0.1.22: its optin row exists, so only this migration is owed
-    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
-    check("the old shim is pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
-    rc, plans = migrate(repo, "plan", MIGRATION)
-    check("plan describes the change and writes nothing",
-          rc == 0 and plans[0]["pending"] and bool(plans[0]["lines"]) and hook.read_text(encoding="utf-8") == LEGACY_SHIM, str(plans))
-    rc, out = migrate(repo, "apply", MIGRATION)
-    check("apply converts the shim", rc == 0 and out == {"applied": [MIGRATION]}, str(out))
-    text = hook.read_text(encoding="utf-8")
-    check("the shim is gone and the file is shell + block",
-          text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and "pre-commit-shim" not in text and "exec" not in text, text)
-    check("it is not pending afterwards", MIGRATION not in [m["id"] for m in migrate(repo, "list")[1]])
-    (repo / "a.txt").write_text("x\n", encoding="utf-8")
-    run(["git", "add", "a.txt"], repo, check=True)
-    _p = run(["git", "commit", "-q", "-m", "clean"], repo); check("the converted gate lets a clean commit land", _p.returncode == 0, _p.stdout + _p.stderr)
-
-    repo = git_repo(tmp / "mig-chained")
-    (repo / "docs" / ".agent").mkdir(parents=True)
-    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    chained = hook.with_name(CHAINED_NAME)
-    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
-    chained.write_text(foreign, encoding="utf-8", newline="\n")
-    rc, out = migrate(repo, "apply", MIGRATION)
-    check("apply folds the chained hook into the file", rc == 0 and out == {"applied": [MIGRATION]}, str(out))
-    text = hook.read_text(encoding="utf-8")
-    check("the chained file is gone and its body sits above the block",
-          not chained.exists() and text.index("echo ran") < text.index(BEGIN_LINE), text)
-    (repo / "a.txt").write_text("x\n", encoding="utf-8")
-    run(["git", "add", "a.txt"], repo, check=True)
-    os.environ["FOREIGN_RC"] = "3"
-    try:
-        failed = run(["git", "commit", "-q", "-m", "folded fails"], repo)
-    finally:
-        del os.environ["FOREIGN_RC"]
-    check("the folded hook still blocks a commit when it fails", failed.returncode != 0)
-    _p = run(["git", "commit", "-q", "-m", "folded passes"], repo); check("and lets it through when it passes", _p.returncode == 0, _p.stdout + _p.stderr)
-    check("--uninstall returns the folded hook byte for byte",
-          tool("git_hooks.py", "--uninstall", cwd=repo).returncode == 0 and hook.read_text(encoding="utf-8") == foreign)
-
-    repo = git_repo(tmp / "mig-python")
-    (repo / "docs" / ".agent").mkdir(parents=True)
-    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    chained = hook.with_name(CHAINED_NAME)
-    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
-    chained.write_text("#!/usr/bin/env python3\nprint('not shell')\n", encoding="utf-8", newline="\n")
-    before = (hook.read_bytes(), chained.read_bytes())
-    rc, out = migrate(repo, "apply", MIGRATION)
-    check("a chained non-shell hook refuses the migration: exit 1, cause named",
-          rc == 1 and out.get("failed") == MIGRATION and "not a shell script" in out.get("error", ""), str(out))
-    check("both files are left as they were", (hook.read_bytes(), chained.read_bytes()) == before)
-    check("it stays pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
-
-
-def ignore_leg(tmp: Path) -> None:
-    """--init's ignore line: /docs/.agent/ appended to info/exclude unless git already ignores the corpus; .gitignore never written; a second --init changes nothing."""
-    print("\nignore (info/exclude)")
-    block = b"# Private project-docs corpus (agent-facing): never shipped.\n/docs/.agent/\n"
-    cases = [  # (name, seed .gitignore bytes or None, line appended?)
-        ("fresh repo", None, True),
-        ("docs/ already ignores the corpus", b"docs/\n", False),
-        ("only the old hidden-note line", b"docs/.agent/hidden-note/\n", True),
-    ]
-    for i, (name, seed, appended) in enumerate(cases):
-        repo = git_repo(tmp / f"ignore-{i}")
-        exclude = repo / ".git" / "info" / "exclude"
-        before = exclude.read_bytes() if exclude.is_file() else b""
-        if seed is not None:
-            (repo / ".gitignore").write_bytes(seed)
-        tool("git_hooks.py", "--init", cwd=repo)
-        after = exclude.read_bytes() if exclude.is_file() else b""
-        lead = b"" if not before or before.endswith(b"\n") else b"\n"
-        check(f"{name}: --init {'appends one /docs/.agent/ line to info/exclude' if appended else 'writes nothing'}",
-              after == (before + lead + block if appended else before), repr(after))
-        check(f"{name}: .gitignore untouched", (repo / ".gitignore").read_bytes() == seed if seed is not None else not (repo / ".gitignore").exists())
-        check(f"{name}: git ignores docs/.agent/", run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
-        tool("git_hooks.py", "--init", cwd=repo)
-        check(f"{name}: a second --init changes nothing", (exclude.read_bytes() if exclude.is_file() else b"") == after)
-    # A worktree shares the common dir: its line lands in the main checkout's info/exclude and covers both.
-    main = git_repo(tmp / "ignore-wt")
-    (main / "f").write_text("x\n", encoding="utf-8")
-    run(["git", "add", "f"], main, check=True)
-    run(["git", "commit", "-q", "-m", "c"], main, check=True)
-    wt = tmp / "ignore-wt-2"
-    run(["git", "worktree", "add", "-q", str(wt)], main, check=True)
-    tool("git_hooks.py", "--init", cwd=wt)
-    check("worktree: --init writes the common info/exclude, both checkouts ignore docs/.agent/",
-          b"/docs/.agent/" in (main / ".git" / "info" / "exclude").read_bytes()
-          and all(run(["git", "check-ignore", "-q", "docs/.agent/x"], r).returncode == 0 for r in (main, wt)))
 
 
 def init_leg(tmp: Path) -> None:
@@ -4297,8 +3291,8 @@ def init_leg(tmp: Path) -> None:
         (repo / "docs" / "plan" / "a.md").write_text("# A\n", encoding="utf-8")
         before = files(repo)
         p = init(repo)
-        check("init: a pre-0.1.18 layout (docs/plan in public docs/) -> refused naming migration 0.1.18_docs_private, nothing written",
-              p.returncode == 2 and "0.1.18_docs_private" in p.stderr and files(repo) == before, p.stdout + p.stderr)
+        check("init: docs/plan in public docs/ -> refused naming where it goes, nothing written",
+              p.returncode == 2 and "docs/plan: a private-only name" in p.stderr and files(repo) == before, p.stdout + p.stderr)
         repo = git_repo(tmp / "init-pyhook")
         hook = repo / ".git" / "hooks" / "pre-commit"
         hook.write_text("#!/usr/bin/env python3\nprint('x')\n", encoding="utf-8", newline="\n")
@@ -4549,8 +3543,8 @@ def time_bounds_leg(tmp: Path) -> None:
     check("a leg past its bound -> a failure naming it and its last command",
           len(failed) == 1 and failed[0].startswith("leg own_docs: timeout after 0.01 s, last command: "), str(failed))  # the kill itself takes time: the leg may have started one
     pool.env = {**pool.env, "PATH": ""}  # no git: the leg raises on its first command
-    _, failed = pool._one("same_stem")
-    check("a leg that raises is a failure, not a silent pass", len(failed) == 1 and failed[0].startswith("leg same_stem died (rc 1): "), str(failed))
+    _, failed = pool._one("docs_drift_index_unknown")
+    check("a leg that raises is a failure, not a silent pass", len(failed) == 1 and failed[0].startswith("leg docs_drift_index_unknown died (rc 1): "), str(failed))
 
     old, fresh, other = (work / n for n in (TMP_PREFIX + "old", TMP_PREFIX + "fresh", "other-old"))
     for d in (old, fresh, other):
@@ -4753,230 +3747,11 @@ def whole_node_intake_leg(tmp: Path) -> None:
                                                        "read: Read pkg/intake.py offset=1 limit=3  L1-3 pkg/intake.py#helper"], p.stdout + p.stderr)
 
 
-JS_SHAPES = """#!/usr/bin/env node
-/** @@ file note */
-import { join } from "node:path";
-
-/** @@ helper note */
-export function helper(x) {
-    return join("a", String(x));
-}
-
-export class Box {
-    /** @@ run note */
-    run(a) {
-        return a;
-    }
-    get size() {
-        return 1;
-    }
-    set size(v) {}
-}
-
-export function dup() {
-    return 1;
-}
-export function dup() {
-    return 2;
-}
-
-/** @@ unreadable */ function broken(@) {
-    return 3;
-}
-
-/** @@ body damage */ export function tolerant(a) {
-    @;
-    return a;
-}
-
-/** @@ twice note */
-export const twice = (x) => helper(x) + helper(x);
-
-export default function () {
-    return 4;
-}
-"""
-JS_SHAPES_KEYS = ["helper", "Box", "Box.run", "Box.size[get]", "Box.size[set]", "dup", "dup[2]", "tolerant", "twice", "default"]
-JS_SHAPES_STRIPPED = (JS_SHAPES.replace("/** @@ file note */\n", "").replace("/** @@ helper note */\n", "").replace("    /** @@ run note */\n", "")
-                      .replace("/** @@ body damage */ ", "").replace("/** @@ twice note */\n", ""))
-JS_LEGACY = """'use strict';
-/** @@ crlf note */
-exports.read = function read(p) {
-    return p;
-};
-module.exports.write = function write(p, v) {};
-function Thing(v) { this.v = v; }
-Thing.prototype.get = function () { return this.v; };
-module.exports.Thing = Thing;
-module.exports = function (x) { return x; };
-"""
-JS_LEGACY_KEYS = ["read", "write", "Thing", "Thing[2]", "Thing.get", "exports"]
-JS_LEGACY_STRIPPED = JS_LEGACY.replace("/** @@ crlf note */\n", "")
-
-
-def js_leg(tmp: Path) -> None:
-    """JavaScript hidden notes and graph intake share declaration keys and exact source spans: ESM and CommonJS, CRLF, shebang, repeated names, a damaged declaration beside good ones."""
-    root = git_repo(tmp / "js-proj")
-    (root / "docs" / PRIVATE).mkdir(parents=True)
-    (root / "src").mkdir()
-    shapes, legacy = root / "src" / "shapes.mjs", root / "src" / "legacy.cjs"
-    shapes.write_bytes(JS_SHAPES.encode())
-    legacy.write_bytes(JS_LEGACY.replace("\n", "\r\n").encode())
-    around = [("src/shapes.mjs#helper", 6, 8), ("src/shapes.mjs#Box.run", 12, 14), ("src/shapes.mjs#Box.size[get]", 15, 17), ("src/shapes.mjs#Box.size[set]", 18, 18),
-              ("src/shapes.mjs#dup", 21, 23), ("src/shapes.mjs#dup[2]", 24, 26), ("src/shapes.mjs#tolerant", 32, 35), ("src/shapes.mjs#twice", 38, 38),
-              ("src/shapes.mjs#default", 40, 42), ("src/legacy.cjs#read", 3, 5), ("src/legacy.cjs#write", 6, 6), ("src/legacy.cjs#Thing", 7, 7),
-              ("src/legacy.cjs#Thing[2]", 9, 9), ("src/legacy.cjs#Thing.get", 8, 8), ("src/legacy.cjs#exports", 10, 10)]
-    for key, first, last in around:
-        p = tool("docs_graph.py", "around", key, cwd=root)
-        path = key.partition("#")[0]
-        want = [f"node {key} code L{first}-{last}", f"read: Read {path} offset={first} limit={last - first + 1}"]
-        check(f"JS intake: {key} spans L{first}-{last}", p.stdout.splitlines()[:2] == want, p.stdout + p.stderr)
-    p = tool("docs_graph.py", "around", "src/shapes.mjs#broken", cwd=root)
-    check("JS intake: a damaged declaration beside good ones is not a symbol; the id is stale, exit 0", p.returncode == 0 and "symbol not found" in p.stdout.splitlines()[0], p.stdout + p.stderr)
-    result = tool("notes.py", "extract", "--write", cwd=root)
-    check("JS extraction writes both stores", result.returncode == 0 and "wrote 2 .note files" in result.stdout, result.stdout + result.stderr)
-    check("JS strip keeps the shebang and every undocumented byte", shapes.read_bytes() == JS_SHAPES_STRIPPED.encode())
-    check("JS strip preserves CRLF in a CommonJS file", legacy.read_bytes() == JS_LEGACY_STRIPPED.replace("\n", "\r\n").encode())
-    notes = tool("notes.py", "query", "--all", cwd=root)
-    for key, body in [("src/shapes.mjs", "file note"), ("src/shapes.mjs#helper", "helper note"), ("src/shapes.mjs#Box.run", "run note"), ("src/shapes.mjs#tolerant", "body damage"),
-                      ("src/shapes.mjs#twice", "twice note"), ("src/legacy.cjs#read", "crlf note")]:
-        check(f"JS note under {key}", f"=== {key} ===\n{body}\n" in notes.stdout, notes.stdout + notes.stderr)
-    check("JS marker on a damaged declaration attaches to nothing", "unreadable" not in notes.stdout, notes.stdout + notes.stderr)
-    stale = tool("notes.py", "stale", cwd=root)
-    check("JS stale reports only the damaged declaration's lines, in the stripped file (28-30 minus the 3 note lines above it)", "PARTIAL src/shapes.mjs\n        unparsed lines, no keys there: 25-27\n" in stale.stdout, stale.stdout + stale.stderr)
-
-
-TS_SHAPES = """/** @@ ts file note */
-import type { Opts } from "./types.js";
-
-/** @@ iface note */
-export interface Config {
-    host: string;
-    connect(timeout: number): Promise<void>;
-}
-
-export type Mode = "fast" | "safe";
-
-export enum Color {
-    Red,
-    Green = 1,
-}
-
-export namespace Ns {
-    export function helper(): number {
-        return 1;
-    }
-}
-
-export module Mod {
-    export const version = 2;
-}
-
-export abstract class Base {
-    abstract run(): void;
-    abstract label: string;
-    /** @@ method note */
-    concrete(x: number): number {
-        return x;
-    }
-}
-
-/** @@ overload note */
-export function parse(x: string): string;
-export function parse(x: number): number;
-export function parse(x: string | number): string | number {
-    return x;
-}
-
-export class Formatter {
-    fmt(x: string): string;
-    fmt(x: number): string;
-    fmt(x: string | number): string {
-        return String(x);
-    }
-}
-
-/** @@ unreadable ts */ function broken(@) {
-    return 3;
-}
-
-/** @@ ts body damage */ export function tolerant(a: number): number {
-    @;
-    return a;
-}
-"""
-TS_SHAPES_KEYS = [
-    "Config", "Config.host", "Config.connect", "Mode", "Color", "Color.Red", "Color.Green",
-    "Ns", "Ns.helper", "Mod", "Mod.version", "Base", "Base.run", "Base.label", "Base.concrete",
-    "parse", "Formatter", "Formatter.fmt", "tolerant",
-]
-TS_SHAPES_STRIPPED = (TS_SHAPES.replace("/** @@ ts file note */\n", "").replace("/** @@ iface note */\n", "")
-                      .replace("    /** @@ method note */\n", "").replace("/** @@ overload note */\n", "")
-                      .replace("/** @@ ts body damage */ ", ""))
-TS_DTS = """/** @@ dts note */
-export declare function ext(x: string): void;
-export declare class Client {
-    ping(): void;
-}
-export interface Opts {
-    retry: boolean;
-}
-"""
-TS_DTS_KEYS = ["ext", "Client", "Client.ping", "Opts", "Opts.retry"]
-TS_DTS_STRIPPED = TS_DTS.replace("/** @@ dts note */\n", "")
-TS_TSX = """/** @@ tsx note */
-export function Badge(props: { label: string }) {
-    return <span>{props.label}</span>;
-}
-"""
-TS_TSX_KEYS = ["Badge"]
-TS_TSX_STRIPPED = TS_TSX.replace("/** @@ tsx note */\n", "")
-NO_TS = NO_JAVA.replace("tree_sitter_java", "tree_sitter_typescript")
-
-
-def ts_leg(tmp: Path) -> None:
-    """TypeScript hidden notes and graph intake: TS-only declarations, overload deduplication, .d.ts, .tsx, partial errors, and missing grammar refusal."""
-    root = git_repo(tmp / "ts-proj")
-    (root / "docs" / PRIVATE).mkdir(parents=True)
-    (root / "src").mkdir()
-    shapes, dts, tsx = root / "src" / "shapes.ts", root / "src" / "types.d.ts", root / "src" / "comp.tsx"
-    shapes.write_bytes(TS_SHAPES.encode())
-    dts.write_bytes(TS_DTS.encode())
-    tsx.write_bytes(TS_TSX.encode())
-    around = [("src/shapes.ts#Config", 5, 8), ("src/shapes.ts#Mode", 10, 10), ("src/shapes.ts#Color", 12, 15),
-              ("src/shapes.ts#Ns.helper", 18, 20), ("src/shapes.ts#Mod.version", 24, 24), ("src/shapes.ts#Base.run", 28, 28),
-              ("src/shapes.ts#Base.concrete", 31, 33), ("src/shapes.ts#parse", 39, 41), ("src/shapes.ts#Formatter.fmt", 46, 48),
-              ("src/types.d.ts#ext", 2, 2), ("src/types.d.ts#Client.ping", 4, 4), ("src/comp.tsx#Badge", 2, 4)]
-    for key, first, last in around:
-        p = tool("docs_graph.py", "around", key, cwd=root)
-        path = key.partition("#")[0]
-        want = [f"node {key} code L{first}-{last}", f"read: Read {path} offset={first} limit={last - first + 1}"]
-        check(f"TS intake: {key} spans L{first}-{last}", p.stdout.splitlines()[:2] == want, p.stdout + p.stderr)
-    p = tool("docs_graph.py", "around", "src/shapes.ts#broken", cwd=root)
-    check("TS intake: a damaged declaration beside good ones is not a symbol", p.returncode == 0 and "symbol not found" in p.stdout.splitlines()[0], p.stdout + p.stderr)
-    result = tool("notes.py", "extract", "--write", cwd=root)
-    check("TS extraction writes all three stores", result.returncode == 0 and "wrote 3 .note files" in result.stdout, result.stdout + result.stderr)
-    check("TS strip keeps every undocumented byte", shapes.read_bytes() == TS_SHAPES_STRIPPED.encode() and dts.read_bytes() == TS_DTS_STRIPPED.encode() and tsx.read_bytes() == TS_TSX_STRIPPED.encode())
-    notes = tool("notes.py", "query", "--all", cwd=root)
-    for key, body in [("src/shapes.ts", "ts file note"), ("src/shapes.ts#Config", "iface note"), ("src/shapes.ts#Base.concrete", "method note"),
-                      ("src/shapes.ts#parse", "overload note"), ("src/shapes.ts#tolerant", "ts body damage"), ("src/types.d.ts#ext", "dts note"), ("src/comp.tsx#Badge", "tsx note")]:
-        check(f"TS note under {key}", f"=== {key} ===\n{body}\n" in notes.stdout, notes.stdout + notes.stderr)
-    check("TS marker on a damaged declaration attaches to nothing", "unreadable ts" not in notes.stdout, notes.stdout + notes.stderr)
-    stale = tool("notes.py", "stale", cwd=root)
-    check("TS stale reports only the damaged declaration's lines", "PARTIAL src/shapes.ts\n        unparsed lines, no keys there: 47-49\n" in stale.stdout, stale.stdout + stale.stderr)
-    hub = root / "docs" / NOTES
-    before = [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")]
-    script = (tmp / "no_ts.py").resolve()
-    script.write_text(NO_TS, encoding="utf-8")
-    done = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", str(script), str(TOOLS), "stale"], root)
-    check("TS missing grammar refuses the run and touches nothing", done.returncode != 0 and "its grammar does not import" in done.stderr and [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before, done.stdout + done.stderr)
-
-
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
-        "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
-# Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
+LEGS = ("time_bounds", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
+        "doc_writers", "docs_drift_orphan", "docs_landed", "one_line_refresh", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
+        "docs_show", "owed", "derived_landing", "docs_drift_leak", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
+# Legs build their own `tmp / <name>` dirs: each runs as a `--leg <name>` child.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
 
@@ -5219,7 +3994,7 @@ def _leg_call(name: str, tmp: Path) -> None:
 
 
 class LegPool:
-    """Runs LEGS as child interpreters, `jobs` at a time. Each child gets its own copy of the scratch HOME (legs write the routing log, registries and hooks under it), the env as it is at construction (the main sequence sets and deletes variables later), and reports its failures as JSON."""
+    """Runs LEGS as child interpreters, `jobs` at a time. Each child gets its own copy of the scratch HOME (legs write the routing log, registries and hooks under it), the env as it is at construction, and reports its failures as JSON."""
 
     def __init__(self, tmp: Path, home: Path, jobs: int):
         from concurrent.futures import ThreadPoolExecutor
@@ -5296,7 +4071,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-v", "--verbose", action="store_true", help="echo each command")
-    ap.add_argument("--keep", action="store_true", help="leave the temp project in place")
+    ap.add_argument("--keep", action="store_true", help="leave the temp directory in place")
     ap.add_argument("-j", "--jobs", type=int, default=DEFAULT_JOBS, help="legs run concurrently (default %(default)s)")
     ap.add_argument("--leg", choices=LEGS, help=argparse.SUPPRESS)  # child mode: run one leg of LEGS in --tmp, write its failures to --result
     ap.add_argument("--tmp", type=Path, help=argparse.SUPPRESS)
@@ -5312,8 +4087,6 @@ def main() -> int:
 
     sweep_stale(Path(tempfile.gettempdir()))
     tmp = Path(tempfile.mkdtemp(prefix=TMP_PREFIX))
-    root = tmp / "proj"
-    root.mkdir()
     pool = None
     try:
         # The shim execs the plugin launcher in $HOME/.agent-pm-kit, which a session start fills. A throwaway home filled the same way keeps the gate runnable here and the real home untouched.
@@ -5322,255 +4095,15 @@ def main() -> int:
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
         run(["node", str(TOOLS.parents[2] / "hooks" / "bootstrap.mjs"), "--platform", "claude"], tmp, check=True)
         pool = LegPool(tmp, home, args.jobs)
-        new_project(root)
-        (root / "src" / "demo" / "thing.py").write_text(SOURCE, encoding="utf-8")
-        (root / "src" / "demo" / "cli.py").write_text(TOOL_SOURCE, encoding="utf-8")
-
-        print("\ninstall")
-        out = tool("git_hooks.py", "--init", cwd=root).stdout
-        hook = root / ".git" / "hooks" / "pre-commit"
-        text = hook.read_text(encoding="utf-8")
-        check("a new repo gets a shell hook holding the marked block",
-              text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and text.endswith(f"{END_LINE}\n"), text)
-        # Not a copy, and no exec: exec ends the hook, so whatever another tool appends after it never runs.
-        check("the block calls the launcher and never execs", LAUNCH_LINE in text and "exec" not in text, text)
-        # A fresh project has no reason to ignore a directory it has never seen, and the notes
-        # tree is the agent-facing half in full -- committing it defeats the entire mechanism.
-        check("the private corpus is gitignored", run(["git", "check-ignore", "-q", f"docs/{PRIVATE}/x"], root).returncode == 0, out)
-        check("state reports ok", "ok" in tool("git_hooks.py", cwd=root).stdout)
-
-        print("\nthe gate")
-        run(["git", "add", "-A"], root, check=True)
-        commit = run(["git", "commit", "-m", "with notes"], root)
-        check("a commit carrying an unextracted note is refused", commit.returncode != 0)
-        check("HEAD did not move", run(["git", "log", "--oneline"], root).returncode != 0)
-        amend = run(["git", "commit", "-a", "-m", "via -a"], root)
-        check("`git commit -a` is refused too", amend.returncode != 0)
-        bypass = run(["git", "commit", "-m", "bypass", "--no-verify"], root)
-        check("`--no-verify` bypasses, as documented", bypass.returncode == 0)
-        run(["git", "reset", "-q", "--hard", "HEAD~1"], root)
-        (root / "src" / "demo" / "thing.py").write_text(SOURCE, encoding="utf-8")
-        (root / "src" / "demo" / "cli.py").write_text(TOOL_SOURCE, encoding="utf-8")
-
-        print("\nextraction")
-        extract = tool("notes.py", "extract", cwd=root)
-        seen = sum(1 for line in extract.stdout.splitlines() if line.startswith("append"))
-        # Every marker, not just the first in each docstring: reading only the first left the
-        # rest inside its text as a literal `@@`, and 9 of 25 notes were lost that way.
-        check("every marker in a docstring is seen", seen == 9, f"saw {seen} of 9\n{extract.stdout}")
-        written = tool("notes.py", "extract", "--write", cwd=root)
-        check("extraction writes", written.returncode == 0 and "wrote 2 .note files" in written.stdout, written.stdout + written.stderr)
-
-        note_dir = root / "docs" / NOTES / "src" / "demo"
-        note_path = note_dir / "thing.py.note"
-        check("the tree mirrors the repository", note_path.is_file() and (note_dir / "cli.py.note").is_file(),
-              str(list((root / "docs").rglob("*"))))
-        note = note_path.read_text(encoding="utf-8") if note_path.is_file() else ""
-        # Every kind of symbol keys its note under its own heading, in source order; two markers in one docstring are one note.
-        check("every symbol kind keys its note, in source order", note == (
-            "## <module>\nmodule-level note: measured 41.2 ms on the reference host\n\n"
-            "## WINDOW\nattribute note\n\n"
-            "## widen\nfirst note about widen\n\nsecond note about widen\n\n"
-            "## _private\na note on a private symbol\n\n"
-            "## Reader.read\na note on a method\n\n"
-            "## Reader.size\na note on a property\n\n"
-            "## Config.flag\na note on a defaulted field\n"), note)
-        check("the store holds notes only, no code", "def " not in note and "return" not in note, note)
-
-        source = (root / "src" / "demo" / "thing.py").read_text(encoding="utf-8")
-        check("the source keeps its human docstrings", "Return the widened value." in source)
-        check("the source keeps no notes", "@@" not in source, source)
-        tool_src = (root / "src" / "demo" / "cli.py").read_text(encoding="utf-8")
-        # The strip removes the note's lines; the declaration sits after it and must survive,
-        # or a tool silently loses the one line that says whether running it is safe.
-        check("a tool's `Default:` survives the strip", "Default: dry-run" in tool_src, tool_src)
-        check("the inventory still passes",
-              tool("tool_inventory.py", "--check", cwd=root).returncode == 0)
-
-        print("\nafter extraction")
-        check("nothing is pending", tool("notes.py", "pending", cwd=root).returncode == 0)
-        run(["git", "add", "-A"], root, check=True)
-        clean = run(["git", "commit", "-m", "clean"], root)
-        check("a commit without notes is allowed", clean.returncode == 0,
-              clean.stdout + clean.stderr)
-        tracked = run(["git", "ls-files"], root).stdout.split()
-        check("the notes tree is not tracked",
-              not any(t.startswith("docs/") for t in tracked), str(tracked))
-        grep = run(["git", "grep", "-q", "module-level note", "HEAD"], root)
-        check("no note text reached the repository", grep.returncode != 0)
-
-        pre_commit_leak_leg(root)
-        java_leg(root)
-        rust_leg(root)
-
-        print("\nthe instruction file's flags")
-        # Two ways to name a flag that no tool has, and only one of them is drift: the entry
-        # for `cli.py` claims `--imaginary`, while the preamble quotes ripgrep's own `--files`.
-        # A check that cannot tell them apart reports the whole document and gets switched off.
-        (root / "CLAUDE.md").write_text(
-            "# Demo\n\n## Script inventory\n\n"
-            "Search it first (`rg --hidden --files scripts`) before writing a command.\n\n"
-            "- `cli.py` - demo tool. `--execute` runs it; `--imaginary` narrows it.\n\n"
-            "`--gone` was deleted in stage 2 and must not come back.\n\n"
-            "## Something else\n\n`--elsewhere` belongs to pytest, not to a tool.\n",
-            encoding="utf-8")
-        drift = tool("tool_inventory.py", "--check", cwd=root)
-        check("a flag no tool defines is reported", "--imaginary" in drift.stdout, drift.stdout)
-        check("it exits 1 so a gate can use it", drift.returncode == 1, drift.stdout)
-        check("a flag the tool really has is not reported",
-              "--execute" not in drift.stdout, drift.stdout)
-        check("another command's flag is not read as a claim",
-              "--files" not in drift.stdout, drift.stdout)
-        check("a flag the prose says was deleted is believed",
-              "--gone" not in drift.stdout, drift.stdout)
-        check("a flag outside the inventory section is out of scope",
-              "--elsewhere" not in drift.stdout, drift.stdout)
-        staged_drift = tool("tool_inventory.py", "--check", "--staged", cwd=root)
-        check("--staged skips the document entirely",
-              "--imaginary" not in staged_drift.stdout, staged_drift.stdout)
-        # The dangling check also reads the root CLAUDE.md, a path outside docs/: every per-path
-        # helper it reaches must take such a path, or drift dies and the Stop gate goes silent.
-        root_drift = tool("docs_drift.py", cwd=root)
-        check("docs_drift runs with a root CLAUDE.md present",
-              "Traceback" not in root_drift.stderr, root_drift.stderr[-600:])
-        (root / "CLAUDE.md").unlink()
-
-        print("\nwhat counts as source")
-        # Name rules alone swept gitignored data: 212 of 223 inventoried "tools" on one repo were copies under `private/`.
-        with (root / ".gitignore").open("a", encoding="utf-8") as ignore:
-            ignore.write("\nprivate/\n.agents/\n")
-        tool_text = TOOL_SOURCE.replace("@@ a trap about this tool\n\n", "")
-        for rel in ("private/run-01/copy.py", ".agents/skills/query/probe.py"):
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text(tool_text, encoding="utf-8")
-        listed = tool("tool_inventory.py", "--json", cwd=root)
-        paths = [row["path"] for row in json.loads(listed.stdout or "[]")]
-        check("gitignored data is not inventoried", not any(p.startswith("private/") for p in paths), str(paths))
-        check("an ignored .agents/skills tree still is", ".agents/skills/query/probe.py" in paths, str(paths) + listed.stderr)
-        sys.path.insert(0, str(TOOLS))
-        from _project import code_files, git_checkout
-        from _lang import source_suffixes
-        py_side = sorted(p.relative_to(root).as_posix() for p in code_files(root, suffixes=source_suffixes()))
-        js = run(["node", str(TOOLS.parent / "hooks" / "notes-stop.mjs"), "--code-files", str(root)], root)
-        js_side = sorted(json.loads(js.stdout or "null") or [])
-        check("the hook's walker agrees with code_files", py_side == js_side, f"py {py_side}\njs {js_side}\n{js.stderr}")
-        # The probe must be able to see the difference: outside git (no .git at all) the name-rule walk sweeps it.
-        bare = tmp / "bare"
-        (bare / "private" / "run-01").mkdir(parents=True)
-        (bare / "private" / "run-01" / "copy.py").write_text(tool_text, encoding="utf-8")
-        os.environ["GIT_DIR"] = str(tmp / "no-such-git-dir")
-        try:
-            outside = [p.relative_to(bare).as_posix() for p in code_files(bare)]
-        finally:
-            del os.environ["GIT_DIR"]
-        check("outside git the data copy would be swept", "private/run-01/copy.py" in outside, str(outside))
-        shutil.rmtree(root / "private")
-        shutil.rmtree(root / ".agents")
-
-        print("\na checkout git cannot read is an error, not a walk")
-        # .git points nowhere: git refuses it, so the walk must not stand in for git (it would find lib.rs).
-        broken = tmp / "broken"
-        broken.mkdir()
-        (broken / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
-        (broken / "lib.rs").write_text("fn main() {}\n", encoding="utf-8")
-        try:
-            found = code_files(broken, suffixes=(".rs",))
-            outcome = f"walked {[p.name for p in found]}"
-        except SystemExit as e:
-            outcome = f"raised: {e}"
-        check("code_files raises on a .git git cannot read", outcome.startswith("raised"), outcome)
-        try:
-            outcome = f"answered {git_checkout(broken, 'ls-files')!r}"
-        except SystemExit as e:
-            outcome = f"raised: {e}"
-        check("git_checkout raises on the same checkout", outcome.startswith("raised"), outcome)
-        hooked = run(["node", str(TOOLS.parent / "hooks" / "notes-stop.mjs"), "--code-files", str(broken)], broken)
-        check("the hook's walker refuses it too", hooked.returncode != 0 and "git cannot read" in hooked.stderr,
-              f"rc {hooked.returncode}\n{hooked.stdout}{hooked.stderr}")
-
-        print("\nforeign hook: the block joins it, in the same file")
-        # Another tool's shell hook ending in `exit`: the block goes above that exit, or it never runs.
-        foreign = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n"
-        hook.write_text(foreign, encoding="utf-8", newline="\n")
-        check("a foreign hook is reported", "foreign" in tool("git_hooks.py", cwd=root).stdout)
-        check("--init adds the block to it", tool("git_hooks.py", "--init", cwd=root).returncode == 0
-              and "ok" in tool("git_hooks.py", cwd=root).stdout)
-        grown = hook.read_text(encoding="utf-8")
-        check("both kept: the foreign body, then the block, then its exit",
-              grown.startswith("#!/bin/sh\necho ran > foreign.log\n\n" + BEGIN_LINE + "\n")
-              and grown.endswith("\n" + END_LINE + "\nexit ${FOREIGN_RC:-0}\n"), grown)
-        (root / "src" / "demo" / "thing.py").write_text("x = 1\n", encoding="utf-8")  # no marker: the gate passes
-        run(["git", "add", "src"], root, check=True)
-        os.environ["FOREIGN_RC"] = "3"
-        try:
-            failed = run(["git", "commit", "-q", "-m", "foreign fails"], root)
-        finally:
-            del os.environ["FOREIGN_RC"]
-        check("a failing foreign hook blocks the commit", failed.returncode != 0 and (root / "foreign.log").is_file())
-        (root / "foreign.log").unlink(missing_ok=True)
-        passed = run(["git", "commit", "-q", "-m", "both pass"], root)
-        check("both pass -> the commit lands, the foreign hook ran", passed.returncode == 0 and (root / "foreign.log").is_file(), passed.stderr)
-        (root / "foreign.log").unlink(missing_ok=True)
-
-        print("\nthe block's own gate")
-        marked = root / "src" / "demo" / "marked.py"
-        marked.write_text(SOURCE, encoding="utf-8")  # unextracted markers: the block's gate refuses; the foreign hook passes
-        run(["git", "add", "src/demo/marked.py"], root, check=True)
-        gate = run(["git", "commit", "-q", "-m", "block fails"], root)
-        check("a failing block stops the commit although the foreign hook passes",
-              gate.returncode != 0 and (root / "foreign.log").is_file(), gate.stdout + gate.stderr)
-        run(["git", "reset", "-q", "--", "src/demo/marked.py"], root, check=True)
-        marked.unlink()
-        (root / "foreign.log").unlink(missing_ok=True)
-
-        before = hook.read_bytes()
-        check("--init again changes nothing", tool("git_hooks.py", "--init", cwd=root).returncode == 0 and hook.read_bytes() == before)
-        hook.write_bytes(before.replace(LAUNCH_LINE.encode(), (LAUNCH_LINE + " # edited").encode()))
-        check("an edited block is reported stale", "stale" in tool("git_hooks.py", cwd=root).stdout)
-        check("--init rewrites the block to its shipped text",
-              tool("git_hooks.py", "--init", cwd=root).returncode == 0 and hook.read_bytes() == before)
-        check("--uninstall leaves the foreign hook byte for byte", tool("git_hooks.py", "--uninstall", cwd=root).returncode == 0
-              and hook.read_bytes() == foreign.encode())
-        check("--uninstall refuses a hook without the block", tool("git_hooks.py", "--uninstall", cwd=root).returncode != 0
-              and hook.read_bytes() == foreign.encode())
-        python_hook = "#!/usr/bin/env python3\nprint('not ours')\n"
-        hook.write_text(python_hook, encoding="utf-8", newline="\n")
-        refused = tool("git_hooks.py", "--init", cwd=root)
-        check("a non-shell pre-commit is refused and left alone",
-              refused.returncode != 0 and "refusing" in refused.stdout and hook.read_text(encoding="utf-8") == python_hook,
-              refused.stdout + refused.stderr)
-
-        print("\nforeign hook with no exit")
-        # Its last command's status is the hook's status. Appended after it, the block must keep that status or the failure passes.
-        implicit = '#!/bin/sh\necho ran > foreign.log\n[ "${FOREIGN_RC:-0}" -eq 0 ]\n'
-        hook.write_text(implicit, encoding="utf-8", newline="\n")
-        tool("git_hooks.py", "--init", cwd=root)
-        (root / "src" / "demo" / "implicit.py").write_text("z = 3\n", encoding="utf-8")
-        run(["git", "add", "src/demo/implicit.py"], root, check=True)
-        os.environ["FOREIGN_RC"] = "3"
-        try:
-            implicit_fail = run(["git", "commit", "-q", "-m", "implicit fails"], root)
-        finally:
-            del os.environ["FOREIGN_RC"]
-        check("a failing hook with no exit still blocks the commit", implicit_fail.returncode != 0)
-        implicit_pass = run(["git", "commit", "-q", "-m", "implicit passes"], root)
-        check("and the commit lands when it passes", implicit_pass.returncode == 0, implicit_pass.stderr)
-        check("--uninstall returns that hook byte for byte",
-              tool("git_hooks.py", "--uninstall", cwd=root).returncode == 0 and hook.read_text(encoding="utf-8") == implicit)
-        tool("git_hooks.py", "--init", cwd=root)
-        (root / ".git" / "info" / "exclude").write_text("", encoding="utf-8")  # --init's ignore line lives there
-        check("an unignored notes tree is reported as leaky",
-              "leaky" in tool("git_hooks.py", cwd=root).stdout)
-
         pool.finish()
     except subprocess.TimeoutExpired as e:
-        FAILURES.append(hung("main sequence", e))
+        FAILURES.append(hung("setup", e))
         pool and pool.finish()  # the legs' verdicts still count
     finally:
         if pool:
             pool.pool.shutdown(wait=True, cancel_futures=True)  # children still running would lose their tmp
         if args.keep:
-            print(f"\nkept: {root}")
+            print(f"\nkept: {tmp}")
         else:
             remove_tree(tmp)
 

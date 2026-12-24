@@ -7,7 +7,7 @@ description: 'How a project''s `docs/` corpus is organised and kept honest: the 
 
 The corpus is split by **how content decays**, not by topic: a fact goes where it stops being re-derived, has **one** home, and everywhere else carries a pointer.
 
-**Prose in this corpus is unwrapped: one paragraph, one line.** A manual break can silently break a line-scoped tool (`stale-symbol`, below, is a measured case). Applies to every file under `docs/`. Exempt: code blocks, tables, frontmatter.
+**Prose in this corpus is unwrapped: one paragraph, one line.** A manual break can silently break a line-scoped tool (grep, a diff). Applies to every file under `docs/`. Exempt: code blocks, tables, frontmatter.
 
 ## Visibility = location
 
@@ -48,7 +48,7 @@ The directory says what a document is *about*, and where it already says what it
 
 - **One topic, one directory, whatever the file count** -- else a later move rewrites every reference.
 - **Evidence lives beside the plan or module that produced it**: `plan/<repo path>/evidence/`, `reference/<repo path>/evidence/`. No top-level evidence directory.
-- **The first level of `docs/.agent/` is fixed** -- `README.md`, the directories in the tree below, and the tool dotfiles (`.index.json`, `.external-roots`, `.public-denylist`), nothing else. A new subject joins the section for how its content decays.
+- **The first level of `docs/.agent/` is fixed** -- `README.md`, the directories in the tree below, and the tool dotfiles (`.external-roots`, `.public-denylist`), nothing else. A new subject joins the section for how its content decays.
 - **A working set's caveats travel with the working set**, at the head of the file -- never only in `CLAUDE.md`.
 
 ## Frontmatter: what cannot be derived, and nothing else
@@ -70,7 +70,7 @@ relations:                  # typed edges to other docs; the one list field
 
 Written `kind` (working sets): `plan` / `evidence` (numbers from an actual run) / `state` (the current mainline) / `reference`, or any of the location kinds where a working-set file serves that purpose. One value, not a list: mixed *content* is not mixed *purpose*.
 
-**`one_line` is required everywhere, `kind` only where the location states none; the rest only where they apply.** Never hand-type a derivable field: dates, links, section ids, code citations come from `docs_index.py`; directory listings, between `<!-- index:begin -->`/`<!-- index:end -->`, from `docs_readme.py`.
+**`one_line` is required everywhere, `kind` only where the location states none; the rest only where they apply.** Never hand-type a derivable field: dates, links, section ids and code citations are read from the files by the tools; directory listings, between `<!-- index:begin -->`/`<!-- index:end -->`, from `docs_readme.py`.
 
 **Flat scalars (except `relations`); the body must read correctly with the whole block stripped.** Frontmatter locates a document, never explains one.
 
@@ -107,7 +107,7 @@ docs/
 
 Links to a file in the corpus are written relative to the file that contains them. A name outside the corpus (another repo, the harness memory, the skills directory) resolves only through a declared external root, root-relative: `project-docs/SKILL.md`, never a bare `SKILL.md`, as a link or in backticks. Roots are declared once per corpus in `docs/.agent/.external-roots` (one directory per line, relative to the project root or absolute; `#` = comment) or for one run with `docs_drift.py --external-root DIR`; `docs_links.py check` reads the same file: a cited code path absent from the code root but present under a declared root is not reported. No shorthand: `state/x.md` written from another directory is a dangling name.
 
-**Own docs.** A project's own, human-maintained documentation system (a docs site such as mkdocs or Docusaurus, an ADR folder, a wiki export) is not our corpus and is never migrated. Declared by location: an `.external-roots` line naming a directory inside `docs/` (`docs/site`, or `docs` for every public doc) makes it an own-docs root (`_project.own_roots`); a line at or inside `docs/.agent` is a `dangling` finding. Its files are read-only for every tool: drift does not walk or judge them, the graph has no node for them, `docs_move` / `docs_frontmatter` refuse them and never rewrite them, and migration 0.1.18 neither counts them as a hybrid layout nor moves them. They stay citable: root-relative like any external root, or by a relative link that lands on one of their files. Our items, ledger and notes stay in `docs/.agent` beside it. An agent-written corpus in public `docs/` is ours and is not declared.
+**Own docs.** A project's own, human-maintained documentation system (a docs site such as mkdocs or Docusaurus, an ADR folder, a wiki export) is not our corpus and is never moved or rewritten. Declared by location: an `.external-roots` line naming a directory inside `docs/` (`docs/site`, or `docs` for every public doc) makes it an own-docs root (`_project.own_roots`); a line at or inside `docs/.agent` is a `dangling` finding. Its files are read-only for every tool: drift does not walk or judge them, the graph has no node for them, `docs_move` / `docs_frontmatter` refuse them and never rewrite them. They stay citable: root-relative like any external root, or by a relative link that lands on one of their files. Our items, ledger and notes stay in `docs/.agent` beside it. An agent-written corpus in public `docs/` is ours and is not declared.
 
 ### Code citations
 
@@ -133,7 +133,6 @@ uv run $T/paper.py fetch 2501.12345 --slug my-paper-slug   # e-print -> docs/.ag
 uv run $T/paper.py outline <paper>                 # section tree, \input order, with labels
 uv run $T/paper.py tables  <paper> --captions      # every table/figure/algorithm float
 uv run $T/paper.py figures <paper> --extract       # tier 2 text, or render for tier 3
-uv run $T/docs_index.py            # the single extractor -> docs/.agent/.index.json
 uv run $T/docs_drift.py            # what the docs claim vs what is true (read-only)
 uv run $T/docs_links.py check      # doc -> code citations vs git (--since BASE, --json); `affirm DOC` sets code_at
 uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
@@ -148,24 +147,23 @@ uv run $T/docs_split.py            # cut one document into a file per section
 uv run $T/docs_renumber.py         # renumber a section id + classify every mention
 uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags; --skill DIR rewrites a `.agents/skills/<name>/SKILL.md` listing + description)
 uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
-uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; exits 1 on failure
+uv run $T/selftest.py              # docs, graph and state tools in throwaway projects; exits 1 on failure
 ```
 
-Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
+Everything is read-only without `--write` (`docs_drift.py` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
 
 For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_landed.py`): [references/tools.md](references/tools.md).
 
 - `docs_state.py`: the state store (ledger, `show`, `rec`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
 
-- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `kind`, `one-line`, `archive-mirror`, `data-table`, `generated-stale`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
+- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `graph`, `kind`, `one-line`, `archive-mirror`, `data-table`, `generated-stale`, `paper-source` (`--only` selects, `--quiet` counts). Also scans `CLAUDE.md`.
   - `paper-source`: a live paper-study document (derived or written kind) whose directory holds no `source/*.tex` and no PDF; a paper with no e-print declares `no-source:` in its directory README.
-  - `--source-root DIR` (repeatable): a package root the corpus cites as its own, else its symbols read as deleted code. `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling` (the file also feeds `docs_links.py check`). Keep the two apart. Documents under `archive/` are exempt from `stale-symbol`, `dangling`, `duplicate-id`, `kind`, `one-line`, `orphan` and `uncovered` (links into them still resolve); documents in an `evidence/` dir from `uncovered` only (found through the doc citing them: one nothing cites is still an `orphan`).
+  - `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling` (the file also feeds `docs_links.py check`). Code citations are judged by `docs_links.py check`, not here; a bare backticked name without a path is judged by nothing. Documents under `archive/` are exempt from `dangling`, `duplicate-id`, `kind`, `one-line`, `orphan` and `uncovered` (links into them still resolve); documents in an `evidence/` dir from `uncovered` only (found through the doc citing them: one nothing cites is still an `orphan`).
   - `kind`: a private doc whose written `kind` restates or contradicts its path, or is outside the vocabulary (retired names `archive`, `run-evidence`, `working-state` included), or whose `status` is outside `live`/`superseded`/`unknown` (`stale` -> move to `archive/`). Not judged under `archive/`: an archived doc keeps its kind and status as history.
   - `one-line`: a `one_line` over `ONE_LINE_MAX_WORDS` (the limit `docs_frontmatter.py` refuses on write). Existing ones sit in the baseline; fix one when its doc is touched.
   - `archive-mirror`: a doc under `archive/` outside `legacy/` whose first path part is not a live top-level dir (`report`, `plan`, `papers`, `reference`).
   - `data-table`: a table outside `data:` markers whose body cells (first column excluded) are >= 50 % numbers (`DATA_TABLE_SHARE`, derivation in its docstring). Existing ones sit in the baseline; a new one is reported like any drift finding ([references/adopting.md](references/adopting.md)). Fix: data file + command, then `docs_data.py`.
   - `generated-stale`: an `index:` or `data:` block whose regeneration (the tools' own render, in-process) differs from the doc; a `data:` block `docs_data.py` refuses is its own finding. Archive exempt. Fix: `docs_readme.py --write` / `docs_data.py --write`; no hook auto-writes.
-  - `stale-symbol` is **a list to read, not a number to drive to zero** (telemetry keys, third-party APIs). ! Line-scoped: reads only lines containing `.py`, so **a reflow that moves a symbol off its line drops it silently**; never quote a `stale-symbol` delta across a reflowed edit.
   - `orphan` counts a *directory* reference; a document naming itself doesn't count.
 - `docs_graph.py candidates` nominates a live doc for a split by `size` (more than one `Read` takes: over 2000 lines or ~100 KB) and by `growth` (bytes added since its `one_line` took its current value, git of the repo holding it, threshold measured; derivations in `candidates()`); a doc whose history starts with its current `one_line`, or never committed, is listed `unmeasurable`. The `one_line` wording is never a signal. The judgement is the agent's: does the `one_line` still state the whole content, and is there a seam.
 - Write-time `one_line` check: the notes-stop hook (opted-in projects; when, see [starting or adopting a project](references/adopting.md)) reminds once per change, never blocks, when a turn created a doc, added a `##`/`###` heading to one, or added a top-level `def`/`class` to a Python module with a docstring: rewrite the `one_line` (docstring first line) or split at a seam while the content is in context. Snapshot under `oneLine` in `docs/.agent/.drift-state`; the first run seeds it silently.
@@ -177,6 +175,8 @@ For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_land
 - `docs_readme.py` never touches prose outside the markers; a README with no markers is skipped and reported. A child with no frontmatter is listed as a gap.
 
 Before starting or adopting a project: [references/adopting.md](references/adopting.md).
+
+Before migrating a legacy doc (`migration: incremental`, a `legacy` mark in a listing): [references/incremental-migration.md](references/incremental-migration.md).
 
 Before writing or changing a runnable tool, or turning repeated commands into a script: [references/tools.md](references/tools.md).
 

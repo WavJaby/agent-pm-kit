@@ -100,7 +100,7 @@ private static final int MAX_RETRIES = 3;
 - Collision: generic arguments are added to the colliding members (`Foo<u32>.new`); then each `cfg` is appended (`Type.name[cfg(unix)]`; several: `[cfg(all(a,b))]`). Still equal: refused, naming both lines. Never an ordinal.
 - Not keyed: macro invocations, `use`, items inside a function body, tuple-struct fields, fields of a struct-like variant, bodiless `mod m;`, anything inside an ERROR range.
 - Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <path>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
-- Every key shape of every backend is citable (`_project._SYMBOL`; selftest `citation_keys_leg`): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
+- Every key shape of every backend is citable (`_project._SYMBOL`; `tests/cli/test_languages.mjs`, citations): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
 
 ### JavaScript (`.js`, `.mjs`, `.cjs`; `tools/_lang_js.py`, full rules in its module docstring)
 
@@ -192,18 +192,9 @@ uv run $N ok [--all | key...] --write           # affirm: the code moved, the no
 uv run $N drop <key>... --write
 uv run $N move <old> <new> --write              # --stdin: OLD NEW pairs, one per line
 uv run $N rehome <old> <new> --write            # a .note file or a subtree
-uv run $N migrate-store [--json] [--write]      # retired stub tree -> .note files; stubs stay
 ```
 
 Everything is read-only without `--write`. `--package` (top level: a repo-relative path such as `src/pkg`, `src/main/java/com/x`, or `@code/src/pkg`) is needed only by `query <substring>`, and only where no unambiguous default exists (`Backend.default_package`).
-
-## Migration `0.1.19_notes_store`
-
-A project whose notes tree still holds `.pyi` or `.java` stub files is pending (`plugins/agent-pm-kit/migrations/0.1.19_notes_store.py`). The migration copies the tree aside, runs `migrate-store --json` for the expected notes, runs `migrate-store --write`, requires `query --all` to list exactly the expected notes, then deletes the stubs and the directories they empty. Any failure restores the copy and raises. A `.note` file written before it runs is merged; a name both hold with different text is refused: merge by hand, then rerun. Until it runs, notes held only in stubs are invisible to `notes.py` and the hooks.
-
-## Migration `0.1.20_note_keys`
-
-A project whose `.notes-hashes.json` or index still holds dotted keys (`src.a.b.f`) is pending. The migration reads old -> new off the `.note` files (which name symbols only and stay as they are) and rewrites both files; a digest of no stored note is dropped. Until it runs, `notes.py` refuses `stale` and every write, so no old digest is lost; `query`, `pending` (the commit gate) and a dry `extract` work.
 
 ## Languages
 
@@ -215,4 +206,4 @@ A project whose `.notes-hashes.json` or index still holds dotted keys (`src.a.b.
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.
 - `skip(path)`, `default_package(repo)`, `declared` (trailing `Key:` lines another tool owns).
 
-A new language: `tools/_lang_<name>.py`; one row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a selftest leg in `tools/selftest.py`.
+A new language: `tools/_lang_<name>.py`; one row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a case in `plugins/agent-pm-kit/tests/cli/test_languages.mjs`.

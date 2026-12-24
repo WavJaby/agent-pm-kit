@@ -36,14 +36,12 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from _project import HEADING_DECOR, HEADING_HASHES, INDEX as INDEX_REL, SECTION_ID_BODY, SECTION_ID_END, instruction_files, read_doc, repo_root, write_doc
+from _project import SECTION_HEAD, instruction_files, read_doc, repo_root, write_doc
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
 # Same reach as docs_move.py: a gate manifest or a script comment naming an id is a reference.
 SCAN = ("docs", "scripts")
-# group 1 is the heading prefix, kept so a rewrite puts the new id back under the same heading.
-SECTION_ID = re.compile(rf"^({HEADING_HASHES}{HEADING_DECOR})({SECTION_ID_BODY}){SECTION_ID_END}")
 
 
 def _files() -> list[Path]:
@@ -53,11 +51,8 @@ def _files() -> list[Path]:
         if target.is_file():
             out.append(target)
         elif target.is_dir():
-            # `.index.json` is derived from the corpus by query/docs_index.py -- rewriting it
-            # here would put a hand-edited value where the extractor's is the only true one.
             out += [p for p in target.rglob("*")
-                    if p.is_file() and ".uv-cache" not in p.parts and p != DOCS / INDEX_REL
-                    and p.suffix in {".md", ".py", ".json", ".txt"}]
+                    if p.is_file() and ".uv-cache" not in p.parts and p.suffix in {".md", ".py", ".json", ".txt"}]
     return sorted(out)
 
 
@@ -129,20 +124,20 @@ def main() -> int:
         edits[path] = lines
         if not 1 <= line_no <= len(lines):
             raise SystemExit(f"docs/{rel} has no line {line_no}")
-        heading = SECTION_ID.match(lines[line_no - 1])
+        heading = SECTION_HEAD.match(lines[line_no - 1])
         if not heading:
             raise SystemExit(f"docs/{rel}:{line_no} is not a heading carrying a section id:\n  {lines[line_no - 1]}")
-        old = heading.group(2)
+        old = heading["id"]
         # An id that already exists in this file is not a renumbering, it is a second duplicate.
         # The resolution this ran under proposed `A2e-3` for a file that already had one.
         clash = [i for i, ln in enumerate(lines, 1)
-                 if (m := SECTION_ID.match(ln)) and m.group(2) == new and i != line_no]
+                 if (m := SECTION_HEAD.match(ln)) and m["id"] == new and i != line_no]
         if clash:
             raise SystemExit(f"docs/{rel} already uses `{new}` at line {clash[0]}; pick an unused id")
 
         before = lines[line_no - 1]
         if args.prefix:
-            lines[line_no - 1] = f"{heading.group(1)}{new} -- {before[len(heading.group(1)):]}"
+            lines[line_no - 1] = f"{heading['lead']}{new} -- {before[len(heading['lead']):]}"
         else:
             lines[line_no - 1] = before.replace(old, new, 1)
         print(f"docs/{rel}:{line_no}  `{old}` -> `{new}`")

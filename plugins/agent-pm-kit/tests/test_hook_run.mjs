@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PLUGIN, SID, currentRecord, hook, rows, withHome } from "./harness.mjs";
+import { PLUGIN, SID, hook, rows, withHome } from "./harness.mjs";
 import { loadHooksConfig, outerTimeoutSec, platformEntries, runEntry, selectEntries, translateToolMatcher } from "../lib/hook-run.ts";
 import { rulesSha } from "../lib/rules.ts";
 import { adapter as antigravityAdapter, tools as agyTools } from "../lib/platform/antigravity.ts";
@@ -189,7 +189,6 @@ function installCodexLauncher(home, state) {
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
   fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
-  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
   fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "import", installed: ["shared/roles", "worker/worker"], keep: ["shared/roles", "worker/worker"], rules_sha: rulesSha(PLUGIN), platforms: { codex: { choice: "import" } } }));
   fs.mkdirSync(path.join(state, "rules", "shared"), { recursive: true });
   fs.mkdirSync(path.join(state, "rules", "worker"), { recursive: true });
@@ -374,7 +373,6 @@ function installAgyLauncher(home, state, pluginDir = PLUGIN) {
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
   fs.writeFileSync(path.join(state, "root"), pluginDir + "\n");
-  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
   fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "import", installed: ["shared/roles", "worker/worker"], keep: ["shared/roles", "worker/worker"], rules_sha: rulesSha(PLUGIN), platforms: { antigravity: { choice: "import" } } }));
   fs.mkdirSync(path.join(state, "rules", "shared"), { recursive: true });
   fs.mkdirSync(path.join(state, "rules", "worker"), { recursive: true });

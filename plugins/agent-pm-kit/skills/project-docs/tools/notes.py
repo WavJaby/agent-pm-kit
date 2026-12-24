@@ -30,7 +30,6 @@ Notes are keyed by *qualified name*, never line number: a note must not follow t
   extract        move `@@` markers from source doc blocks into the store  (read-only unless --write)
   stale          notes whose code moved, lost or stranded                  (read-only)
   query          read notes back                                           (read-only)
-  migrate-store  one-time conversion of the retired stub tree              (read-only unless --write)
 
 Default: read-only
 """
@@ -46,7 +45,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from _lang import MODULE, Backend, Cut, Symbol, backend_for, backends, grammar_problem, is_note_key, note_key, source_suffixes
+from _lang import MODULE, Backend, Cut, Symbol, backend_for, backends, grammar_problem, note_key, source_suffixes
 from _project import CODE_PREFIX, NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, canon_path, code_files, code_key, code_root, git, git_checkout, index_key, linked_worktree, repo_root, same_repo, write_doc
 
 PROJECT = repo_root()  # the corpus root: docs/ and the notes tree live here
@@ -322,61 +321,6 @@ def _store_write(key: str, notes: dict[str, str]) -> None:
     path.write_text("\n".join(sections), encoding="utf-8", newline="\n")
     if _parse_store(path, key) != {k: v.strip("\n") for k, v in notes.items()}:
         raise SystemExit(f"{path}: read back differs from what was written; the notes are still in their previous place")
-
-
-# The retired stub tree: signatures-only skeletons whose doc blocks held the notes, parsed by the backend of the language they mirror. Read by migrate-store only.
-# stub suffix -> source suffix: picks the backend, and a stub whose source is gone still gets the `.note` name of the source it mirrored.
-_OLD_TREE = {".pyi": ".py", ".java": ".java"}
-
-
-def _old_tree_notes(path: Path, key: str) -> dict[str, str]:
-    """Notes one retired stub holds. A stub that will not parse is fatal, never "no notes": the run would drop every note in it and look clean."""
-    backend = _backend(Path(key))
-    try:
-        members = _parse(backend, path, key)
-    except Exception as exc:  # each parser raises its own types on bad syntax
-        raise SystemExit(f"{path} exists but does not parse ({exc}); repair it by hand") from exc
-    return {name: s.doc.value for name, s in members.items() if s.doc}
-
-
-def cmd_migrate_store(args: argparse.Namespace) -> int:
-    """Every retired stub's notes into its `.note` file, stranded stubs included; stubs are left for the caller (the plugin migration) to delete once the store is verified.
-
-    Walks stub files, not source modules: each is parsed by its own suffix, so a stub whose source changed language or vanished is still read.
-    A `.note` file already there (an `extract` run after the update, before the migration) is merged, never overwritten: a name both hold with different text is refused, to merge by hand. A rerun is a no-op.
-    `--json`: every note the store holds after --write, as {note key: text}; nothing else printed.
-    """
-    files = sorted(p for suffix in _OLD_TREE for p in NOTES.rglob(f"*{suffix}")) if NOTES.is_dir() else []
-    plan: dict[str, dict[str, str]] = {}
-    for stub in files:
-        key = stub.relative_to(NOTES).with_suffix(_OLD_TREE[stub.suffix]).as_posix()
-        notes = _old_tree_notes(stub, key)
-        if not notes:
-            continue
-        held = _store_read(key)
-        clash = sorted(n for n in notes.keys() & held.keys() if notes[n].strip("\n") != held[n])
-        if clash:
-            raise SystemExit(f"{_store_path(key)}: {', '.join(clash)} differ between the stub {stub.name} and the .note file; merge them by hand, then rerun")
-        plan[key] = {**{n: t.strip("\n") for n, t in notes.items()}, **held}
-    kept = [m for m in _note_paths() if m not in plan]  # .note files no stub feeds stay as they are
-    if args.json:
-        final = {n: t for m in kept for n, t in _store_read(m).items()} | {n: t for notes in plan.values() for n, t in notes.items()}
-        print(json.dumps(final, indent=1, ensure_ascii=False))
-        return 0
-    for key, notes in sorted(plan.items()):
-        print(f"{_store_path(key).relative_to(PROJECT).as_posix()}  ({len(notes)} notes)")
-        for name in _store_order(key, notes):
-            print(f"    {_symbol(name)}")
-    print(f"\n{sum(map(len, plan.values()))} notes in {len(plan)} files from {len(files)} stubs; {len(kept)} other .note file(s) kept")
-    if not args.write:
-        print("read-only; pass --write to write the .note files")
-        return 0
-    for key, notes in sorted(plan.items()):
-        _store_write(key, notes)
-    # Old-form digests stay untouched for the key migration, which runs after the stub one.
-    _publish_index() if _legacy_digests() else _write_index()
-    print("written and read back; stubs left in place")
-    return 0
 
 
 # --- @@ markers -----------------------------------------------------------------------
@@ -797,12 +741,6 @@ def _stored_digests() -> dict:
     return json.loads(HASHES.read_text(encoding="utf-8")) if HASHES.exists() else {}
 
 
-def _legacy_digests() -> bool:
-    """Digests still under the retired dotted keys (migration 0.1.20_note_keys pending): a write would prune them as digests of no note."""
-    prior = _stored_digests()
-    return not all(map(is_note_key, [*prior.get("symbols", {}), *prior.get("bodies", {})]))
-
-
 def _write_index(affirmed: set[str] | None = None) -> None:
     """Publish the derived state the fast readers use: notes by file, plus source digests.
 
@@ -1155,20 +1093,12 @@ def main() -> int:
     what.add_argument("--all", action="store_true", help="every note in the tree, source gone included; no --package")
     p_query.set_defaults(func=cmd_query, needs_package=True)
 
-    p_migrate = sub.add_parser("migrate-store", help="copy every retired stub's notes into .note files (stubs stay)")
-    p_migrate.add_argument("--write", action="store_true", help="apply; default is read-only")
-    p_migrate.add_argument("--json", action="store_true", help="print the plan as {note key: text}, nothing else")
-    p_migrate.set_defaults(func=cmd_migrate_store)
-
     args = parser.parse_args()
     if getattr(args, "checkout", None):
         CHECKOUT = Path(args.checkout).resolve()
         _check_checkout(CHECKOUT)
     elif hasattr(args, "checkout"):
         _from_cwd()
-    digest_free = args.cmd in ("query", "pending", "migrate-store") or (args.cmd == "extract" and not args.write)
-    if not digest_free and _legacy_digests():
-        raise SystemExit(f"{HASHES}: digests still under the retired dotted keys; apply migration 0.1.20_note_keys first (plugin tools/migrate.py), or this run would drop them")
     if _index_outdated():
         _publish_index()
     if getattr(args, "needs_package", False) and not getattr(args, "all", False):

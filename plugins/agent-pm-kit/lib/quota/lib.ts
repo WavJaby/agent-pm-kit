@@ -283,7 +283,7 @@ export function endAtWindowReset(entries: Policies, latest: Record<string, Pick<
   return changed;
 }
 
-/** Stop that ends at the even rate (tools/config.py --policy stop alone): stop until policy_until or until the sampler drops it from the file. */
+/** Stop that ends at the even rate (tools/config.mjs --policy stop alone): stop until policy_until or until the sampler drops it from the file. */
 export const stopEven = (pol: Policies, acct: string): boolean => pol[acct]?.policy === "stop" && pol[acct]?.policy_end === "even";
 
 /** The one writer of stop's even-rate end: the override is dropped once used7 <= the even share of its newest reading (toward the early reset in force). rows = {budget: bankRows of its newest reading}; no reading or no reset ahead -> kept. -> true when entries changed. */
@@ -526,7 +526,8 @@ export const loadUsage = async (since = 0, platform: Platform = DEFAULT_PLATFORM
 /** acct -> epoch minute -> {key: value}. */
 export type Buckets = Map<string | null, Map<number, Record<string, number>>>;
 
-function bucket(recs: Iterable<UsageRecord>, add: (r: UsageRecord) => Iterable<readonly [key: string, value: number]>): Buckets {
+/** Sums per account and minute of what add gives for each record. */
+export function bucket(recs: Iterable<UsageRecord>, add: (r: UsageRecord) => Iterable<readonly [key: string, value: number]>): Buckets {
   const out: Buckets = new Map();
   for (const r of recs) for (const [key, value] of add(r)) {
     const mine = out.get(r.acct) ?? new Map<number, Record<string, number>>(), minute = Math.floor(r.t / 60), at = mine.get(minute) ?? {};
@@ -549,7 +550,8 @@ export async function loadSpend(since = 0, platform: Platform = DEFAULT_PLATFORM
   return { spend: spendBuckets(localOnly ? recs.filter((r) => sessions.get(r.path)!.machine === LOCAL) : recs), unpriced, unread };
 }
 
-export type FreeRule = "exclude" | "include";
+/** Responses of a free model: keep = they cost no quota; exclude = left out like unpriced ones. */
+export type FreeRule = "exclude" | "keep";
 /** A response that leaves its interval out of the $/% fits: unpriced; or free while rule is exclude (the measured free band excludes 0). */
 export const fitLeftOut = (r: UsageRecord, rule: FreeRule = "exclude"): boolean => r.usd === null || (rule === "exclude" && r.fam in CODEX_FREE);
 
@@ -643,6 +645,13 @@ export const intervals = (rows: Iterable<Sample>, spend: Buckets, opts?: Interva
 export const fit = memo("fit", NUMERIC_VERSION, numeric.fit);
 export const bootBand = memo("bootBand", NUMERIC_VERSION, numeric.bootBand);
 export const ratioBand = memo("ratioBand", NUMERIC_VERSION, numeric.ratioBand);
+
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+/** Epoch s -> "MM-DD HH:MM", local time. */
+export function stamp(t: number): string {
+  const d = new Date(t * 1000);
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 /** CLI time argument: epoch seconds, or an ISO date or datetime in local time; none -> 0. */
 export function parseSince(s: string | null | undefined): number {

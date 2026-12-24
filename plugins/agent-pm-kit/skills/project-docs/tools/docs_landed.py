@@ -4,9 +4,9 @@
 # ///
 """List code-repo commits since a date that may have landed one doc item, ranked.
 
-For the migration step that turns old notes into items: a note's state can be stale against the code (work merged after the note's last line),
+An item's recorded state can be stale against the code (work merged after its last state row),
 and a landing made outside the PM leaves no ledger row, so `docs_state.py show` cannot see it. This lists candidates; the agent judges each one
-and records a real landing (`docs_state.py rec` `commits`) or a corrected `State:` line. Nothing is matched by meaning, only by names and words.
+and records a real landing (`docs_state.py rec` `commits`) or a corrected item state (`state`). Nothing is matched by meaning, only by names and words.
 Recall is not promised: a rebased landing whose branch is gone and whose message names nothing of the section stays invisible.
 
 ITEM = `<doc>#<id>`, doc docs-relative (`.agent/plan/x.md`) or bare (`plan/x.md`, read under `.agent/`). Taken from its section (heading to the
@@ -40,11 +40,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _project import (HEADING_DECOR, HEADING_HASHES, PRIVATE, SECTION_ID_BODY, SECTION_ID_END, code_root, external_root_entries, git, read_doc,  # noqa: E402
+from _project import (PRIVATE, SECTION_HEAD, code_root, external_root_entries, git, read_doc,  # noqa: E402
                       repo_root, to_host)
 
 MIN_NAME = 4  # shorter backticked spans and words (`ok`, `-n`, `x`, "fix", "the") match nearly every commit: noise, not a name
-HEADING = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 ANY_HEADING = re.compile(r"^(#{1,6})\s")
 SPAN = re.compile(r"`([^`\s]+)`")
 WORD = re.compile(r"[\w./-]+")
@@ -56,9 +55,9 @@ def section(text: str, sid: str) -> str | None:
     """The section whose heading carries `sid`, heading line included, up to the next heading of the same or a higher level; fenced blocks are kept."""
     lines = text.split("\n")
     for i, line in enumerate(lines):
-        m = HEADING.match(line)
-        if m and m.group(2) == sid:
-            level, out = len(m.group(1)), [line]
+        m = SECTION_HEAD.match(line)
+        if m and m["id"] == sid:
+            level, out = len(m["hashes"]), [line]
             for nxt in lines[i + 1:]:
                 h = ANY_HEADING.match(nxt)
                 if h and len(h.group(1)) <= level:

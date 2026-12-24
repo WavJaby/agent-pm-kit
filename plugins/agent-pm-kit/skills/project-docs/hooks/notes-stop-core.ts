@@ -56,13 +56,10 @@ const TOOLS = join(PLUGIN_ROOT, "skills", "project-docs", "tools");
 const NOTES_PY = join(TOOLS, "notes.py");
 const DRIFT_PY = join(TOOLS, "docs_drift.py");
 
-// `stale-symbol` is deliberately absent: it is a list to read, not a number to drive to zero
-// (a large residue is structural -- telemetry keys, third-party APIs, dynamic attributes), and
-// it is the only check that loads griffe, which is 2.5s against 0.95s for the others.
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
 // `module-size` / `module-data` block too (layout v3 Q3): a module doc larger than its code, or holding data, is new drift.
 const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
-                      "stale-date", "index-vs-file", "generated-stale", "data-table", "module-size", "module-data"];
+                      "stale-date", "generated-stale", "data-table", "module-size", "module-data"];
 
 // Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 
@@ -846,8 +843,8 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
 }
 
 // Called by notes-stop.mjs: hook event -> one outcome -> one rendered response.
-// `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: selftest
-// compares it with _project.code_files, so "the two walkers agree" is a gate instead of a comment.
+// `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: tests/cli/test_docs_gate.mjs
+// holds it and _project.code_files to one list, so "the two walkers agree" is a gate instead of a comment.
 // Not called at import: a test that imports this module must not wait on stdin.
 export async function main(platform: PlatformName): Promise<void> {
   if (process.argv[2] === "--code-files") {

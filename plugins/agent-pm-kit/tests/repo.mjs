@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+// Temp home + git repositories for black-box tests of the docs tools. Async where harness.mjs withHome is sync: the cases of one file run at the same time.
+import { spawn, spawnSync } from "node:child_process";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { AMBIENT, hook, loadedMs } from "./harness.mjs";
+import { tool } from "./tool.mjs";
+
+export const PRIVATE = "docs/.agent";
+export const NOTES = `${PRIVATE}/hidden-note`;
+// Slowest test alone 17 s (a shell hook ending in exit, 2026-12-25, Windows 11, 20 cpus); ends a hang, no performance gate.
+const LIMIT = loadedMs(17);
+// A session variable or a hook's git variables would redirect the tools under test.
+const DROPPED = [...AMBIENT, "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"];
+// uv keeps its cache and Pythons under the home on POSIX: a temp home would fetch the grammars again in every test.
+const uvDir = (...args) => spawnSync("uv", args, { encoding: "utf8" }).stdout?.trim();
+const UV = Object.fromEntries([["UV_CACHE_DIR", uvDir("cache", "dir")], ["UV_PYTHON_INSTALL_DIR", uvDir("python", "dir")]].filter(([, dir]) => dir));
+
+const lf = (s) => s.replaceAll("\r\n", "\n");
+
+/** Runs fn in a temp home; every path helper is relative to it. */
+export async function withRepos(fn) {
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repos-")));
+  const env = {
+    ...process.env, ...UV, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
+    GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  };
+  for (const k of DROPPED) delete env[k];
+  const at = (rel) => path.join(home, rel);
+  /** Any program, stdin closed -> { rc, out, err, all }, line ends LF. */
+  const exec = (cmd, args, { cwd = ".", extraEnv = {} } = {}) => new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd: at(cwd), env: { ...env, ...extraEnv }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const text = ["", ""];
+    [child.stdout, child.stderr].forEach((s, i) => s.setEncoding("utf8").on("data", (b) => { text[i] += b; }));
+    child.on("error", reject);
+    child.on("close", (rc) => { const [out, err] = text.map(lf); resolve({ rc, out, err, all: out + err }); });
+  });
+  const put = (rel, data) => {
+    fs.mkdirSync(path.dirname(at(rel)), { recursive: true });
+    fs.writeFileSync(at(rel), data);
+  };
+  const read = (rel) => fs.readFileSync(at(rel), "utf8");
+  const exists = (rel) => fs.existsSync(at(rel));
+  const tryGit = (cwd, ...args) => exec("git", args, { cwd });
+  const git = async (cwd, ...args) => {
+    const r = await tryGit(cwd, ...args);
+    assert.equal(r.rc, 0, `git ${args.join(" ")} (${cwd}): ${r.all}`);
+    return r.out;
+  };
+  /** tool("notes", "proj", "extract", "--write") */
+  const run = (name, cwd, ...args) => { const [cmd, ...pre] = tool(name); return exec(cmd, [...pre, ...args], { cwd }); };
+  /** As run, exit 0 required -> stdout. */
+  const ok = async (name, cwd, ...args) => {
+    const r = await run(name, cwd, ...args);
+    assert.equal(r.rc, 0, `${name} ${args.join(" ")}: ${r.all}`);
+    return r.out;
+  };
+  /** A fresh repository holding files; commit: their first commit. */
+  const repo = async (dir, files = {}, { commit = false } = {}) => {
+    fs.mkdirSync(at(dir), { recursive: true });
+    await git(dir, "init", "-q", "-b", "main", ".");
+    for (const [rel, data] of Object.entries(files)) put(`${dir}/${rel}`, data);
+    if (commit) await save(dir, "base");
+    return dir;
+  };
+  const save = async (dir, message) => { await git(dir, "add", "-A"); await git(dir, "commit", "-q", "-m", message); };
+  /** What a session start leaves in the home: the launcher the commit gate calls. */
+  const bootstrap = async () => {
+    const r = await exec(process.execPath, [hook("bootstrap.mjs"), "--platform", "claude"]);
+    assert.equal(r.rc, 0, r.all);
+  };
+  try {
+    return await fn({ home, at, exec, put, read, exists, tryGit, git, run, ok, repo, save, bootstrap });
+  } finally {
+    await fs.promises.rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); // a detached child of bootstrap may still write
+  }
+}
+
+/** Independent cases, half the cpus at a time: name -> fn(repos). */
+export function cases(suite, table) {
+  describe(suite, { concurrency: Math.max(1, os.availableParallelism() >> 1) }, () => {
+    for (const [name, fn] of Object.entries(table)) test(name, { timeout: LIMIT }, () => withRepos(fn));
+  });
+}

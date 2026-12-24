@@ -4,53 +4,50 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diff, line, summarize, wrapNote } from "../lib/pace.ts";
+import { diff, line, accountsOf, summarize, wrapNote } from "../lib/pace.ts";
 import { capSub } from "../lib/worker-caps.ts";
 import { SID, hook, withHome } from "./harness.mjs";
 
-// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
+// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...).
 const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
 const QUIET_CTX = CTX.replace("under 50 % (fixture rule)", "normal");
 const STOP = "no new worker on this account";
 const STALE = "quota reading STALE: check the usage-sample task before pacing on it";
-// quota_status line (its line()): '<acct> [<label>] <state> room <r> left <l> % time-left <t> % used5 <u> 7d reset <when> 5h reset <when>'
-const row = (acct, { label, state = "open", room = "1.00", left = "50", tl = "50", u5 = "10", r7 = "12-17 05:00", r5 = "12-11 05:40" } = {}) =>
-  `${acct}${label ? ` [${label}]` : ""} ${state} room ${room} left ${left} % time-left ${tl} % used5 ${u5} 7d reset ${r7} 5h reset ${r5}`;
+// the fields of a lib/routing/accounts.ts row the hook reads; state as quota_status words it
+const row = (acct, { label = "", state = "open", room = 1 } = {}) => {
+  const [name, t3_provider = null] = label.split(", ");
+  return { acct, name: name || null, t3_provider, room, first: state === "first", closed: state.startsWith("closed ") ? state.slice(7) : "" };
+};
 // roomMin is measure()'s cfg["route.room_min"] (shipped 0.9); summarize() alone does not set it
-const S = (ctx, q, roomMin = 0.9) => ({ ...summarize(ctx, q), roomMin });
+const S = (ctx, rows, roomMin = 0.9) => ({ ...summarize(ctx), accts: accountsOf([rows].flat()), roomMin });
 
-test("summarize: one entry per account from the quota_status line: state, room, used5, label, stale; room '-' is null", () => {
-  const q = [
-    row("0123ab", { label: "work, prov_w", room: "0.95", u5: "12" }),
-    row("4567cd", { state: "closed stale 40m", room: "0.20", u5: "100" }),
-    row("89abcd", { state: "closed stop", room: "-", left: "-", tl: "-", u5: "-", r7: "-", r5: "-" }),
-    row("eeee00000005", { state: "first" }),
-  ].join("\n");
-  const s = summarize(CTX, q);
-  assert.deepEqual(s.accts["0123ab"], { label: "work, prov_w", state: "open", closed: false, room: 0.95, stale: false, age: null, used5: "12" });
-  assert.deepEqual(s.accts["4567cd"], { label: "", state: "closed stale 40m", closed: true, room: 0.2, stale: true, age: 40, used5: "100" });
-  assert.deepEqual(s.accts["89abcd"], { label: "", state: "closed stop", closed: true, room: null, stale: false, age: null, used5: "-" });
-  assert.deepEqual(s.accts.eeee00000005, { label: "", state: "first", closed: false, room: 1, stale: false, age: null, used5: "10" });
-  assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
+test("accounts: one entry per row: state, room to 2 decimals, label, age of a stale one; no room is null", () => {
+  assert.deepEqual(accountsOf([row("0123ab", { label: "work, prov_w", room: 0.9549 }), row("4567cd", { state: "closed stale 40m", room: 0.2 }), row("89abcd", { state: "closed stop", room: null }), row("eeee00000005", { state: "first" })]), {
+    "0123ab": { label: "work, prov_w", state: "open", closed: false, room: 0.95, stale: false, age: null },
+    "4567cd": { label: "", state: "closed stale 40m", closed: true, room: 0.2, stale: true, age: 40 },
+    "89abcd": { label: "", state: "closed stop", closed: true, room: null, stale: false, age: null },
+    eeee00000005: { label: "", state: "first", closed: false, room: 1, stale: false, age: null },
+  });
+  assert.deepEqual(summarize(""), { ctx: "?", band: "context_usage gave no parent line" });
 });
 
 test("line: nothing to say -> empty output: open or first accounts at or above route.room_min, no stale reading, quiet band or bands off; no quota reading", () => {
-  const q = [row("0123ab", { room: "0.90" }), row("4567cd", { state: "first", room: "1.20" }), row("89abcd", { room: "-" })].join("\n");
+  const q = [row("0123ab", { room: 0.90 }), row("4567cd", { state: "first", room: 1.20 }), row("89abcd", { room: null })];
   assert.equal(line(S(QUIET_CTX, q)), "");
   assert.equal(line(S(QUIET_CTX.replace(" band: normal", ""), q)), ""); // bands off for this family
   assert.equal(line(S(QUIET_CTX.replace("band: normal", "band: normal (extended to 400K by the PM)"), q)), ""); // a PM extension below its K: still normal
-  assert.equal(line(S(QUIET_CTX, "")), "");
+  assert.equal(line(S(QUIET_CTX, [])), "");
 });
 
 test("line: each closed reason quota_status prints names the stop; a stale closed state also names the STALE reading", () => {
   for (const reason of ["stop", "7d full", "5h full", "5h"]) {
-    assert.equal(line(S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room: "0.50" }))), `pace: action needed\n- 4567cd closed ${reason} room 0.50: ${STOP}`, reason);
+    assert.equal(line(S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room: 0.50 }))), `pace: action needed\n- 4567cd closed ${reason} room 0.50: ${STOP}`, reason);
   }
-  assert.equal(line(S(QUIET_CTX, row("4567cd", { state: "closed stale 42m", room: "0.50" }))), `pace: action needed\n- 4567cd closed stale 42m room 0.50: ${STOP}; ${STALE}`);
+  assert.equal(line(S(QUIET_CTX, row("4567cd", { state: "closed stale 42m", room: 0.50 }))), `pace: action needed\n- 4567cd closed stale 42m room 0.50: ${STOP}; ${STALE}`);
 });
 
 test("line: a closed account is named in the band line's list with its state and no room comparison", () => {
-  assert.equal(line(S(CTX, [row("0123ab", { room: "0.95" }), row("4567cd", { state: "closed stop", room: "0.10" })].join("\n"))), [
+  assert.equal(line(S(CTX, [row("0123ab", { room: 0.95 }), row("4567cd", { state: "closed stop", room: 0.10 })])), [
     "pace: action needed",
     "- ctx 45K, band: under 50 % (fixture rule)",
     `- 4567cd closed stop room 0.10: ${STOP}`,
@@ -58,70 +55,70 @@ test("line: a closed account is named in the band line's list with its state and
 });
 
 test("line: an open account whose room is below route.room_min names the room; the config value (not 0.9) decides the line", () => {
-  const q = row("0123ab", { room: "0.85", u5: "12" });
+  const q = row("0123ab", { room: 0.85 });
   assert.equal(line(S(QUIET_CTX, q)), "pace: action needed\n- 0123ab open room 0.85: room below route.room_min 0.9: fewer workers here");
   assert.equal(line(S(QUIET_CTX, q, 0.8)), ""); // route.room_min 0.8: 0.85 is above it
-  assert.equal(line(S(QUIET_CTX, row("0123ab", { room: "0.90" }))), ""); // at the line: not below
+  assert.equal(line(S(QUIET_CTX, row("0123ab", { room: 0.90 }))), ""); // at the line: not below
 });
 
 test("diff: each closed reason announces the closing; open again names where the account came from (closed -> open, first)", () => {
   // rooms stay below route.room_min on both sides, so only the state transition speaks
-  const open = S(QUIET_CTX, row("4567cd", { room: "0.50" }));
+  const open = S(QUIET_CTX, row("4567cd", { room: 0.50 }));
   for (const reason of ["stop", "7d full", "5h full", "5h"]) {
-    assert.deepEqual(diff(open, S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room: "0.50" }))), [`CHANGE 4567cd closed ${reason}: ${STOP}`], reason);
+    assert.deepEqual(diff(open, S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room: 0.50 }))), [`CHANGE 4567cd closed ${reason}: ${STOP}`], reason);
   }
-  const closed = S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: "0.50", u5: "100" }));
-  assert.deepEqual(diff(closed, S(QUIET_CTX, row("4567cd", { room: "0.50" }))), ["CHANGE 4567cd open again (open): workers may be dispatched here"]);
-  assert.deepEqual(diff(S(QUIET_CTX, row("4567cd", { state: "closed stop", room: "0.50" })), S(QUIET_CTX, row("4567cd", { state: "first", room: "0.50" }))), ["CHANGE 4567cd open again (first): workers may be dispatched here"]);
+  const closed = S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: 0.50 }));
+  assert.deepEqual(diff(closed, S(QUIET_CTX, row("4567cd", { room: 0.50 }))), ["CHANGE 4567cd open again (open): workers may be dispatched here"]);
+  assert.deepEqual(diff(S(QUIET_CTX, row("4567cd", { state: "closed stop", room: 0.50 })), S(QUIET_CTX, row("4567cd", { state: "first", room: 0.50 }))), ["CHANGE 4567cd open again (first): workers may be dispatched here"]);
 });
 
 test("diff: a stale reading on a closed account: the closing and the STALE reading each name their transition", () => {
-  const old = S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: "0.00", u5: "100" }));
-  assert.deepEqual(diff(old, S(QUIET_CTX, row("4567cd", { state: "closed stale 40m", room: "0.00", u5: "100" }))), [`CHANGE 4567cd ${STALE}`]);
+  const old = S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: 0.00 }));
+  assert.deepEqual(diff(old, S(QUIET_CTX, row("4567cd", { state: "closed stale 40m", room: 0.00 }))), [`CHANGE 4567cd ${STALE}`]);
 });
 
 test("diff: room crossing route.room_min both ways names the crossing; staying on one side is silent; exactly at route.room_min is back", () => {
   const at = (room) => S(QUIET_CTX, row("0123ab", { room }));
-  assert.deepEqual(diff(at("0.95"), at("0.85")), ["CHANGE 0123ab room 0.85 below route.room_min 0.9: fewer workers here"]);
-  assert.deepEqual(diff(at("0.85"), at("0.80")), []); // stays below
-  assert.deepEqual(diff(at("0.85"), at("0.95")), ["CHANGE 0123ab room 0.95 back at or above route.room_min 0.9: room is back"]);
-  assert.deepEqual(diff(at("0.89"), at("0.90")), ["CHANGE 0123ab room 0.90 back at or above route.room_min 0.9: room is back"]);
-  assert.deepEqual(diff(at("0.95"), at("0.95")), []);
-  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: "0.95" }), 0.8), S(QUIET_CTX, row("0123ab", { room: "0.85" }), 0.8)), []); // config 0.8: 0.85 never crosses
+  assert.deepEqual(diff(at(0.95), at(0.85)), ["CHANGE 0123ab room 0.85 below route.room_min 0.9: fewer workers here"]);
+  assert.deepEqual(diff(at(0.85), at(0.80)), []); // stays below
+  assert.deepEqual(diff(at(0.85), at(0.95)), ["CHANGE 0123ab room 0.95 back at or above route.room_min 0.9: room is back"]);
+  assert.deepEqual(diff(at(0.89), at(0.90)), ["CHANGE 0123ab room 0.90 back at or above route.room_min 0.9: room is back"]);
+  assert.deepEqual(diff(at(0.95), at(0.95)), []);
+  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: 0.95 }), 0.8), S(QUIET_CTX, row("0123ab", { room: 0.85 }), 0.8)), []); // config 0.8: 0.85 never crosses
 });
 
 test("diff: room '-' on either side never crosses route.room_min", () => {
-  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: "-" })), S(QUIET_CTX, row("0123ab", { room: "0.50" }))), []);
-  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: "0.50" })), S(QUIET_CTX, row("0123ab", { room: "-" }))), []);
+  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: null })), S(QUIET_CTX, row("0123ab", { room: 0.50 }))), []);
+  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: 0.50 })), S(QUIET_CTX, row("0123ab", { room: null }))), []);
 });
 
 test("diff: an account that appears or disappears between two readings: an open one is silent; a vanished one is silent; a closed first sighting is not announced by the tool hook (GAP, reported)", () => {
   const a = S(QUIET_CTX, row("0123ab"));
-  assert.deepEqual(diff(a, S(QUIET_CTX, [row("0123ab"), row("89abcd")].join("\n"))), []); // new and open
-  assert.deepEqual(diff(S(QUIET_CTX, row("4567cd", { state: "closed stop", room: "0.10" })), S(QUIET_CTX, "")), []); // gone
+  assert.deepEqual(diff(a, S(QUIET_CTX, [row("0123ab"), row("89abcd")])), []); // new and open
+  assert.deepEqual(diff(S(QUIET_CTX, row("4567cd", { state: "closed stop", room: 0.10 })), S(QUIET_CTX, [])), []); // gone
   // GAP: diff() compares accounts the old reading had; a new closed account is named by the prompt line() only
-  assert.deepEqual(diff(a, S(QUIET_CTX, [row("0123ab"), row("89abcd", { state: "closed 7d full", room: "0.00" })].join("\n"))), []);
-  assert.match(line(S(QUIET_CTX, [row("0123ab"), row("89abcd", { state: "closed 7d full", room: "0.00" })].join("\n"))), /- 89abcd closed 7d full room 0\.00: no new worker/);
+  assert.deepEqual(diff(a, S(QUIET_CTX, [row("0123ab"), row("89abcd", { state: "closed 7d full", room: 0.00 })])), []);
+  assert.match(line(S(QUIET_CTX, [row("0123ab"), row("89abcd", { state: "closed 7d full", room: 0.00 })])), /- 89abcd closed 7d full room 0\.00: no new worker/);
 });
 
 test("quota group name with spaces (Antigravity: 'Claude and GPT models') parses as the account key, with its state and room", () => {
-  const q = [row("Claude and GPT models", { state: "closed 5h", room: "0.40", u5: "100" }), row("Gemini Models", { room: "1.20" })].join("\n");
-  const s = summarize(QUIET_CTX, q);
+  const q = [row("Claude and GPT models", { state: "closed 5h", room: 0.40 }), row("Gemini Models", { room: 1.20 })];
+  const s = S(QUIET_CTX, q);
   assert.deepEqual(Object.keys(s.accts), ["Claude and GPT models", "Gemini Models"]);
-  assert.deepEqual([s.accts["Claude and GPT models"].closed, s.accts["Claude and GPT models"].room, s.accts["Claude and GPT models"].used5], [true, 0.4, "100"]);
+  assert.deepEqual([s.accts["Claude and GPT models"].closed, s.accts["Claude and GPT models"].room], [true, 0.4]);
   assert.equal(line(S(QUIET_CTX, q)), `pace: action needed\n- Claude and GPT models closed 5h room 0.40: ${STOP}`);
 });
 
 test("overrun: a row newer than the STALE reading extends the STALE text in line and diff; an older row leaves it unchanged", () => {
   const t = 1_800_000_000;
-  const stale = (overrun) => ({ ...S(QUIET_CTX, row("4567cd", { state: "closed stale 40m", room: "0.20", u5: "100" })), t, overrun }); // reading time = t - 2400 s
+  const stale = (overrun) => ({ ...S(QUIET_CTX, row("4567cd", { state: "closed stale 40m", room: 0.20 })), t, overrun }); // reading time = t - 2400 s
   const newer = { t: t - 600, pid: 1, started: t - 900, due: ["okp", "codex"] }; // after the reading
   const older = { t: t - 3000, pid: 1, started: t - 3300, due: ["okp"] }; // before the reading
   const suffix = "; last sampler run did not finish (10 min ago, sampling okp, codex)";
   assert.ok(line(stale(newer)).endsWith(`${STALE}${suffix}`));
   assert.equal(line(stale(older)), line(stale(null)));
   assert.ok(line(stale(null)).endsWith(STALE));
-  const old = { ...S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: "0.20", u5: "100" })), t: t - 60 };
+  const old = { ...S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: 0.20 })), t: t - 60 };
   assert.deepEqual(diff(old, stale(newer)), [`CHANGE 4567cd ${STALE}${suffix}`]);
   assert.deepEqual(diff(old, stale(older)), [`CHANGE 4567cd ${STALE}`]);
 });
@@ -133,12 +130,12 @@ test("pace: a user config without route.room_min reads the shipped 0.9 (0.85 spe
   const drive = (name, quota, sid = SID, ctx = QUIET_CTX) => `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(sid)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
-const text = await pace(claudeEvent(p), "prompt", async (n) => (n === "context_usage.py" ? ${JSON.stringify(ctx)} : ${JSON.stringify(quota)}));
+const text = await pace(claudeEvent(p), "prompt", async () => ${JSON.stringify(ctx)}, () => ${JSON.stringify([quota])});
 process.stdout.write(JSON.stringify({ ${name}: text }));`;
-  const at85 = write("drive-085.mjs", drive("text", row("0123ab", { room: "0.85" })));
+  const at85 = write("drive-085.mjs", drive("text", row("0123ab", { room: 0.85 })));
   const o1 = JSON.parse(run(at85).out);
   assert.match(o1.text, /0123ab open room 0\.85: room below route\.room_min 0\.9: fewer workers here/);
-  const at95 = write("drive-095.mjs", drive("text", row("0123ab", { room: "0.95" }), SID.replace("6666", "7777"))); // fresh session: no earlier reading to cross from
+  const at95 = write("drive-095.mjs", drive("text", row("0123ab", { room: 0.95 }), SID.replace("6666", "7777"))); // fresh session: no earlier reading to cross from
   assert.equal(JSON.parse(run(at95).out).text, "");  // nothing to say
   write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "route.room_min": 0.8 }));
   const t08 = JSON.parse(run(at85).out).text; // 0.85 is above a configured 0.8: no room line; the config change itself is announced once
@@ -187,11 +184,11 @@ test("diff: a burn set again after an early 7d-reset end is announced when that 
 });
 
 test("diff: no band change from or to null (no usage yet on the first prompt)", () => {
-  const none = summarize(`parent ${SID}: no main-thread usage in t.jsonl`, "");
-  const normal = summarize(CTX.replace("under 50 % (fixture rule)", "normal"), "");
+  const none = S(`parent ${SID}: no main-thread usage in t.jsonl`, []);
+  const normal = S(CTX.replace("under 50 % (fixture rule)", "normal"), []);
   assert.deepEqual(diff(none, normal), []);
   assert.deepEqual(diff(normal, none), []);
-  assert.deepEqual(diff(none, summarize(CTX, "")), []); // a real band rule after it: silent too
+  assert.deepEqual(diff(none, S(CTX, [])), []); // a real band rule after it: silent too
 });
 
 test("pace hook: silent without the usage log in both modes, with no state written", () => withHome(({ home, state, run }) => {
@@ -212,14 +209,14 @@ test("pace hook: Workers and print-mode runs get nothing, even with a log", () =
   assert.equal(fs.existsSync(path.join(state, "cache")), false);
 }));
 
-test("pace: with a log, prompt measures (both tools asked) and writes the session state; a tool call inside pace.check_s is silent, asks nothing and rewrites nothing", () => withHome(({ home, state, run, write }) => {
+test("pace: with a log, prompt measures (one tool asked) and writes the session state; a tool call inside pace.check_s is silent, asks nothing and rewrites nothing", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
 const asked = [];
-const tool = async (name, args) => (asked.push(name), name === "context_usage.py" ? ${JSON.stringify(CTX)} : "");
+const tool = async (name, args) => (asked.push(name), ${JSON.stringify(CTX)});
 const prompt = await pace(claudeEvent(p), "prompt", tool);
 const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
 const before = fs.readFileSync(file, "utf8");
@@ -230,7 +227,7 @@ process.stdout.write(JSON.stringify({ prompt, asked: asked.slice(0, n), later, a
   assert.equal(r.rc, 0, r.err);
   const o = JSON.parse(r.out);
   assert.match(o.prompt, /^\[hook:pace -> PM; not from the Manager\]\npace: action needed\n- ctx 45K, band: under 50 % \(fixture rule\)/);
-  assert.deepEqual(o.asked.sort(), ["context_usage.py", "quota_status.py"]);
+  assert.deepEqual(o.asked, ["context_usage.py"]);
   assert.equal(typeof o.t, "number");
   assert.deepEqual([o.later, o.askedLater, o.same], ["", [], true]);
 }));
@@ -247,6 +244,20 @@ test("pace hook: with an account in the log, the direct run measures without a s
   const errors = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter((l) => l.trim() && !/timed out after \d+ ms/.test(l)) : [];
   assert.deepEqual(errors, []);
   if (r.out) assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[hook:pace -> PM/);
+}));
+
+// Every transcript read leaves one file in the store (<state>/cache/quota-report/v3), so its files count the reads. A plan fit + spend of the last day: what makes quota_status open transcripts.
+test("pace hook: accounts are answered from the meters; no transcript is parsed, on an empty store too", () => withHome(({ home, state, run, write }) => {
+  const now = Math.floor(Date.now() / 1000), acct = "aaaa00000001", store = path.join(state, "cache", "quota-report", "v3");
+  write(".agent-pm-kit/usage-log.jsonl", [1000, 900, 0].map((ago) => JSON.stringify({ t: now - ago, acct, used5: ago > 900 ? 9 : 10, reset5: now + 7200, used7: ago > 900 ? 79 : 80, reset: now + 84 * 3600 }) + "\n").join("")); // 20 left / half the week = 0.40
+  write(".agent-pm-kit/accounts.json", { accounts: { [acct]: { plan: "pro" } } });
+  write(".agent-pm-kit/routing/fits.json", { plans: { pro: { opus: { w5: 0.5, w7: 0.1 } } }, k75: { pro: { value: 0.2, lo: 0.2, hi: 0.2, n: 30 } }, tasks: [], ratio: 2, spread: 2 });
+  write(".agent-pm-kit/session-acct.jsonl", JSON.stringify({ t: now - 5000, session_id: "s1", acct, cfg: ".claude" }) + "\n");
+  write(".claude/projects/p/s1.jsonl", JSON.stringify({ type: "assistant", timestamp: new Date((now - 600) * 1000).toISOString(), requestId: "r1", message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 0, output_tokens: 60_000 } } }) + "\n");
+  const r = run(hook("pace.mjs"), ["prompt"], { input: { session_id: SID, cwd: home, transcript_path: path.join(home, "t.jsonl"), prompt: "hi" } });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(fs.existsSync(store), false);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /aaaa00000001 open room 0\.40: room below route\.room_min/);
 }));
 
 // A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
@@ -447,13 +458,13 @@ import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url)
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const sid = ${JSON.stringify(SID)}, p = { session_id: sid, cwd: ${JSON.stringify(home)} };
-let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify(row("0123ab", { room: "0.85" }))};
-const read = async (name) => name === "context_usage.py" ? ctx : quota, prompt = () => pace(claudeEvent(p), "prompt", read);
-const first = await prompt(); ctx = ctx.replace("45K", "46K"); quota = ${JSON.stringify(row("0123ab", { room: "0.86" }))};
-const repeat = await prompt(); quota = ${JSON.stringify(row("0123ab", { room: "0.95" }))};
+let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify([row("0123ab", { room: 0.85 })])};
+const prompt = () => pace(claudeEvent(p), "prompt", async () => ctx, () => quota);
+const first = await prompt(); ctx = ctx.replace("45K", "46K"); quota = ${JSON.stringify([row("0123ab", { room: 0.86 })])};
+const repeat = await prompt(); quota = ${JSON.stringify([row("0123ab", { room: 0.95 })])};
 const room = await prompt(); ctx = ctx.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)");
 const band = await prompt();
-quota = ${JSON.stringify(row("0123ab", { room: "0.95" }) + "\n" + row("4567cd", { state: "closed 7d full", room: "0.20", left: "0", tl: "0", u5: "100" }))};
+quota = ${JSON.stringify([row("0123ab", { room: 0.95 }), row("4567cd", { state: "closed 7d full", room: 0.20 })])};
 const closed = await prompt();
 const dir = path.join(stateRoot(), "delegation-orchestrator"); fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ "route.room_min": 0.8 }));
@@ -478,12 +489,12 @@ import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url)
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
-const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify(row("0123ab", { state: "closed 7d full", room: "0.20", left: "0", tl: "0", u5: "100" }))};
-const read = async (name) => name === "context_usage.py" ? ctx : quota;
-const first = await pace(claudeEvent(p), "prompt", read), dir = path.join(stateRoot(), "cache", "pace"), file = path.join(dir, ${JSON.stringify(SID + ".json")});
-fs.writeFileSync(file, "{broken"); const broken = await pace(claudeEvent(p), "prompt", read);
+const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify([row("0123ab", { state: "closed 7d full", room: 0.20 })])};
+const prompt = () => pace(claudeEvent(p), "prompt", async () => ctx, () => quota);
+const first = await prompt(), dir = path.join(stateRoot(), "cache", "pace"), file = path.join(dir, ${JSON.stringify(SID + ".json")});
+fs.writeFileSync(file, "{broken"); const broken = await prompt();
 fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.writeFileSync(dir, "blocked");
-const unwritable = await pace(claudeEvent(p), "prompt", read);
+const unwritable = await prompt();
 process.stdout.write(JSON.stringify({ first, broken, unwritable }));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);

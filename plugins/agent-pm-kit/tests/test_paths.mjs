@@ -135,12 +135,11 @@ test("pluginTools + uvRun + nodeRun: forward-slashed tool paths under a plugin r
   assert.equal(t.docsMovePy, "E:/plugin-root/skills/project-docs/tools/docs_move.py");
   assert.equal(t.contextUsagePy, "E:/plugin-root/skills/delegation-orchestrator/scripts/context_usage.py");
   assert.equal(t.routePy, "E:/plugin-root/skills/delegation-orchestrator/scripts/route.py");
-  assert.equal(t.quotaStatusPy, "E:/plugin-root/skills/delegation-orchestrator/scripts/quota_status.py");
-  assert.equal(t.configPy, "E:/plugin-root/tools/config.py");
+  assert.equal(t.quotaStatusMjs, "E:/plugin-root/skills/delegation-orchestrator/scripts/quota_status.mjs");
+  assert.equal(t.configMjs, "E:/plugin-root/tools/config.mjs");
   assert.equal(t.personalPy, "E:/plugin-root/tools/personal.py");
   assert.equal(t.worktreeSetMjs, "E:/plugin-root/tools/worktree_set.mjs");
   assert.equal(t.projectRulesMjs, "E:/plugin-root/tools/project_rules.mjs");
-  assert.equal(t.projectStateMjs, "E:/plugin-root/hooks/project-state.mjs");
   assert.equal(paths.uvRun(t.docsStatePy, "rec"), 'uv run --no-project --quiet "E:/plugin-root/skills/project-docs/tools/docs_state.py" rec');
   assert.equal(paths.uvRun(t.docsStatePy), 'uv run --no-project --quiet "E:/plugin-root/skills/project-docs/tools/docs_state.py"');
   assert.equal(paths.nodeRun(t.worktreeSetMjs, "land wt"), 'node "E:/plugin-root/tools/worktree_set.mjs" land wt');

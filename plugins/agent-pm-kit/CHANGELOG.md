@@ -5,18 +5,42 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
 - The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). The note and docs tools move to them in later 0.2 changes; until then they keep using the Python parsers.
 
 ### Changed
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
 - The released `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command). The other machine needs node 22 or newer and no Python.
 - `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.
+- `config.py` and `schedule.py` are replaced by `config.mjs` and `schedule.mjs`, run with `node`; output, files and installed jobs are the same. The doctor's scheduled-jobs check no longer needs uv.
+- `config.mjs` and `schedule.mjs` take full option names only (`--pol` for `--policy` no longer works). `--until` and `--reset-at` take `HH:MM`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]` with an optional `Z` or `+-hh:mm`; compact dates (`20261202`) and week dates are refused.
+- `quota_report_check.py` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log. The flags `--lang` and `--no-browser` are gone.
+- `quota_status.py` is replaced by `quota_status.mjs`, run with `node`, with the same output. Its first run on a host reads the transcripts of the last 24 h into a new store (a few seconds); later runs take well under a second.
+- `quota_series.mjs`, run with `node`, takes the place of `quota_series.py`: same lines, no `--no-cache`, since a stored parse is checked against its source on every read.
+- The pace hook reads the account states itself instead of starting `quota_status`, so a prompt no longer waits for it. It reads the meters only, without the spend since the last meter step: a used % in its text can be up to half a point off `quota_status`.
+- `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
+- `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
+- The project-docs tools share one section-id pattern and one link resolution; a link that leaves `docs/` and re-enters it (`../docs/x.md`) now resolves.
+
+### Removed
+- project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
+- `docs_state.py show --messages` and `project-state.mjs pending`: `show --clean --session <id>` covers both.
+- `--selftest` of `setup.py`, `personal.py` and `accounts.py`, and the doctor checks `selftest:setup` and `selftest:accounts`; the tests live in the repo. The project-docs selftest covers the docs, graph and state tools only.
+- Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
+- `notes.py migrate-store` and the check for dotted-key note digests.
+- The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
 ### Fixed
+- Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
+- `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
 
 ### Action needed
-- Replace `lease.py` and `export_usage.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+- Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
+- Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
+- Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
+- If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
+- Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
 
 ## [0.1.36] - 2026-12-25
 

@@ -1,6 +1,6 @@
 ---
 name: doctor
-description: Checks this agent-pm-kit install (prerequisites, plugin manifest, hook errors, migrations, rules per platform, config links, scheduled jobs, personal store, worker harnesses, routing, quota sampler, other plugins). Each check passes, warns, fails or is not tested, with a proposed fix; a fix runs only on your yes. Run when something looks wrong or to file an install report. Run only when the user invokes /agent-pm-kit:doctor.
+description: Checks this agent-pm-kit install (prerequisites, plugin manifest, hook errors, old 0.1.x layouts, rules per platform, config links, scheduled jobs, personal store, worker harnesses, routing, quota sampler, other plugins). Each check passes, warns, fails or is not tested, with a proposed fix; a fix runs only on your yes. Run when something looks wrong or to file an install report. Run only when the user invokes /agent-pm-kit:doctor.
 disable-model-invocation: true
 ---
 

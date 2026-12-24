@@ -4,15 +4,22 @@
 # ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
+Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/config.py, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
 Default: read-only
 """
-import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
+import contextlib, glob, importlib, io, json, os, re, shutil, string, subprocess, sys, tempfile, time, unittest
+from datetime import datetime
 from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SCRIPTS = os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts")
 PROJECT_DOCS_TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
+SKILL = "delegation-orchestrator"
+sys.path[:0] = [SCRIPTS, os.path.join(ROOT, "tools")]
+import _config  # noqa: E402
+import _paths  # noqa: E402
+import config as cfgtool  # noqa: E402
+import quota_lib as q  # noqa: E402
 
 
 def run(argv, home):
@@ -447,7 +454,7 @@ class Parity(unittest.TestCase):
         for rel, text in (
             (os.path.join("skills", "project-docs", "tools", "git_hooks.py"), "$HOME/." + name + "/launch.mjs"),
             (os.path.join("settings", "snippets.json"), "$HOME/." + name + "/launch.mjs"),
-            (os.path.join("settings", "snippets.json"), "*" + name + "*/tools/config.py*)"),  # permissions.allow: the plugin root path holds the name
+            (os.path.join("settings", "snippets.json"), "*" + name + "*/tools/config.mjs*)"),  # permissions.allow: the plugin root path holds the name
             (os.path.join("skills", "project-docs", "hooks", "pre-commit"), "~/." + name + "/root"),
         ):
             with self.subTest(file=rel):
@@ -540,20 +547,6 @@ class Parity(unittest.TestCase):
             finally:
                 setup.RULES_DIR, setup.MOD_ROOT[0] = saved
 
-    def test_pre_split_equal(self):
-        # the hooks leave a pre-split install alone on lib/rules.ts preSplit; setup refuses or skips it on tools/setup.py pre_split: one decision, two languages
-        url = "file:///" + os.path.join(ROOT, "lib", "rules.ts").replace("\\", "/").lstrip("/")
-        sys.path.insert(0, os.path.join(ROOT, "tools"))
-        import setup
-        recs = [({}, False), ({"installed": []}, False), ({"installed": ["shared/git", "pm/git"], "modules": ["tidy"]}, False), ({"installed": ["shared/git", "worker"]}, True), ({"installed": ["git"]}, True),
-                ({"choice": "import", "rules": ["git"]}, True), ({"choice": "skip", "rules": "declined", "modules": []}, False), ({"choice": "skip", "rules": "declined", "modules": ["tidy"]}, True),
-                ({"platforms": {"codex": {"rules": ["git"]}}}, True), ({"platforms": {"codex": {"rules": ["shared/git"]}}}, False)]
-        with tempfile.TemporaryDirectory() as d:
-            js = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify({json.dumps([r for r, _ in recs])}.map(r.preSplit)))"], d)
-        for (rec, want), got in zip(recs, js, strict=True):
-            with self.subTest(rec=rec):
-                self.assertEqual((got, setup.pre_split(rec)), (want, want))
-
     def test_module_on_equal(self):
         # hooks gate text on lib/modules.ts moduleOn; setup gates module-owned settings keys on tools/setup.py module_on: one decision, two languages
         url = "file:///" + os.path.join(ROOT, "lib", "modules.ts").replace("\\", "/").lstrip("/")
@@ -607,6 +600,193 @@ class Parity(unittest.TestCase):
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import schedule
         self.assertEqual(schedule.JOBS["keepalive"]["interval_s"], poll)
+
+
+class PathsLock(unittest.TestCase):
+    """_paths.locked and _paths.replace: the Python side of lib/lockfile.ts (tests/test_lockfile.mjs)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.realpath(self.tmp.name)
+
+    def test_accounts_lock_live_waits_stale_taken_over(self):
+        path = os.path.join(self.home, "accounts.json")
+        lock = path + ".lock"
+        open(lock, "w").close()
+        old = time.time() - _paths.LOCK_STALE_S - 1
+        os.utime(lock, (old, old))
+        with _paths.locked(path):  # stale: taken over
+            self.assertTrue(os.path.exists(lock))
+        self.assertFalse(os.path.exists(lock))
+        open(lock, "w").close()  # live holder
+        wait, _paths.LOCK_WAIT_S = _paths.LOCK_WAIT_S, 0.2
+        try:
+            with self.assertRaises(TimeoutError):
+                with _paths.locked(path):
+                    pass
+        finally:
+            _paths.LOCK_WAIT_S = wait
+        self.assertTrue(os.path.exists(lock))  # a waiter never removes a live lock
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to create over a delete-pending file")
+    def test_lock_delete_pending_is_held_then_a_real_denial_raises(self):
+        path = os.path.join(self.home, "accounts.json")
+        real_open, calls = _paths.os.open, []
+
+        def pending(times):  # os.open raising what the CI runner raised for a lock another process was removing
+            def fake(*a):
+                calls.append(a[0])
+                if len(calls) <= times:
+                    raise PermissionError(13, "Permission denied", a[0])
+                return real_open(*a)
+            return fake
+
+        _paths.os.open = pending(3)
+        try:
+            with _paths.locked(path):
+                self.assertEqual(len(calls), 4)
+            calls.clear()
+            _paths.os.open = pending(10**9)
+            with self.assertRaises(PermissionError):
+                with _paths.locked(path, wait=0.2):
+                    pass
+        finally:
+            _paths.os.open = real_open
+        self.assertFalse(os.path.exists(path + ".lock"))
+
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to replace an open file")
+    def test_write_json_waits_out_a_reader_then_gives_up_loudly(self):
+        path = os.path.join(self.home, "r.json")
+        _paths.write_json(path, {"v": 1})
+        reader = open(path, encoding="utf-8")
+        sleep, wait = _paths.time.sleep, _paths.LOCK_WAIT_S
+        _paths.time.sleep = lambda s: reader.close()  # the reader lets go at the first retry: no timing involved
+        try:
+            _paths.write_json(path, {"v": 2})
+            self.assertTrue(reader.closed)  # the replace did hit the open file
+            self.assertEqual(_paths.read_json(path), {"v": 2})
+            _paths.time.sleep, _paths.LOCK_WAIT_S = sleep, 0.2
+            with open(path, encoding="utf-8"), self.assertRaises(PermissionError):  # a holder that never lets go
+                _paths.write_json(path, {"v": 3})
+        finally:
+            _paths.time.sleep, _paths.LOCK_WAIT_S = sleep, wait
+            reader.close()
+        self.assertEqual(_paths.read_json(path), {"v": 2})
+        self.assertEqual(glob.glob(path + ".*"), [])  # no temp file left
+
+    def refused_replace(self, fail_times, winerror=32):
+        """_paths.os.replace that raises a refusal (Windows winerror 5 / 32) fail_times times, then works; fake clock advanced by the retry sleep -> returns (calls list, restore)."""
+        calls, clock, real = [], [0.0], (_paths.os.replace, _paths.time.sleep, _paths.time.monotonic)
+
+        def replace(src, dst):
+            calls.append(src)
+            if len(calls) <= fail_times:
+                e = PermissionError(13, "refused")
+                e.winerror = winerror
+                raise e
+            return real[0](src, dst)
+
+        _paths.os.replace, _paths.time.sleep, _paths.time.monotonic = replace, lambda s: clock.__setitem__(0, clock[0] + s), lambda: clock[0]
+
+        def restore():
+            _paths.os.replace, _paths.time.sleep, _paths.time.monotonic = real
+        self.addCleanup(restore)
+        return calls
+
+    def temp_files(self, path):
+        return glob.glob(path + ".*") + glob.glob(os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".*"))
+
+    def test_replace_retries_a_refused_replace_then_succeeds(self):
+        path = os.path.join(self.home, "r.json")
+        calls = self.refused_replace(3)
+        _paths.write_json(path, {"v": 1})
+        self.assertEqual((len(calls), _paths.read_json(path)), (4, {"v": 1}))
+        self.assertEqual(self.temp_files(path), [])
+
+    def test_replace_raises_after_the_bound_and_removes_its_temp(self):
+        path = os.path.join(self.home, "r.json")
+        calls = self.refused_replace(10 ** 6, winerror=5)
+        with self.assertRaises(PermissionError):
+            _paths.write_json(path, {"v": 1})
+        # fake clock: each retry sleeps LOCK_POLL_S, the loop ends at the first attempt at or after LOCK_WAIT_S -> 1 + LOCK_WAIT_S / LOCK_POLL_S attempts
+        self.assertEqual(len(calls), 1 + round(_paths.LOCK_WAIT_S / _paths.LOCK_POLL_S))
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.temp_files(path), [])
+
+    def test_replace_keeps_a_renamed_live_file_and_does_not_retry_other_errors(self):
+        src, dst = os.path.join(self.home, "src"), os.path.join(self.home, "dst")
+        open(src, "w").close()
+        calls = self.refused_replace(10 ** 6, winerror=5)
+        _paths.LOCK_WAIT_S, wait = 0.2, _paths.LOCK_WAIT_S
+        self.addCleanup(setattr, _paths, "LOCK_WAIT_S", wait)
+        with self.assertRaises(PermissionError):
+            _paths.replace(src, dst, drop_tmp=False)
+        self.assertTrue(os.path.exists(src))  # drop_tmp=False: the source is a live file, never deleted
+        calls.clear()
+        self.refused_replace(10 ** 6, winerror=None)
+        with self.assertRaises(PermissionError):  # not a sharing refusal: one attempt
+            _paths.replace(src, dst)
+        self.assertFalse(os.path.exists(src))
+
+
+class PyConfig(unittest.TestCase):
+    """The Python readers route.py still uses; twins: tests/test_config.mjs, tests/test_config_tool.mjs."""
+
+    NOW = datetime(2026, 12, 1, 18, 5).timestamp()  # an input, local
+
+    def test_reader_past_future_absent(self):
+        now = self.NOW
+        pol = {
+            "live": {"policy": "burn", "policy_until": now + 60},
+            "passed": {"policy": "burn", "policy_until": now - 60},
+            "equal": {"policy": "burn", "policy_until": now},  # the instant it ends: passed
+            "permanent": {"policy": "burn"},
+            "bad_end": {"policy": "burn", "policy_until": "tomorrow"},  # not a number: fail-safe pace
+            "pace_live": {"policy": "pace", "policy_until": now + 60},
+            "unlimited_live": {"policy": "unlimited", "policy_until": now + 60},  # twin case in tests/test_config.mjs
+        }
+        self.assertEqual(q.policy_of(pol, "unlimited_live", now), "unlimited")
+        self.assertEqual(q.policy_of(pol, "unlimited_live", now + 61), "pace")
+        self.assertEqual(q.policy_of(pol, "live", now), "burn")
+        self.assertEqual(q.policy_of(pol, "passed", now), "pace")
+        self.assertEqual(q.policy_of(pol, "equal", now), "pace")
+        self.assertEqual(q.policy_of(pol, "permanent", now), "burn")
+        self.assertEqual(q.policy_of(pol, "bad_end", now), "pace")
+        self.assertEqual(q.policy_of(pol, "pace_live", now), "pace")
+        self.assertEqual(q.policy_of(pol, "unlisted", now), "pace")
+        self.assertFalse(q.policy_expired({"policy_until": None}, now))  # null = no end
+
+    def test_list_choices(self):
+        with open(os.path.join(ROOT, "skills", SKILL, "config.defaults.json"), encoding="utf-8") as f:
+            entry = json.load(f)["worker.headless_harnesses"]
+        for value, allowed in [([], True), (["codex"], True), (["antigravity"], True), (["claude-code"], True), (["codex", "antigravity", "claude-code"], True), (["nope"], False), ("codex", False)]:
+            with self.subTest(value=value):
+                self.assertEqual(_config.valid_for(entry, value), allowed)
+        self.assertFalse(_config.valid_for({"value": ["a", "b"]}, ["a"]))
+
+    def test_finish_temp_sub_keeps_or_drops_one_model_in_both_temp_forms(self):
+        now = time.time()
+        for form in ("map", "entry"):
+            for keep in (True, False):
+                with self.subTest(form=form, keep=keep), tempfile.TemporaryDirectory() as home:
+                    skill_root = os.path.join(home, ".agent-pm-kit", SKILL)
+                    os.makedirs(skill_root)
+                    temp = {"route.trust": {"value": {"gpt-6.1-terra": "low", "gpt-6.2-sol": "high"}, "until": now + 600}} if form == "map" else {
+                        "route.trust.gpt-6.1-terra": {"value": "low", "until": now + 600},
+                        "route.trust.gpt-6.2-sol": {"value": "high", "until": now + 600},
+                    }
+                    with open(os.path.join(skill_root, "config.json"), "w", encoding="utf-8") as f:
+                        json.dump({"_temp": temp}, f)
+                    root = os.path.join(home, ".agent-pm-kit")
+                    with mock.patch.object(_paths, "state_root", return_value=root), contextlib.redirect_stdout(io.StringIO()):
+                        cfgtool.cmd_finish_temp_sub("route.trust.gpt-6.1-terra", "low" if keep else None, SKILL, now)
+                        effective = _config.effective(SKILL, now)["route.trust"]
+                        self.assertEqual(effective.get("gpt-6.1-terra"), "low" if keep else None)
+                        self.assertEqual(effective["gpt-6.2-sol"], "high")
+                        later = _config.effective(SKILL, now + 601)["route.trust"]
+                        self.assertEqual(later.get("gpt-6.1-terra"), "low" if keep else None)
+                        self.assertEqual(later["gpt-6.2-sol"], "max")
 
 
 class GateBlock(unittest.TestCase):
@@ -745,7 +925,7 @@ class DocsLayout(unittest.TestCase):
     """docs layout: lib/paths.ts (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
     TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
     # _project.py's docs-layout names; lib/paths.ts DOCS_TABLE must have exactly these keys
-    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "PAPER_SOURCE", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "LEDGER_LOCK", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
+    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "PAPER_SOURCE", "OPT_IN", "DRIFT_STATE", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "LEDGER_LOCK", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
 
     @staticmethod
     def node(expr):

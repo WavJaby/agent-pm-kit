@@ -29,11 +29,6 @@ def note_key(key: str, symbol: str) -> str:
     return f"{key}#{symbol}" if symbol else key
 
 
-def is_note_key(name: str) -> bool:
-    """False for the retired dotted form (`src.a.f`): the part before `#` of a note key is a source file's path."""
-    return name.partition("#")[0].endswith(source_suffixes())
-
-
 @dataclass(frozen=True)
 class Doc:
     """One documentation block as a backend read it.

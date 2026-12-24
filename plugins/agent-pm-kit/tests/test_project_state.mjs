@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Manager-request gate (graph-state Q8): lib/platform/claude-transcript.ts managerMessages / promptMessage and hooks/project-state.mjs (stop, prompt, pending), on the recorded P0 / P0b transcripts and payloads in fixtures/messages/ (+ fixtures/dispatch/).
+// Manager-request gate (graph-state Q8): lib/platform/claude-transcript.ts managerMessages / promptMessage and hooks/project-state.mjs (stop, prompt), on the recorded P0 / P0b transcripts and payloads in fixtures/messages/ (+ fixtures/dispatch/).
 // Fixture uuids are redacted to `<uuid:xxxxxxxx>`; the test restores each to a full uuid whose first 8 chars are the placeholder's, so every expected key is `de5340d9.<8 hex of the record uuid in the fixture>` (the session = the transcript file name).
 // The P0 headless fixtures (manager-plain, paste-only, slash-command-args) were cut without the `uuid` of their user records: `withIds` adds the literal ids `a0000001...` in file order.
 import { spawn, spawnSync } from "node:child_process";
@@ -44,7 +44,19 @@ function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", msgKeys = [], 
 }
 const stop = (h, p, extra = {}, env = {}) => h.run(hook("project-state.mjs"), ["stop"], { input: { ...payload("payload-stop-block-active-false-29.json"), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj }, extraEnv: env });
 const prompt = (h, p, name, extra = {}) => h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload(name), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj } });
-const pending = (h, p, ...args) => h.run(hook("project-state.mjs"), ["pending", ...args], { cwd: p.proj, platform: null });
+// `docs_state.py show --clean --session <id>` at cwd, home = the test home
+const clean = (h, cwd, session) => {
+  const r = spawnSync(process.platform === "win32" ? "python" : "python3", [DOCS_STATE, "show", "--clean", "--session", session], { cwd, encoding: "utf8", env: { ...process.env, HOME: h.home, USERPROFILE: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, ".claude"), CODEX_HOME: "" } });
+  return { rc: r.status, out: r.stdout.trim(), err: r.stderr };
+};
+/** The clean-point check's reason about the manager messages of project p's session, its transcript placed where the tool looks (a local config dir's projects); "" = none. */
+const messageReason = (h, p) => {
+  const dir = path.join(h.home, ".claude", "projects", "p");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(p.transcript, path.join(dir, `${SESSION}.jsonl`));
+  return clean(h, p.proj, SESSION).out.split("\n").find((l) => l.includes("manager messages")) ?? "";
+};
+const unrecorded = (...keys) => `unrecorded manager messages: ${keys.join(", ")} (record with docs_state.py rec)`;
 const reasonKeys = (r) => [...JSON.parse(r.out).reason.matchAll(/(?<![\w.])([0-9A-Za-z-]{8}\.[0-9a-f]{8}) "/g)].map((m) => m[1]);
 const hintKey = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext.match(/message key (\S+):/)[1];
 
@@ -141,14 +153,14 @@ test("managerMessages: sinceTs keeps the messages at or after it; a record witho
   assert.deepEqual(managerMessages(bare.transcript), []);
 }));
 
-test("managerMessages / pending: records copied into a fork (`forkedFrom`) are no messages; the fork's own message is; a same-session record without the field (compaction, resume) still counts", () => withHome((h) => {
+test("managerMessages / show --clean: records copied into a fork (`forkedFrom`) are no messages; the fork's own message is; a same-session record without the field (compaction, resume) still counts", () => withHome((h) => {
   const from = { sessionId: uuid("0a0a0a0a"), messageUuid: uuid("0b0b0b0b") };
   const copied = withIds(LOOP()).map((o) => ({ ...o, forkedFrom: from }));
   const live = { type: "user", uuid: uuid("d0000001"), promptId: uuid("d0000002"), promptSource: "sdk", message: { role: "user", content: "typed in the fork" } };
   const KEY_LIVE = "de5340d9.d0000002";
   const p = project(h, [...copied, live]);
   assert.deepEqual(managerMessages(p.transcript).map((m) => m.key), [KEY_LIVE]);
-  assert.equal(pending(h, p, p.transcript).out, `${KEY_LIVE}\n`);
+  assert.equal(messageReason(h, p), unrecorded(KEY_LIVE));
   const steer = { type: "attachment", uuid: uuid("d0000003"), timestamp: "2026-12-05T00:00:00.000Z", attachment: { type: "queued_command", commandMode: "prompt", prompt: "copied steer", source_uuid: uuid("d0000004") }, forkedFrom: from };
   assert.deepEqual(managerMessages(project(h, [steer]).transcript), []);
   assert.deepEqual(managerMessages(project(h, [...LOOP()]).transcript).map((m) => m.key), [KEY_HI, KEY_AGAIN]); // no field = unchanged
@@ -212,12 +224,12 @@ test("messageParts: an option answer -> answers [{question, answer, notes}] with
   assert.deepEqual(m.parts, { text: "", quotes: [], answers: [{ question: "Which scope applies here?", answer: "All" }, { question: "Any name?", answer: "typed text", notes: "keep it short" }] });
 }));
 
-test("stop + pending: an unrecorded option answer blocks with its key and text; recorded -> no block, pending empty", () => withHome((h) => {
+test("stop + show --clean: an unrecorded option answer blocks with its key and text; recorded -> no block, no reason", () => withHome((h) => {
   const p = project(h, ANSWER());
   assert.equal(JSON.parse(stop(h, p).out).reason.startsWith(`unrecorded manager messages: ${KEY_ANSWER} "驗證環境: 這個帳號 + 新的空專案（建議）". `), true);
-  assert.equal(pending(h, p, p.transcript).out, `${KEY_ANSWER}\n`);
+  assert.equal(messageReason(h, p), unrecorded(KEY_ANSWER));
   const done = project(h, ANSWER(), { msgKeys: [KEY_ANSWER] });
-  assert.deepEqual([stop(h, done).out, pending(h, done, done.transcript).out], ["", ""]);
+  assert.deepEqual([stop(h, done).out, messageReason(h, done)], ["", ""]);
 }));
 
 test("constants: T3_HEADER = sender line | scheduled line; every built-in command is a bare name; MESSAGE_KEY shape", () => {
@@ -239,15 +251,14 @@ test("stop: two unrecorded messages -> block naming both keys, texts and the rec
   });
 }));
 
-test("stop: each unrecorded key blocks once, ever -- stop_hook_active, later Stops and later turns stay silent for it; a new key blocks once; pending still lists all", () => withHome((h) => {
+test("stop: each unrecorded key blocks once, ever -- stop_hook_active, later Stops and later turns stay silent for it; a new key blocks once; show --clean still lists all", () => withHome((h) => {
   const again = payload("payload-stop-block-active-true-30.json");
   assert.equal(again.stop_hook_active, true);
   const one = project(h, LOOP(), { msgKeys: [KEY_HI] });
   assert.deepEqual(reasonKeys(stop(h, one)), [KEY_AGAIN]);
   assert.equal(stop(h, one).out, ""); // same finding: no second block
   assert.equal(stop(h, one, again).out, "");
-  assert.equal(pending(h, one, one.transcript).out, `${KEY_AGAIN}
-`); // still visible
+  assert.equal(messageReason(h, one), unrecorded(KEY_AGAIN)); // still visible
   const both = project(h, LOOP());
   assert.deepEqual(reasonKeys(stop(h, both, again)), [KEY_HI]); // only the key not blocked before, stop_hook_active or not
   assert.equal(stop(h, both).out, "");
@@ -294,19 +305,19 @@ test("stop: messages before the opt-in row's ts are never checked", () => withHo
   assert.deepEqual(reasonKeys(stop(h, p)), [KEY_AGAIN]);
 }));
 
-test("pending: rewriting the marker (an older or a newer mtime, new content) moves nothing: the gate starts at the optin row", () => withHome((h) => {
+test("show --clean: rewriting the marker (an older or a newer mtime, new content) moves nothing: the gate starts at the optin row", () => withHome((h) => {
   const p = project(h, LOOP(), { adoptTs: "2026-12-04T21:40:00.000Z" }); // the row: between `hi` and `再一則`
   const mk = path.join(p.proj, "docs", ".agent", ".project-docs");
   for (const ts of ["2026-11-01T00:00:00.000Z", "2026-12-08T00:00:00.000Z"]) {
     fs.writeFileSync(mk, "migration: incremental\n");
     fs.utimesSync(mk, new Date(ts), new Date(ts));
-    assert.equal(pending(h, p, p.transcript).out, `${KEY_AGAIN}\n`, ts);
+    assert.equal(messageReason(h, p), unrecorded(KEY_AGAIN), ts);
   }
 }));
 
-test("pending / stop / prompt: a marker with no optin row (pre-0.1.22) gates nothing until migration 0.1.22_optin_row writes the row", () => withHome((h) => {
+test("stop / prompt: a marker with no optin row (pre-0.1.22) gates nothing; show --clean says it could not check", () => withHome((h) => {
   const p = project(h, LOOP(), { optin: false });
-  assert.equal(pending(h, p, p.transcript).out, "");
+  assert.equal(messageReason(h, p), "manager messages and hand-backs not checked: the ledger has no `optin` row");
   assert.deepEqual([stop(h, p).rc, stop(h, p).out], [0, ""]);
   assert.equal(prompt(h, p, "payload-ups-plain-28.json").out, "");
 }));
@@ -391,24 +402,16 @@ test("prompt hint: an equal text sent earlier does not win over the current reco
   assert.equal(promptMessage(unwritten.transcript, undefined, claudeEvent({ prompt_id: uuid("c0000009"), prompt: "好" }).prompt).key, "de5340d9.c0000009");
 }));
 
-// --- pending CLI: the unrecorded keys for `docs_state.py show --clean --session <id> --messages`
-test("pending: prints the unrecorded keys one per line; recorded ones and a project without the marker print nothing", () => withHome((h) => {
+// --- clean-point check: docs_state.py derives the session's unrecorded keys with the Stop gate's classifier
+test("show --clean: a session without a local transcript is not clean; with one, exit 1 names the unrecorded keys, exit 0 once recorded", () => withHome((h) => {
   const p = project(h, LOOP());
-  assert.deepEqual(pending(h, p, p.transcript), { rc: 0, out: `${KEY_HI}\n${KEY_AGAIN}\n`, err: "" });
-  const one = project(h, LOOP(), { msgKeys: [KEY_HI] });
-  assert.equal(pending(h, one, one.transcript).out, `${KEY_AGAIN}\n`);
   const all = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
-  assert.equal(pending(h, all, all.transcript).out, "");
-  const na = project(h, LOOP(), { marker: null });
-  assert.equal(pending(h, na, na.transcript).out, "");
-}));
-
-test("pending: no transcript argument -> exit 1 with the usage, one hookError row", () => withHome((h) => {
-  const p = project(h, LOOP());
-  const r = pending(h, p);
-  assert.equal(r.rc, 1);
-  assert.match(r.err, /usage: project-state\.mjs pending <transcript\.jsonl>/);
-  assert.equal(r.out, "");
+  for (const { proj } of [p, all]) spawnSync("git", ["init", "-q"], { cwd: proj }); // the fixture's bare .git dir is one git fails in, a reason of its own
+  assert.deepEqual(clean(h, p.proj, SESSION), { rc: 1, out: `manager messages not checked: no local transcript of session ${SESSION}`, err: "" });
+  assert.equal(messageReason(h, p), unrecorded(KEY_HI, KEY_AGAIN));
+  assert.equal(messageReason(h, project(h, LOOP(), { msgKeys: [KEY_HI] })), unrecorded(KEY_AGAIN));
+  assert.equal(messageReason(h, all), "");
+  assert.deepEqual(clean(h, all.proj, SESSION), { rc: 0, out: "clean", err: "" });
 }));
 
 // --- session-start / pre-compact: the derived project state is injected at every session start (README graph-state Q2, Q4)
@@ -434,9 +437,7 @@ test("session-start: full state on reset sources; unchanged resume is one line; 
     assert.ok(ctx.startsWith(`${STICKY_PM}${lead}\n\n$ ${DOCS_STATE_CMD("show")}\n`), ctx.slice(0, 400));
     assert.ok(ctx.includes(`\n\n$ ${CTX_USAGE_CMD("--state")}\n`), ctx.slice(0, 600));
     assert.doesNotMatch(ctx, /docs_state (not run|failed)|context_usage (not run|failed)/);
-    assert.ok(ctx.endsWith(`pending "${p.transcript}"`), ctx.slice(-300)); // the PM's own transcript: the argument of `pending`
-    assert.ok(ctx.includes(`\`${DOCS_STATE_CMD(`show --clean --session ${SESSION} --messages`)}\``), ctx.slice(-300)); // the check names this session, so routing and hand-backs of other sessions never block it
-    assert.match(ctx, /node "[^"\n]*hooks\/project-state\.mjs" pending "/);
+    assert.ok(ctx.endsWith(`This session's id: ${SESSION}. Clean-point check: \`${DOCS_STATE_CMD(`show --clean --session ${SESSION}`)}\``), ctx.slice(-300)); // the check names this session, so other sessions never block it
   }
   const adopted = project(h, [], {});
   assert.ok(startContext(sessionStart(h, adopted, "startup")).includes(`\n\n$ ${DOCS_STATE_CMD("show")}\n`));
@@ -474,7 +475,7 @@ test("session-start: a Worker, a project without docs/.agent (old layout: the co
   assert.equal(sessionStart(h, p, "startup", {}, { T3CODE_THREAD_ID: "thread:delegated-task:x" }).out, "");
   assert.equal(sessionStart(h, p, "startup", { cwd: h.home }).out, "");
   h.write("old/.git/HEAD", "x");
-  h.write("old/docs/plan/a.md", "# A\n"); // old layout: migration 0.1.18_docs_private pending, never read
+  h.write("old/docs/plan/a.md", "# A\n"); // old layout: never read
   assert.equal(sessionStart(h, p, "startup", { cwd: path.join(h.home, "old") }).out, "");
 }));
 
@@ -483,7 +484,7 @@ test("session-start: a tool that fails is named in its block, the other block an
   const r = sessionStart(h, p, "startup", {}, { PATH: "" }); // uv unfindable: both tools fail to start
   assert.equal(r.rc, 0, r.err);
   const ctx = startContext(r);
-  assert.ok(ctx.includes(`$ ${DOCS_STATE_CMD("show")}\ndocs_state not run: ENOENT\n\n$ ${CTX_USAGE_CMD("--state")}\ncontext_usage not run: ENOENT\n\nThis session's transcript`), ctx);
+  assert.ok(ctx.includes(`$ ${DOCS_STATE_CMD("show")}\ndocs_state not run: ENOENT\n\n$ ${CTX_USAGE_CMD("--state")}\ncontext_usage not run: ENOENT\n\nThis session's id: ${SESSION}. Clean-point check: `), ctx);
 }));
 
 test("pre-compact: the guidance text for manual and auto in a project with docs/.agent, a plain text block never a decision; a Worker and a project without docs/.agent get nothing", () => withHome((h) => {
@@ -500,14 +501,14 @@ test("pre-compact: the guidance text for manual and auto in a project with docs/
 }));
 
 // S1 (dispatch-only I1): stateOn = the .project-docs marker. A bare docs/.agent is off; `layout: off` stays on.
-test("state gate: docs/.agent without .project-docs -> no session-start block, no Stop block, pending empty; `layout: off` -> all three on", () => withHome((h) => {
+test("state gate: docs/.agent without .project-docs -> no session-start block, no Stop block, no show --clean reason; `layout: off` -> all three on", () => withHome((h) => {
   const bare = project(h, LOOP(), { marker: null });
   assert.equal(sessionStart(h, bare, "startup").out, "");
   assert.deepEqual([stop(h, bare).rc, stop(h, bare).out], [0, ""]);
-  assert.equal(pending(h, bare, bare.transcript).out, "");
+  assert.equal(messageReason(h, bare), "");
   const off = project(h, LOOP(), { marker: "layout: off\n" });
   assert.ok(startContext(sessionStart(h, off, "startup")).includes(`$ ${DOCS_STATE_CMD("show")}`));
-  assert.notEqual(pending(h, off, off.transcript).out, "");
+  assert.notEqual(messageReason(h, off), "");
   assert.ok(reasonKeys(stop(h, off)).length > 0);
 }));
 
@@ -684,8 +685,8 @@ process.stdout.write(await pace(claudeEvent(p), "prompt", read));`);
   assert.match(prompt().out, /pace: action needed/);
 }));
 
-// --- Antigravity PM session: prompt hint, Stop gate, pending CLI, and ledger `msg` rows from a brain fixture
-test("antigravity PM: prompt hint, Stop block, pending CLI (by record keys), and docs_state.py rec writes ledger msg rows", () => withHome((h) => {
+// --- Antigravity PM session: prompt hint, Stop gate, clean-point check, and ledger `msg` rows from a brain fixture
+test("antigravity PM: prompt hint, Stop block, clean-point check (by conversation id), and docs_state.py rec writes ledger msg rows", () => withHome((h) => {
   const convId = "44444444-4444-4444-8444-444444444444";
   const proj = path.join(h.home, "agy-proj");
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
@@ -717,10 +718,10 @@ test("antigravity PM: prompt hint, Stop block, pending CLI (by record keys), and
   assert.match(prMsg, /manager message key 44444444\.00000004:/);
   assert.ok(prMsg.includes(`\`${DOCS_STATE_CMD("rec")}\``), prMsg);
 
-  // pending CLI picks antigravity by record keys without --platform
-  const pend = h.run(hook("project-state.mjs"), ["pending", brain], { cwd: proj, platform: null });
-  assert.equal(pend.rc, 0, pend.err);
-  assert.equal(pend.out, "44444444.00000000\n44444444.00000004\n");
+  // the clean-point check finds the brain transcript by conversation id
+  const before = clean(h, proj, convId);
+  assert.equal(before.rc, 1, before.err);
+  assert.ok(before.out.endsWith(unrecorded("44444444.00000000", "44444444.00000004")), before.out);
 
   // Stop gate blocks once with decision: continue naming both unique keys (agent notice excluded)
   const st = h.run(hook("project-state.mjs"), ["stop"], {
@@ -747,5 +748,5 @@ test("antigravity PM: prompt hint, Stop block, pending CLI (by record keys), and
   assert.equal(rec.status, 0, rec.stderr || rec.stdout);
   const msgRows = rows(path.join(proj, "docs", ".agent", ".ledger.jsonl")).filter((r) => r.t === "msg");
   assert.deepEqual(msgRows.map((r) => r.key), ["44444444.00000000", "44444444.00000004"]);
-  assert.equal(h.run(hook("project-state.mjs"), ["pending", brain], { cwd: proj, platform: null }).out, "");
+  assert.doesNotMatch(clean(h, proj, convId).out, /manager messages/);
 }));

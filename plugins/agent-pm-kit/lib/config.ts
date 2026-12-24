@@ -2,19 +2,19 @@
 // Per-skill config as hooks see it: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json ({key: value}).
 // Same files, same rule as scripts/_config.py (tests/test_parity.py holds the effective values equal): a user key the defaults lack, or a value of another type, is ignored.
 // Temporary overrides: user key "_temp" {ADDR: {value, until}} applied while live(until), as _config.effective.
-// Account policy: policyOf is the node reader of an accounts.json entry's policy in force; its twin is quota_lib.policy_of (same rule, tests/test_config.py and tests/test_config.mjs).
+// Account policy: policyOf is the node reader of an accounts.json entry's policy in force; its twin is quota_lib.policy_of (same rule, tests/test_config.mjs).
 import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account-core.ts";
-import { accountsFile, pluginTools, stateRoot, uvRun } from "./paths.ts";
+import { accountsFile, nodeRun, pluginTools, stateRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 const SKILLS = path.join(PLUGIN_ROOT, "skills");
-const CONFIG_PY = pluginTools(PLUGIN_ROOT).configPy;
+const CONFIG_TOOL = pluginTools(PLUGIN_ROOT).configMjs;
 const DEFAULTS = "config.defaults.json";
 const nowS = () => Date.now() / 1000;
 
-const readJson = (f: string): any => {
+export const readJson = (f: string): any => {
   try {
     const v = JSON.parse(fs.readFileSync(f, "utf8").replace(/^﻿/, ""));
     return v && typeof v === "object" && !Array.isArray(v) ? v : {};
@@ -40,7 +40,7 @@ export function kind(v: any): any {
   }
   return null;
 }
-const isDict = (v: any): v is Record<string, any> => v !== null && typeof v === "object" && !Array.isArray(v);
+export const isDict = (v: any): v is Record<string, any> => v !== null && typeof v === "object" && !Array.isArray(v);
 // = _config.valid_for: v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry;
 const same = (a: any, b: any): boolean => JSON.stringify(a) === JSON.stringify(b);
 // choices: each element of a list (any length), each dict value or the scalar must be one of them.
@@ -54,17 +54,27 @@ export const valid = (e: any, v: any): boolean => {
 // A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole. Same as _config.merge.
 const merge = (d: any, v: any): any => (isDict(d) ? { ...d, ...v } : v);
 
-const TEMP = "_temp";
+export const TEMP = "_temp"; // user-file key holding temporary overrides
 
 /** = _config.live: an end still ahead (a number after now); anything else reads expired. Also the account policy_until rule. */
 export const live = (until: any, now = nowS()): boolean => typeof until === "number" && until > now;
 
 /** ADDR -> [key, sub] (sub null for KEY itself; KEY.SUB = one entry of a dict-valued key); null when unknown. = _config.address. */
-function address(d: Record<string, any>, addr: string): [string, string | null] | null {
-  if (addr in d) return [addr, null];
-  const i = addr.lastIndexOf(".");
-  const key = addr.slice(0, i);
-  return i > 0 && key in d && isDict(d[key].value) ? [key, addr.slice(i + 1)] : null;
+export function address(d: Record<string, any>, addr: string): [string, string | null] | null {
+  if (Object.hasOwn(d, addr)) return [addr, null];
+  // longest key first: an entry name may hold dots (route.trust.gpt-6.2-sol)
+  const key = Object.keys(d).filter((k) => addr.startsWith(`${k}.`) && isDict(d[k].value)).sort((a, b) => b.length - a.length)[0];
+  const sub = key === undefined ? "" : addr.slice(key.length + 1);
+  return sub ? [key!, sub] : null;
+}
+
+/** eff with one temporary override applied -> [key, new value]; null when addr is unknown or the result loses the key's type. = _config.apply_temp. */
+export function applyTemp(d: Record<string, any>, eff: Record<string, any>, addr: string, value: any): [string, any] | null {
+  const ks = address(d, addr);
+  if (!ks) return null;
+  const [key, sub] = ks;
+  const cand = sub === null ? merge(eff[key], value) : { ...eff[key], [sub]: value };
+  return valid(d[key], cand) ? [key, cand] : null;
 }
 
 /** [{addr, value, until}] as stored under _temp (malformed rows skipped). = _config.temps. */
@@ -73,16 +83,18 @@ export function temps(skill: string): { addr: string; value: any; until: any }[]
   return isDict(t) ? Object.entries(t).filter(([, r]) => isDict(r) && "value" in r).map(([addr, r]) => ({ addr, value: r.value, until: r.until })) : [];
 }
 
-/** {key: value} with the user's valid overrides applied, then the live temporary ones in file order. */
-export function effective(skill: string, now = nowS()): Record<string, any> {
+/** {key: value} with the user's valid permanent overrides applied (no temporary ones). = _config.permanent. */
+export function permanent(skill: string): Record<string, any> {
   const d: Record<string, any> = defaults(skill), u: Record<string, any> = readJson(userFile(skill));
-  const eff: Record<string, any> = Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
+  return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
+}
+
+/** permanent(), then the live temporary overrides in file order. */
+export function effective(skill: string, now = nowS()): Record<string, any> {
+  const d = defaults(skill), eff = permanent(skill);
   for (const { addr, value, until } of temps(skill)) {
-    const ks = live(until, now) ? address(d, addr) : null;
-    if (!ks) continue;
-    const [key, sub] = ks;
-    const cand = sub === null ? merge(eff[key], value) : { ...eff[key], [sub]: value };
-    if (valid(d[key], cand)) eff[key] = cand;
+    const r = live(until, now) ? applyTemp(d, eff, addr, value) : null;
+    if (r) eff[r[0]] = r[1];
   }
   return eff;
 }
@@ -116,7 +128,7 @@ export function accountPolicies(): any[] {
   return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, acct: c.acct, ...(listed[c.acct as string] ?? {}) }));
 }
 
-/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" or "even" when tools/config.py set it to the account's 7 d reset; the sampler removes it at an earlier window reset, or for "even" at stop's even rate). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
+/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" or "even" when tools/config.mjs set it to the account's 7 d reset; the sampler removes it at an earlier window reset, or for "even" at stop's even rate). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
 export function policyOf(entry: any = {}, now = nowS()): any {
   const policy = entry.policy || "pace"; // an unknown name is returned as stored (= quota_lib.policy_of)
   if (entry.policy_until === undefined || entry.policy_until === null) return { policy };
@@ -124,7 +136,7 @@ export function policyOf(entry: any = {}, now = nowS()): any {
   return live(until, now) ? { policy, until, ...(entry.policy_end ? { end: entry.policy_end } : {}) } : { policy: "pace" };
 }
 
-/** Epoch s -> local HH:MM, the date added when it is not today (as tools/config.py local_when). Not a number: shown as-is. */
+/** Epoch s -> local HH:MM, the date added when it is not today (as tools/config.mjs local_when). Not a number: shown as-is. */
 export function localWhen(ts: any, now = nowS()): string {
   if (typeof ts !== "number") return String(ts);
   const t = new Date(ts * 1000), n = new Date(now * 1000);
@@ -133,7 +145,7 @@ export function localWhen(ts: any, now = nowS()): string {
   return t.toDateString() === n.toDateString() ? hm : `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${hm}`;
 }
 
-/** Live overrides at now: {name: {policy, until, end?}} + live early resets {"reset-at:name": {until}} (config.py --reset-at). One that has passed or was removed is absent, so two of these maps differ by its end.
+/** Live overrides at now: {name: {policy, until, end?}} + live early resets {"reset-at:name": {until}} (config.mjs --reset-at). One that has passed or was removed is absent, so two of these maps differ by its end.
  * Time rule only: the ends at a 7 d window reset or stop's even rate are written into accounts.json by the sampler (quota_lib.end_at_window_reset, end_at_even_rate). */
 export function activeOverrides(now = nowS()): Record<string, any> {
   const listed = readJson(accountsFile()).accounts ?? {};
@@ -152,6 +164,18 @@ export function storedKey(): string {
   return JSON.stringify({ config: skills().map((s) => [s, readJson(userFile(s))]), accounts: accountPolicies().map(({ reset_ref, acct, ...a }) => a) });
 }
 
+/** Listing text of an override's end that is not a plain time (policy_end). */
+export const END_TEXT: Readonly<Record<string, string>> = { "7d_reset": " (7d reset)", even: " (even rate or 7d reset)" };
+
+/** Local date as YYYY-MM-DD: the form of an account's `ends`, so the two compare as text. */
+export function localDate(now = nowS()): string {
+  const d = new Date(now * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Listing text of the recorded last day of an account's subscription: `ends 2027-01-31`, `ended ...` from the day after. */
+export const endsText = (ends: unknown, now = nowS()): string => `${typeof ends === "string" && ends < localDate(now) ? "ended" : "ends"} ${ends}`;
+
 /** One line for the PM: non-default config values + each account's policy in force at now (`burn until 17:30`); "" when every value is default and no account is logged in. */
 export function configLine(now = nowS()): string {
   const parts: string[] = [];
@@ -162,11 +186,11 @@ export function configLine(now = nowS()): string {
   const tmp: string[] = Object.entries(activeTemps(now)).map(([a, t]) => `${a.split(":")[1]}=${JSON.stringify(t.value)} until ${localWhen(t.until, now)}`);
   const accts = accountPolicies().map((a) => {
     const p = policyOf(a, now);
-    return [`${a.name} (${a.acct})`, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${({ "7d_reset": " (7d reset)", even: " (even rate or 7d reset)" } as Record<string, string>)[p.end] ?? ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
+    return [`${a.name} (${a.acct})`, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${END_TEXT[p.end] ?? ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`, a.ends && endsText(a.ends, now)].filter(Boolean).join(" ");
   });
   const out: string[] = [];
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);
   if (tmp.length) out.push(`temporary: ${tmp.join(", ")}`);
   if (accts.length) out.push(`account policies: ${accts.join("; ")}`);
-  return out.length ? `${out.join(". ")}. Change with \`${uvRun(CONFIG_PY, "set|accounts")}\`.` : "";
+  return out.length ? `${out.join(". ")}. Change with \`${nodeRun(CONFIG_TOOL, "set|accounts")}\`.` : "";
 }

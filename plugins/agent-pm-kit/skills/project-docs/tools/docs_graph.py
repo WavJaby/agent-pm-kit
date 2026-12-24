@@ -100,8 +100,6 @@ from _project import (
     module_stem_min,
     module_of_doc,
     write_doc,
-    HEADING_DECOR,
-    HEADING_HASHES,
     FIELD_RELATIONS,
     ledger_path,
     MD_MENTION,
@@ -109,18 +107,18 @@ from _project import (
     RELATION_RESERVED as RESERVED,
     RELATION_TYPE,
     REQ_ID,
+    SECTION_HEAD,
     SECTION_ID_BODY,
-    SECTION_ID_END,
     doc_kind,
     frontmatter,
     is_archived,
     prose,
     read_doc,
     read_ledger,
+    resolve_doc,
 )
 from docs_data import change_times, changed_after, refs as data_refs
 from docs_drift import _docs, legacy_marks, legacy_tag
-from docs_index import resolve as resolve_doc
 from _project import _git_argv, code_root, git, git_runner, to_host
 from _transcripts import TranscriptError, stored_text  # `around` reads message words here, at query time; no cycle (_transcripts imports neither docs module)
 from _lang import Symbol
@@ -128,7 +126,6 @@ from docs_links import DOCS, ROOT, Row, Symbols, citations, load, resolve, scala
 
 SCHEMA = 1
 UNKNOWN_REQUEST = "no such request in the ledger"  # tail of the finding for a cited `req:<n>` the ledger lacks; `docs_state.py show` lists those findings as anomalies by it
-SECTION =re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 HEADING = re.compile(r"^(#{1,6})\s")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 DOC_LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(([^)\s#]+\.md)(?:#([^)\s]*))?\)")
@@ -155,8 +152,8 @@ def _sections(lines: list[str]) -> list[tuple[str, int, int, int]]:
     for no, line in _unfenced(lines):
         h = HEADING.match(line)
         if h:
-            m = SECTION.match(line)
-            heads.append((no, len(h.group(1)), m.group(2) if m else None))
+            m = SECTION_HEAD.match(line)
+            heads.append((no, len(h.group(1)), m["id"] if m else None))
     out = []
     for i, (no, level, sid) in enumerate(heads):
         if sid is None:
@@ -1042,7 +1039,7 @@ def path(g: Graph, a: str, b: str) -> list[str] | None:
 
 # --- candidates (read-only) ----------------------------------------------------------------
 
-# Size: a doc one `Read` call cannot take whole (handoff-retire step 7's definition), from the harness's Read limits:
+# Size: a doc one `Read` call cannot take whole, from the harness's Read limits:
 READ_MAX_LINES = 2000  # Read returns the first 2000 lines unless given offset/limit (Claude Code Read tool description)
 READ_MAX_TOKENS = 25_000  # Read refuses a file whose content exceeds this many tokens (Claude Code default, env CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS); measured on a real corpus: a README over ~25k tokens refused, a 67 KB doc read whole
 BYTES_PER_TOKEN = 4  # the harness's rough token estimate (characters / 4) for English prose; CJK text runs fewer bytes per token, so this under-nominates it

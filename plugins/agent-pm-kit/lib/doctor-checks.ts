@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { owed, projectOf, refuseOld, type Owed } from "./legacy-state.ts";
 import { NODE_MIN } from "./node-guard.ts";
 import { NAME, antigravityHomes, codexHomes, docsPaths, findRoot, home, mainCheckout } from "./paths.ts";
 import { generate } from "./project-rules.ts";
@@ -49,7 +50,7 @@ const prereqFix: Fix = {
 };
 const validateFix: Fix = { kind: "report", action: "/plugin -> agent-pm-kit -> update, then restart Claude Code", owner: "agent-pm-kit" };
 const hookFix: Fix = { kind: "report", action: "File the rows with the doctor report.", owner: "agent-pm-kit" };
-const migrationsStaticFix: Fix = { kind: "offer", action: 'Run migrate.py plan <ID> --project "<cwd>", then migrate.py apply <ID> --project "<cwd>" on the user\'s yes (apply restores on failure).', owner: "agent-pm-kit" };
+const migrationsStaticFix: Fix = { kind: "offer", action: "On the user's yes, run the one command `node <plugin root>/tools/migrate.mjs check --project <cwd>` prints; it converts the old layout.", owner: "agent-pm-kit" };
 const rulesClaudeStaticFix: Fix = { kind: "offer", action: 'Run setup.py backup --config-dir "<cfg>", then setup.py apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
 const rulesCodexStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform codex, then setup.py apply --platform codex --choice import.", owner: "agent-pm-kit" };
 const CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
@@ -58,9 +59,9 @@ const hooksCodexStaticFix: Fix = { kind: "offer", action: `Run setup.py backup -
 const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
 const hooksAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py hooks --platform antigravity.", owner: "agent-pm-kit" };
 const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
-const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.py install --job <job> on the user's yes.", owner: "agent-pm-kit" };
+const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.mjs install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
-const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.py set, or install the CLI and sign in.", owner: "agent-pm-kit" };
+const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.mjs set, or install the CLI and sign in.", owner: "agent-pm-kit" };
 const routingOfferStaticFix: Fix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
 const replyLanguageStaticFix: Fix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
 const pollHooksStaticFix: Fix = { kind: "report", action: "File the report; the sampler's poll should not fire plugin hooks.", owner: "agent-pm-kit" };
@@ -71,7 +72,6 @@ export type RunOutput = { status: number | null; stdout: string; stderr: string;
 export type FixCtx = { root?: string; state?: string; cfg?: string; cwd?: string };
 export type HarnessRow = { name: HarnessName; on: boolean; exe: string | null; missing: string | null };
 
-const MIGRATION_REFUSAL_RE = /\bmigration\s+([0-9]+(?:\.[0-9]+)*_[a-z0-9_]+)\b/i;
 const MANUAL_LINK_ACTIONS: Record<string, string> = {
   "real-dir": "move its contents into the primary or aside, then rerun",
   differs: "keep one copy and copy it over the other, then rerun",
@@ -88,23 +88,13 @@ function uvCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []):
   return ["uv", "run", "--no-project", "--quiet", q(script), ...args].join(" ");
 }
 
+function nodeCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []): string {
+  const script = ctx?.root ? path.join(ctx.root, relScript) : relScript;
+  return ["node", q(script), ...args].join(" ");
+}
+
 function needsUv(run: (ctx: Ctx) => Promise<Outcome>): (ctx: Ctx) => Promise<Outcome> {
   return (ctx) => ctx.uv ? run(ctx) : Promise.resolve({ status: "not tested", reason: "uv not found" });
-}
-
-function migrationsFix(ids: string[], ctx?: FixCtx): Fix {
-  const cwd = ctx?.cwd ?? ".";
-  const steps = ids.map((id) => `${uvCmd(ctx, "tools/migrate.py", ["plan", id, "--project", q(cwd)])} (show plan), then ${uvCmd(ctx, "tools/migrate.py", ["apply", id, "--project", q(cwd)])} on the user's yes (apply restores on failure)`);
-  return { kind: "offer", action: steps.join("; "), owner: "agent-pm-kit" };
-}
-
-function migrationRefusal(out: RunOutput, ctx?: FixCtx): Outcome | null {
-  if (out.status === 0) return null;
-  for (const line of lines(out.stderr)) {
-    const match = MIGRATION_REFUSAL_RE.exec(line);
-    if (match) return { status: "warn", reason: line, detail: { migration: match[1] }, fix: migrationsFix([match[1]!], ctx) };
-  }
-  return null;
 }
 
 function parseJson(stdout: string): { ok: true; value: unknown } | { ok: false; outcome: Outcome } {
@@ -339,12 +329,9 @@ type SelftestSpec = { label: string; id: string; script?: string; args?: string[
 const SHIPPED_SELFTESTS: SelftestSpec[] = [
   { label: "quota_sample", id: "quota-sample", script: "skills/delegation-orchestrator/scripts/quota_sample.py", args: ["--selftest"] },
   { label: "usage_refresh", id: "usage-refresh", script: "skills/delegation-orchestrator/scripts/usage_refresh.py", args: ["--selftest"] },
-  { label: "accounts", id: "accounts", script: "tools/accounts.py", args: ["--selftest"] },
-  { label: "setup", id: "setup", script: "tools/setup.py", args: ["--selftest"] },
   { label: "project-docs", id: "project-docs", script: "skills/project-docs/tools/selftest.py" },
   { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.py", args: ["--selftest"] },
   { label: "test_parity", id: "test-parity", script: "tests/test_parity.py" },
-  { label: "test_schedule", id: "test-schedule", script: "tests/test_schedule.py" },
   { label: "node tests", id: "node-tests", nodeTests: true },
 ];
 
@@ -391,27 +378,19 @@ function selftestCheck(spec: SelftestSpec): Check {
   };
 }
 
-export function classifyMigrations(out: RunOutput, ctx?: FixCtx): Outcome {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
-  if (out.status !== 0 || out.timedOut) return failOutput(out);
-  const parsed = parseJson(out.stdout);
-  if (!parsed.ok) return parsed.outcome;
-  if (!Array.isArray(parsed.value)) return { status: "fail", reason: `check error: unparseable output: ${out.stdout.replace(/\s+/g, " ").trim().slice(0, UNPARSEABLE_SNIPPET_MAX)}` };
-  const ids = parsed.value.map((row) => (row && typeof row === "object" && typeof (row as Record<string, unknown>).id === "string") ? (row as Record<string, unknown>).id as string : "").filter(Boolean);
-  if (!parsed.value.length) return { status: "pass", reason: "no pending migrations", detail: { pending: [] } };
-  const listed = ids.length ? ids : parsed.value.map((_, index) => `#${index + 1}`);
-  return { status: "warn", reason: `pending: ${listed.join(", ")}`, detail: { pending: listed }, fix: migrationsFix(listed, ctx) };
+export function classifyMigrations(list: readonly Owed[], refusal: string): Outcome {
+  const ids = list.map((o) => o.id);
+  if (!ids.length) return { status: "pass", reason: "no old 0.1.x layout", detail: { owed: ids } };
+  return { status: "warn", reason: `old 0.1.x layout: ${ids.join(", ")}`, detail: { owed: ids }, fix: { kind: "offer", action: `On the user's yes, run the command at the end. ${refusal}`, owner: "agent-pm-kit" } };
 }
 
-const runMigrations = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "migrate.py"), ["list", "--project", ctx.cwd]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
-  return classifyMigrations(result, ctx);
-});
+async function runMigrations(ctx: Ctx): Promise<Outcome> {
+  const project = projectOf(ctx.cwd);
+  const list = owed(project, { state: ctx.state });
+  return classifyMigrations(list, refuseOld(list, project, { state: ctx.state, root: ctx.root }));
+}
 
 export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, unknown> | null, ctx?: FixCtx): Outcome {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -459,8 +438,6 @@ const runRulesClaude = needsUv(async (ctx) => {
 });
 
 export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -603,8 +580,6 @@ async function runHooksCodex(ctx: Ctx): Promise<Outcome> {
 }
 
 export function classifyRulesAntigravity(out: RunOutput, ctx?: FixCtx): Outcome {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -687,8 +662,6 @@ async function runHooksAntigravity(ctx: Ctx): Promise<Outcome> {
 }
 
 export function classifyConfigLinks(out: RunOutput, hasManifest: boolean, ctx?: FixCtx): Outcome {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) {
     if (!out.timedOut && (out.status === 2 || /is not a config dir/i.test(out.stderr))) {
       return {
@@ -778,22 +751,20 @@ export function classifyScheduledJobs(out: RunOutput, setupRecord: Record<string
     if (lingerNo) parts.push("timers stop at logout");
     const reason = parts.length ? parts.join("; ") : lastLine(out.stderr) || lastLine(out.stdout) || "scheduled jobs not installed";
     const jobArgs = notInstalled.length ? notInstalled.map((name) => name.replace(/^agent-pm-kit-/, "")) : ["sample"];
-    const action = jobArgs.map((job) => uvCmd(ctx, "tools/schedule.py", ["install", "--job", job])).join("; ");
+    const action = jobArgs.map((job) => nodeCmd(ctx, "tools/schedule.mjs", ["install", "--job", job])).join("; ");
     return { status: "warn", reason, detail: { notInstalled, lingerNo, lines: outLines.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   return failOutput(out);
 }
 
-const runScheduledJobs = needsUv(async (ctx) => {
-  const script = path.join(ctx.root, "tools", "schedule.py");
-  if (!fs.existsSync(script)) return { status: "not tested", reason: "schedule.py absent" };
-  const result = await runBounded(toolArgv(script, ["status"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+async function runScheduledJobs(ctx: Ctx): Promise<Outcome> {
+  const script = path.join(ctx.root, "tools", "schedule.mjs");
+  if (!fs.existsSync(script)) return { status: "not tested", reason: "schedule.mjs absent" };
+  const result = await runBounded([process.execPath, script, "status"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyScheduledJobs(result, readJsonFile(path.join(ctx.state, "setup.json")), ctx);
-});
+}
 
 export function classifyPersonalStore(out: RunOutput, ctx?: FixCtx): Outcome {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if ((out.status !== 0 && out.status !== 1) || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -837,8 +808,6 @@ async function runHarnesses(ctx: Ctx): Promise<Outcome> {
 }
 
 export function classifyRoutingOffer(out: RunOutput, ctx?: FixCtx): Outcome {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) {
     return { ...failOutput(out), fix: { kind: "report", action: "File the report with this check's output.", owner: "agent-pm-kit" } };
   }
@@ -952,7 +921,7 @@ export function classifySamplerRows(
   const names = missing.map((entry) => entry.name);
   const prefix = (options.platform ?? process.platform) === "darwin" ? "macOS Keychain: " : "";
   const fix: Fix = options.scheduleWarn
-    ? { kind: "offer", action: uvCmd(options.ctx, "tools/schedule.py", ["install", "--job", "sample"]), owner: "agent-pm-kit" }
+    ? { kind: "offer", action: nodeCmd(options.ctx, "tools/schedule.mjs", ["install", "--job", "sample"]), owner: "agent-pm-kit" }
     : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
   return {
     status: "warn",
@@ -979,9 +948,9 @@ const runSamplerRows = needsUv(async (ctx) => {
   const hasMissing = loggedIn.some((entry) => !recent.has(entry.acct));
   let scheduleWarn = false;
   if (hasMissing) {
-    const schedScript = path.join(ctx.root, "tools", "schedule.py");
+    const schedScript = path.join(ctx.root, "tools", "schedule.mjs");
     if (fs.existsSync(schedScript)) {
-      const schedOut = await runBounded(toolArgv(schedScript, ["status"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+      const schedOut = await runBounded([process.execPath, schedScript, "status"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
       if (schedOut.status === 1) {
         scheduleWarn = classifyScheduledJobs(schedOut, readJsonFile(path.join(ctx.state, "setup.json")), ctx).status === "warn";
       }

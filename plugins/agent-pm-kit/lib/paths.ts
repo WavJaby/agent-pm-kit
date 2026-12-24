@@ -41,12 +41,11 @@ export function pluginTools(root: string) {
     docsMovePy: at("skills", "project-docs", "tools", "docs_move.py"),
     contextUsagePy: at("skills", "delegation-orchestrator", "scripts", "context_usage.py"),
     routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
-    quotaStatusPy: at("skills", "delegation-orchestrator", "scripts", "quota_status.py"),
-    configPy: at("tools", "config.py"),
+    quotaStatusMjs: at("skills", "delegation-orchestrator", "scripts", "quota_status.mjs"),
+    configMjs: at("tools", "config.mjs"),
     personalPy: at("tools", "personal.py"),
     worktreeSetMjs: at("tools", "worktree_set.mjs"),
     projectRulesMjs: at("tools", "project_rules.mjs"),
-    projectStateMjs: at("hooks", "project-state.mjs"),
   };
 }
 
@@ -106,7 +105,6 @@ export const DOCS_TABLE = Object.freeze({
   PAPER_SOURCE: `${PRIVATE}/papers/*/source/**`, // fetched e-prints verbatim: not corpus (_project.is_paper_source); a worktree set's corpus member leaves them out (worktree-set.ts create)
   OPT_IN: `${PRIVATE}/.project-docs`,
   DRIFT_STATE: `${PRIVATE}/.drift-state`,
-  INDEX: `${PRIVATE}/.index.json`,
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
   LEDGER: `${PRIVATE}/.ledger.jsonl`, // append-only JSONL of machine-written state rows (dispatch, report, ...); tracked by the docs/.agent repo, the only home of manager requests

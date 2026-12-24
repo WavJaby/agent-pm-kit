@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 // PM-state hooks of a project whose docs/.agent exists (README graph-state Q2, Q4, Q8); workers get nothing (no manager messages, no project state to carry).
-// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the PM's transcript path (the argument of `pending`); the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
+// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the clean-point check command with this session's id; the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with the state marker only (otherwise no output, no block):
-// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --session <id> --messages` and the prompt hint.
+// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `docs_state.py show --clean --session <id>` and the prompt hint.
 // prompt (UserPromptSubmit): no state store in a git project -> the per-project question (I6, offer), once per project (project-docs-asked.json). Else injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
-// pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --session <id> --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.ts): the gate fails open, visibly; a compaction is never blocked.
-// Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
+// Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -19,10 +18,10 @@ import { readLedger } from "./dispatch-log.ts";
 import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
-import { platformAdapter, readHookEvent, renderHookOutput, transcriptPlatform } from "./platform/index.ts";
+import { readHookEvent, renderHookOutput } from "./platform/index.ts";
 import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./platform/types.ts";
 
-type EntryPaths = { projectStateMjs: string; docsStatePy: string; contextUsagePy: string };
+type EntryPaths = { docsStatePy: string; contextUsagePy: string };
 // Each tool's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap; the two timeouts sum under hooks.json's 45 s.
 const TOOL_TIMEOUT_MS = 20_000;
 const SESSION_BLOCK_DIFF_LIMIT = 0.7;
@@ -38,7 +37,7 @@ function guidance(paths: EntryPaths): string {
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
 const REC_SHAPE = '{"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "new"?: "<why>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}';
 
-/** {rows, since} of the project at cwd when its state marker exists and its ledger holds an `optin` row, else null: `since` = the opt-in instant (`optInAt`), the first message the gate checks. No row (a pre-0.1.22 project): nothing is gated until migration 0.1.22_optin_row writes it. */
+/** {rows, since} of the project at cwd when its state marker exists and its ledger holds an `optin` row, else null: `since` = the opt-in instant (`optInAt`), the first message the gate checks. No row (a pre-0.1.22 project): nothing is gated; legacy-state.ts reports it. */
 export function adoption(cwd: string): { rows: ReturnType<typeof readLedger>; since: NonNullable<ReturnType<typeof optInAt>> } | null {
   const root = projectRoot(cwd);
   if (root === null || !stateOn(root)) return null;
@@ -209,7 +208,7 @@ function cleanSessionBlocks(dir: string, currentSessionId: string | null | undef
   }
 }
 
-/** SessionStart: project state and the transcript path used by the clean-point check. */
+/** SessionStart: project state and the clean-point check command naming this session. */
 export function sessionStart(p: HookEvent, root: string, paths: EntryPaths, runProjectTool: typeof tool = tool): string {
   if (p.source !== "resume") resetPromptState(p.sessionId!);
   const sid = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? ["--session", p.sessionId as string] : [];
@@ -220,7 +219,7 @@ export function sessionStart(p: HookEvent, root: string, paths: EntryPaths, runP
     ? ["--state", "--cwd", root, ...sid]
     : ["--state", "--cwd", root, "--platform", p.platform, ...(p.transcript?.ref ? ["--transcript", p.transcript.ref] : []), ...sid];
   const parts = [lead, `$ ${uvRun(paths.docsStatePy, "show")}` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ ${uvRun(paths.contextUsagePy, "--state")}` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ctxArgs, root)];
-  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId ?? "<session id>"} --messages`)}\`): node "${paths.projectStateMjs}" pending "${p.transcript.ref}"`);
+  if (p.sessionId) parts.push(`This session's id: ${p.sessionId}. Clean-point check: \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId}`)}\``);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 
@@ -249,22 +248,14 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
   if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with \`${uvRun(paths.docsStatePy, "rec")}\` in this turn (an unrecorded key blocks one Stop).`));
 }
 
-function pending(transcript: string | undefined): void {
-  if (!transcript) throw new Error("usage: project-state.mjs pending <transcript.jsonl>");
-  const a = adoption(process.cwd());
-  if (a) process.stdout.write(unrecorded(platformAdapter(transcriptPlatform(transcript)).transcriptAt(transcript), a.rows, a.since).map((m) => `${m.key}\n`).join(""));
-}
-
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).
 export function main(platform: PlatformName): void {
-  const [mode, arg] = process.argv.slice(2);
+  const mode = process.argv[2];
   try {
     const paths: EntryPaths = pluginTools(PLUGIN_ROOT);
-    if (mode === "pending") pending(arg);
-    else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readHookEvent(platform), paths);
+    if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readHookEvent(platform), paths);
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {
     hookError(`project-state ${mode}`, e);
-    if (mode === "pending") process.exitCode = 1; // a CLI reports its failure; a hook never fails the session
   }
 }

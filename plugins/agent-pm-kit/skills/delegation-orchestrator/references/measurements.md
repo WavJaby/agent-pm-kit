@@ -1,6 +1,6 @@
 # Measurements behind the delegation rules
 
-Read only when a threshold is questioned. Each figure: date, scope. All were measured on the maintainer's host, on one large multi-month project, with Claude Code subscriptions; re-fit them from your own log (`quota_fit.py`, `quota_series.py`) before trusting them elsewhere. Nothing here is a rule; the rules are in SKILL.md.
+Read only when a threshold is questioned. Each figure: date, scope. All were measured on the maintainer's host, on one large multi-month project, with Claude Code subscriptions; re-fit them from your own log (`quota_fit.py`, `quota_series.mjs`) before trusting them elsewhere. Nothing here is a rule; the rules are in SKILL.md.
 
 ## Cost model
 

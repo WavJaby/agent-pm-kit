@@ -9,6 +9,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import zlib from "node:zlib";
+import { isoSeconds } from "./iso-time.ts";
 import { home } from "./paths.ts";
 
 export const HELP = `usage: export_usage.mjs [--since DATE]
@@ -37,9 +38,6 @@ options:
   --since DATE  skip files last modified before DATE (ISO date, or datetime with Z or +-hh:mm; a datetime without zone is local time; default: all)
   -h, --help    this text
 `;
-
-// date, or date + time with an optional zone (Z or +-hh:mm, as fromisoformat takes it); a zone needs a time
-const SINCE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /** Name hiding: 16 hex of SHA-256, the same in every export. */
 const hashName = (s: string): string => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
@@ -145,21 +143,6 @@ export async function exportUsage(root: string, out: NodeJS.WritableStream, cut:
   return { files, records };
 }
 
-/** `YYYY-MM-DD`, or a datetime with an optional zone -> epoch seconds; a datetime without zone is local time; NaN when not one of those forms. */
-export function sinceSeconds(s: string): number {
-  const m = SINCE_RE.exec(s);
-  if (!m) return NaN;
-  const [y, mo, d, H = "0", M = "0", S = "0", frac = "0", zone] = m.slice(1) as string[];
-  const [year, month, day, hour, minute, second] = [y, mo, d, H, M, S].map(Number) as [number, number, number, number, number, number];
-  const ms = Number(frac.padEnd(3, "0").slice(0, 3));
-  const wall = Date.UTC(year, month - 1, day, hour, minute, second, ms);  // the wall-clock fields as if UTC
-  if (new Date(wall).getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return NaN;  // Feb 30 and the like
-  if (zone === undefined) return new Date(year, month - 1, day, hour, minute, second, ms).getTime() / 1000;
-  if (zone === "Z") return wall / 1000;
-  const off = (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) * 60_000;
-  return (zone[0] === "+" ? wall - off : wall + off) / 1000;
-}
-
 /** CLI: argv after the script name -> exit code (1 no projects dir, 2 usage error). */
 export async function main(argv: string[]): Promise<number> {
   let values: { since?: string; help?: boolean };
@@ -174,7 +157,7 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const since = values.since ?? "";
-  const cut = since ? sinceSeconds(since) : 0;
+  const cut = since ? isoSeconds(since) : 0;
   if (Number.isNaN(cut)) {
     process.stderr.write(`export_usage: bad --since '${since}'\n`);
     return 2;

@@ -457,7 +457,7 @@ class TestRouteCli(unittest.TestCase):
             state = os.path.join(home, ".agent-pm-kit")
             os.makedirs(os.path.join(state, "delegation-orchestrator"), exist_ok=True)
             os.makedirs(os.path.join(state, "routing"), exist_ok=True)
-            # Old retired keys present in config.json (while migration is pending)
+            # Old retired keys present in config.json (an old layout not converted yet)
             with open(os.path.join(state, "delegation-orchestrator", "config.json"), "w", encoding="utf-8") as fh:
                 json.dump({"route.pin": {"bounded": "haiku max"}, "route.forbid": {"x": {"model": "gemini-4-carbon"}}}, fh)
             now = time.time()
@@ -669,7 +669,7 @@ class TestRound2(unittest.TestCase):
         self.assertFalse(any(r["cell"][0] == "gemini-4-neon" and r["state"] == "open" for r in table["rows"]))
 
     def test_v1_6_ladder_accepts_design_and_plan_on_a_rung_with_no_special_case(self):
-        # A1 point 2: no refusal in route_pick; a person may put design / plan on a rung. The migration drops them (test_migrate).
+        # A1 point 2: no refusal in route_pick; a person may put design / plan on a rung.
         self.assertEqual(rp.ladder_of("design plan / mechanical bounded"), [["design", "plan"], ["mechanical", "bounded"]])
         # design on rung 0 with no own results: opus low (z = zf = 1.0 -> P = sig(ln 9) = 0.9 >= 0.85) is the lowest untried passing effort
         cfg = _cfg(**{"route.ladder": "design plan / mechanical bounded"})
@@ -1911,7 +1911,7 @@ class WeeklyRefresh(unittest.TestCase):
             lines = rt.session_notices(self.state, now=NOW)
             self.assertEqual(len(lines), 1)
             self.assertTrue(lines[0].startswith("routing inputs stale (offered list "), lines[0])
-            for cmd in ("route.py offer --refresh", "bench_fetch.py refresh", "schedule.py install --job weekly"):
+            for cmd in ("route.py offer --refresh", "bench_fetch.py refresh", "schedule.mjs install --job weekly"):
                 self.assertIn(cmd, lines[0])
             self.assertEqual(rt.session_notices(self.state, now=NOW), [])  # same stale period: silent
             self.write_agy(["gpt-6.2-sol"], NOW - 1 * 86400)  # refreshed: fresh, reminder re-armed

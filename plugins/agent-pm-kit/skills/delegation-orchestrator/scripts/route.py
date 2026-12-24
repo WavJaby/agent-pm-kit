@@ -989,7 +989,7 @@ def session_notices(state=None, now=None):
         doc["reminded"] = None  # fresh, or the job runs: the next stale period reminds again
     elif doc["reminded"] != "|".join(key):
         lines.append(REMIND.format(what=", ".join(what), offer=_cmd("route.py", "offer --refresh"), bench=_cmd("bench_fetch.py", "refresh"),
-                                   sched=_run_cmd(os.path.join(os.path.dirname(schedule_tool.__file__), "schedule.py"), f"install --job {WEEKLY}")))
+                                   sched=f"node {os.path.join(os.path.dirname(schedule_tool.__file__), 'schedule.mjs')} install --job {WEEKLY}"))
         doc["reminded"] = "|".join(key)
     offer_lib.write_notices(doc, state)
     return lines

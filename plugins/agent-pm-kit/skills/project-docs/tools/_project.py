@@ -2,12 +2,7 @@
 
 These tools live in the skill directory of the plugin and are invoked against whatever project is current, so anchoring on `__file__` would point at the plugin, not the project. One home for the walk: notes.py and both hooks used to carry their own copy, and three walkers disagreeing on where a project starts resolves a file to notes in one place and not the other.
 
-The same argument covers the markdown grammar below. It is here because the PEP 723
-single-file form -- free while there was one script -- made every script standalone and
-therefore unable to import a sibling, so `SECTION_ID` was copied into four tools and
-`O3-medium` had to be fixed in two of them, the second carrying a comment saying it was
-"kept identical" to the first. Consistency maintained by discipline is the admission that it
-will eventually not be.
+The same argument covers the markdown grammar below: one section-id pattern, one link resolution, no tool re-types either.
 """
 
 from __future__ import annotations
@@ -16,6 +11,7 @@ import bisect
 import functools
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -45,7 +41,6 @@ PAPERS = f"{PRIVATE}/papers"
 PAPER_SOURCE = f"{PAPERS}/*/source/**"  # fetched e-prints verbatim (is_paper_source); a worktree set's corpus member leaves them out (lib/worktree-set.ts create, materialize)
 OPT_IN = f"{PRIVATE}/.project-docs"
 DRIFT_STATE = f"{PRIVATE}/.drift-state"
-INDEX = f"{PRIVATE}/.index.json"
 EXTERNAL_ROOTS = f"{PRIVATE}/.external-roots"
 DENYLIST = f"{PRIVATE}/.public-denylist"
 LEDGER = f"{PRIVATE}/.ledger.jsonl"  # append-only JSONL of machine-written state rows, tracked by the docs/.agent repo (manager requests live nowhere else); lib/paths.ts DOCS_TABLE.LEDGER is the same name
@@ -264,12 +259,12 @@ def corpus_docs(docs: Path) -> list[Path]:
             if not is_paper_source(rel := rel_posix(p, docs)) and not is_own(rel, own)]
 
 
-# --- the private corpus on disk: its layout faults and its own repo. One implementation for docs_state.py init and migration 0.1.18_docs_private. ---
-# Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a pre-0.1.18 layout, migration 0.1.18 moves it.
-# `memory`: retired dir name, never legal in public docs/ -- 0.1.18 moves it private, 0.1.32 homes it.
+# --- the private corpus on disk: its layout faults and its own repo. Used by docs_state.py init. ---
+# Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a 0.1.x layout, init refuses it.
+# `memory`: retired dir name, never legal in public docs/.
 PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", "HANDOFF.md", "hidden-note", ".project-docs")
 # Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
-PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock", ".hook-log*")
+PRIVATE_IGNORE = (".*drift-state", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock", ".hook-log*")
 
 
 def present(p: Path) -> bool:
@@ -326,7 +321,7 @@ def state_on(docs: Path) -> bool:
 
 
 def opted_in_at(rows: list[dict]) -> str | None:
-    """ts of the last `optin` row of the ledger rows = the opt-in instant (`init` writes one per fresh opt-in, a re-opt-in adds one): the Stop gate checks manager messages from it, `ledger_anomalies` judges dispatches from it. None = no row (a pre-0.1.22 project: migration 0.1.22_optin_row writes it)."""
+    """ts of the last `optin` row of the ledger rows = the opt-in instant (`init` writes one per fresh opt-in, a re-opt-in adds one): the Stop gate checks manager messages from it, `ledger_anomalies` judges dispatches from it. None = no row (a 0.1.x layout; `rec` refuses it)."""
     return next((r["ts"] for r in reversed(rows) if r.get("t") == "optin" and isinstance(r.get("ts"), str)), None)
 
 
@@ -676,11 +671,6 @@ def git_batch(top: Path, *args: str) -> bytes | None:
     except OSError:
         return None
     return done.stdout if done.returncode == 0 else None
-
-
-def package_root(repo: Path) -> Path:
-    """`src/` layout if present, else the repo itself (flat layout)."""
-    return repo / "src" if (repo / "src").is_dir() else repo
 
 
 # **No tree is special.** Naming `src/` or `scripts/` here would be a policy the next project
@@ -1148,21 +1138,8 @@ def index_key(project: Path | str | None, file: Path | str) -> dict[str, str] | 
 
 # --- corpus grammar -----------------------------------------------------------------------
 #
-# A section id is the durable anchor, so what an id *is* has to be one definition. What each
-# tool captures *around* it must not be: the four copies were never identical and could not
-# have been. `docs_drift` and `docs_index` want the id alone; `docs_renumber` needs the
-# heading prefix as its own group so it can rewrite in place; `docs_split` needs the level.
-# ⇒ share the grammar as fragments and let each tool compose its own groups. Sharing a
-# compiled pattern instead would force two tools to re-derive group numbers from a definition
-# they do not own, and a silently renumbered group is how a rewrite tool corrupts a file
-# rather than failing.
-#
-# Compose, do not re-type:
-#   id only     rf"^{HEADING_HASHES}{HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}"
-#   + prefix    rf"^({HEADING_HASHES}{HEADING_DECOR})({SECTION_ID_BODY}){SECTION_ID_END}"
-#   + level     rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}"
-HEADING_HASHES = r"#{2,3}"
-HEADING_DECOR = r"\s+(?:[*_`~ ]*)"  # bold/code/tilde decoration between the hashes and the id
+# A section id is the durable anchor: one pattern, SECTION_HEAD, for every tool. Its groups are named, so a rewrite tool never depends on group numbers
+# (a silently renumbered group corrupts a file rather than failing).
 # `R20`, `T9`, `D6-1` -- already cross-referenced between files, and stable where line numbers
 # are not. Compound ids are real and must be captured whole: `O3-medium`, `O3-arena`, `G1-1b`,
 # `A3-3d-1`. Truncating them to the numeric prefix reported three false duplicates -- `O3-medium`
@@ -1172,6 +1149,8 @@ HEADING_DECOR = r"\s+(?:[*_`~ ]*)"  # bold/code/tilde decoration between the has
 # letter (`R18b`) is the convention for splitting one entry into its finding and its close-out.
 SECTION_ID_BODY = r"[A-Z]\d+[a-z]?(?:-[A-Za-z0-9]+)*"
 SECTION_ID_END = r"(?![A-Za-z0-9])"  # zero-width: never changes what the id group captures
+# lead = everything before the id (hashes + bold/code/tilde decoration), hashes = the level, id = the whole id
+SECTION_HEAD = re.compile(rf"^(?P<lead>(?P<hashes>#{{2,3}})\s+(?:[*_`~ ]*))(?P<id>{SECTION_ID_BODY}){SECTION_ID_END}", re.M)
 NODES_LINE = re.compile(r"^Nodes:[ \t]*(.*)$", re.M)  # brief line 3: `Nodes: <item id> [<context ids>...]`, separated by spaces and/or commas
 NODES_SEP = re.compile(r"[\s,]+")  # = lib/dispatch-log.ts NODES_SEP; a comma is never part of an id (`a#V8b, b#L11` once stored `a#V8b,`)
 
@@ -1203,12 +1182,6 @@ STATE_VALUES: dict[str, str | None] = {
     "manager": r"\S.*",  # <action owed by the manager>
     "dropped": r"\d{4}-\d{2}-\d{2} \S.*",  # <date> <why>
 }
-STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")  # matched per line (fenced blocks are skipped by the caller); group 1 = the value as written
-AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")  # searched per line, anywhere in it; group 2 = `what -- why -- evidence`, not split here
-# Head markers read by docs_index and docs_drift. SUPERSEDED: `! SUPERSEDED <date> by <id>` (case-sensitive) or one of the three bold spellings the corpus already has. Three spellings of one concept; normalising them is a separate change, and the gate has to read all three or it under-reports.
-SUPERSEDED_MARK = re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Superseded\b|(?-i:!\s+SUPERSEDED\b)", re.I)
-UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the claim is known bad
-
 
 # Manager requests (`docs_state.py rec`): `req:<n>` is a project-wide id; all mentions (bare or parenthesized) are reference edges, and only ledger rows (or an archived `at` doc) close a request. A message key is `<session id first 8>.<message id first 8 hex>` (lib/sticky.ts `managerMessages`: typed prompt promptId, option answer record uuid, steer source_uuid; the key locates the original message, so a request carries no `src`).
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # reference match searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; inline code counts (docs write ids in backticks)
@@ -1272,7 +1245,7 @@ def ledger_lock(docs: Path):
 
 
 def now_iso(now: datetime) -> str:
-    """The ledger's ts shape (JS `toISOString()`): UTC, milliseconds, `Z`. Owned here so migrations do not import docs_state (its import resolves the project root)."""
+    """The ledger's ts shape (JS `toISOString()`): UTC, milliseconds, `Z`."""
     return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -1385,6 +1358,23 @@ def state_problem(value: str) -> str | None:
 # `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a tree this size.
 MD_HREF = re.compile(r"\]\(([A-Za-z0-9_./-]+\.md)(?:#[^)]*)?\)")
 MD_MENTION = re.compile(r"`([A-Za-z0-9_./-]+\.md)`")
+
+
+def resolve_ref(citing_dir: str, name: str, exists: Callable[[str], bool]) -> tuple[str, str] | None:
+    """(form, repo-relative target) of the first candidate `exists` accepts: beside the citing file (`rel`), under docs/ (`docs`), from the project root (`root`). None = names nothing here."""
+    for form, cand in (("rel", posixpath.join(citing_dir, name)), ("docs", posixpath.join("docs", name)), ("root", name)):
+        cand = posixpath.normpath(cand)
+        if cand != ".." and not cand.startswith("../") and exists(cand):
+            return form, cand
+    return None
+
+
+def resolve_doc(here: str, name: str, known: set[str]) -> str | None:
+    """Docs-relative path among `known` that `name`, written in docs-relative `here`, names; None when it names none."""
+    hit = resolve_ref(posixpath.dirname(f"docs/{here}"), name, lambda p: p.startswith("docs/") and p[5:] in known)
+    return hit[1][5:] if hit else None
+
+
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 _FLOW_MAP = re.compile(r"^\{(.*)\}$")
 # Graph frontmatter (docs_graph reads, docs_frontmatter writes): a `relations:` type is a free lowercase word. Scalars that already name
@@ -1442,13 +1432,12 @@ def frontmatter(text: str) -> dict[str, str | list]:
 # resolves under docs/.agent/ necessarily spells the segment, so the literal is the whole test, and it also
 # catches prose (`see .agent/plan/x.md`).
 _PRIVATE_PATH = re.compile(rf"(?<![\w.-])((?:[\w.-]+/)*{re.escape(PRIVATE)}/[\w./-]*)")
-_SECTION_DEF = re.compile(rf"^{HEADING_HASHES}{HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}", re.M)
 _SECTION_CITE = re.compile(rf"(?<![\w.-])({SECTION_ID_BODY}){SECTION_ID_END}")
 
 
 def section_ids(text: str) -> set[str]:
     """Section ids a document defines (its headings)."""
-    return set(_SECTION_DEF.findall(text))
+    return {m["id"] for m in SECTION_HEAD.finditer(text)}
 
 
 def private_refs(text: str, rel: str, private_ids: frozenset[str] | set[str] = frozenset()) -> list[tuple[int, str]]:
@@ -1459,7 +1448,6 @@ def private_refs(text: str, rel: str, private_ids: frozenset[str] | set[str] = f
     """
     if is_private(rel):
         return []
-    import posixpath
     out = []
     for no, line in enumerate(text.splitlines(), 1):
         for m in _PRIVATE_PATH.finditer(line):

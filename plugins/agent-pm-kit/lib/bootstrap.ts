@@ -2,8 +2,8 @@
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
 // Also: one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex override is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
-// Migrations (lib/migrations.ts): a PM session start runs the check synchronously when the record is not of the shipped registry (bounded by CHECK_TIMEOUT_MS), then shows the owed notice: every start until declined or applied.
-// Notices: each is built under its own guard and marked as delivered only after it was emitted (a migration notice has no mark: owed until declined); one that throws costs that one only, and it comes back next start.
+// Old layouts (lib/legacy-state.ts): checked once per start. One on this host -> no sync and no setup nudge (setup refuses to write over it); a PM start shows the refusal text at every start until it is converted, no decline.
+// Notices: each is built under its own guard and marked as delivered only after it was emitted (the old-layout notice has no mark: owed until converted); one that throws costs that one only, and it comes back next start.
 // Personal store (lib/personal.ts): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.ts): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root = PLUGIN_ROOT, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
@@ -13,14 +13,15 @@ import path from "node:path";
 import { actionSince } from "./changelog.ts";
 import { startDetached } from "./detach-core.ts";
 import { hookError } from "./hook-errors.ts";
+import { owed, projectOf, refuseOld } from "./legacy-state.ts";
+import type { Owed } from "./legacy-state.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { memoryNotice } from "./memory.ts";
-import { checkNow, deliverNotice } from "./migrations.ts";
 import { NAME, findRoot, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot, t3AntigravityInstances } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { t3Thread } from "./project-state.ts";
-import { codexStale, preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
+import { codexStale, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { toolArgv } from "./run-tool-core.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
@@ -37,19 +38,12 @@ function sync(file: string, bytes: Buffer): void {
 
 const readJson = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 
-const RULES_SPLIT_MIGRATION = "0.1.25_rules_split";
-const rulesSplitPending = (state: string, done: any): boolean => {
-  const pending = readJson(path.join(state, "migrations.json")).global?.pending;
-  return preSplit(done) || (Array.isArray(pending) && pending.some((m: any) => m.id === RULES_SPLIT_MIGRATION));
-};
-
 // A notice = {text ("" = nothing to say), mark?: records it as delivered, run only after the emit}, or null.
 
 /** Setup nudge, null when the rules this plugin ships are the ones setup last recorded, or were already nudged about. <state>/setup-nudged = their rules_sha. */
 function nudge(state: string, root: string): Notice | null {
   const version = readJson(path.join(root, ".claude-plugin", "plugin.json")).version ?? "";
   const done = readJson(path.join(state, "setup.json"));
-  if (rulesSplitPending(state, done)) return null;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   if (done.rules_sha === shipped) return null;
   if (done.choice === "import" && setUnchanged(root, done)) return null; // texts only: syncRules applies them
@@ -70,7 +64,6 @@ function nudge(state: string, root: string): Notice | null {
  *  Detached (no hook waits on Python): this session may load the old texts, the next one the new. A failing sync lands in hook-errors.log via the launcher. -> started. */
 function syncRules(state: string, root: string): boolean {
   const done = readJson(path.join(state, "setup.json"));
-  if (rulesSplitPending(state, done)) return false;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const imports = [done.choice === "import" ? done.rules_sha : shipped, ...Object.keys(PLATFORM_NAME).map((p) => (done.platforms?.[p]?.choice === "import" ? done.platforms[p].rules_sha : shipped))];
   const override = Array.isArray(done.installed) && codexStale(state, done).sync.length > 0; // setup.py sync does nothing without "installed"
@@ -93,7 +86,6 @@ function t3HooksLacking(instances: readonly { id: string; dir: string }[]): stri
 /** Platform rules or hooks stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, each Codex home whose override inputs changed but that sync cannot regenerate (codexStale blocked), and each T3 Antigravity instance lacking the hooks key. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
 function platformNudge(state: string, root: string): Notice | null {
   const done = readJson(path.join(state, "setup.json"));
-  if (rulesSplitPending(state, done)) return null;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const mark = path.join(state, "platform-nudged");
   const details = new Set<string>();
@@ -133,6 +125,12 @@ function updateNotice(state: string, root: string): Notice | null {
   return { text, mark: () => sync(mark, Buffer.from(installed + "\n", "utf8")) };
 }
 
+/** The refusal text for the old layouts found, with the PM's part: ask first, the command writes to this host and the project. */
+function oldLayoutNotice(list: readonly Owed[], project: string | null): Notice | null {
+  const text = refuseOld(list, project);
+  return text ? { text: `${text}\nAsk the Manager in this turn's closing message whether to run it, naming what it converts; run it only after a yes. Until then setup and ledger writes for these layouts refuse.` } : null;
+}
+
 /** Memory notice for cwd's project when its docs layout is on (layoutOn; dispatch-only has no fact home in docs/.agent), else null. */
 function memory(state: string, cwd: string | null, root: string): Notice | null {
   const project = cwd ? projectRoot(path.resolve(cwd)) : null;
@@ -164,19 +162,24 @@ export function main(platform: PlatformName): void {
     sync(path.join(state, "root"), Buffer.from(root, "utf8"));
     let p: HookEvent | undefined;
     try { p = readHookEvent(platform); } catch { }
-    // Only a SessionStart payload spends the notices: a script or `schedule.py install` (empty stdin) would use them up unseen.
+    // Only a SessionStart payload spends the notices: a script or `schedule.mjs install` (empty stdin) would use them up unseen.
     // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
     // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
     // Every role: a T3-delegated worker loads the installed rules too. Before the notices: nudge and platformNudge stay silent on what this sync settles.
-    if (p?.event === "SessionStart") guarded(() => syncRules(state, root));
-    if (p?.event === "SessionStart" && replyIsRead(platform) && role(p) === PM) {
-      const { cwd } = p;
-      guarded(() => checkNow(state, root, cwd)); // before the notices: a stale record is checked in this start; a failed check logs and shows nothing
-      const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, cwd), () => memory(state, cwd, root), () => nudge(state, root), () => platformNudge(state, root), () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
+    if (p?.event !== "SessionStart") return;
+    const { cwd } = p;
+    const pm = replyIsRead(platform) && role(p) === PM;
+    const project = pm ? guarded(() => projectOf(cwd)) : null; // a worker is told nothing: the host's layouts decide its sync
+    const old = guarded(() => owed(project, { state })) ?? []; // a failed check logs; setup.py and personal.py run their own
+    const hostOld = old.some((o) => o.scope === "global");
+    if (!hostOld) guarded(() => syncRules(state, root));
+    if (pm) {
+      const setupNudges = hostOld ? [] : [() => nudge(state, root), () => platformNudge(state, root)];
+      const notices = [() => updateNotice(state, root), () => oldLayoutNotice(old, project), () => memory(state, cwd, root), ...setupNudges, () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
       if (texts.length) addContext(p, texts.join("\n\n"));
       for (const n of notices) if (n.mark) guarded(n.mark);
-      syncIfStale(state, root); // detached; a stale index loads one session late at most
+      if (!hostOld) syncIfStale(state, root); // detached; a stale index loads one session late at most
     }
   } catch (e) {
     hookError("bootstrap", e); // Windows: rename over a file another process holds open fails; the next session retries

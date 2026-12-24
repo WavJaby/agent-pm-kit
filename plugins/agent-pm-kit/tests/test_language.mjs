@@ -47,7 +47,7 @@ test("no plugin-option env read remains: the reply language comes from <state>/o
       else if (/\.(ts|mjs|js|py|md|json)$/.test(e.name) && fs.readFileSync(p, "utf8").includes(needle)) hits.push(path.relative(root, p));
     }
   };
-  for (const d of ["lib", "hooks", "tools", "skills", "migrations", ".claude-plugin"]) walk(path.join(root, d));
+  for (const d of ["lib", "hooks", "tools", "skills", ".claude-plugin"]) walk(path.join(root, d));
   assert.deepEqual(hits, []);
 });
 

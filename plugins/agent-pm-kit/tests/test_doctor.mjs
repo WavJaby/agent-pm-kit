@@ -264,8 +264,6 @@ test("doctor file-report: empty PATH emits a redacted GitHub URL", () => withHom
 }));
 
 const FAKE_CTX = { root: "/fake/plugin", state: "/fake/state", cfg: "/fake/cfg", cwd: "/fake/proj" };
-const MIGRATION_REFUSAL_ERR = "agent-pm-kit: /fake/state/rules holds the rules in one directory (an older setup): migration 0.1.25_rules_split moves them into shared/ pm/ worker/ (tools/migrate.py list); compare and apply refuse until it has run\n";
-
 test("registry order: migrations follows hook-errors, the other checks follow in table order", () => {
   const nonSelftest = CHECKS.filter((item) => item.group !== "selftests").map((item) => item.id);
   assert.deepEqual(nonSelftest, [
@@ -340,25 +338,27 @@ test("worktree-sets reports unlocked outers, unlanded members, stale rules, and 
   assert.doesNotMatch(fs.readFileSync(path.join(wt, ".claude", "CLAUDE.md"), "utf8"), /new\.md/);
 }));
 
-test("classifyMigrations: pass, warn, migration refusal, and unparseable output", () => {
-  const pass = classifyMigrations({ status: 0, stdout: "[]\n", stderr: "" }, FAKE_CTX);
-  assert.equal(pass.status, "pass");
-  assert.deepEqual(pass.detail, { pending: [] });
-
-  const warn = classifyMigrations({ status: 0, stdout: JSON.stringify([{ id: "0.1.25_rules_split" }, { id: "0.1.26_other" }]), stderr: "" }, FAKE_CTX);
+test("classifyMigrations: silent without an old layout, else a warning whose fix carries the refusal text", () => {
+  assert.deepEqual(classifyMigrations([], ""), { status: "pass", reason: "no old 0.1.x layout", detail: { owed: [] } });
+  const warn = classifyMigrations([{ id: "0.1.25_rules_split", scope: "global", what: "x" }, { id: "0.1.30_private_repos", scope: "project", what: "y" }], "REFUSAL TEXT");
   assert.equal(warn.status, "warn");
-  assert.equal(warn.reason, "pending: 0.1.25_rules_split, 0.1.26_other");
-  assert.deepEqual(warn.detail, { pending: ["0.1.25_rules_split", "0.1.26_other"] });
+  assert.equal(warn.reason, "old 0.1.x layout: 0.1.25_rules_split, 0.1.30_private_repos");
+  assert.deepEqual(warn.detail, { owed: ["0.1.25_rules_split", "0.1.30_private_repos"] });
   assert.equal(warn.fix.kind, "offer");
-  assert.ok(warn.fix.action.startsWith("uv run --no-project --quiet \""));
-  assert.match(warn.fix.action, /migrate\.py" plan 0\.1\.25_rules_split --project "\/fake\/proj"/);
-
-  const bad = classifyMigrations({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
-  assert.equal(bad.status, "fail");
-  assert.match(bad.reason, /^check error: unparseable output: not json/);
+  assert.ok(warn.fix.action.startsWith("On the user's yes") && warn.fix.action.endsWith("REFUSAL TEXT"), warn.fix.action);
 });
 
-test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, migration refusal, unparseable", () => {
+test("doctor CLI: migrations warns on a flat rules install and passes in a fresh home", () => withHome(({ home, run, write }) => {
+  const row = () => JSON.parse(run(ENTRY, ["--check", "migrations"], { cwd: home }).out).checks[0];
+  assert.equal(row().status, "pass");
+  write(".agent-pm-kit/setup.json", JSON.stringify({ choice: "import", modules: [], installed: ["git"] }));
+  const old = row();
+  assert.equal(old.status, "warn", JSON.stringify(old));
+  assert.deepEqual(old.detail, { owed: ["0.1.25_rules_split"] });
+  assert.match(old.fix.action, /git clone --quiet --depth 1 --branch 0\.1\.x/);
+}));
+
+test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, unparseable", () => {
   const imported = JSON.stringify([
     { rule: "shared/git", section: "Git", status: "imported" },
     { rule: "shared/optional", section: "Opt", module: true, status: "new" },
@@ -406,17 +406,12 @@ test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, migrati
     assert.equal(shadowed.fix.kind, "report");
   }
 
-  const refused = classifyRulesClaude({ status: 1, stdout: "", stderr: MIGRATION_REFUSAL_ERR }, { choice: "import" }, FAKE_CTX);
-  assert.equal(refused.status, "warn");
-  assert.match(refused.reason, /0\.1\.25_rules_split/);
-  assert.match(refused.fix.action, /migrate\.py" plan 0\.1\.25_rules_split/);
-
   const bad = classifyRulesClaude({ status: 0, stdout: "not json", stderr: "" }, { choice: "import" }, FAKE_CTX);
   assert.equal(bad.status, "fail");
   assert.match(bad.reason, /^check error: unparseable output/);
 });
 
-test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refusal, unparseable", () => {
+test("classifyRulesCodex: not tested, pass, warn, fail conflict, unparseable", () => {
   const absent = classifyRulesCodex({ status: 0, stdout: JSON.stringify({ present: false }), stderr: "" }, FAKE_CTX);
   assert.equal(absent.status, "not tested");
   assert.equal(absent.reason, "no Codex home");
@@ -467,10 +462,6 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refus
   }, FAKE_CTX);
   assert.equal(conflict.status, "fail");
   assert.equal(conflict.fix.kind, "report");
-
-  const refused = classifyRulesCodex({ status: 1, stdout: "", stderr: MIGRATION_REFUSAL_ERR }, FAKE_CTX);
-  assert.equal(refused.status, "warn");
-  assert.match(refused.reason, /0\.1\.25_rules_split/);
 
   const bad = classifyRulesCodex({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
   assert.equal(bad.status, "fail");
@@ -735,8 +726,8 @@ test("classifyScheduledJobs: pass, linger=no warn, not installed warn, fail", ()
   assert.equal(missing.status, "warn");
   assert.match(missing.reason, /agent-pm-kit-sample/);
   assert.equal(missing.fix.kind, "offer");
-  assert.ok(missing.fix.action.startsWith("uv run --no-project --quiet \""));
-  assert.match(missing.fix.action, /schedule\.py" install --job sample/);
+  assert.ok(missing.fix.action.startsWith("node \""));
+  assert.match(missing.fix.action, /schedule\.mjs" install --job sample/);
 
   const fail = classifyScheduledJobs({ status: 2, stdout: "", stderr: "boom\n" }, { t3: true }, FAKE_CTX);
   assert.equal(fail.status, "fail");
@@ -790,7 +781,7 @@ test("classifyHarnesses: pass (including off+missing) and fail when on+missing",
   assert.equal(fail.status, "fail");
   assert.equal(fail.reason, "antigravity: agy was not found on PATH");
   assert.equal(fail.fix.kind, "offer");
-  assert.match(fail.fix.action, /^uv run --no-project --quiet '.*config\.py' set worker\.headless_harnesses '\["codex"\]'/);
+  assert.match(fail.fix.action, /^node '.*config\.mjs' set worker\.headless_harnesses '\["codex"\]'/);
 });
 
 test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
@@ -814,7 +805,7 @@ test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () =
   const result = run(ENTRY, ["--check", ids.join(",")]);
   assert.equal(result.rc, 0, result.err);
   const byId = new Map(JSON.parse(result.out).checks.map((row) => [row.id, row]));
-  assert.ok(byId.get("migrations").status === "pass" || byId.get("migrations").status === "warn", JSON.stringify(byId.get("migrations")));
+  assert.equal(byId.get("migrations").status, "pass");
   assert.equal(byId.get("rules-claude").status, "warn");
   assert.equal(byId.get("rules-claude").reason, "setup not run");
   assert.equal(byId.get("rules-codex").status, "not tested");
@@ -832,7 +823,7 @@ test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () =
 test("doctor CLI: uv-dependent checks return not tested when uv is missing", () => withHome(({ home, run }) => {
   const emptyPath = path.join(home, "empty-path");
   fs.mkdirSync(emptyPath);
-  const result = run(ENTRY, ["--check", "migrations,rules-claude,config-links,personal-store,routing-offer"], { extraEnv: { PATH: emptyPath } });
+  const result = run(ENTRY, ["--check", "rules-claude,config-links,personal-store,routing-offer"], { extraEnv: { PATH: emptyPath } });
   assert.equal(result.rc, 0, result.err);
   for (const row of JSON.parse(result.out).checks) {
     assert.equal(row.status, "not tested", JSON.stringify(row));
@@ -894,7 +885,7 @@ test("sampler-rows: warns on account missing recent sample, handles darwin prefi
   assert.equal(warnDarwin.status, "warn");
   assert.equal(warnDarwin.reason, "macOS Keychain: no sample in 15 min: secondary");
   assert.equal(warnDarwin.fix.kind, "offer");
-  assert.match(warnDarwin.fix.action, /schedule\.py" install --job sample/);
+  assert.match(warnDarwin.fix.action, /schedule\.mjs" install --job sample/);
 
   const bothRecent = [
     JSON.stringify({ t: nowSec - 600, acct: acctA }),

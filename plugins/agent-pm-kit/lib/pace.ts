@@ -2,8 +2,9 @@
 // PM pace hook. `prompt` (UserPromptSubmit) suppresses digit-only repeats per context; state/band/policy changes and `startup|clear|compact` re-arm.
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.ts storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
-// Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: account state and room, route_pick.account_row); no second copy here.
-// Both tools run at once through lib/run-tool-core.ts (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
+// Numbers and rules have one home each: context band = context_usage.py --state (its BANDS rule), account state and room = lib/routing/accounts.ts, in this process.
+// Accounts come from the meter readings alone (meterRows): no spend, since this session's own transcript has always changed since the last read, so every call would parse it again, and a cold store all of them. A used % is then up to half a meter step off quota_status's estimate.
+// Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.ts); never blocks a prompt or a tool.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
 // (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k cap for the brief's Kind (lib/worker-caps.ts capSub; forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers and a no-cap Kind (research): silent. No usage log needed.
@@ -21,6 +22,7 @@ import { toolArgv } from "./run-tool-core.ts";
 import { parseBrief } from "./brief.ts";
 import { family } from "./quota/parse.ts";
 import { capSub } from "./worker-caps.ts";
+import { labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 
@@ -28,14 +30,14 @@ const SCRIPTS = join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
 const validSession = (id: string | null | undefined): id is string => /^[0-9a-f-]{36}$/.test(id ?? "");
-// pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = quota_status's per-platform default (no --stale).
+// pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = routing/accounts.ts STALE_MIN.
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
-// quota_status line: '<acct> [<label>] <state> room <r> left <l> % time-left <t> % used5 <u> [used7 ... at-reset <P> % [surplus|bind5]] 7d reset <when> 5h reset <when>'; state = first | open | closed <why>
-const ROW = /^(.+?)(?: \[([^\]]*)\])? (first|open|closed .*?) room (\S+) left (\S+) % time-left (\S+) % used5 (\S+)(?: .*?)? 7d reset (.*?) 5h reset (.*)$/; // id: a hash (no spaces) or an Antigravity group name ("Claude and GPT models")
 const quietBand = (b: any): boolean => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the PM)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
 const WRAP = 1, CAP = 2; // wrapUp levels, said once each
 type ToolReader = (script: string, args: string[]) => Promise<string | null>;
+type RowReader = (now: number) => AccountRow[];
+const claudeRows: RowReader = (now) => meterRows(["claude"], now);
 
 /** Entry body (hooks/pace.mjs): stdin payload -> sticky text on stdout; argv[2] = prompt | tool. */
 export async function main(platform: PlatformName) {
@@ -58,7 +60,7 @@ export async function main(platform: PlatformName) {
 
 
 /** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
-export async function pace(p: HookEvent, mode: string, runTool: ToolReader = run): Promise<string> {
+export async function pace(p: HookEvent, mode: string, runTool: ToolReader = run, readAccounts: RowReader = claudeRows): Promise<string> {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
   if (!existsSync(usageLog())) return "";
   const file = join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`);
@@ -66,7 +68,7 @@ export async function pace(p: HookEvent, mode: string, runTool: ToolReader = run
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, runTool)), ...safeConfigState(now), overrun: lastOverrun() };
+  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, runTool)), accts: accountsAt(now, old, readAccounts), ...safeConfigState(now), overrun: lastOverrun() };
   const changes = old.t === undefined ? [] : diff(old, cur);
   let text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
   if (mode === "prompt" && text) {
@@ -156,13 +158,13 @@ export function wrapNote(tokens: number, capK: any, pct: number, model: string, 
   return { said: level, text };
 }
 
-/** Both tools at once; their text goes to summarize(). context_usage timing out is its own state: logged, and ctx + band stay as `old` had them, so no band change is emitted from a missing reading. */
+/** Context size and band. context_usage timing out is its own state: logged, and ctx + band stay as `old` had them, so no band change is emitted from a missing reading. */
 async function measure(p: HookEvent, old: any, runTool: ToolReader): Promise<any> {
   const args = ["--state", "--cwd", String(p.cwd ?? home()), ...platformArgs(p)];
   if (p.transcript?.ref) args.push("--transcript", p.transcript?.ref); // the cwd moves with the shell; the transcript does not
   else if (validSession(p.sessionId)) args.push("--session", p.sessionId);
-  const [ctxText, quotaText] = await Promise.all([runTool("context_usage.py", args), runTool("quota_status.py", [])]);
-  const s = summarize(ctxText ?? "", quotaText ?? "");
+  const ctxText = await runTool("context_usage.py", args);
+  const s = summarize(ctxText ?? "");
   if (ctxText === null) {
     hookError("pace", new Error(`context_usage.py timed out after ${TOOL_TIMEOUT_MS} ms: context band kept as before`));
     Object.assign(s, { ctx: old.ctx ?? "?", band: old.band === undefined ? "" : old.band }); // a stored null (no usage yet) stays null: "" would announce a band change at the next reading
@@ -170,7 +172,7 @@ async function measure(p: HookEvent, old: any, runTool: ToolReader): Promise<any
   return s;
 }
 
-/** Stdout of one plugin tool; null when it timed out, "" when it did not run. rc 1 is a reading with findings (quota_status: a stale reading), not a failure. */
+/** Stdout of one plugin tool; null when it timed out, "" when it did not run. rc 1 is a reading with findings, not a failure. */
 function run(script: string, args: string[]): Promise<string | null> {
   const [cmd, ...rest] = toolArgv(join(SCRIPTS, script), args);
   return new Promise<string | null>((resolve) => {
@@ -180,27 +182,28 @@ function run(script: string, args: string[]): Promise<string | null> {
   });
 }
 
-/** {ctx, band, accts: {acct: {label, state, closed, room, stale, age, used5}}} from the two tools' text (formats: their --help). band null = no usage yet (first prompt): quiet, no change announced from or to it. state = quota_status's first | open | closed <why>; room = its route_pick room (null = "-"). Pure. */
-export function summarize(ctxText: string, quotaText: string): any {
+/** {ctx, band} from context_usage --state text. band null = no usage yet (first prompt): quiet, no change announced from or to it. Pure. */
+export function summarize(ctxText: string): { ctx: string; band: string | null } {
   const parent = ctxText.split("\n").find((l) => /^parent[ :]/.test(l)) ?? ""; // "parent <id> ..." or, with no transcript, "parent: ..."
   // no usage yet: parent_line's "parent <id>: no main-thread usage in <path>" or its no-transcript head "parent: no non-worker transcript ..."; not a failure
-  const noUsage = /^parent(?: \S+)?: no (?:main-thread usage|non-worker transcript)/.test(parent);
-  const ctx = parent.match(/ctx (\S+)/)?.[1];
-  const band = parent.match(/ band: (.*)$/)?.[1]!.trim();
-  const accts: Record<string, any> = {};
-  for (const l of quotaText.split("\n")) {
-    const h: any = l.match(ROW); // account = quota_status's full key (12 hex) or a quota group name; a prefix would merge two accounts that share it
-    if (!h) continue;
-    const [, id, label, state, room, , , used5] = h;
-    const age = state.match(/stale (\d+)m/);
-    accts[id] = { label: label ?? "", state, closed: state.startsWith("closed"), room: room === "-" ? null : Number(room), stale: age !== null, age: age ? Number(age[1]) : null, used5 };
-  }
-  if (noUsage) return { ctx: "-", band: null, accts };
+  if (/^parent(?: \S+)?: no (?:main-thread usage|non-worker transcript)/.test(parent)) return { ctx: "-", band: null };
+  const ctx = parent.match(/ctx (\S+)/)?.[1], band = parent.match(/ band: (.*)$/)?.[1]!.trim();
   // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
-  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
+  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line") };
 }
 
-/** Account as routing names it: hash + quota_status's [name, t3_provider] label when it printed one. */
+/** Account rows -> {acct: {label, state, closed, room, stale, age}}; room to the 2 decimals the text shows. Pure. */
+export const accountsOf = (rows: readonly AccountRow[]): Record<string, any> => Object.fromEntries(rows.map((r) => {
+  const age = /^stale (\d+)m/.exec(r.closed);
+  return [r.acct, { label: labelOf(r), state: stateOf(r), closed: r.closed !== "", room: r.room === null ? null : Number(r.room.toFixed(2)), stale: age !== null, age: age ? Number(age[1]) : null }];
+}));
+
+/** Accounts now; a failed read is logged and keeps the last measure: no change is announced from a missing reading. */
+function accountsAt(now: number, old: any, read: RowReader): Record<string, any> {
+  try { return accountsOf(read(now)); } catch (e) { hookError("pace", e); return old.accts ?? {}; }
+}
+
+/** Account as routing names it: hash + its [name, t3_provider] label when it has one. */
 function who(id: string, x: any): string {
   return x?.label ? `${id} [${x.label}]` : id;
 }
@@ -244,7 +247,7 @@ export function diff(old: any, cur: any): string[] {
   const out: string[] = [];
   if (old.key !== undefined && cur.key !== undefined && old.key !== cur.key) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
   // The stored state is the one truth (readers: time rule only). An override ends by its time, or -- tied to the 7 d window (burn / unlimited / stop set without an end, --reset-at) -- when the sampler removes it from accounts.json at a window reset, or for stop ("even") at its even rate (quota_lib.end_at_window_reset, end_at_even_rate).
-  // ! a removal by config.py before the end reads the same as the sampler's; config.py's own output and the CHANGE config line name it.
+  // ! a removal by config.mjs before the end reads the same as the sampler's; config.mjs's own output and the CHANGE config line name it.
   for (const [name, o] of Object.entries(old.ovr ?? {}) as [string, any][]) {
     const reset = name.startsWith("reset-at:");
     const byTime = o.until <= cur.t && cur.ovr?.[name]?.until !== o.until;
