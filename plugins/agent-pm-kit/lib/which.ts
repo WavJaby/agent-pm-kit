@@ -30,3 +30,11 @@ export function findExecutable(name: string, { toolsJson = false } = {}): { exe:
   const shim = win ? find(`${name}.cmd`) : null;
   return { exe: null, shim };
 }
+
+/** argv that runs exe with args: a Windows .cmd shim through cmd.exe (spawn it with windowsVerbatimArguments); null when a part cannot be quoted for it. */
+export function cmdArgv(exe: string, args: string[]): string[] | null {
+  if (process.platform !== "win32" || !exe.toLowerCase().endsWith(".cmd")) return [exe, ...args];
+  if ([exe, ...args].some((part) => /["%]/.test(part))) return null;
+  const command = `""${exe}" ${args.map((arg) => `"${arg}"`).join(" ")}"`;
+  return [process.env.ComSpec || "cmd.exe", "/d", "/s", "/c", command];
+}

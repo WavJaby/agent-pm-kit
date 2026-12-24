@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The installed rule set and Claude's link to it: which modules are chosen, the copies in <state>/rules/{shared,pm,worker}, the person's own and kept files among them, <config>/rules/agent-pm-kit{,-personal}.
-// Every platform installs this one set; how it reaches Codex and Antigravity is in their adapters. tools/setup.py is the Python twin.
+// Every platform installs this one set; how it reaches Codex and Antigravity is in setup-platform.ts. tools/setup.py is the Python twin.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

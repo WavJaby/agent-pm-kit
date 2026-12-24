@@ -383,6 +383,19 @@ cases("personal store", {
     assert.ok(conflicts[0].detail.includes(dirsOf(h).me));
     assert.equal(h.bytes(CONFIG), text);
   },
+  "Codex writable root: a comment behind the table header or the list, CRLF, no final newline: the line is edited, the rest stays": async (h) => {
+    const { me } = dirsOf(h), text = (list) => `[sandbox_workspace_write] # mine\r\nwritable_roots = ${list}\r\n\r\n[z]\r\nb = 1`;
+    h.write(CONFIG, text("['C:/work',] # c"));
+    await codex(h, "import", YES);
+    assert.equal(h.bytes(CONFIG), text(`["C:/work", "${me}"]`));
+  },
+  "Codex writable root: the table written dotted or inline is a conflict, untouched": async (h) => {
+    for (const text of ["sandbox_workspace_write.writable_roots = ['C:/work']\n", "sandbox_workspace_write = { writable_roots = ['C:/work'] }\n"]) {
+      const file = h.write(CONFIG, text);
+      assert.deepEqual(paths((await codex(h, "import", YES, { rc: 1 })).writable_roots.conflicts), [file]);
+      assert.equal(h.bytes(CONFIG), text);
+    }
+  },
   "--writable-root: Codex only, known names only": async (h) => {
     for (const d of [".gemini", ".codex"]) h.mkdir(d);
     assert.match(await agy(h, "import", YES, { rc: 1 }), /--writable-root/);
