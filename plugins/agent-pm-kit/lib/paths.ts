@@ -42,7 +42,7 @@ export function pluginTools(root: string) {
     contextUsagePy: at("skills", "delegation-orchestrator", "scripts", "context_usage.py"),
     routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
     quotaStatusPy: at("skills", "delegation-orchestrator", "scripts", "quota_status.py"),
-    configPy: at("tools", "config.py"),
+    configMjs: at("tools", "config.mjs"),
     personalPy: at("tools", "personal.py"),
     worktreeSetMjs: at("tools", "worktree_set.mjs"),
     projectRulesMjs: at("tools", "project_rules.mjs"),

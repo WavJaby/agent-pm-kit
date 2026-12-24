@@ -12,8 +12,8 @@ Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) 
                             A plain set or unset of KEY drops the temporary overrides on KEY and its entries; the next write drops expired ones.
   unset KEY [--skill S]     back to the default.
   --skill is needed only when two skills ship the same key.
-Budget policy: <state>/accounts.json "accounts" {budget_key: {plan, policy, policy_until, policy_end, reset_at, reset_ref, t3_provider}}; keys are Claude account ids, "codex", or Antigravity group names.
-  accounts                  logged-in Claude accounts plus Codex and both Antigravity groups: NAME, budget key, policy in force (unlisted = pace), override end (`until` or `expired`), plan, t3_provider.
+Budget policy: <state>/accounts.json "accounts" {budget_key: {plan, policy, policy_until, policy_end, reset_at, reset_ref, t3_provider, ends}}; keys are Claude account ids, "codex", or Antigravity group names.
+  accounts                  logged-in Claude accounts plus Codex and both Antigravity groups: NAME, budget key, policy in force (unlisted = pace), override end (`until` or `expired`), plan, t3_provider, subscription end.
   accounts NAME [--policy pace|burn|unlimited|stop] [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]
                             NAME is a Claude account name, "codex", or an Antigravity group; empty values remove fields. A Claude account without a login on record: exit 2.
                             --plan and --provider apply only to Claude accounts.
@@ -24,6 +24,7 @@ Budget policy: <state>/accounts.json "accounts" {budget_key: {plan, policy, poli
                             --until "" or --for "" removes the end (permanent). --until or --for without --policy: exit 2.
                             --reset-at WHEN: override of the early 7 d reset the kit derives from the budget's banked resets (quota_lib.reset_plan, read-time, never stored; listed as "reset-at <when> (bank)"): the manager will reset the 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
                             none -> the sampler fills it from the next reading); it ends when WHEN passes or the window resets, then the derived one applies again. WHEN after the provider's own 7 d reset of the latest reading: exit 2. "" removes it. Independent of --policy.
+  accounts NAME ends DATE   records the subscription's last day (YYYY-MM-DD, today or later; any budget) as "ends"; "" removes it. A note only: the listing and the session start show it (`ends`, then `ended`), nothing is stopped or switched at that date. To stop using the account: --policy stop --until "".
                             Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset (and stop's even-rate end) within a minute of the reading; the next config.py write drops every expired override, its policy included, and every passed reset_at. Both write under <state>/accounts.json.lock.
 Hooks deliver the result: the PM's session start names every non-default value and each budget's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
 
@@ -50,13 +51,37 @@ class UsageError(Exception):
     pass
 
 
+def plain(v):
+    """Whole-number floats as ints: lib/config-tool.ts has one number type, and both write and print the same text."""
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    if isinstance(v, dict):
+        return {k: plain(x) for k, x in v.items()}
+    return [plain(x) for x in v] if isinstance(v, list) else v
+
+
+def dumps(v):
+    return json.dumps(plain(v))
+
+
+def write(path, obj):
+    _paths.write_json(path, plain(obj))
+
+
+def finite(text):
+    v = float(text)  # NaN, Infinity, 1e999: no JSON value -> the text stays a string
+    if v - v != 0:
+        raise ValueError(text)
+    return v
+
+
 def skill_of(key, skill):
     """-> the skill that ships KEY (checked against --skill when given)."""
     have = [s for s in ([skill] if skill else _config.skills()) if key in _config.defaults(s)]
     if len(have) == 1:
         return have[0]
     if not have:
-        raise UsageError(f"unknown key {key!r}" + (f" in {skill}" if skill else "") + "; `config.py show` lists the keys")
+        raise UsageError(f"unknown key {key!r}" + (f" in {skill}" if skill else "") + "; `config.mjs show` lists the keys")
     raise UsageError(f"{key!r} is shipped by {', '.join(have)}: pass --skill")
 
 
@@ -76,7 +101,7 @@ def resolve(key, skill):
 
 def parse_value(text):
     try:
-        return json.loads(text)
+        return json.loads(text, parse_float=finite, parse_constant=finite)
     except ValueError:
         return text
 
@@ -87,7 +112,7 @@ def why_ignored(d, key, v):
     if key not in d:
         return "unknown key"
     if not _config.valid_for(d[key], v):
-        return f"wrong type: {json.dumps(v)}, default {json.dumps(d[key]['value'])}" + (f", values one of {', '.join(d[key]['choices'])}" if d[key].get("choices") else "")
+        return f"wrong type: {dumps(v)}, default {dumps(d[key]['value'])}" + (f", values one of {', '.join(d[key]['choices'])}" if d[key].get("choices") else "")
     return None
 
 
@@ -96,19 +121,19 @@ def cmd_show(skill, doc, now):
         d, u, eff = _config.defaults(s), _config.user(s), _config.effective(s, now)
         print(f"[{s}] user file {_config.user_file(s)}")
         for k, e in d.items():
-            src = "default" if eff[k] == e["value"] else f"user (default {json.dumps(e['value'])})"
-            print(f"  {k} = {json.dumps(eff[k])}  {src}")
+            src = "default" if eff[k] == e["value"] else f"user (default {dumps(e['value'])})"
+            print(f"  {k} = {dumps(eff[k])}  {src}")
             if doc:
                 print(f"      {e['doc']}")
         perm = _config.permanent(s)
         for addr, v, until in _config.temps(s):
             when = local_when(until, now)
             if not _config.live(until, now):
-                print(f"  temporary {addr} = {json.dumps(v)}  expired at {when}")
+                print(f"  temporary {addr} = {dumps(v)}  expired at {when}")
             elif _config.apply_temp(d, perm, addr, v) is None:
-                print(f"  ignored temporary {addr} = {json.dumps(v)}: unknown key or wrong type")
+                print(f"  ignored temporary {addr} = {dumps(v)}: unknown key or wrong type")
             else:
-                print(f"  temporary {addr} = {json.dumps(v)}  until {when}")
+                print(f"  temporary {addr} = {dumps(v)}  until {when}")
         for k, v in u.items():
             why = why_ignored(d, k, v)
             if why:
@@ -136,12 +161,13 @@ def cmd_set_temp(addr, value, until, skill, now):
     addr = key if sub is None else f"{key}.{sub}"
     d = _config.defaults(s)
     if _config.apply_temp(d, _config.effective(s, now), addr, value) is None:
-        raise UsageError(f"{addr}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})")
-    u = _config.user(s)
-    drop_temps(u, None, now)
-    u.setdefault(_config.TEMP, {})[addr] = {"value": value, "until": until}
-    _paths.write_json(_config.user_file(s), u)
-    print(f"{addr} = {json.dumps(value)} until {local_when(until, now)}; then {json.dumps(_config.effective(s, until)[key] if sub is None else _config.effective(s, until)[key].get(sub))}")
+        raise UsageError(f"{addr}: {dumps(value)} does not match the default's type ({dumps(d[key]['value'])})")
+    with _paths.locked(_config.user_file(s)):
+        u = _config.user(s)
+        drop_temps(u, None, now)
+        u.setdefault(_config.TEMP, {})[addr] = {"value": value, "until": until}
+        write(_config.user_file(s), u)
+    print(f"{addr} = {dumps(value)} until {local_when(until, now)}; then {dumps(_config.effective(s, until)[key] if sub is None else _config.effective(s, until)[key].get(sub))}")
     return 0
 
 
@@ -152,34 +178,35 @@ def cmd_finish_temp_sub(addr, keep_value, skill, now):
         raise UsageError(f"{addr}: expected KEY.SUB")
     d = _config.defaults(s)
     if keep_value is not None and _config.apply_temp(d, _config.effective(s, now), addr, keep_value) is None:
-        raise UsageError(f"{addr}: {json.dumps(keep_value)} does not match the default's type ({json.dumps(d[key]['value'])})")
-    u = _config.user(s)
-    drop_temps(u, None, now)
-    if keep_value is not None:
-        whole = dict(_config.permanent(s)[key])
-        whole[sub] = keep_value
-        if whole == d[key]["value"]:
-            u.pop(key, None)
-        else:
-            u[key] = whole
-    temps = u.get(_config.TEMP)
-    if isinstance(temps, dict):
-        for temp_addr in list(temps):
-            if temp_addr == addr:
-                temps.pop(temp_addr)
-            elif temp_addr == key and isinstance(temps[temp_addr], dict) and isinstance(temps[temp_addr].get("value"), dict):
-                values = dict(temps[temp_addr]["value"])
-                if sub in values:
-                    values.pop(sub)
-                    if values:
-                        temps[temp_addr]["value"] = values
-                    else:
-                        temps.pop(temp_addr)
-        if not temps:
-            u.pop(_config.TEMP, None)
-    _paths.write_json(_config.user_file(s), u)
+        raise UsageError(f"{addr}: {dumps(keep_value)} does not match the default's type ({dumps(d[key]['value'])})")
+    with _paths.locked(_config.user_file(s)):
+        u = _config.user(s)
+        drop_temps(u, None, now)
+        if keep_value is not None:
+            whole = dict(_config.permanent(s)[key])
+            whole[sub] = keep_value
+            if whole == d[key]["value"]:
+                u.pop(key, None)
+            else:
+                u[key] = whole
+        temps = u.get(_config.TEMP)
+        if isinstance(temps, dict):
+            for temp_addr in list(temps):
+                if temp_addr == addr:
+                    temps.pop(temp_addr)
+                elif temp_addr == key and isinstance(temps[temp_addr], dict) and isinstance(temps[temp_addr].get("value"), dict):
+                    values = dict(temps[temp_addr]["value"])
+                    if sub in values:
+                        values.pop(sub)
+                        if values:
+                            temps[temp_addr]["value"] = values
+                        else:
+                            temps.pop(temp_addr)
+            if not temps:
+                u.pop(_config.TEMP, None)
+        write(_config.user_file(s), u)
     current = _config.effective(s, now)[key].get(sub)
-    action = f"kept as {json.dumps(current)}" if keep_value is not None else f"temporary entry removed; now {json.dumps(current)}"
+    action = f"kept as {dumps(current)}" if keep_value is not None else f"temporary entry removed; now {dumps(current)}"
     print(f"{addr}: {action}")
     return 0
 
@@ -187,25 +214,26 @@ def cmd_finish_temp_sub(addr, keep_value, skill, now):
 def cmd_set(key, value, skill):
     s, key, sub = resolve(key, skill)
     d = _config.defaults(s)
-    if sub is not None:  # one entry of a dict: the other entries keep their effective values
-        whole, dv = dict(_config.permanent(s)[key]), d[key]["value"]
-        if value is not None:
-            whole[sub] = value
-        elif sub in dv:
-            whole[sub] = dv[sub]
+    with _paths.locked(_config.user_file(s)):  # KEY.SUB is built from the file too: read, check and write under one lock
+        if sub is not None:  # one entry of a dict: the other entries keep their effective values
+            whole, dv = dict(_config.permanent(s)[key]), d[key]["value"]
+            if value is not None:
+                whole[sub] = value
+            elif sub in dv:
+                whole[sub] = dv[sub]
+            else:
+                whole.pop(sub, None)
+            value = whole
+        if value is not None and not _config.valid_for(d[key], value):
+            raise UsageError(f"{key}: {dumps(value)} does not match the default's type ({dumps(d[key]['value'])})" + (f" or is not one of {', '.join(d[key]['choices'])}" if d[key].get("choices") else ""))
+        u = _config.user(s)
+        drop_temps(u, key, time.time())
+        if value is None or value == d[key]["value"]:
+            u.pop(key, None)
         else:
-            whole.pop(sub, None)
-        value = whole
-    if value is not None and not _config.valid_for(d[key], value):
-        raise UsageError(f"{key}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})" + (f" or is not one of {', '.join(d[key]['choices'])}" if d[key].get("choices") else ""))
-    u = _config.user(s)
-    drop_temps(u, key, time.time())
-    if value is None or value == d[key]["value"]:
-        u.pop(key, None)
-    else:
-        u[key] = value
-    _paths.write_json(_config.user_file(s), u)
-    print(f"{key} = {json.dumps(_config.effective(s)[key])}  ({'default' if key not in u else 'user'})")
+            u[key] = value
+        write(_config.user_file(s), u)
+    print(f"{key} = {dumps(_config.effective(s)[key])}  ({'default' if key not in u else 'user'})")
     return 0
 
 
@@ -254,6 +282,24 @@ def expiry_of(a, now):
     return None
 
 
+def parse_ends(text, now):
+    """`ends DATE` -> the date as given: a calendar day, today or later."""
+    try:
+        ok = re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text) and datetime.fromisoformat(text)
+    except ValueError:
+        ok = None
+    if not ok:
+        raise UsageError(f"ends {text!r}: a date as YYYY-MM-DD")
+    today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+    if text < today:
+        raise UsageError(f"ends {text!r} is before today ({today})")
+    return text
+
+
+def ends_text(ends, now):
+    return f"{'ended' if isinstance(ends, str) and ends < datetime.fromtimestamp(now).strftime('%Y-%m-%d') else 'ends'} {ends}"
+
+
 def latest_reset(budget, platform):
     """Budget key's newest 7 d reset from its platform's usage-log rows; None without one."""
     return (q.latest_7d([budget], platform=platform).get(budget) or {}).get("reset")
@@ -287,7 +333,7 @@ def policy_text(entries, acct, now):
 
 
 def cmd_accounts(name, fields, expiry, now, reset_at=None):
-    """fields: policy, plan, provider -> None (not given), "" (remove) or the value. expiry, reset_at: None, "" (remove) or epoch s."""
+    """fields: policy, plan, provider, ends -> None (not given), "" (remove) or the value. expiry, reset_at: None, "" (remove) or epoch s."""
     pol = _paths.read_json(_paths.ACCOUNTS)
     entries = pol.setdefault("accounts", {})
     targets = q.budget_targets()
@@ -298,7 +344,7 @@ def cmd_accounts(name, fields, expiry, now, reset_at=None):
                 e = entries.get(budget, {})
                 row = (q.latest_7d([budget], platform=target["platform"]).get(budget) or {}).get("row")
                 ra, bank = q.reset_plan(entries, budget, now, q.bank_rows(row))  # k unknown here: a Claude bank expiring after the 7 d reset is not counted
-                print(f"{target['name']:<12} {budget} " + policy_text(entries, budget, now) + (f" reset-at {local_when(ra, now)}" + (" (bank)" if bank else "") if ra else "") + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)))
+                print(f"{target['name']:<12} {budget} " + policy_text(entries, budget, now) + (f" reset-at {local_when(ra, now)}" + (" (bank)" if bank else "") if ra else "") + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)) + (f" {ends_text(e['ends'], now)}" if e.get("ends") else ""))
         return 0
     matches = [target for target in targets if target["name"] == name]
     if len(matches) > 1:
@@ -326,8 +372,8 @@ def cmd_accounts(name, fields, expiry, now, reset_at=None):
             pol = _paths.read_json(_paths.ACCOUNTS)  # re-read under the lock: the sampler may have written since
             entries = pol.setdefault("accounts", {})
             update_entry(entries, budget, fields, expiry, reset_at, ref, now)
-            _paths.write_json(_paths.ACCOUNTS, pol)
-    print(f"{name} {budget} " + json.dumps(entries.get(budget, {})))
+            write(_paths.ACCOUNTS, pol)
+    print(f"{name} {budget} " + dumps(entries.get(budget, {})))
     return 0
 
 
@@ -351,6 +397,10 @@ def update_entry(entries, acct, fields, expiry, reset_at, ref, now):
             e.pop(k, None)
         elif fields[f] is not None:
             e[k] = fields[f]
+    if fields["ends"] == "":
+        e.pop("ends", None)
+    elif fields["ends"] is not None:
+        e["ends"] = fields["ends"]
     if expiry == "":
         e.pop("policy_until", None)
     elif expiry is not None:
@@ -390,6 +440,8 @@ def main(argv=None):
     p.add_argument("--skill")
     p = sub.add_parser("accounts", help="list or set quota overrides by Claude, Codex, or Antigravity budget NAME")
     p.add_argument("name", metavar="NAME", nargs="?")
+    p.add_argument("field", metavar="ends", nargs="?", choices=["ends"], help="followed by DATE: record the subscription's last day")
+    p.add_argument("date", metavar="DATE", nargs="?", help="YYYY-MM-DD, today or later; empty removes it")
     p.add_argument("--policy", help=f"one of {', '.join(q.POLICIES)}; empty removes; alone it is permanent")
     end = p.add_mutually_exclusive_group()
     end.add_argument("--until", metavar="WHEN", help="the override ends at WHEN: HH:MM (local; today, or tomorrow once passed) or an ISO-8601 datetime in the future; empty removes the end")
@@ -399,16 +451,16 @@ def main(argv=None):
     p.add_argument("--provider", help="T3 provider instance id; empty removes")
     a = ap.parse_args(argv)
     try:
+        if getattr(a, "skill", None) and a.skill not in _config.skills():
+            raise UsageError(f"no config in skill {a.skill!r}; skills with config: {', '.join(_config.skills())}")
         if a.cmd == "show":
-            if a.skill and a.skill not in _config.skills():
-                raise UsageError(f"no config in skill {a.skill!r}; skills with config: {', '.join(_config.skills())}")
             return cmd_show(a.skill, a.doc, time.time())
         if a.cmd == "get":
             s, k, sub = resolve(a.key, a.skill)
             v = _config.effective(s)[k]
             if sub is not None and sub not in v:
                 raise UsageError(f"{k} has no entry {sub!r}")
-            print(json.dumps(v if sub is None else v[sub]))
+            print(dumps(v if sub is None else v[sub]))
             return 0
         if a.cmd == "set":
             now = time.time()
@@ -421,10 +473,12 @@ def main(argv=None):
         if a.cmd == "unset":
             return cmd_set(a.key, None, a.skill)
         if a.cmd == "accounts":
-            fields = {"policy": a.policy, "plan": a.plan, "provider": a.provider}
+            if a.field and a.date is None:
+                raise UsageError("ends needs a date (YYYY-MM-DD), or \"\" to remove it")
+            now = time.time()
+            fields = {"policy": a.policy, "plan": a.plan, "provider": a.provider, "ends": parse_ends(a.date, now) if a.date else a.date}
             if a.name is None and any(v is not None for v in (*fields.values(), a.until, a.duration, a.reset_at)):
                 raise UsageError("a field flag needs NAME")
-            now = time.time()
             reset_at = None if a.reset_at is None else "" if a.reset_at == "" else parse_when(a.reset_at, now)
             return cmd_accounts(a.name, fields, expiry_of(a, now), now, reset_at)
     except UsageError as e:

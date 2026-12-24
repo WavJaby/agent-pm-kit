@@ -103,7 +103,7 @@ function kitToolsBlock(root: string): string {
     ["worktree_set", nodeRun(t.worktreeSetMjs)],
     ["project_rules", nodeRun(t.projectRulesMjs)],
     ["personal.py", uvRun(t.personalPy)],
-    ["config.py", uvRun(t.configPy)],
+    ["config", nodeRun(t.configMjs)],
     ["docs_state.py", uvRun(t.docsStatePy)],
     ["docs_graph.py", uvRun(t.docsGraphPy)],
     ["docs_drift.py", uvRun(t.docsDriftPy)],

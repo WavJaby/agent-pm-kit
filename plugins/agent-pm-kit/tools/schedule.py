@@ -202,14 +202,20 @@ def linger_line():
     return f"linger: {state}{hint}"
 
 
+def which(tool):
+    """shutil.which with the suffix in lower case: Windows returns PATHEXT's spelling (node.EXE), lib/schedule.ts the usual one; both write the same job file."""
+    p = shutil.which(tool)
+    return p and (os.path.splitext(p)[0] + os.path.splitext(p)[1].lower() if os.name == "nt" else p)
+
+
 def resolve_tools(jobs):
     need = sorted({t for j in jobs for t in JOBS[j]["tools"]})
-    found = {t: shutil.which(t) for t in need}
+    found = {t: which(t) for t in need}
     missing = [t for t, p in found.items() if not p]
     if missing:
         sys.exit(f"schedule: not on PATH: {', '.join(missing)} (install them, then run install again)")
     # optional: a platform the job samples only when installed (codex); stored when found, since the job's PATH is minimal
-    found.update({t: p for j in jobs for t in JOBS[j].get("optional", ()) if (p := shutil.which(t))})
+    found.update({t: p for j in jobs for t in JOBS[j].get("optional", ()) if (p := which(t))})
     return {t: os.path.abspath(p) for t, p in found.items()}
 
 
@@ -354,7 +360,7 @@ def main():
         ap.error(f"install needs --job {' or --job '.join(JOBS)}: one per command")
     jobs, kind = a.job or list(JOBS), os_kind()
     if a.mode == "render":
-        ctx = ctx_for({t: shutil.which(t) or t for t in ("node", "uv", "claude")})
+        ctx = ctx_for({t: which(t) or t for t in ("node", "uv", "claude")})
         for j in jobs:
             if (a.os or kind) == "cron":
                 print(cron_line(j, ctx))
