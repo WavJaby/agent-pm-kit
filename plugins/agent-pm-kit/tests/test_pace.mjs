@@ -79,11 +79,11 @@ test("diff: a stale reading on a closed account: the closing and the STALE readi
 
 test("diff: room crossing route.room_min both ways names the crossing; staying on one side is silent; exactly at route.room_min is back", () => {
   const at = (room) => S(QUIET_CTX, row("0123ab", { room }));
-  assert.deepEqual(diff(at("0.95"), at("0.85")), ["CHANGE 0123ab room 0.85 below route.room_min 0.9: fewer workers here"]);
-  assert.deepEqual(diff(at("0.85"), at("0.80")), []); // stays below
-  assert.deepEqual(diff(at("0.85"), at("0.95")), ["CHANGE 0123ab room 0.95 back at or above route.room_min 0.9: room is back"]);
-  assert.deepEqual(diff(at("0.89"), at("0.90")), ["CHANGE 0123ab room 0.90 back at or above route.room_min 0.9: room is back"]);
-  assert.deepEqual(diff(at("0.95"), at("0.95")), []);
+  assert.deepEqual(diff(at(0.95), at(0.85)), ["CHANGE 0123ab room 0.85 below route.room_min 0.9: fewer workers here"]);
+  assert.deepEqual(diff(at(0.85), at(0.80)), []); // stays below
+  assert.deepEqual(diff(at(0.85), at(0.95)), ["CHANGE 0123ab room 0.95 back at or above route.room_min 0.9: room is back"]);
+  assert.deepEqual(diff(at(0.89), at(0.90)), ["CHANGE 0123ab room 0.90 back at or above route.room_min 0.9: room is back"]);
+  assert.deepEqual(diff(at(0.95), at(0.95)), []);
   assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: 0.95 }), 0.8), S(QUIET_CTX, row("0123ab", { room: 0.85 }), 0.8)), []); // config 0.8: 0.85 never crosses
 });
 
@@ -444,13 +444,13 @@ import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url)
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const sid = ${JSON.stringify(SID)}, p = { session_id: sid, cwd: ${JSON.stringify(home)} };
-let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify(row("0123ab", { room: 0.85 }))};
-const read = async (name) => name === "context_usage.py" ? ctx : quota, prompt = () => pace(claudeEvent(p), "prompt", read);
-const first = await prompt(); ctx = ctx.replace("45K", "46K"); quota = ${JSON.stringify(row("0123ab", { room: 0.86 }))};
-const repeat = await prompt(); quota = ${JSON.stringify(row("0123ab", { room: 0.95 }))};
+let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify([row("0123ab", { room: 0.85 })])};
+const prompt = () => pace(claudeEvent(p), "prompt", async () => ctx, () => quota);
+const first = await prompt(); ctx = ctx.replace("45K", "46K"); quota = ${JSON.stringify([row("0123ab", { room: 0.86 })])};
+const repeat = await prompt(); quota = ${JSON.stringify([row("0123ab", { room: 0.95 })])};
 const room = await prompt(); ctx = ctx.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)");
 const band = await prompt();
-quota = ${JSON.stringify(row("0123ab", { room: 0.95 }) + "\n" + row("4567cd", { state: "closed 7d full", room: 0.20 }))};
+quota = ${JSON.stringify([row("0123ab", { room: 0.95 }), row("4567cd", { state: "closed 7d full", room: 0.20 })])};
 const closed = await prompt();
 const dir = path.join(stateRoot(), "delegation-orchestrator"); fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ "route.room_min": 0.8 }));
@@ -475,12 +475,12 @@ import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url)
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
-const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify(row("0123ab", { state: "closed 7d full", room: 0.20 }))};
-const read = async (name) => name === "context_usage.py" ? ctx : quota;
-const first = await pace(claudeEvent(p), "prompt", read), dir = path.join(stateRoot(), "cache", "pace"), file = path.join(dir, ${JSON.stringify(SID + ".json")});
-fs.writeFileSync(file, "{broken"); const broken = await pace(claudeEvent(p), "prompt", read);
+const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify([row("0123ab", { state: "closed 7d full", room: 0.20 })])};
+const prompt = () => pace(claudeEvent(p), "prompt", async () => ctx, () => quota);
+const first = await prompt(), dir = path.join(stateRoot(), "cache", "pace"), file = path.join(dir, ${JSON.stringify(SID + ".json")});
+fs.writeFileSync(file, "{broken"); const broken = await prompt();
 fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.writeFileSync(dir, "blocked");
-const unwritable = await pace(claudeEvent(p), "prompt", read);
+const unwritable = await prompt();
 process.stdout.write(JSON.stringify({ first, broken, unwritable }));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
