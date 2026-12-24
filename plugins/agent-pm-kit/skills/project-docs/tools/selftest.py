@@ -176,6 +176,16 @@ def seed_marks(docs: Path, ts: str | None = None) -> None:
         f.write("".join(json.dumps(r) + "\n" for r in new))
 
 
+def write_session(session: str, *message_ids: str, project: str = "selftest") -> list[str]:
+    """Write the local Claude transcript of `session` with one typed manager message per 8-hex id (none: one assistant record) -> their message keys."""
+    path = Path(os.environ["HOME"]) / ".claude" / "projects" / project / f"{session}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [{"type": "user", "uuid": f"{i}-1111-4111-8111-111111111111", "promptId": f"{i}-0000-4000-8000-000000000000", "promptSource": "sdk",
+             "timestamp": "2026-12-02T00:00:00.000Z", "message": {"role": "user", "content": f"message {i}"}} for i in message_ids]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows or [{"type": "assistant", "message": {"role": "assistant", "content": []}}]), encoding="utf-8")
+    return [f"{session[:8]}.{i}" for i in message_ids]
+
+
 def bounded(args: list[str], cwd: Path | None = None, stdin: str | None = None, env: dict | None = None, encoding: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
     """The one way this suite starts a command: text in the locale encoding, stdin closed unless given (an inherited open one blocked a commit hook for 34 min),
     TimeoutExpired past `timeout` (CALL_TIMEOUT_S) with the whole tree killed (no pipes: a grandchild holding one would outlive the kill and block the read)."""
@@ -2419,6 +2429,31 @@ def docs_message_gate_leg(tmp: Path) -> None:
     p = rec("m2ambig0.00000005", seed=False)
     check("ambiguous session transcript -> refused, ledger unchanged", p.returncode == 2 and "found 2" in p.stderr and ledger.read_bytes() == before, p.stderr)
 
+    def clean(session: str) -> tuple[int, str]:
+        p = tool("docs_state.py", "show", "--clean", "--session", session, cwd=root)
+        return p.returncode, p.stdout.strip()
+
+    got = clean("m2test01")
+    check("show --clean derives the session's keys: the recorded one passes, pre-opt-in and notification records are no messages", got == (0, "clean"), str(got))
+    with transcript.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(message("00000006", "one more request", "2026-12-03T00:00:00.000Z")) + "\n")
+    got = clean("m2test01")
+    check("show --clean: a message with no `msg` row -> exit 1 naming its key only", got == (1, "unrecorded manager messages: m2test01.00000006 (record with docs_state.py rec)"), str(got))
+    got = clean("m2miss01")
+    check("show --clean: no transcript -> exit 1, says the check was not made", got == (1, "manager messages not checked: no local transcript of session m2miss01"), str(got))
+    (transcript.parent / "m2broken.jsonl").mkdir()  # found, but node cannot read a directory
+    got = clean("m2broken")
+    check("show --clean: an unreadable transcript -> exit 1, says the check was not made", got[0] == 1 and got[1].startswith("manager messages not checked: session m2broken: sticky.managerMessages failed"), str(got))
+    ledger.write_text("", encoding="utf-8")
+    got = clean("m2test01")
+    check("show --clean: no `optin` row -> exit 1, says the checks were not made", got == (1, "manager messages and hand-backs not checked: the ledger has no `optin` row"), str(got))
+    import docs_state as ds
+    broken = tmp / "broken-git"
+    broken.mkdir()
+    (broken / ".git").write_text("gitdir: nowhere\n", encoding="utf-8")
+    got = ds.git_reasons(broken, {"in_progress": []})
+    check("show --clean: a git that fails in the code root -> a reason, not `no operation in progress`", got == ["git operation in progress not checked: git failed in the code root"], str(got))
+
 
 def docs_around_words_leg(tmp: Path) -> None:
     """`around` reads a message's words from its local transcript at query time (_transcripts.stored_text): typed text, citation quote, option answer, legacy uuid key, automated notice, missing / ambiguous transcript, not found; a failed lookup -> bare `msg <key>` lines. The ledger holds keys only."""
@@ -3142,27 +3177,27 @@ def docs_show_leg(tmp: Path) -> None:
     check("--json: groups + hidden + git_runner", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?", "ask report/R8.md#R8 which way?"]}, "hidden": {"ask": 0}, "git_runner": "host"}, p.stdout + p.stderr)
 
     # --clean: clean / unrecorded message / merge in progress, each shown to fire
-    p = tool("docs_state.py", "show", "--clean", "--session", "sess-me", "--messages", "a1b2c3d4.00000001", cwd=root)
+    SHOW = "sess-show"
+    key = write_session(SHOW, "00000001")[0]
+    with (root / "docs" / PRIVATE / ".ledger.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "msg", "key": key, "session": SHOW, "ts": "2026-12-01T00:00:00.000Z", "reqs": None}) + "\n")
+    p = tool("docs_state.py", "show", "--clean", "--session", SHOW, cwd=root)
     check("--clean, every message recorded -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
     p = tool("docs_state.py", "show", "--clean", cwd=root)
-    check("--clean without --messages or --session -> exit 0 and says both checks were not made", p.returncode == 0 and p.stdout.startswith("clean (routing and hand-backs not checked: pass --session ID; manager messages not checked"), p.stdout + p.stderr)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", "a1b2c3d4.00000002", cwd=root)
-    check("--clean, message a1b2c3d4.00000002 has no ledger `msg` row -> exit 1 naming it", p.returncode == 1 and p.stdout.strip() == "unrecorded manager messages: a1b2c3d4.00000002 (record with docs_state.py rec)", p.stdout + p.stderr)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "m2", cwd=root)
-    check("--clean, malformed key -> exit 2", p.returncode == 2, p.stdout + p.stderr)
+    check("--clean without --session -> exit 2, never `clean`", p.returncode == 2 and p.stdout == "" and "--clean needs --session" in p.stderr, p.stdout + p.stderr)
     run(["git", "checkout", "-qb", "c1"], root, check=True)
     commit("x.txt", "one")
     run(["git", "checkout", "-qb", "c2", "main"], root, check=True)
     commit("x.txt", "two")
     run(["git", "checkout", "-q", "c1"], root, check=True)
     merge = run(["git", "merge", "c2"], root)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", cwd=root)
+    p = tool("docs_state.py", "show", "--clean", "--session", SHOW, cwd=root)
     shown = tool("docs_state.py", "show", "--filter", "git", cwd=root)
     check("--clean, merge in progress (conflicted `git merge`) -> exit 1 naming MERGE_HEAD; the git group lists it first",
           merge.returncode != 0 and p.returncode == 1 and p.stdout.strip() == "git operation in progress in the code root: MERGE_HEAD" and shown.stdout.splitlines()[0] == "git in-progress MERGE_HEAD",
           p.stdout + p.stderr + shown.stdout)
     run(["git", "merge", "--abort"], root, check=True)
-    p = tool("docs_state.py", "show", "--clean", "--session", "sess-me", "--messages", "a1b2c3d4.00000001", cwd=root)
+    p = tool("docs_state.py", "show", "--clean", "--session", SHOW, cwd=root)
     check("--clean after the merge is aborted -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
 
@@ -3780,19 +3815,17 @@ def routing_audit_leg(tmp: Path) -> None:
     got = routing()
     check("show: one routing line, 2 open attempts of this project (alpha; beta's opus round; not `other`'s project, not project-less `legacy`), the oldest named, route.py audit named",
           len(got) == 1 and got[0] == "routing 2 open attempt(s), this project; oldest: alpha, beta (route.py audit)", str(got))
-    clean = tool("docs_state.py", "show", "--clean", cwd=root)
-    check("--clean without --session: routing attempts not checked -> exit 0, the output says so", clean.returncode == 0 and clean.stdout.startswith("clean (routing and hand-backs not checked: pass --session ID"), clean.stdout + clean.stderr)
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     with ledger.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"t": "dispatch", "id": "d-alpha-1.0", "ts": "2026-12-10T00:00:00.000Z", "session": ME}) + "\n")
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
-    check("--clean --session: alpha's worker still running (ledger dispatch row, no report row) does not block", clean.returncode == 0 and clean.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", clean.stdout + clean.stderr)
+    check("--clean --session: alpha's worker still running (ledger dispatch row, no report row) does not block", clean.returncode == 0 and clean.stdout.strip() == "clean", clean.stdout + clean.stderr)
     with ledger.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"t": "report", "id": "d-alpha-1.0", "status": "cancelled"}) + "\n")
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
     check("--clean --session: alpha's worker ended (report row, status cancelled: any status counts) with no outcome -> blocks on alpha only, not the other session's (beta's opus round)", clean.returncode == 1 and clean.stdout.strip() == "open routing attempts: 1 (route.py audit)", clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", "sess-new", cwd=root)
-    check("--clean --session of a session with no open rows -> exit 0: other sessions' open attempts never block", clean.returncode == 0 and clean.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", clean.stdout + clean.stderr)
+    check("--clean --session of a session with no open rows -> exit 0: other sessions' open attempts never block", clean.returncode == 0 and clean.stdout.strip() == "clean", clean.stdout + clean.stderr)
     with log.open("a", encoding="utf-8") as f:
         for task, c in (("alpha", c1), ("beta", c2)):
             f.write(json.dumps({"v": 1, "type": "outcome", "t": 5.0, "task": task, "candidate": c, "outcome": "done", **pr}) + "\n")
@@ -3829,8 +3862,6 @@ def routing_audit_leg(tmp: Path) -> None:
             {"t": "resolve", "id": "impl-nodes-done", "reason": "checked by hand"},
             {"t": "dispatch", "id": "impl-nodes-open", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
             {"t": "report", "id": "impl-nodes-open", "status": "completed"}]))
-    clean = tool("docs_state.py", "show", "--clean", cwd=root)
-    check("--clean without --session: hand-backs not checked -> exit 0 (the commit-less ones stay visible in plain show)", clean.returncode == 0 and clean.stdout.startswith("clean (routing and hand-backs not checked"), clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
     check("--clean --session: a resolved commit-less hand-back does not block; this session's unresolved one does; the other session's does not", clean.returncode == 1
           and "implementer hand-back impl-open has no commit row" in clean.stdout and "impl-handback" not in clean.stdout and "impl-nodes" not in clean.stdout, clean.stdout + clean.stderr)
@@ -3855,6 +3886,7 @@ def clean_continuation_leg(tmp: Path) -> None:
     log.parent.mkdir(parents=True, exist_ok=True)
     ledger = private / ".ledger.jsonl"
     ME, OTHER = "sess-me", "sess-other"
+    write_session(ME)  # a transcript with no manager message: the message check passes
     NODE = f"{PRIVATE}/plan/p.md#S1"
     c1 = {"model": "haiku", "effort": "max", "harness": "claude-code", "budget": "aaa"}
     optin = {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}
@@ -3871,11 +3903,11 @@ def clean_continuation_leg(tmp: Path) -> None:
 
     p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "cap-task")])
     check("clean_continuation_pass: later running continuation of same task clears ended routing attempt and commit-less implementer hand-back",
-          p.returncode == 0 and p.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", p.stdout + p.stderr)
+          p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
     p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "cap-task", s=OTHER)])
     check("clean_continuation_pass_other_session: later running continuation from another session of this project also clears both checks",
-          p.returncode == 0 and p.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", p.stdout + p.stderr)
+          p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
     p = run_clean(ended_r, ended_l)
     check("clean_continuation_block_none: no continuation blocks on both open routing attempt and commit-less implementer hand-back",
@@ -3905,9 +3937,8 @@ def clean_continuation_leg(tmp: Path) -> None:
     check("clean_continuation_block_ended_handback_missing_task: ended hand-back with missing task name blocks even with later running dispatches",
           p.returncode == 1 and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
 
-    empty_g, empty_gs = ds.Graph(), {"in_progress": []}
     direct_rows = [optin, ldisp("d1", "2026-12-10T01:00:00.000Z", None), rep("d1"), ldisp("d2", "2026-12-10T02:00:00.000Z", None), ldisp("d3", "2026-12-10T02:00:00.000Z", "cap-task")]
-    direct_reasons = ds.clean_reasons(empty_g, empty_gs, direct_rows, [], [{"task": None, "dispatch": {"id": "d1", "session": ME}}], ME)
+    direct_reasons = ds.clean_reasons(ds.Graph(), direct_rows, [{"task": None, "dispatch": {"id": "d1", "session": ME}}], ME)
     check("clean_continuation_block_attempt_missing_task: routing attempt with missing task name blocks even with later running dispatches",
           "open routing attempts: 1 (route.py audit)" in direct_reasons, str(direct_reasons))
 

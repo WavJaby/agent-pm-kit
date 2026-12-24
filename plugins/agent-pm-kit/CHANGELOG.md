@@ -19,8 +19,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `quota_series.mjs`, run with `node`, takes the place of `quota_series.py`: same lines, no `--no-cache`, since a stored parse is checked against its source on every read.
 - The pace hook reads the account states itself instead of starting `quota_status`, so a prompt no longer waits for it. It reads the meters only, without the spend since the last meter step: a used % in its text can be up to half a point off `quota_status`.
 - `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
+- `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
 
 ### Removed
+- `docs_state.py show --messages` and `project-state.mjs pending`: `show --clean --session <id>` covers both.
+- `--selftest` of `personal.py` and `accounts.py`, and the doctor check `selftest:accounts`; the tests live in the repo.
 - Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
 - `notes.py migrate-store` and the check for dotted-key note digests.
 - The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.

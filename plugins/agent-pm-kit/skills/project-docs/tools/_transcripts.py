@@ -1,4 +1,4 @@
-"""Manager-message words, read from the local transcripts at query time: `docs_graph.py around` prints them, `docs_state.py rec` checks that a key resolves.
+"""Manager-message words, read from the local transcripts at query time: `docs_graph.py around` prints them, `docs_state.py rec` checks that a key resolves, `docs_state.py show --clean` lists a session's keys.
 
 A message key = session prefix + message id prefix (_project.MSG_KEY). Its record is the one lib/sticky.ts `managerMessages` gives in the session's one local transcript (one node run per session). The ledger keeps keys only. Failures raise TranscriptError; nothing is written.
 Imported by docs_state and docs_graph: this module imports neither, so the two do not cycle.
@@ -105,6 +105,35 @@ def session_transcripts(prefix: str) -> set[Path]:
     return claude | _codex_rollouts(prefix) | _antigravity_brains(prefix)
 
 
+def _read(path: Path, since: str | None, what: str) -> dict[str, list[dict]]:
+    """{messages, notices} of one transcript (one node run of lib/transcripts.mjs), each message cut to {key, ts, parts, uuid?}. `what` opens the TranscriptError text."""
+    args = ["node", str(TRANSCRIPTS), "messages", str(path)]
+    if since is not None:
+        args.append(since)
+    args += ["--platform", platform_of(path)]
+    try:
+        run = subprocess.run(args, text=True, encoding="utf-8", capture_output=True, timeout=MANAGER_MESSAGE_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise TranscriptError(f"{what}: sticky.managerMessages failed: {e}") from e
+    if run.returncode:
+        raise TranscriptError(f"{what}: sticky.managerMessages failed: {(run.stderr or '').strip() or f'rc {run.returncode}'}")
+    try:
+        out = json.loads(run.stdout)
+        return {"messages": [{key: m[key] for key in ("key", "ts", "parts", "uuid") if key in m} | {"key": m["key"]} for m in out["messages"]],
+                "notices": [n | {"key": n["key"]} for n in out["notices"]]}
+    except (ValueError, KeyError, TypeError) as e:
+        raise TranscriptError(f"{what}: sticky.managerMessages returned invalid output") from e
+
+
+def session_keys(session: str, since: str | None) -> list[str]:
+    """Manager message keys at or after `since` of the session with this full id, in transcript order, from its one local transcript (Claude, Codex or Antigravity; an id is unique across them). TranscriptError when none is found or it cannot be read."""
+    cu = _context_usage()
+    path = cu.find_transcript(session) or cu.codex_path(session) or cu.antigravity_path(session)
+    if not path:
+        raise TranscriptError(f"no local transcript of session {session}")
+    return [m["key"] for m in _read(Path(path), since, f"session {session}")["messages"]]
+
+
 def scan(keys: list[str], since: str | None, paths: dict[str, Path] | None = None) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
     """(key -> managerMessages records of its session, key -> automatedNotices records) for the sessions of `keys`; one node run per session. Each message record: {key, ts, parts, uuid?, promptId?}. TranscriptError unless each session has exactly one transcript."""
     by_session: dict[str, list[str]] = {}
@@ -120,25 +149,11 @@ def scan(keys: list[str], since: str | None, paths: dict[str, Path] | None = Non
             if len(matches) != 1:
                 raise TranscriptError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
             path = matches.pop()
-        args = ["node", str(TRANSCRIPTS), "messages", str(path)]
-        if since is not None:
-            args.append(since)
-        args += ["--platform", platform_of(path)]
-        try:
-            run = subprocess.run(args, text=True, encoding="utf-8", capture_output=True, timeout=MANAGER_MESSAGE_TIMEOUT_S, check=False)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise TranscriptError(f"msgs {session_keys}: sticky.managerMessages failed: {e}") from e
-        if run.returncode:
-            raise TranscriptError(f"msgs {session_keys}: sticky.managerMessages failed: {(run.stderr or '').strip() or f'rc {run.returncode}'}")
-        try:
-            out = json.loads(run.stdout)
-            for message in out["messages"]:
-                message = {key: message[key] for key in ("key", "ts", "parts", "uuid") if key in message}
-                result.setdefault(message["key"], []).append(message)
-            for notice in out["notices"]:
-                notices.setdefault(notice["key"], []).append(notice)
-        except (ValueError, KeyError, TypeError) as e:
-            raise TranscriptError(f"msgs {session_keys}: sticky.managerMessages returned invalid output") from e
+        out = _read(path, since, f"msgs {session_keys}")
+        for message in out["messages"]:
+            result.setdefault(message["key"], []).append(message)
+        for notice in out["notices"]:
+            notices.setdefault(notice["key"], []).append(notice)
     return result, notices
 
 

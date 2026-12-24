@@ -283,7 +283,7 @@ export function endAtWindowReset(entries: Policies, latest: Record<string, Pick<
   return changed;
 }
 
-/** Stop that ends at the even rate (tools/config.py --policy stop alone): stop until policy_until or until the sampler drops it from the file. */
+/** Stop that ends at the even rate (tools/config.mjs --policy stop alone): stop until policy_until or until the sampler drops it from the file. */
 export const stopEven = (pol: Policies, acct: string): boolean => pol[acct]?.policy === "stop" && pol[acct]?.policy_end === "even";
 
 /** The one writer of stop's even-rate end: the override is dropped once used7 <= the even share of its newest reading (toward the early reset in force). rows = {budget: bankRows of its newest reading}; no reading or no reset ahead -> kept. -> true when entries changed. */
