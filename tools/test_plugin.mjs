@@ -19,7 +19,7 @@ const cliFiles = `${TESTS}/cli/*.mjs`; // black-box tests through tests/tool.mjs
 const sourceFiles = [`${TESTS}/*.mjs`, cliFiles];
 // Hook and CLI subprocesses use the artifact. Module imports and fixtures come from the checkout.
 const builtSuites = [
-  "account", "codex_pm", "config", "config_links", "dispatch_log", "docs_snap", "doctor", "hook_errors", "hooks", "language",
+  "account", "codex_pm", "config", "config_links", "dispatch_log", "docs_snap", "doctor", "hook_errors", "hooks", "lang", "language",
   "memory", "notes_stop", "pace", "personal", "plugin_root", "project_rules", "project_state", "quota_report_skill", "run_tool", "statusline", "update", "worker_run", "worktree_set",
 ];
 const builtFiles = [...builtSuites.map((suite) => `${TESTS}/test_${suite}.mjs`), cliFiles, "tools/test_built_plugin.mjs"];

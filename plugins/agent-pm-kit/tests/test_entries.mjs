@@ -141,6 +141,7 @@ const COMPUTED_IMPORTS = new Map([
   ["tests/test_plugin_root.mjs", "lib/plugin-root.ts"],
   ["tests/test_run_tool.mjs", "lib/run-tool.mjs"],
   ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.ts"],
+  ["tests/test_lang.mjs", "lib/project-docs/lang/index.ts"],
 ]);
 
 test("thin entries: the entry set is non-empty and every entry exists", () => {
