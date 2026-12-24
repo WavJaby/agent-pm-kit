@@ -4,6 +4,19 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+- Setup and INSTALL say, before you agree to the `sample` job, that it reads each Claude config dir's OAuth token from `.credentials.json` and sends it to `api.anthropic.com/api/oauth/usage`, at most once an hour per account, to read banked resets; the token is never stored, logged or refreshed, and nothing is redeemed.
+- INSTALL lists the rule modules `code-search-auto`, `code-search-builtin` and `web-research`, and the Codex and Antigravity hooks setup can install.
+
+### Fixed
+- INSTALL's uninstall steps removed the whole `.git/hooks/pre-commit`, which other tools share, and left the Codex and Antigravity hooks calling a deleted launcher. They now run `git_hooks.py --uninstall` per project and `setup.py hooks --platform codex|antigravity --remove` while the plugin is installed, and warn that deleting `~/.agent-pm-kit` deletes your personal memory.
+- INSTALL and the setup skill named the wrong place for the reply language (`~/.agent-pm-kit/options.json`, set with `setup.py language <tag>`), worker worktrees (`<main checkout>/.worktrees/<id>`), the ignore line of `docs/.agent` (`.git/info/exclude`) and the linked rules (`~/.agent-pm-kit/rules/shared/`).
+- The README support matrix covers Codex and Antigravity as PM in T3 Code, and marks what is only partly supported.
+- The design-principles and delegation-orchestrator skills point to the rules instead of a CLAUDE.md that does not hold them; the Claude Code binding names how to read a headless worker's context size.
+
+### Action needed
+None.
+
 ## [0.1.35] - 2026-12-25
 
 ### Added
