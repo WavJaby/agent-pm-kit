@@ -31,6 +31,7 @@ import { hookError } from "./hook-errors.ts";
 import { acquire, release } from "./lockfile.ts";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
+import { readLedger, runningDispatches } from "./project-docs/project.ts";
 import { runTool, runToolBounded } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { readHookEvent } from "./platform/index.ts";
@@ -252,12 +253,6 @@ export const consultBy = (answers: string[]): "review" | "pm" => (answers.some((
 
 const reportRow = (session: any, id: any, status: any, ts: string, extra: any = {}): any => ({ t: "report", ts, session: session ?? null, id, status, ...extra });
 
-/** Dispatch rows with no report row (any status): the workers still running; = _project.running_dispatches. */
-export function runningDispatches(ledgerRows: any[]): any[] {
-  const reported = new Set(ledgerRows.filter((r) => r.t === "report").map((r) => r.id));
-  return ledgerRows.filter((r) => r.t === "dispatch" && !reported.has(r.id));
-}
-
 /** Why a new dispatch of `task` must not start: one line naming the task's running dispatch; "" = it may. */
 function taskBusy(ledgerRows: any[], task: string | null): string {
   const d = task === null ? undefined : runningDispatches(ledgerRows).findLast((r) => r.task === task);
@@ -391,17 +386,6 @@ export async function migrationReminder(root: string, rows: any[], legacy: (root
     (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
     `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${uvRun(TOOLS.docsGraphPy, "around <id>")}\` marks a legacy doc; \`${uvRun(TOOLS.docsStatePy, "show --filter migration")}\` lists all), ` +
     "with project-docs references/incremental-migration.md as the how.";
-}
-
-/** Rows of the ledger; a torn line is skipped. Absent file: none. */
-export function readLedger(file: string): any[] {
-  let text;
-  try { text = readFileSync(file, "utf8"); } catch (e: any) { if (e.code === "ENOENT") return []; throw e; }
-  const out: any[] = [];
-  for (const l of text.split("\n")) {
-    try { if (l) out.push(JSON.parse(l)); } catch { }
-  }
-  return out;
 }
 
 /** Record a headless worker event; returns hook notices as text. Later events use the launcher's current project. */

@@ -94,6 +94,7 @@ export function antigravityHomes(): string[] {
 // test_parity.py compares the whole object: a key added here needs its Python name in _project.py. PUBLIC_KINDS is sorted for that comparison.
 const PRIVATE = ".agent";
 const NOTES = `${PRIVATE}/hidden-note`;
+const ARCHIVE = `${PRIVATE}/archive`;
 export const DOCS_TABLE = Object.freeze({
   PRIVATE,
   PUBLIC_KINDS: ["index", "reference"],
@@ -111,8 +112,16 @@ export const DOCS_TABLE = Object.freeze({
   LEDGER_LOCK: `${PRIVATE}/.ledger.lock`, // lib/lockfile.ts lock of every ledger writer, = _paths.locked's protocol; ignored by the docs/.agent repo
   CODE_ROOT: `${PRIVATE}/.code-root`, // the code checkout this corpus cites when it is not the project root; read by codeKey
   UNMANAGED: ["reports", NOTES],
+  REFERENCE: `${PRIVATE}/reference`, // the module mirror (lib/project-docs/project.ts moduleOfDoc)
+  ARCHIVE, // retired docs: the live path under it
+  LEGACY: `${ARCHIVE}/legacy`, // from older layouts, mirrors nothing
   ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd
 } as const);
+
+// Private project-rules repo of a checkout, root-relative (= _project.AGENTS_*).
+export const AGENTS_MD = ".agents/AGENTS.md";
+export const RULES_DIR = ".agents/rules";
+export const SKILLS_DIR = ".agents/skills";
 
 // Suffixes of every language backend (tools/_lang.py). The hooks cannot import Python: this is their mirror of _lang.source_suffixes().
 // Not a DOCS_TABLE key: that table mirrors _project.py key for key.
@@ -165,19 +174,21 @@ export function projectStateRoot(root: string): string {
 }
 
 // Both checkouts have one git common dir; false when either has none. Twin: _project.same_repo.
-function sameRepo(a: string, b: string): boolean {
+export function sameRepo(a: string, b: string): boolean {
   const common = commonDir(canonPath(a));
   return common !== null && common === commonDir(canonPath(b));
 }
 
-// Absolute, symlinks and 8.3 names resolved; a missing path only made absolute (Python Path.resolve(strict=False) resolves its existing prefix: same for every existing cwd).
-const realPath = (p: string): string => {
+/** Absolute, symlinks and 8.3 names resolved; of a missing path its existing prefix (= Python Path.resolve()). */
+export function realPath(p: string): string {
+  const abs = path.resolve(p);
   try {
-    return realpathSync.native(p);
+    return realpathSync.native(abs);
   } catch {
-    return path.resolve(p);
+    const up = path.dirname(abs);
+    return up === abs ? abs : path.join(realPath(up), path.basename(abs));
   }
-};
+}
 
 // The main worktree of the linked worktree at checkout (its .git file names <main>/.git/worktrees/<n>), native separators; else checkout itself.
 // Itself: a main checkout, a submodule, a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: _project.main_checkout.
@@ -346,7 +357,7 @@ function nearestCheckout(file: string, bound: string | null = null): string | nu
 }
 
 // First non-comment line of docs/.agent/.code-root; null when the file is absent or holds no entry.
-function codeRootEntry(root: string): string | null {
+export function codeRootEntry(root: string): string | null {
   const f = `${root}/docs/${DOCS_TABLE.CODE_ROOT}`;
   if (!existsSync(f)) return null;
   return readFileSync(f, "utf8").split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#")) ?? null;

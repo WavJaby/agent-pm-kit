@@ -12,6 +12,7 @@ import { BCP47 } from "./options.ts";
 import { DOCS_TABLE, NAME, docsPaths, home, layoutOn, optInAt, projectRoot, projectStateRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { isNoteKey } from "./project-docs/lang/index.ts";
+import { misplacedPrivate, readLedger, SECTION_HEAD, type LedgerRow } from "./project-docs/project.ts";
 
 export type Scope = "global" | "project" | "corpus"; // corpus = a project row owed only while its docs layout is on
 export type Owed = { id: string; scope: Scope; what: string };
@@ -36,7 +37,6 @@ function anyFile(dir: string, pass: (file: string) => boolean, skip: (dir: strin
     return e.isDirectory() ? !skip(p) && anyFile(p, pass, skip) : e.isFile() && pass(p);
   });
 }
-const present = (p: string): boolean => isFile(p) || anyFile(p, () => true); // an empty directory counts as absent
 
 // --- global: root = <state> ---
 const setup = (state: string) => json(path.join(state, "setup.json"));
@@ -82,32 +82,17 @@ function pluginLanguage(state: string): boolean {
 }
 
 // --- project: root = the main checkout ---
-const PRIVATE_DIRS = ["memory", "report", "plan", "papers", "archive"];
-const PRIVATE_FILES = ["HANDOFF.md", "hidden-note", ".project-docs"];
-
-/** docs/ entries the project declared its own documentation (.external-roots inside docs/, outside docs/.agent); a dispatch-only project owns all of docs/. = _project.own_roots */
-function ownDocs(root: string): (rel: string) => boolean {
-  if (stateOn(root) && !layoutOn(root)) return () => true;
-  const { docs, privateDir } = docsPaths(root);
-  const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir + path.sep);
-  const roots = text(path.join(docs, DOCS_TABLE.EXTERNAL_ROOTS)).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
-    .map((l) => path.resolve(root, l)).filter((p) => under(p, docs) && !under(p, privateDir));
-  return (rel) => roots.some((r) => under(path.join(docs, rel), r));
-}
-
 /** The private corpus at docs/ top level. Without docs/.agent, HANDOFF.md alone is no evidence (a common name in foreign projects, and this notice cannot be declined): a private dir beside it is. */
 function publicCorpus(root: string): boolean {
-  const { docs, privateDir } = docsPaths(root);
-  const own = ownDocs(root);
-  const has = (rel: string): boolean => !own(rel) && present(path.join(docs, rel));
-  if (isDir(privateDir)) return [...PRIVATE_DIRS, ...PRIVATE_FILES].some(has);
+  const { privateDir } = docsPaths(root);
+  const found = misplacedPrivate(root);
+  if (isDir(privateDir)) return found.length > 0;
   if (fs.existsSync(privateDir)) return false;
-  return has("hidden-note") || has(".project-docs") || (has("HANDOFF.md") && PRIVATE_DIRS.some(has));
+  return found.includes("hidden-note") || found.includes(".project-docs") || (found.includes("HANDOFF.md") && found.length > 1);
 }
 
-const ledgerRows = (root: string): any[] => text(docsPaths(root).ledger).split("\n").flatMap((l) => { try { return [obj(JSON.parse(l))]; } catch { return []; } });
+const ledgerRows = (root: string): LedgerRow[] => readLedger(docsPaths(root).ledger);
 
-const ITEM = /^#{2,3}\s+[*_`~ ]*[A-Z]\d+[a-z]?(?:-[A-Za-z0-9]+)*(?![A-Za-z0-9])/; // an id'd section heading (_project.HEADING_* + SECTION_ID_*)
 /** Item state still in doc lines: a `State:` line in an id'd section or an `! AWAY` marker of a live private doc, while the ledger holds no such row. Rows present = the ledger is already the home, a later `State:` line is prose. */
 function stateLines(root: string): boolean {
   if (!stateOn(root) || ledgerRows(root).some((r) => r["t"] === "state" || r["t"] === "away")) return false;
@@ -119,7 +104,7 @@ function stateLines(root: string): boolean {
     return text(f).split(/\r?\n/).some((line) => {
       if (/^ {0,3}(`{3,}|~{3,})/.test(line)) { fenced = !fenced; return false; }
       if (fenced) return false;
-      if (/^#{1,6}\s/.test(line)) { item = ITEM.test(line); return false; }
+      if (/^#{1,6}\s/.test(line)) { item = SECTION_HEAD.test(line); return false; }
       return (item && /^State:/.test(line)) || /! AWAY \d{4}-\d{2}-\d{2}: \S/.test(line);
     });
   }, (d) => skip.has(d) || path.basename(d).startsWith("."));

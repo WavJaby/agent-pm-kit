@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { hookError } from "./hook-errors.ts";
-import { DOCS_TABLE, findRoot, NAME, projectRoot } from "./paths.ts";
+import { AGENTS_MD, DOCS_TABLE, findRoot, NAME, projectRoot, RULES_DIR, SKILLS_DIR } from "./paths.ts";
 import { dispatchedPlatform, readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
 import { NOTE_MAX, fitRules } from "./rules.ts";
@@ -19,9 +19,6 @@ import { addContext, role, sticky } from "./sticky.ts";
 export const GENERATED_HEAD = `<!-- ${NAME}:generated from .agents by project_rules; edit the sources there, not this file -->`;
 const CLAUDE_MD = ".claude/CLAUDE.md";
 const MANIFEST = ".claude/.project-rules.json";
-const AGENTS_MD = ".agents/AGENTS.md";
-const RULES_DIR = ".agents/rules";
-const SKILLS_DIR = ".agents/skills";
 const copyOf = (name: string): string => `.claude/skills/${name}/SKILL.md`;
 const USAGE = `Usage:
   project_rules [ROOT] [--check]   write ROOT's .claude outputs from ROOT's .agents (default: the checkout of the current dir); --check writes nothing, exit 1 on drift or a problem`;

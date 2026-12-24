@@ -1250,7 +1250,7 @@ def now_iso(now: datetime) -> str:
 
 
 def read_ledger(path: Path) -> list[dict]:
-    """Rows of the ledger JSONL in file order; absent file -> none, a torn or non-object line is skipped (lib/dispatch-log.ts `readLedger` does the same)."""
+    """Rows of the ledger JSONL in file order; absent file -> none, a torn or non-object line is skipped (lib/project-docs/project.ts `readLedger` does the same)."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

@@ -14,7 +14,7 @@ import { hookError } from "./hook-errors.ts";
 import { DOCS_TABLE, docsPaths, optInAt, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { locked, writeFileAtomic } from "./lockfile.ts";
 import { runTool } from "./run-tool-core.ts";
-import { readLedger } from "./dispatch-log.ts";
+import { readLedger } from "./project-docs/project.ts";
 import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
