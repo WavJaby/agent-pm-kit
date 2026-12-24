@@ -4,6 +4,7 @@
 Policy: the plugin version changes only at a release; the release commit is tagged vX.Y.Z when released. Commits between releases keep the version (their notes go under `## [Unreleased]`), so they pass; dev installs follow content keys (migration registry, rules_sha), not the version.
 Base = --base REV, else the nearest tag reachable from HEAD; no tag or no plugin.json there -> pass. HEAD's version below the base's -> FAIL (the version only moves up). Equal -> pass (between releases). Above -> pass: tagged vX.Y.Z, or `release in preparation: vX.Y.Z not tagged` (a bump may wait for its release; the tag is never required on the commit that set the version, release.yml needs only plugin.json = tag at the tagged commit). CI checks out with fetch-depth 0 so the tags exist.
 plugins/agent-pm-kit/CHANGELOG.md (the only changelog): plugin.json's version needs a section with the fixed subsections. --notes TAG prints that section (the release body) and fails when plugin.json says another version.
+Every v0.1.* tag needs its section too, whatever branch it was tagged on: 0.1.x releases are cut on their own branch, and the update notice reads the installed file. Exempt: a tag HEAD is an ancestor of (HEAD is older on the same line).
 Reads: git tags, git log, git diff and git show of plugins/agent-pm-kit and its .claude-plugin/plugin.json; the changelog
 Default: read-only
 """
@@ -13,6 +14,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 PLUGIN = "plugins/agent-pm-kit"
 MANIFEST = PLUGIN + "/.claude-plugin/plugin.json"
 CHANGELOG = PLUGIN + "/CHANGELOG.md"  # the one changelog: the plugin hook reads it from the installed tree, README and the release body link it
+PATCH_TAG = re.compile(r"v(0\.1\.\d+)")  # the 0.1.x lane, released beside main
 SUBSECTIONS = ("### Added", "### Fixed", "### Action needed")  # every version section carries all three
 
 
@@ -96,6 +98,16 @@ def changelog(repo):
     if missing:
         return False, f"FAIL: `## [{version}]` in {CHANGELOG} lacks {', '.join(missing)}"
     return True, f"pass: {CHANGELOG} has section {version}"
+
+
+def forward_ported(repo):
+    """(ok, verdict): the changelog has a section for every PATCH_TAG tag, except those HEAD is an ancestor of."""
+    text = (read_bytes(repo, CHANGELOG) or b"").decode("utf-8")
+    versions = [m[1] for tag in git(repo, "tag", "--list", "--sort=version:refname").stdout.splitlines() if (m := PATCH_TAG.fullmatch(tag))]
+    missing = [v for v in versions if section(text, v) is None and git(repo, "merge-base", "--is-ancestor", "HEAD", f"refs/tags/v{v}", check=False).returncode]
+    if missing:
+        return False, f"FAIL: {CHANGELOG} lacks the section of released {', '.join('v' + v for v in missing)}: copy it from the tag"
+    return True, f"pass: {CHANGELOG} has the section of every v0.1.* tag HEAD must carry"
 
 
 def notes(repo, tag):
@@ -207,6 +219,23 @@ def selftest():
         expect("notes: tag names another version than plugin.json: fails", False, *notes(tree("notes-tag", ok_files), "v0.1.1"))
         expect("notes: section missing: fails", False, *notes(tree("notes-none", {**man, CHANGELOG: "# Changelog\n"}), "v0.1.0"))
 
+        def log(*versions):
+            return {CHANGELOG: "# Changelog\n" + "".join(f"\n## [{v}] - 2026-12-01\n" for v in versions)}
+
+        r = fresh("lanes")
+        commit(r, {**manifest("0.1.0"), **log("0.1.0")}, "last common release", tag="v0.1.0")
+        git(r, "branch", "main-lane")
+        commit(r, {**manifest("0.1.1"), **log("0.1.1", "0.1.0")}, "patch on 0.1.x", tag="v0.1.1")
+        git(r, "tag", "v0.1.1-dist")
+        expect("lanes: the patch branch itself: passes", True, *forward_ported(r))
+        git(r, "checkout", "-q", "main-lane")
+        expect("lanes: HEAD older on the patch's own line: passes", True, *forward_ported(r))
+        commit(r, {**manifest("0.2.0"), **log("0.2.0", "0.1.0")}, "0.2.0", tag="v0.2.0")
+        ok, verdict = forward_ported(r)
+        expect("lanes: the patch's section not copied to main: fails and names it", False, ok or "v0.1.1:" not in verdict, verdict)
+        commit(r, log("0.2.0", "0.1.1", "0.1.0"), "forward-port the section")
+        expect("lanes: section copied to main: passes", True, *forward_ported(r))
+
     print(f"version_check selftest: {len(fails)} FAIL")
     return 1 if fails else 0
 
@@ -226,7 +255,7 @@ def main():
         else:
             print(out, file=sys.stderr)
         return 0 if ok else 1
-    results = [check(ROOT, a.base), changelog(ROOT)]
+    results = [check(ROOT, a.base), changelog(ROOT), forward_ported(ROOT)]
     for _, verdict in results:
         print(verdict)
     return 0 if all(ok for ok, _ in results) else 1

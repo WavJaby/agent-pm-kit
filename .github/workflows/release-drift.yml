@@ -20,18 +20,21 @@ jobs:
         run: |
           tag=$(python -I tools/release_branch.py drift-tag)
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
-      - name: Check out the source tag
+      - name: Check out the source tag in its own worktree  # the tool stays this branch's: a 0.1.x tag may not have the one called here
         if: steps.refs.outputs.tag != ''
         env:
           TAG: ${{ steps.refs.outputs.tag }}
-        run: git checkout --detach "refs/tags/$TAG"
+        run: git worktree add --detach "$RUNNER_TEMP/source" "refs/tags/$TAG"
       - uses: actions/setup-node@v4
         if: steps.refs.outputs.tag != ''
         with:
           node-version: "22.18"
       - if: steps.refs.outputs.tag != ''
+        working-directory: ${{ runner.temp }}/source
         run: npm ci --ignore-scripts
       - if: steps.refs.outputs.tag != ''
+        working-directory: ${{ runner.temp }}/source
         run: npm run build
       - if: steps.refs.outputs.tag != ''
-        run: python -I tools/release_branch.py check-drift
+        working-directory: ${{ runner.temp }}/source
+        run: python -I "$GITHUB_WORKSPACE/tools/release_branch.py" check-drift
