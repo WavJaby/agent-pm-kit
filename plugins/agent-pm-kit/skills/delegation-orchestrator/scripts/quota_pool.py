@@ -30,7 +30,7 @@ EST_ERR = {"claude": 0.25, "codex": 0.45}
 XCHK_TOL = 1.0  # % of seven_day: scoped_w is an integer of the same share and fable7 has 0.5 steps, so |diff| <= 1 allows either rounding
 FREE_COL = "(free MTok)"  # fit column of the free MTok (free_check); never a model name
 UNPRICED = "(unpriced)"  # fit column of the unpriced MTok (unpriced_check); never a model name
-WEIGHT_DP = 3  # %/$ weights and bands are judged and shown at 3 decimals; quota_report_check re-derives the estimates from the same digits
+WEIGHT_DP = 3  # %/$ weights and bands are judged and shown at 3 decimals
 EST_BAND_MAX = 2.0  # a judgement, not measured: a weight whose 90th percentile is more than 2x its 10th (hi > EST_BAND_MAX x lo) is not used; a fallback or derived weight takes its place, else a dash
 COND_MAX = 30.0  # condition number of the column-normalised design above which a fit's columns are not separately identified (unpriced column, token-type fit)
 KINDS = q.SESSION_SCOPES
@@ -498,7 +498,7 @@ def terms_of(recs):
 
 
 def spend_terms(recs, sess, midnight):
-    """Estimate inputs, one pass: amount (term_amount) by (owner, model) per session, per clock hour, per kind, in total and today; $ per model today. quota_report_check re-derives every estimate from the data-spend built on these."""
+    """Estimate inputs, one pass: amount (term_amount) by (owner, model) per session, per clock hour, per kind, in total and today; $ per model today."""
     sess_af = collections.defaultdict(lambda: collections.defaultdict(float))
     hour_af = collections.defaultdict(lambda: collections.defaultdict(float))
     tot_af = collections.defaultdict(float)

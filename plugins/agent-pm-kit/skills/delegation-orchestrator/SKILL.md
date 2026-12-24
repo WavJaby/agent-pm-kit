@@ -178,7 +178,7 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 
 - Sampler: the `sample` job (`tools/schedule.py install --job sample`, setup step 7) runs `scripts/quota_sample.py --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.py` (§1).
 - `scripts/` (read-only unless noted; flags: `--help`): `quota_fit.py` (cost per task from the brief's `Task:` line, one report per plan; else per-model %/$ per account, pooled per `plan`, never across plans), `quota_series.py` (per-interval %/$ per account), `context_usage.py` (§7), `dispatch_cost.py` (per ledger dispatch row: PM lookup, brief, worker turn 1, worker intake I (before its first work write), worker total; medians; `--id` = one worker's stages E/T/G/W, anomalies, top results).
-- Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py` (`--selftest`).
+- Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py [REPORT]` renders every tab in a headless browser (script errors, charts neither drawn nor explained); it does not compare figures with the log.
 - Hook output carrying a sticky-note header: follow its text.
 - Other machine on the same account: import its usage before a fit or report (`export_usage.mjs --help`).
 

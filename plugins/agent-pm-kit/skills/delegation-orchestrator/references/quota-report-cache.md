@@ -1,6 +1,6 @@
 # quota_report cache
 
-How the cache of the quota tools is keyed, what each kind of write costs, and its limits. Gates: `quota_report_check.py --selftest` lines `cache key scope`, `cache memo` and `cache append`.
+How the cache of the quota tools is keyed, what each kind of write costs, and its limits. Gate: `tests/test_quota_cache.py`.
 
 ## Keys
 
@@ -8,7 +8,7 @@ How the cache of the quota tools is keyed, what each kind of write costs, and it
 - Transcript entries (`files` section): key = `PARSE_VER` = sha256 of `quota_parse.py`. `quota_parse.update(path, ent, size, mtime_ns)` returns the cached entry as is (same size and mtime), extends it by the appended complete lines (grown, mtime not moved back, 4 KiB head and tail fingerprints still match), or parses from byte 0. Entries hold $ priced per record, so the pricing table (`PRICE`, `PRICE_TIER`, `CACHE_WRITE_*_MULT`) lives in the same file.
 - Fit and band memo (`memo`): `fit`, `fit_by_hour` (hour-of-day factors), `boot_band` (LOWESS, time of day) and `ratio_band` (kernel ratio, hourly charts) are defined in `quota_numeric.py`; quota_lib wraps them with `memo(..., code=(quota_numeric.__file__,))`. Key = canonical exact arguments + sha256 of `quota_numeric.py` + numpy version. `code` is explicit: there is no implicit `__file__` of the decorating module.
 - Not in any key: `quota_lib.py` loaders, query and interval code; `quota_pool.py` (report data model: pools, fits, flags, hourly series); `quota_report.py` (page template, strings, CSS, page script, `build`); `quota_fit.py`; `quota_series.py`. Edits there keep the cache warm.
-- Guard: selftest line `cache key scope` fails if `quota_parse.py` or `quota_numeric.py` imports anything but the standard library or numpy.
+- Guard: `test_key_scope` fails if `quota_parse.py` or `quota_numeric.py` imports anything but the standard library or numpy.
 - Trap: `memo(code=...)` names a file, so a memoized function's source must live in that file; a numerics function left in `quota_report.py` but keyed on `quota_numeric.py` would return stale results after its edits. Keep presentation out of the two keyed files.
 
 ## Design
@@ -19,7 +19,7 @@ How the cache of the quota tools is keyed, what each kind of write costs, and it
 - Transcript entries are one per file with byte offset; only complete lines are consumed. Dedup, `since` and attribution run at query time in file order, so the result does not depend on the cache.
 - Memo results are marshalled and returned as fresh objects; arguments that are not plain data run uncached.
 - `--no-cache` on quota_report, quota_series and quota_fit reads nothing and replaces the file: it always gives the cache-free path.
-- Memo equality: `fit`, `boot_band` and `ratio_band` equal their cache-free results (selftest `cache memo`). The hourly fits are also re-derived independently by the check (`check_trend_fit`).
+- Memo equality: `fit`, `boot_band` and `ratio_band` equal their cache-free results (`test_equals_cold`); one hourly trend is worked out by hand in `tests/test_quota_fits.py`.
 
 ## Limits
 
