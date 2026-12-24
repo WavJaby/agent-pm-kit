@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runTool, runToolBounded } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
+import { runToolBounded } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
@@ -34,16 +34,17 @@ type NoticeOutcome = { kind: "notice"; message: string };
 type BlockOutcome = { kind: "block"; reason: string };
 type MessageOutcome = ContextOutcome | NoticeOutcome;
 type Outcome = ContextOutcome | NoticeOutcome | BlockOutcome;
-type StopContext = { prefix: string; prompt: boolean; worker: boolean; held: () => Set<string>; own: () => Set<string> };
+type StopContext = { prefix: string; deadline: number; prompt: boolean; worker: boolean; held: () => Set<string>; own: () => Set<string> };
 type EditLogRow = { tool: any; file: any; session: any; transcript: any };
 type OneLineSnapshot = { sig: string; one: string | null; parts: string[] };
 type StopState = {
   fingerprint?: string;
   checks?: string;
   baseline?: string[];
-  failed?: { inputs: string; text: string };
+  failed?: Record<string, { inputs: string; text: string }>;
   blocked?: string[];
   oneLine?: Record<string, OneLineSnapshot>;
+  oneLineSkip?: string;
   [key: string]: any;
 };
 type Area = { area: string; owner: string };
@@ -380,11 +381,11 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
   if (mode === "prompt" && !pm) return undefined;
   let held: Set<string> | undefined, own: Set<string> | undefined;
   const ctx: StopContext = {
-    prefix: statePrefix, prompt: mode === "prompt", worker: !pm,
+    prefix: statePrefix, deadline: Date.now() + CHECKS_TIMEOUT_MS, prompt: mode === "prompt", worker: !pm,
     held: () => (held ??= heldFiles(root, ev.sessionId)), own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
   };
   if (mode === "prompt") {
-    const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
+    const parts = [await driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
     return parts.length ? tell(parts.join("\n\n")) : undefined;
   }
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
@@ -393,7 +394,7 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
   if (pm || notes?.kind === "block") return notes;
   const notesMessage = notes as MessageOutcome | undefined;
   // A worker's notes notice does not skip its drift check (a standing notice, e.g. a missing gate, would skip it at every Stop): a block wins and carries the notice.
-  const drift = driftCheck(root, ev, ctx);
+  const drift = await driftCheck(root, ev, ctx);
   if (drift?.kind === "block") return notesMessage ? { kind: "block", reason: `${drift.reason}\n\n${notesMessage.message}` } : drift;
   const base = notesMessage && drift ? say(`${notesMessage.message}\n\n${drift.message}`) : notesMessage ?? drift;
   // The one_line reminder outranks a notice (one object per invocation): its snapshot advances only when it is delivered, so a block above
@@ -425,7 +426,7 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
   // reminder.
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
-    const { report = "", failure } = await runStale(root, ctx);
+    const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.py stale", script: NOTES_PY, args: ["stale"], inputs: () => staleInputs(root) });
     // A run that fails checks nothing, so it is a notes state to repair, never silence.
     if (failure) return blockOnce(root, failure, `project-docs: \`notes.py stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
     // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
@@ -469,52 +470,63 @@ function staleInputs(root: string): string {
   ])).digest("hex");
 }
 
-const STALE_TIMEOUT_MS = 120_000;
+// One bound for all checks of one invocation, below the hook's own 130 s (hooks.json): the platform killing the hook first would orphan the uv -> python tree.
+const CHECKS_TIMEOUT_MS = 120_000;
 
-// `notes.py stale` -> {report} | {failure}. A failure is logged once and remembered with its inputs: the same inputs start no second uv run.
+// The one way this hook runs a Python check -> {out} | {out: "", failure, repeated}. A failure is logged once and remembered with its inputs:
+// the same inputs start no second uv run and return repeated: true. inputs() is read again after a failed run: `stale` writes files it also reads.
 // Bounded runner: on timeout the whole uv -> python process tree is killed so Windows never leaves an orphan holding cwd or hammering 9P.
-async function runStale(root: string, ctx: StopContext): Promise<{ report?: string; failure?: string }> {
+type Check = { id: string; label: string; script: string; args: string[]; inputs: () => string };
+async function runCheck(root: string, ctx: StopContext, { id, label, script, args, inputs }: Check): Promise<{ out: string; failure?: string; repeated?: boolean }> {
   const stamp = stampPath(root, ctx.prefix);
   const state = readStamp(stamp);
-  if (state.failed && state.failed.inputs === staleInputs(root)) return { failure: state.failed.text };
-  const s = await runToolBounded(NOTES_PY, ["stale"], { cwd: root, timeoutMs: STALE_TIMEOUT_MS });
+  const last = state.failed?.[id];
+  if (last && last.inputs === inputs()) return { out: "", failure: last.text, repeated: true };
+  const s = await runToolBounded(script, args, { cwd: root, timeoutMs: Math.max(0, ctx.deadline - Date.now()) });
   if (s.status === 0 && !s.timedOut && !s.error) {
-    if (state.failed) writeFileSync(stamp, JSON.stringify({ ...state, failed: undefined }));
-    return { report: `${s.stdout || ""}`.trim() };
+    if (last) writeFileSync(stamp, JSON.stringify({ ...state, failed: { ...state.failed, [id]: undefined } }));
+    return { out: s.stdout.trim() };
   }
-  const err = (s.timedOut ? s.stderr.trim() || `timed out after ${Math.round(STALE_TIMEOUT_MS / 1000)} s` : `${s.stderr || s.error || ""}`).trim();
+  const err = (s.stderr || s.error || "").trim() || (s.timedOut ? `timed out (${CHECKS_TIMEOUT_MS / 1000} s for all checks of one run)` : "");
   const why = s.timedOut ? "ETIMEDOUT" : (s.status ?? s.error ?? "unknown");
-  const text = `notes.py stale failed (${why}): ${err.slice(-2000)}`;
-  hookError("notes-stop.stale", new Error(`notes.py stale failed: ${err.split(/\r?\n/).at(-1)}`)); // a traceback's cause is its last line
-  writeFileSync(stamp, JSON.stringify({ ...state, failed: { inputs: staleInputs(root), text } }));
-  return { failure: text };
+  const text = `${label} failed (${why}): ${err.slice(-2000)}`;
+  hookError(`notes-stop.${id}`, new Error(`${label} failed: ${err.split(/\r?\n/).at(-1)}`)); // a traceback's cause is its last line
+  writeFileSync(stamp, JSON.stringify({ ...state, failed: { ...state.failed, [id]: { inputs: inputs(), text } } }));
+  return { out: "", failure: text };
 }
 
 // The corpus can only change when a file does, so a Stop after a pure code turn must not pay
 // for a scan. Path + size + mtime, never contents: this decides *whether* to look, and
 // docs_drift.py decides what is true.
 //
-// ! it covers `docs/**/*.md` plus the two policy files, not `scripts/`. `orphan` and
+// ! it covers the corpus plus the instruction files drift judges (instructionFiles), not `scripts/`. `orphan` and
 // `uncovered` also count a gate manifest or a script as a referrer, so a reference deleted
 // *only* from `scripts/` is not noticed until the next document edit. Walking every project's
 // `scripts/` on every Stop is the wrong trade for that; `docs_drift.py` run by hand is exact.
 function docsFingerprint(root: string): string | null {
   const parts = docsStats(root).map(({ p, sig }) => `${p}:${sig}`);
   if (!parts.length) return null;
-  for (const name of ["CLAUDE.md", "AGENTS.md"]) {
-    const p = join(root, name);
-    if (existsSync(p)) {
-      const s = statSync(p);
-      parts.push(`${p}:${s.size}:${s.mtimeMs}`);
-    }
-  }
+  for (const p of instructionFiles(root)) parts.push(`${p}:${sigOf(p)}`);
   return createHash("sha1").update(parts.sort().join("\n")).digest("hex").slice(0, 16);
 }
 
-// Every docs/**/*.md (docs/.agent included, other dot-dirs and `src` dirs skipped) with its stat signature `size:mtime`.
+// = _project.instruction_files: root CLAUDE.md / AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md.
+function instructionFiles(root: string): string[] {
+  const rules = join(root, ".agents", "rules");
+  let names: string[] = [];
+  try { names = readdirSync(rules).filter((n) => n.endsWith(".md")); } catch { /* no private rules */ }
+  return [join(root, "CLAUDE.md"), join(root, "AGENTS.md"), join(root, ".agents", "AGENTS.md"), ...names.map((n) => join(rules, n))]
+    .filter((p) => statSync(p, { throwIfNoEntry: false })?.isFile());
+}
+
+// DOCS_TABLE.PAPER_SOURCE as a match on the `source` directory itself, docs-relative posix.
+const PAPER_SOURCE_DIR = new RegExp(`^${DOCS_TABLE.PAPER_SOURCE.replace("/**", "").replaceAll(".", "\\.").replace("*", "[^/]+")}$`);
+
+// Every docs/**/*.md (docs/.agent included, other dot-dirs and paper sources skipped, as _project.corpus_docs) with its stat signature `size:mtime`.
 function docsStats(root: string): DocStat[] {
   const out: DocStat[] = [];
-  const stack: string[] = [docsPaths(root).docs];
+  const { docs } = docsPaths(root);
+  const stack: string[] = [docs];
   while (stack.length) {
     const dir = stack.pop()!;
     let entries;
@@ -526,7 +538,8 @@ function docsStats(root: string): DocStat[] {
     for (const e of entries) {
       const p = join(dir, e.name);
       if (e.isDirectory()) {
-        if (e.name !== "src" && (!e.name.startsWith(".") || e.name === DOCS_TABLE.PRIVATE)) stack.push(p); // docs/.agent is corpus too; other dot-dirs (.git) are not
+        if (e.name.startsWith(".") && e.name !== DOCS_TABLE.PRIVATE) continue; // docs/.agent is corpus too; other dot-dirs (.git) are not
+        if (!PAPER_SOURCE_DIR.test(p.slice(docs.length + 1).replaceAll("\\", "/"))) stack.push(p);
       } else if (e.name.endsWith(".md")) {
         const s = statSync(p);
         out.push({ p, sig: `${s.size}:${s.mtimeMs}` });
@@ -564,7 +577,7 @@ function parseFindings(out: string): string[] {
 // Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
 const pmSession = (ev: HookEvent): boolean => role(ev) === PM;
 
-function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | undefined {
+async function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Promise<Outcome | undefined> {
   if (!layoutOn(root)) return undefined; // no marker or dispatch-only: no drift (the opt-in question is project-state.mjs prompt)
   const fingerprint = docsFingerprint(root);
   if (!fingerprint) return undefined;
@@ -579,15 +592,11 @@ function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | un
   if (state.fingerprint === fingerprint) return undefined;
 
   // Generated blocks (index:, data:) are never written here: drift `generated-stale` reports them, the agent runs the tool's --write.
-  const r = runTool(DRIFT_PY, DRIFT_CHECKS.flatMap((c) => ["--only", c]), {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 120000,
-  });
-  // A check that cannot run reports nothing and must not be mistaken for a clean corpus, but
-  // it also must not trap the turn. Leave the fingerprint alone so the next Stop retries.
-  if (r.status !== 0) return undefined;
-  const findings = parseFindings(`${r.stdout || ""}`);
+  const { out, failure, repeated } = await runCheck(root, ctx, { id: "drift", label: "docs_drift.py", script: DRIFT_PY, args: DRIFT_CHECKS.flatMap((c) => ["--only", c]), inputs: () => fingerprint });
+  // A check that cannot run must not be mistaken for a clean corpus, but it also must not trap the turn: one notice per input state, never a block.
+  // The fingerprint stays put, so the next change to a document retries.
+  if (failure) return repeated ? undefined : (ctx.prompt ? tell : say)(`project-docs: the docs check failed, so no document is being checked. It runs again after the next document change.\n\n${failure}`);
+  const findings = parseFindings(out);
 
   // **The baseline is what makes this a hook rather than a gate.** A project adopting the skill
   // has a standing residue, and blocking on it every turn forever is the failure this was
@@ -604,7 +613,9 @@ function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | un
   const own = seeding || !ctx.worker ? undefined : ctx.own();
   const isHeld = (f: string): boolean => {
     const p = findingPath(f);
-    return p !== undefined && (held.has(`docs/${p}`) || (own !== undefined && !own.has(`docs/${p}`)));
+    if (p === undefined) return false;
+    const names = [`docs/${p}`, p]; // an instruction file's finding is root-relative (`.agents/rules/x.md`)
+    return names.some((n) => held.has(n)) || (own !== undefined && !names.some((n) => own.has(n)));
   };
   const old: string[] = state.baseline || [];
   const heldNow = findings.filter(isHeld), heldOld = old.filter(isHeld);
@@ -709,7 +720,7 @@ function oneLineCheck(root: string, ctx: StopContext): Outcome | undefined {
   } catch {
     /* absent or unreadable: seed */
   }
-  const seeding = !state.oneLine;
+  const seeding = !state.oneLine || state.oneLineSkip !== DOCS_TABLE.PAPER_SOURCE; // the walk's skip set changed: files new to the walk are not new files
   const old: Record<string, OneLineSnapshot> = state.oneLine ?? {};
   const held = seeding ? new Set<string>() : ctx.held(); // another live session's files keep their old snapshot: the reminder waits for that session's Stop
   const now: Record<string, OneLineSnapshot> = {};
@@ -765,7 +776,7 @@ function oneLineCheck(root: string, ctx: StopContext): Outcome | undefined {
     if (shape.one !== null && added.length) hits.push(`${rel}: new symbol(s) ${named(added)}`);
   }
 
-  if (seeding || JSON.stringify(now) !== JSON.stringify(old)) writeFileSync(dp.driftState, JSON.stringify({ ...state, oneLine: now }));
+  if (seeding || JSON.stringify(now) !== JSON.stringify(old)) writeFileSync(dp.driftState, JSON.stringify({ ...state, oneLine: now, oneLineSkip: DOCS_TABLE.PAPER_SOURCE }));
   if (seeding || !hits.length) return undefined;
   return tell("project-docs: this turn changed what these files hold. Does each one's `one_line` (for code: the module docstring's first line) "
     + "still state its whole content? Rewrite it, or split at a seam (skill project-docs). A reminder, nothing blocks; asked once per change.\n"

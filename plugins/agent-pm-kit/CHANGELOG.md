@@ -12,6 +12,8 @@ None.
 - `route.py rank` counted a Fable task's cost against Fable's own weekly cap in whole-week units, half its real size. Room is now computed per window in that window's units, with only open Fable dispatches as the cap's running cost, and the tighter window decides room and closing.
 - A `stop` policy without an end is ended at its even rate only by the usage sampler; `route.py` and `quota_status` no longer end it on their own at read time with other inputs.
 - `quota_status.py --help` now says that it updates the transcript cache; it claimed to be read-only.
+- The docs check after a turn skipped every directory named `src`, so a broken link or a new section under `docs/.agent/reference/src/` was never reported; it now covers them and skips only paper sources (`papers/*/source/`). An edit of `.agents/AGENTS.md` or `.agents/rules/*.md` now triggers the check too.
+- A docs check that failed to run said nothing. It now gives one notice with the error, logs it once, and runs again after the next document change; on a timeout the whole process tree is ended, so Windows keeps no orphan.
 
 ### Action needed
 None.
