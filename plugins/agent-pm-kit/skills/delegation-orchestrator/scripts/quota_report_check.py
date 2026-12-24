@@ -139,9 +139,9 @@ def svg_w(s):
 
 
 def check_spans(rows, tag="real log"):
-    """Clock intervals of both quotas, per account (the log interleaves accounts): no sample of that account inside [t0 - tol, t1 + tol] belongs to another window (q.same_span). -> 1 on FAIL."""
+    """Clock intervals of both quotas, per account (the log interleaves accounts): no sample of that account inside [t0 - tol, t1 + tol] belongs to another span (another window, or past a refill: q.same_span). -> 1 on FAIL."""
     bad = 0
-    for quota, (_, reset) in q.QUOTAS.items():
+    for quota in q.QUOTAS:
         by = q.intervals_by_acct(rows, {}, quota, clock=True)
         span = n = 0
         for ac, ivs in by.items():
@@ -152,7 +152,7 @@ def check_spans(rows, tag="real log"):
             for t0, t1, *_ in ivs:
                 A = [r for r in val if abs(r["t"] - t0) <= q.ALIGN_TOL_S]
                 B = [r for r in val if abs(r["t"] - t1) <= q.ALIGN_TOL_S]
-                span += not any(all(q.same_span(a, r, reset) for r in val if a["t"] <= r["t"] <= b["t"]) for a in A for b in B)
+                span += not any(all(q.same_span(r, p, quota) for p, r in zip(val, val[1:]) if a["t"] <= p["t"] and r["t"] <= b["t"]) for a in A for b in B)
         bad += bool(span) or not n
         print(f"{'FAIL' if span or not n else 'PASS'} {tag} {quota}: {n} clock intervals over {len(by)} accounts, {span} span a reset")
     return int(bool(bad))
@@ -367,13 +367,19 @@ def check_ranges(slots, rows, now, ends):
     return int(bool(bad) or not n)
 
 
+def refill_check(a, b, used):
+    """Consecutive readings a -> b of one window: the raw meter fell by more than a rounding point (a redeemed bank)."""
+    raw = used.replace("used", "meter")
+    return b.get(raw, b[used]) < a.get(raw, a[used]) - q.REFILL_NOISE_PCT
+
+
 def forecast_check(rows, acct, quota, rate_s, k75=None, reset_at=None):
     """Independent run-out forecast; 7d at-reset is min(100, used7 + P) using max(r5, r7_24h / k75)."""
     used, reset = q.QUOTAS[quota]
     s = [r for r in rows if r.get("acct") == acct and r.get(used) is not None]
     last = s[-1]
     k = len(s) - 1
-    while k > 0 and (s[k - 1].get(reset) == last.get(reset) or (s[k - 1].get(reset) is not None and last.get(reset) is not None and abs(s[k - 1][reset] - last[reset]) <= q.RESET_JITTER_S)):
+    while k > 0 and not refill_check(s[k - 1], s[k], used) and (s[k - 1].get(reset) == last.get(reset) or (s[k - 1].get(reset) is not None and last.get(reset) is not None and abs(s[k - 1][reset] - last[reset]) <= q.RESET_JITTER_S)):
         k -= 1
     win = s[k:]
     older = [r for r in win if r["t"] <= last["t"] - rate_s]
@@ -1090,7 +1096,8 @@ def window_ratio_check(rows, pooled=False):
         values.sort(key=lambda x: x[0]["t"])
         segments = []
         for row, u5, u7 in values:
-            if segments and q.same_window(row.get("reset5"), segments[-1][-1][0].get("reset5")) and q.same_window(row.get("reset"), segments[-1][-1][0].get("reset")):
+            before = segments[-1][-1] if segments else None
+            if before and q.same_window(row.get("reset5"), before[0].get("reset5")) and q.same_window(row.get("reset"), before[0].get("reset")) and u5 >= before[1] - q.REFILL_NOISE_PCT and u7 >= before[2] - q.REFILL_NOISE_PCT:
                 segments[-1].append((row, u5, u7))
             else:
                 segments.append([(row, u5, u7)])

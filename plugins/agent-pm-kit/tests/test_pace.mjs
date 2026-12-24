@@ -23,13 +23,13 @@ test("summarize: one entry per account from the quota_status line: state, room, 
   const q = [
     row("0123ab", { label: "work, prov_w", room: "0.95", u5: "12" }),
     row("4567cd", { state: "closed stale 40m", room: "0.20", u5: "100" }),
-    row("89abcd", { state: "closed no reading", room: "-", left: "-", tl: "-", u5: "-", r7: "-", r5: "-" }),
+    row("89abcd", { state: "closed stop", room: "-", left: "-", tl: "-", u5: "-", r7: "-", r5: "-" }),
     row("eeee00000005", { state: "first" }),
   ].join("\n");
   const s = summarize(CTX, q);
   assert.deepEqual(s.accts["0123ab"], { label: "work, prov_w", state: "open", closed: false, room: 0.95, stale: false, age: null, used5: "12" });
   assert.deepEqual(s.accts["4567cd"], { label: "", state: "closed stale 40m", closed: true, room: 0.2, stale: true, age: 40, used5: "100" });
-  assert.deepEqual(s.accts["89abcd"], { label: "", state: "closed no reading", closed: true, room: null, stale: false, age: null, used5: "-" });
+  assert.deepEqual(s.accts["89abcd"], { label: "", state: "closed stop", closed: true, room: null, stale: false, age: null, used5: "-" });
   assert.deepEqual(s.accts.eeee00000005, { label: "", state: "first", closed: false, room: 1, stale: false, age: null, used5: "10" });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
 });
@@ -43,10 +43,9 @@ test("line: nothing to say -> empty output: open or first accounts at or above r
 });
 
 test("line: each closed reason quota_status prints names the stop; a stale closed state also names the STALE reading", () => {
-  for (const reason of ["stop", "7d full", "5h full", "5h", "no reading"]) {
+  for (const reason of ["stop", "7d full", "5h full", "5h"]) {
     assert.equal(line(S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room: "0.50" }))), `pace: action needed\n- 4567cd closed ${reason} room 0.50: ${STOP}`, reason);
   }
-  assert.equal(line(S(QUIET_CTX, row("89abcd", { state: "closed no reading", room: "-", left: "-", tl: "-", u5: "-", r7: "-", r5: "-" }))), `pace: action needed\n- 89abcd closed no reading: ${STOP}`);
   assert.equal(line(S(QUIET_CTX, row("4567cd", { state: "closed stale 42m", room: "0.50" }))), `pace: action needed\n- 4567cd closed stale 42m room 0.50: ${STOP}; ${STALE}`);
 });
 
@@ -68,9 +67,8 @@ test("line: an open account whose room is below route.room_min names the room; t
 test("diff: each closed reason announces the closing; open again names where the account came from (closed -> open, first)", () => {
   // rooms stay below route.room_min on both sides, so only the state transition speaks
   const open = S(QUIET_CTX, row("4567cd", { room: "0.50" }));
-  for (const reason of ["stop", "7d full", "5h full", "5h", "no reading"]) {
-    const room = reason === "no reading" ? "-" : "0.50";
-    assert.deepEqual(diff(open, S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room }))), [`CHANGE 4567cd closed ${reason}: ${STOP}`], reason);
+  for (const reason of ["stop", "7d full", "5h full", "5h"]) {
+    assert.deepEqual(diff(open, S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room: "0.50" }))), [`CHANGE 4567cd closed ${reason}: ${STOP}`], reason);
   }
   const closed = S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: "0.50", u5: "100" }));
   assert.deepEqual(diff(closed, S(QUIET_CTX, row("4567cd", { room: "0.50" }))), ["CHANGE 4567cd open again (open): workers may be dispatched here"]);

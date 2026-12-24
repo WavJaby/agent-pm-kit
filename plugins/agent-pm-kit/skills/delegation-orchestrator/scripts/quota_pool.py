@@ -62,22 +62,17 @@ def plan_since(a, rows_plan):
 
 # --- forecasts ---
 def forecast(rows, acct, quota, rate_s):
-    """Run-out forecast of one account's quota from its recent burn rate. Base = this window's latest sample at or before last - rate_s, else the window's first sample (window = q.same_window run of the reset field).
+    """Run-out forecast of one account's quota from its recent burn rate. Base = this span's latest sample at or before last - rate_s, else the span's first sample (q.last_span: this window, from its last refill on).
     rate = (used_last - used_base) / (t_last - t_base); run-out = t_last + (100 - used) / rate. Integer % readings: the rate carries +-1 % / elapsed of rounding.
     -> dict: acct, quota, used, t (last sample), reset, t0 + u0 (base), rate (%/h or None), status, out (run-out t or None), at_reset (% projected at reset, capped 100, or None).
-    status: full (used >= 100) | short (elapsed < MIN_RATE_SPAN_S, e.g. just reset) | idle (rate <= 0) | out (runs out before reset) | lasts (reset comes first)."""
+    status: full (used >= 100) | short (elapsed < MIN_RATE_SPAN_S, e.g. just reset or refilled) | idle (rate <= 0) | out (runs out before reset) | lasts (reset comes first)."""
     used, reset = q.QUOTAS[quota]
     err_k = "err5" if quota == "5h" else "err7"
     own = [r for r in rows if r.get("acct") == acct and r.get(used) is not None]
     if not own:
         return None
     last = own[-1]
-    win = []
-    for r in reversed(own):
-        if not q.same_window(r.get(reset), last.get(reset)):
-            break
-        win.append(r)
-    win.reverse()
+    win = q.last_span(own, quota)
     base = next((r for r in reversed(win) if r["t"] <= last["t"] - rate_s), win[0])
     dt, u = last["t"] - base["t"], last[used]
     f = {"acct": acct, "quota": quota, "used": u, "t": last["t"], "reset": last.get(reset), "t0": base["t"], "u0": base[used],
@@ -104,7 +99,7 @@ def forecasts(rows, accts, rates):
 
 # --- pace projection (7d/5h window ratio + 5h-clamped 7d projection) ---
 def _window_deltas(rows):
-    """Meter rows -> {acct: [(d5, d7), ...]} over 5h windows (same reset5 and same reset7) with both meters present, d5 >= WINDOW_RATIO_MIN_D5 and d7 >= 0."""
+    """Meter rows -> {acct: [(d5, d7), ...]} over 5h windows (one q.same_span run of both quotas) with both meters present, d5 >= WINDOW_RATIO_MIN_D5 and d7 >= 0."""
     by_acct = collections.defaultdict(list)
     for r in rows:
         if r.get("used5") is not None and r.get("used7") is not None and r.get("reset5") is not None:
@@ -114,7 +109,7 @@ def _window_deltas(rows):
         rs.sort(key=lambda r: r["t"])
         segs = []
         for r in rs:
-            if segs and q.same_window(r.get("reset5"), segs[-1][-1].get("reset5")) and q.same_window(r.get("reset"), segs[-1][-1].get("reset")):
+            if segs and all(q.same_span(r, segs[-1][-1], quota) for quota in q.QUOTAS):
                 segs[-1].append(r)
             else:
                 segs.append([r])
@@ -287,7 +282,7 @@ def _w5_val(w5, fam):
 
 
 def _crossing_t(own, used_k, reset_k, quota):
-    """Step-crossing timestamp tc for own[-1] within its current window, or None when no lower reading exists."""
+    """Step-crossing timestamp tc for own[-1] within its current window; None when it holds no lower reading and no refill (after a refill the meter climbs again from there)."""
     last = own[-1]
     n = float(last[used_k])
     reset = last.get(reset_k)
@@ -297,7 +292,7 @@ def _crossing_t(own, used_k, reset_k, quota):
         if not q.same_window(r.get(reset_k), reset):
             break
         v = float(r[used_k])
-        if v < n:
+        if v < n or (i + 1 < len(own) and q.refilled(r, own[i + 1], quota)):
             return 0.5 * (r["t"] + first_eq["t"])
         if v == n:
             first_eq = r

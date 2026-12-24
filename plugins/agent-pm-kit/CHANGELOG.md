@@ -9,6 +9,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - INSTALL lists the rule modules `code-search-auto`, `code-search-builtin` and `web-research`, and the Codex and Antigravity hooks setup can install.
 
 ### Fixed
+- A banked reset redeemed on Claude refills the 7 d window without moving its reset time, and burn rates were measured across the drop (`quota_status` printed `r7 -3.63 %/h`). Rates, %/$ fit intervals, the 7 d / 5 h ratio, live estimates and the running cost of open dispatches now start at the refill, for the 5 h window too; right after one, a rate shows `-` until enough time has passed.
+- `route.py rank` counted a Fable task's cost against Fable's own weekly cap in whole-week units, half its real size. Room is now computed per window in that window's units, with only open Fable dispatches as the cap's running cost, and the tighter window decides room and closing.
+- A `stop` policy without an end is ended at its even rate only by the usage sampler; `route.py` and `quota_status` no longer end it on their own at read time with other inputs.
+- `quota_status.py --help` now says that it updates the transcript cache; it claimed to be read-only.
 - INSTALL's uninstall steps removed the whole `.git/hooks/pre-commit`, which other tools share, and left the Codex and Antigravity hooks calling a deleted launcher. They now run `git_hooks.py --uninstall` per project and `setup.py hooks --platform codex|antigravity --remove` while the plugin is installed, and warn that deleting `~/.agent-pm-kit` deletes your personal memory.
 - INSTALL and the setup skill now name the right place for the reply language (`~/.agent-pm-kit/options.json`, set with `setup.py language <tag>`), worker worktrees (`<main checkout>/.worktrees/<id>`), the ignore line of `docs/.agent` (`.git/info/exclude`) and the linked rules (`~/.agent-pm-kit/rules/shared/`).
 - The README support matrix covers Codex and Antigravity as PM in T3 Code, and marks what is only partly supported.

@@ -42,6 +42,15 @@ class LiveUsedTest(unittest.TestCase):
         self.assertAlmostEqual(est, 39.5, places=6)
         self.assertEqual(err, 0.25)
 
+    def test_crossing_after_a_refill_starts_at_the_refill(self):
+        # refill between t 1000 (97) and t 1060 (0), reset unmoved -> tc 1030. $0.4 at 900 is before it, $0.6 at 1050 after: est 0 + 0.5 x 0.6 = 0.3.
+        spend = [_rec(900, "opus", 0.4), _rec(1050, "opus", 0.6)]
+        win = [{"t": 960, "acct": "a1", "used5": 2, "reset5": R5}, {"t": 1000, "acct": "a1", "used5": 97, "reset5": R5}, {"t": 1060, "acct": "a1", "used5": 0, "reset5": R5}]
+        self.assertAlmostEqual(qp.live_used(win, spend, W5, 1.0, qp.EST_ERR["claude"], 1100)[0], 0.3, places=6)
+        # first reading after the refill is 3: the 2 read before the refill is no crossing; tc 1030 -> 2.5 + 0.3 = 2.8; the $0.2 at 1010 lies before it
+        win[-1]["used5"] = 3
+        self.assertAlmostEqual(qp.live_used(win, [*spend, _rec(1010, "opus", 0.2)], W5, 1.0, qp.EST_ERR["claude"], 1100)[0], 2.8, places=6)
+
     def test_t1_16_cap_at_step_upper_edge(self):
         # T1.16: opus $4 at t 1000 -> 39.5 + 2.0 = 41.5 -> capped 40.5, err 0.25.
         win = [
