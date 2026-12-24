@@ -53,7 +53,7 @@ Core rules in `rules/shared/`, `rules/pm/` and `rules/worker/` (roles, decision 
 
 Setup asks the reply language (`setup.py language <tag>`, stored as `reply_language` in `~/.agent-pm-kit/options.json`); it sets the PM's closing-message language on every platform. The PM gets the full note at session start and a short reminder on each prompt. The Stop check applies to Chinese (`zh*`) reply languages.
 
-`setup.py --selftest` checks that the manifest matches module files, core rules do not name optional modules, and each rule line lives in one file.
+`tests/cli/test_setup_rules.mjs` checks that the manifest matches module files, core rules do not name optional modules, and each rule line lives in one file.
 
 ## Using project-docs in a project
 
