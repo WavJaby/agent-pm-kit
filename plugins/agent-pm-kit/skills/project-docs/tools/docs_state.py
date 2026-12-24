@@ -1300,7 +1300,7 @@ def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, cappe
         return [f"migration `{mode}`: not a mode (only `{INCREMENTAL}`) -- fix the `migration:` line of docs/{OPT_IN}"]
     if not legacy:
         return [f"migration {INCREMENTAL}: no legacy doc left, modules still to migrate: the flag stays until `drain next` is none (drain line, or a task on each module)"]
-    head = (f"migration {INCREMENTAL}: {len(legacy)} legacy doc(s) left; each task migrates the legacy docs it touches (setup handoff-retire.md, Incremental)"
+    head = (f"migration {INCREMENTAL}: {len(legacy)} legacy doc(s) left; each task migrates the legacy docs it touches (project-docs references/incremental-migration.md)"
             + (" -- docs_state.py show --filter migration lists them" if capped else ""))
     return [head] if capped else [head, *(f"migration {rel} {why}" for rel, why in legacy.items())]
 

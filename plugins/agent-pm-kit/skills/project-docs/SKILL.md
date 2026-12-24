@@ -178,6 +178,8 @@ For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_land
 
 Before starting or adopting a project: [references/adopting.md](references/adopting.md).
 
+Before migrating a legacy doc (`migration: incremental`, a `legacy` mark in a listing): [references/incremental-migration.md](references/incremental-migration.md).
+
 Before writing or changing a runnable tool, or turning repeated commands into a script: [references/tools.md](references/tools.md).
 
 Before writing a hidden note or acting on a `STALE` / `LOST` / `STRANDED` report: [references/hidden-notes.md](references/hidden-notes.md).
