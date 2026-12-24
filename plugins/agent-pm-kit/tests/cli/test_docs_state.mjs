@@ -85,8 +85,9 @@ const onWindows = {
       assert.equal(p.rc, 0, p.all);
       return { out: lines(p.out), err: p.err, started: r.exists(`${dir}/wsl.log`) ? lines(r.read(`${dir}/wsl.log`)) : [] };
     };
-    const [live, legacy, closed, header, short, hang, missing] = await Promise.all([variant("live", "live", SHARE("Fake", posix(code))), variant("legacy", "live", SHARE("Fake", posix(code), "wsl$")),
-      ...["closed", "header", "short", "hang"].map((f) => variant(f, f, SHARE("Fake", posix(code)))), variant("missing", "live", SHARE("NoSuchDistro-selftest", "/x"))]);
+    const [live, legacy, closed, header, short, hang] = await Promise.all([variant("live", "live", SHARE("Fake", posix(code))), variant("legacy", "live", SHARE("Fake", posix(code), "wsl$")),
+      ...["closed", "header", "short", "hang"].map((f) => variant(f, f, SHARE("Fake", posix(code))))]);
+    const missing = await variant("missing", "live", SHARE("NoSuchDistro-selftest", "/x"));
     const want = (host) => [`! ${N}#S2: recorded commit ${odd} is not in the repository`, `! ${N}#S1: state \`queued\` but commit ${first} is on main`, `git worktree wtb ${SHARE("Fake", posix("wt é"), host)} removable`];
     assert.deepEqual(live, { out: want(), err: "", started: ["sh"] });
     assert.deepEqual(legacy, { out: want("wsl$"), err: "", started: ["sh"] });
