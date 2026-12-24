@@ -4,6 +4,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+None.
+
+### Fixed
+- The docs check after a turn skipped every directory named `src`, so a broken link or a new section under `docs/.agent/reference/src/` was never reported; it now covers them and skips only paper sources (`papers/*/source/`). An edit of `.agents/AGENTS.md` or `.agents/rules/*.md` now triggers the check too.
+- A docs check that failed to run said nothing. It now gives one notice with the error, logs it once, and runs again after the next document change; on a timeout the whole process tree is ended, so Windows keeps no orphan.
+
+### Action needed
+None.
+
 ## [0.1.35] - 2026-12-25
 
 ### Added
