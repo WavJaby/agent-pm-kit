@@ -4,7 +4,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.1.35] - 2026-12-25
+
 ### Added
+- Quota readings carry each account's banked resets (`banked`: expiry times, `banked_at`: read time). Codex: from its rate-limit reply. Claude: the CLI does not expose them, so the sampler reads the account's OAuth token from `<config dir>/.credentials.json` and calls `api.anthropic.com/api/oauth/usage`, at most once an hour per account; the token is never stored, logged or refreshed, nothing is redeemed, and a failed read (HTTP 429 is common) keeps the last good value.
 - Banked resets set the early 7 d reset: `quota_status`, `route`, the quota report and `config.py accounts` derive each Claude and Codex account's `reset_at` (when to redeem the next bank) from the banked resets on its newest reading, so the week paces toward it without `--reset-at`. Codex redeems at the first bank expiring before its 7 d reset; Claude counts every bank expiring before the reset, and one expiring after it when using it now gains more than keeping it, and sets the redeem time at the pace that uses them all and ends at 0 at the reset, capped at every 5 h window full. The `quota_status` line adds `bank <n> redeem <when> (expires <when>)` (`redeem now` once 7 d use is full) and `(provider <when>)` beside the 7 d reset in force. A bank redeemed since the last bank read is no longer counted. `--reset-at` is now only an override.
 - New worktree sets check their `docs/.agent` member out without paper e-prints (`papers/*/source/`): a large corpus's set takes a tenth of the disk and time (2.8 GB -> 0.3 GB, 21 s -> 2.4 s measured). `paper.py` and `docs_move.py` check a paper's source out on their first call; `worktree_set commit` stages sources fetched or edited in the set. Existing sets and T3-made sets stay full. In a set, a grep over `papers/` finds no source: search sources in the main checkout, or run `paper.py outline <paper>` first.
 
