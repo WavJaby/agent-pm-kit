@@ -90,7 +90,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 ### The selftest
 
-`selftest.py` drives the real entry points (`uv run notes.py`, `git commit`, the installed gate) in a temp directory: extraction, the store, STALE / LOST / STRANDED, the Python legs in `main`, the Java, Rust, C and JavaScript legs (`java_leg`, `rust_leg`, `c_leg`, `js_leg`), the code root, same-stem and citation-key legs (`code_root_leg`, `same_stem_leg`, `citation_keys_leg`), the migration (`migration_leg`) and the commit gate. Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
+`selftest.py` drives the docs, graph and state tools through their real entry points in a temp directory. Notes (extraction, the store, STALE / LOST / STRANDED, code root, worktrees), every language and the commit gate have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes.mjs`, `test_languages.mjs`, `test_docs_gate.mjs` (also `tool_inventory` and `paper`). Nothing outside temp directories is touched. Run all four before shipping a change to `notes.py` or the hooks.
 
 ## Tool docstring: measurements
 
@@ -103,4 +103,4 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 Parsers: Python reads with the stdlib `ast`, so the tool needs no third-party parser; its keys follow griffe's static visitor, re-derived on `ast` (`_lang_python.py` header). Java, Rust, C and JavaScript use tree-sitter: `javalang` stops at Java 8 (`_lang_java.py` header).
 
-Adding a language: one `_lang_<name>.py`, one row in `_LANGUAGES` (`_lang.py`), its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; the hooks cannot import Python, and `test_parity.py` holds the two equal), and a selftest leg. A backend without a leg has not been shown to work.
+Adding a language: one `_lang_<name>.py`, one row in `_LANGUAGES` (`_lang.py`), its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; the hooks cannot import Python, and `test_parity.py` holds the two equal), and a case in `tests/cli/test_languages.mjs`. A backend without a case has not been shown to work.

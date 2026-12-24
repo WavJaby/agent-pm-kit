@@ -100,7 +100,7 @@ private static final int MAX_RETRIES = 3;
 - Collision: generic arguments are added to the colliding members (`Foo<u32>.new`); then each `cfg` is appended (`Type.name[cfg(unix)]`; several: `[cfg(all(a,b))]`). Still equal: refused, naming both lines. Never an ordinal.
 - Not keyed: macro invocations, `use`, items inside a function body, tuple-struct fields, fields of a struct-like variant, bodiless `mod m;`, anything inside an ERROR range.
 - Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <path>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
-- Every key shape of every backend is citable (`_project._SYMBOL`; selftest `citation_keys_leg`): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
+- Every key shape of every backend is citable (`_project._SYMBOL`; `tests/cli/test_languages.mjs`, citations): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
 
 ### JavaScript (`.js`, `.mjs`, `.cjs`; `tools/_lang_js.py`, full rules in its module docstring)
 
@@ -206,4 +206,4 @@ Everything is read-only without `--write`. `--package` (top level: a repo-relati
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.
 - `skip(path)`, `default_package(repo)`, `declared` (trailing `Key:` lines another tool owns).
 
-A new language: `tools/_lang_<name>.py`; one row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a selftest leg in `tools/selftest.py`.
+A new language: `tools/_lang_<name>.py`; one row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a case in `plugins/agent-pm-kit/tests/cli/test_languages.mjs`.
