@@ -1134,7 +1134,7 @@ def forecast_check_inputs(page, rows, platform, now, since=0, pol=None):
     recs = [r for r in recs if r[0] <= now]
     live = qpool.live_rows(rows, recs, lambda _: w5, lambda ac: (k75_by_acct.get(ac) or {}).get("value"), platform, now, since=now - RATE_S["7d"])
     pol = q.policies() if pol is None else pol
-    reset_at_by_acct = {ac: q.reset_at_of(pol, ac, now) for ac in qr.accounts(rows)}
+    reset_at_by_acct = {ac: q.reset_at_of(pol, ac, now, [r for r in rows if r.get("acct") == ac], qpool.k_value(k75_by_acct.get(ac))) for ac in qr.accounts(rows)}
     return live, k75_by_acct, reset_at_by_acct, ratio_check(pooled_k75)
 
 

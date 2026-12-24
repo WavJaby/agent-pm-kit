@@ -196,13 +196,19 @@ def _full_at7(used7, u5, t5, T, k, r, now):
     return None
 
 
+def k_value(k):
+    """k = {value, n, ...} (window_ratio, fits k75) -> its value when measured (n > 0, value > 0), else None: the k pace_projection and quota_lib.reset_plan use."""
+    v = k.get("value") if isinstance(k, dict) and k.get("n", 0) > 0 else None
+    return v if v is not None and v > 0 else None
+
+
 def pace_projection(acct, fc5, k, now, r7_24h=None):
     """Pure two-window 7d pace projection for one account at `now`, with 5h quota caps.
     Inputs: acct dict (used7, reset7, reset_at?, used5?, reset5?, policy?, stale?), fc5 = forecast(..., '5h', RATE_S['5h']) or None, k = {value, lo, hi, n} or None.
     r7_24h = the existing 24h forecast rate (%7d/h), converted to 5h-equivalent by dividing by k.
     -> dict: k, k_n, r5, r5_hi, target7, cap7 (D), clamp7, pace_added7 (P), at_reset7 (capped total), full_at7, now7, surplus, bind5."""
-    k_val = k.get("value") if isinstance(k, dict) and k.get("n", 0) > 0 else None
-    k_ok = k_val is not None and k_val > 0
+    k_val = k_value(k)
+    k_ok = k_val is not None
     k_n = int(k.get("n", 0)) if isinstance(k, dict) else 0
     k_hi = float(k["hi"]) if k_ok and k.get("hi") is not None else (float(k_val) if k_ok else None)
 
@@ -922,10 +928,10 @@ def pool_of(platform, rows, recs, sess, a, now_t, pol=None):
         last5 = next((r for r in reversed(own) if r.get("used5") is not None), None)
         if last7 is None:
             continue
-        acct = {"used7": last7["used7"], "reset7": last7.get("reset"), "reset_at": q.reset_at_of(pol, ac, now_t),
+        k = k75_by_acct.get(ac) if k75_by_acct else k75
+        acct = {"used7": last7["used7"], "reset7": last7.get("reset"), "reset_at": q.reset_at_of(pol, ac, now_t, own, k_value(k)),
                 "used5": last5.get("used5") if last5 else None, "reset5": last5.get("reset5") if last5 else None,
                 "policy": q.policy_of(pol, ac, now_t)}
-        k = k75_by_acct.get(ac) if k75_by_acct else k75
         p = pace_projection(acct, fc_by.get((ac, "5h")), k, now_t, f7.get("rate"))
         f7["at_reset"] = p["at_reset7"]
     d["excluded"], d["sus_line"], d["sus_hr"], d["sers"], d["hours"] = pool_hours(rows, recs, d["fits"], d["rules"])

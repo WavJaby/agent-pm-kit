@@ -13,42 +13,42 @@ import {
   projectStateRoot,
   stateRoot,
   t3AntigravityInstances
-} from "../chunks/chunk-JUWPWXLU.mjs";
+} from "../chunks/chunk-7VRE7NCW.mjs";
 import {
   startDetached
-} from "../chunks/chunk-U56HKRZA.mjs";
+} from "../chunks/chunk-DYIAJA4F.mjs";
 import {
   t3Thread
-} from "../chunks/chunk-7MXYDOK4.mjs";
-import "../chunks/chunk-K6KBCBQC.mjs";
+} from "../chunks/chunk-C3XP4MKV.mjs";
+import "../chunks/chunk-JETQMNBQ.mjs";
 import "../chunks/chunk-OTSJPZ26.mjs";
-import "../chunks/chunk-YEYBA5NQ.mjs";
-import {
-  privateRepos
-} from "../chunks/chunk-BL2SAKB4.mjs";
-import "../chunks/chunk-KAGPQ25E.mjs";
-import "../chunks/chunk-IBXOHYV3.mjs";
+import "../chunks/chunk-36FSY2OO.mjs";
 import {
   candidates
-} from "../chunks/chunk-HEQ7RCYR.mjs";
+} from "../chunks/chunk-V3Y7YCP5.mjs";
+import "../chunks/chunk-3BAE4A6E.mjs";
+import {
+  privateRepos
+} from "../chunks/chunk-2KB2SYCY.mjs";
+import "../chunks/chunk-QTTYKJUO.mjs";
 import {
   writeFileAtomic
-} from "../chunks/chunk-UVTIYA2T.mjs";
+} from "../chunks/chunk-FABKJUBV.mjs";
 import {
   pluginRoot
 } from "../chunks/chunk-A2FJXY6R.mjs";
 import {
   runTool,
   toolArgv
-} from "../chunks/chunk-DBTIKLNY.mjs";
+} from "../chunks/chunk-HV3TXR3Z.mjs";
 import {
   codexStale,
   preSplit,
   rulesSha,
   setUnchanged,
   staleCopies
-} from "../chunks/chunk-74EZTOT7.mjs";
-import "../chunks/chunk-7GRMYZ55.mjs";
+} from "../chunks/chunk-QXB623HK.mjs";
+import "../chunks/chunk-DNO7AEPH.mjs";
 import {
   PM,
   addContext,
@@ -57,7 +57,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-I4GEWSOI.mjs";
+} from "../chunks/chunk-J7JXZZPH.mjs";
 
 // plugins/agent-pm-kit/lib/bootstrap.ts
 import { createHash as createHash2 } from "node:crypto";

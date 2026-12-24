@@ -53,9 +53,11 @@ from _project import (
     MD_MENTION,
     SUPERSEDED_MARK,
     UNKNOWN_MARK,
+    PAPERS,
     PLAN,
     PRIVATE,
     PUBLIC_KINDS,
+    materialize,
     SECTION_ID_BODY,
     SECTION_ID_END,
     EVIDENCE_DIR,
@@ -370,11 +372,16 @@ def check_paper_source(paths: list[Path]) -> list[str]:
     than being silently exempt -- an exemption nobody can see is one nobody re-examines.
     """
     out = []
+    left_out = None  # papers whose source a worktree set's sparse corpus left out: tracked, so present (main checks the files themselves)
     for path in paths:
         rel, text = path.relative_to(DOCS).as_posix(), _text(path)
         if is_archived(rel) or doc_kind(rel, text, str(frontmatter(text).get("kind") or "")) != "paper-study":
             continue
         directory = path.parent
+        if left_out is None:
+            left_out = set(materialize(DOCS, [PAPERS], write=False))
+        if directory.parent == DOCS / PAPERS and directory.name in left_out:
+            continue
         if (directory / "source").is_dir() and walk_tree(directory / "source", (".tex",))[0]:
             continue
         if walk_tree(directory, (".pdf",))[0]:

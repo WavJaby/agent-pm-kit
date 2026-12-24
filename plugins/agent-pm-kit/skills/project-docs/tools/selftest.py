@@ -1125,6 +1125,60 @@ def docs_archive_leg(tmp: Path) -> None:
         check(f"--archive refuses {arg}: {why}", p.returncode != 0 and why in p.stdout + p.stderr and (agent / "report" / "R2.md").is_file(), p.stdout + p.stderr)
 
 
+def sparse_papers_leg(tmp: Path) -> None:
+    """A worktree set's corpus member leaves paper sources out (worktree_set create): paper.py checks one paper out on its first call; docs_move of a paper dir
+    moves its left-out source too (absent, `git rm` would keep it in the index) and rewrites a link into it."""
+    print("\nsparse corpus member: paper.py and docs_move check left-out sources out")
+    root = git_repo(tmp / "sparse-proj")
+    (root / ".gitignore").write_text(f"/docs/{PRIVATE}/\n", encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-qm", "base"], ["branch", "-M", "main"]):
+        run(["git", *args], root, check=True)
+    (root / "docs").mkdir()
+    agent = git_repo(root / "docs" / PRIVATE)
+    # most fetched papers hold nothing but source/: in the set their dir does not exist at all (git makes no empty dir)
+    one, two, gone, studied = "trap_2508.21433", "trap_2508.30000", "gone_2603.3", "studied_2601.1"
+    for rel, text in {f"papers/{one}/source/main.tex": "\\section{Sparse intro}\n", f"papers/{two}/source/main.tex": "\\section{Two}\n",
+                      f"papers/{gone}/source/a.tex": "\\section{Moved}\n",
+                      f"papers/{studied}/README.md": "study\n", f"papers/{studied}/source/main.tex": "\\section{Studied}\n",
+                      "plan/a.md": f"See [the paper](../papers/{gone}/), [its source](../papers/{gone}/source/a.tex), [studied](../papers/{studied}/README.md).\n"}.items():
+        (agent / rel).parent.mkdir(parents=True, exist_ok=True)
+        (agent / rel).write_text(text, encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-qm", "corpus"]):
+        run(["git", *args], agent, check=True)
+    made = run(["node", str(TOOLS.parents[2] / "tools" / "worktree_set.mjs"), "create", "s1", "--project", str(root)], root)
+    wt = Path(made.stdout.strip().splitlines()[-1]) if made.returncode == 0 else root / "missing"
+    member = wt / "docs" / PRIVATE
+    check("the set's corpus member leaves paper sources out: a source-only paper has no dir", (member / f"papers/{studied}/README.md").is_file()
+          and not (member / f"papers/{studied}/source").exists() and not (member / f"papers/{one}").exists(), made.stdout + made.stderr)
+
+    # the docs tools in the set say what they say in main, before any source is checked out (paths of the set respelled as main's)
+    for name, args in (("docs_drift", ("docs_drift.py",)), ("docs_links check", ("docs_links.py", "check")), ("docs_graph around", ("docs_graph.py", "around", f"{PRIVATE}/plan/a.md"))):
+        in_main, in_set = tool(*args, cwd=root), tool(*args, cwd=wt)
+        said = lambda p, base: (p.stdout + p.stderr).replace(str(base), "<root>").replace(str(base).replace(os.sep, "/"), "<root>")
+        check(f"{name}: the set reports what main reports", (in_main.returncode, said(in_main, root)) == (in_set.returncode, said(in_set, wt)),
+              f"main rc {in_main.returncode}:\n{said(in_main, root)[-1500:]}\nset rc {in_set.returncode}:\n{said(in_set, wt)[-1500:]}")
+
+    out = tool("paper.py", "outline", "2508.21433", cwd=wt)
+    check("paper.py outline of a source-only paper by a partial name checks out its source and reads it",
+          out.returncode == 0 and "Sparse intro" in out.stdout and (member / f"papers/{one}/source/main.tex").is_file(), out.stdout + out.stderr)
+    check("only that paper's source", not (member / f"papers/{two}").exists() and not (member / f"papers/{studied}/source").exists())
+    amb = tool("paper.py", "outline", "trap", cwd=wt)
+    check("an ambiguous name lists the matches and checks nothing out", amb.returncode != 0 and two in amb.stderr and not (member / f"papers/{two}").exists(), amb.stdout + amb.stderr)
+    miss = tool("paper.py", "outline", "nope", cwd=wt)
+    check("an unknown name lists every fetched paper, left-out ones included", miss.returncode != 0 and all(n in miss.stderr for n in (one, two, gone, studied)), miss.stdout + miss.stderr)
+    for what, arg, cwd, paper in (("an absolute path, no dir on disk", str(member / "papers" / two), wt, two), ("a relative path", f"{PRIVATE}/papers/{studied}", wt / "docs", studied)):
+        out = tool("paper.py", "outline", arg, cwd=cwd)
+        check(f"paper.py outline of {what} to a paper whose source is left out", out.returncode == 0 and (member / "papers" / paper / "source/main.tex").is_file(), out.stdout + out.stderr)
+
+    mv = tool("docs_move.py", "--write", f"{PRIVATE}/papers/{gone}:{PRIVATE}/archive/papers/{gone}", cwd=wt)
+    for args in (["add", "-A", "--sparse"], ["commit", "-qm", "archive"]):
+        run(["git", *args], member, check=True)
+    tracked = run(["git", "ls-files", f"papers/{gone}", f"archive/papers/{gone}"], member).stdout.split()
+    check("docs_move of a source-only paper dir moves its left-out source along: nothing stays in the index", tracked == [f"archive/papers/{gone}/source/a.tex"], mv.stdout + mv.stderr + repr(tracked))
+    plan = (member / "plan/a.md").read_text(encoding="utf-8")
+    check("links to the moved paper dir and into its source are rewritten", f"](../archive/papers/{gone}/)" in plan and f"](../archive/papers/{gone}/source/a.tex)" in plan, plan)
+
+
 def docs_drift_external_leg(tmp: Path) -> None:
     """A name outside the corpus resolves from a declared external root, root-relative, and from no other place."""
     print("\ndocs_drift: external roots")
@@ -4918,7 +4972,7 @@ def ts_leg(tmp: Path) -> None:
     check("TS missing grammar refuses the run and touches nothing", done.returncode != 0 and "its grammar does not import" in done.stderr and [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before, done.stdout + done.stderr)
 
 
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")

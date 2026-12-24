@@ -38,6 +38,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 **Room** = share of the 7 d quota left after running work and this task / share of the 7 d window left. 1 = on the even pace that ends at 100 % at the reset; above 1 quota would be left over; below 1 the account is ahead. `quota_status.py` prints it per account beside `used5 <n> (~<est>)`, `now7` and the 5 h-clamped target `clamp`; never compute it, or apply a policy, by hand.
 
 - Read both resets on each account line (`7d reset`, `5h reset`), not only room: the 7 d reset sets the pace; a `closed: 7d full` or `closed: 5h full` account reopens at its reset.
+- Banked resets (Claude, Codex) set an early 7 d reset by themselves: `7d reset <when> (provider <when>) bank <n> redeem <when> (expires <when>)` = pace to the redeem time, then tell the manager to redeem the earliest-expiring bank; `redeem now` = due. Never set `--reset-at` for a bank.
 - When an account's state changes (`open` <-> `closed`), state it with its room in the reply.
 - How many workers: room >= 1 somewhere -> start every ready, independent, useful item. Every open account under `route.room_min` -> only work the manager waits for or that unblocks other work. Never start work no request, plan or document asks for. Room left over -> list the open items that wait on a manager decision or were never started (open requests, `queued` / `ask` items, unstarted plan slices, `report/` findings), each with a recommendation, and ask the manager which to decide and whether to start.
 - Surplus: rank marks it (`SURPLUS` line; current rate under the 5h-clamped target, window not filling) and picks that account's fastest good-enough cell, including cells timed by the global prior. Without timing data it picks the cheapest good-enough cell. The `SURPLUS` line takes the place of `Route:`. Workers still follow the room rule and wait for real tasks.
@@ -59,7 +60,7 @@ Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`,
 | `--policy burn` | taken first, while its 5 h window holds the task | `--until` / `--for`, else the next 7 d reset (set it again to keep it) |
 | `--policy unlimited` | as `burn`, without the 5 h check: workers may wait at the limit | as `burn` |
 | `--policy stop` | no new worker; running ones finish | `--until` / `--for`, else when room is back at 1 |
-| `--reset-at WHEN` | the manager resets the 7 d window at WHEN: room counts to WHEN | at WHEN |
+| `--reset-at WHEN` | override of the bank-derived early reset: the manager resets the 7 d window at WHEN, room counts to WHEN | at WHEN |
 
 - No entry = `pace`: room alone decides. `--until ""` = permanent, only when the manager says so. Only the manager sets an override; used7 at 100 on a `burn` account -> tell the manager.
 - `--plan LABEL` (`max5x`, `pro`) decides which Claude accounts share a cost fit; unset = the tier the CLI recorded. `--plan` and `--provider` apply only to Claude account names.

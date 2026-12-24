@@ -35,6 +35,7 @@ Default: mutating
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import re
 import shutil
 import sys
@@ -45,9 +46,10 @@ import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
-from _project import PAPERS as PAPERS_REL, repo_root
+from _project import PAPERS as PAPERS_REL, materialize, repo_root
 
-PAPERS = repo_root() / "docs" / PAPERS_REL
+DOCS = repo_root() / "docs"
+PAPERS = DOCS / PAPERS_REL
 ARXIV_EPRINT = "https://arxiv.org/e-print/{id}"
 # arXiv asks for a contactable agent on automated fetches; a bare urllib UA gets 403.
 USER_AGENT = "project-docs-paper/1.0 (agent tooling; one e-print per invocation)"
@@ -70,16 +72,38 @@ SCRAMBLED_BELOW = 0.20
 READABLE_ABOVE = 0.35
 
 
+def _docs_rel(paper: Path) -> str | None:
+    """docs-relative posix path of a paper dir (a direct child of PAPERS); None for any other dir: a broad path must never check out every paper."""
+    paper = paper.resolve()
+    return f"{PAPERS_REL}/{paper.name}" if paper.parent == PAPERS.resolve() else None
+
+
+def _materialized(paper: Path) -> Path:
+    """paper, its source checked out first when this corpus worktree left it out (a worktree set: _project.materialize)."""
+    if rel := _docs_rel(paper):
+        materialize(DOCS, [rel])
+    return paper
+
+
+def _papers() -> set[str]:
+    """Names of the fetched papers: a source on disk, or one a worktree set left out -- git creates no dir for a paper holding only `source/`, so its dir may not exist."""
+    on_disk = {p.name for p in PAPERS.iterdir() if (p / "source").is_dir()} if PAPERS.is_dir() else set()
+    return on_disk | set(materialize(DOCS, [PAPERS_REL], write=False))
+
+
 def _paper_dir(name: str) -> Path:
-    """Accept a slug, a directory name, or a path; fail with what is actually there."""
+    """Accept a slug, a directory name, or a path; fail with what is actually there. A source a worktree set left out counts as there; only the match is checked out."""
+    papers = _papers()
     for candidate in (PAPERS / name, Path(name)):
-        if (candidate / "source").is_dir():
+        if (rel := _docs_rel(candidate)) and rel.rsplit("/", 1)[1] in papers:
+            return _materialized(candidate)
+        if (candidate / "source").is_dir():  # a paper dir outside PAPERS (an archived one)
             return candidate
-    matches = [p for p in PAPERS.glob(f"*{name}*") if (p / "source").is_dir()] if PAPERS.is_dir() else []
+    matches = sorted(n for n in papers if fnmatch.fnmatch(n, f"*{name}*"))
     if len(matches) == 1:
-        return matches[0]
-    known = "\n  ".join(sorted(p.name for p in PAPERS.iterdir() if p.is_dir())) if PAPERS.is_dir() else "(none)"
-    raise SystemExit(f"no paper source for {name!r}. Fetched papers:\n  {known}")
+        return _materialized(PAPERS / matches[0])
+    listed = "\n  ".join(matches if matches else sorted(papers)) or "(none)"
+    raise SystemExit(f"{name!r} matches {len(matches)} papers:\n  {listed}" if matches else f"no paper source for {name!r}. Fetched papers:\n  {listed}")
 
 
 def _tex_files(paper: Path) -> list[Path]:
@@ -108,6 +132,8 @@ def fetch(identifier: str, slug: str | None, force: bool) -> int:
     paper_id = found.group(1)
     name = f"{slug}_{paper_id}" if slug else paper_id
     target = PAPERS / name
+    # before both checks: a left-out source reads as "not fetched", and --force over one would leave the old files' index entries behind
+    _materialized(target)
 
     if (target / "source").is_dir() and not force:
         print(f"{target.relative_to(repo_root())} already fetched; --force to replace")

@@ -104,6 +104,8 @@ var DOCS_TABLE = Object.freeze({
   NOTES_INDEX: `${NOTES}/.notes-index.json`,
   NOTES_HASHES: `${NOTES}/.notes-hashes.json`,
   PAPERS: `${PRIVATE}/papers`,
+  PAPER_SOURCE: `${PRIVATE}/papers/*/source/**`,
+  // fetched e-prints verbatim: not corpus (_project.is_paper_source); a worktree set's corpus member leaves them out (worktree-set.ts create)
   OPT_IN: `${PRIVATE}/.project-docs`,
   DRIFT_STATE: `${PRIVATE}/.drift-state`,
   INDEX: `${PRIVATE}/.index.json`,
@@ -508,4 +510,4 @@ export {
   unreportedHookErrors,
   markHookErrorsReported
 };
-//# sourceMappingURL=chunk-JUWPWXLU.mjs.map
+//# sourceMappingURL=chunk-7VRE7NCW.mjs.map

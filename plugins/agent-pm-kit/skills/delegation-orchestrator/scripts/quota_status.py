@@ -12,11 +12,13 @@ One line per account of --platform (default claude). Figures come from route.acc
   r5 / r7   = trailing 5 h (60 min) and 7 d (24 h) meter rates (%/h); projection uses max(r5, r7 / k), where k is the 7d/5h ratio
   now7      = P / T (%/h); target = left7 / T (%/h); clamp = min(left7, cap7) / T (%/h)
   at-reset = min(100, used7 + P); full = when used7 + cumulative projected use reaches 100 before reset, with each 5 h window capped at 100; optional tag surplus | bind5
-  7d / 5h reset = the reset time in force (a manager's early 7 d reset counts); "-" when none
+  7d / 5h reset = the reset time in force: an early 7 d reset (the manager's --reset-at, else bank-derived, quota_lib.reset_plan) counts, then "(provider <when>)" shows the provider's own; "-" when none
+  bank <n> redeem <when> (expires <when>) = n banked resets count in this window: redeem the earliest-expiring at <when> (the early 7 d reset), "redeem now" once 7 d use is full; none counted or a manual reset_at in force -> absent
   stop without an end ends when room is back at 1 (quota_lib.stop_even: the sampler's even-share check, applied in route.build_accounts)
   Accounts are rows of the usage log: Claude and Codex accounts (acct = hash), Antigravity quota groups (acct = group).
   --json    = one object per account and quota group (--platform's only, else every platform): route_pick.account_row fields + platform, state
-    Fields include used5/used7 live estimates, meter5, meter7, err5, err7, k, k_n, r5, r7_24h, now7, target7, clamp7, cap7, at_reset7, full_at7, surplus, bind5.
+    Fields include used5/used7 live estimates, meter5, meter7, err5, err7, k, k_n, r5, r7_24h, now7, target7, clamp7, cap7, at_reset7, full_at7, surplus, bind5,
+    reset7 (in force), reset7_provider, bank ({reset_at, n, expires, now, spent} = quota_lib.bank_plan, or null).
 Exit 1 when no account has a reading.
 Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks), delegation-orchestrator config (route.*)
 Default: read-only
@@ -68,8 +70,20 @@ def _used(est, meter, err):
     return f"{est:.0f}"
 
 
+def _reset7(r):
+    """'7d reset <in force>[ (provider <own>)][ bank <n> redeem <when>|now (expires <when>)]'."""
+    s = f"7d reset {_when(r['reset7'])}"
+    prov = r.get("reset7_provider")
+    if prov is not None and r["reset7"] is not None and not q.same_window(prov, r["reset7"]):
+        s += f" (provider {_when(prov)})"
+    b = r.get("bank")
+    if b:
+        s += f" bank {b['n']} redeem {'now' if b['now'] else _when(b['reset_at'])} (expires {_when(b['expires'])})"
+    return s
+
+
 def line(r):
-    """One account: '<acct> [<name>, <t3_provider>] <state> room <r> left <l> % time-left <t> % used5 <m>[ (~<e>)] used7 <m>[ (~<e>)] r5 <x> %/h r7 <24h> %/h now7 <x> %/h target <t> %/h clamp <c> %/h at-reset <total> % full <MM-DD HH:MM>|- [surplus|bind5] 7d reset <when> 5h reset <when>'."""
+    """One account: '<acct> [<name>, <t3_provider>] <state> room <r> left <l> % time-left <t> % used5 <m>[ (~<e>)] used7 <m>[ (~<e>)] r5 <x> %/h r7 <24h> %/h now7 <x> %/h target <t> %/h clamp <c> %/h at-reset <total> % full <MM-DD HH:MM>|- [surplus|bind5] 7d reset <when>[ (provider <when>)][ bank ...] 5h reset <when>'."""
     lbl = f" [{r['name'] or '-'}, {r['t3_provider']}]" if r["t3_provider"] else (f" [{r['name']}]" if r["name"] else "")
     room = "-" if r["room"] is None else f"{r['room']:.2f}"
     u5 = _used(r.get("used5"), r.get("meter5"), r.get("err5"))
@@ -78,7 +92,7 @@ def line(r):
     return (f"{r['acct']}{lbl} {r['state']} room {room} left {_num(r['left_pct'])} % time-left {_num(r['time_left_pct'])} % "
             f"used5 {u5} used7 {u7} r5 {_num(r.get('r5'), 1)} %/h r7 {_num(r.get('r7_24h'), 2)} %/h "
             f"now7 {_num(r.get('now7'), 2)} %/h target {_num(r.get('target7'), 2)} %/h clamp {_num(r.get('clamp7'), 2)} %/h "
-            f"at-reset {_num(r.get('at_reset7'))} % full {_when(r.get('full_at7'))}{flag} 7d reset {_when(r['reset7'])} 5h reset {_when(r['reset5'])}")
+            f"at-reset {_num(r.get('at_reset7'))} % full {_when(r.get('full_at7'))}{flag} {_reset7(r)} 5h reset {_when(r['reset5'])}")
 
 
 def main():

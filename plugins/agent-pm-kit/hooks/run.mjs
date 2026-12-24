@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {
   hookError
-} from "../chunks/chunk-JUWPWXLU.mjs";
+} from "../chunks/chunk-7VRE7NCW.mjs";
 import {
   pluginRoot
 } from "../chunks/chunk-A2FJXY6R.mjs";
@@ -10,7 +10,7 @@ import {
   platformOf,
   platformTools,
   readHookStdin
-} from "../chunks/chunk-I4GEWSOI.mjs";
+} from "../chunks/chunk-J7JXZZPH.mjs";
 
 // plugins/agent-pm-kit/lib/hook-run.ts
 import { spawn } from "node:child_process";

@@ -9,36 +9,38 @@ import {
   home,
   mainCheckout,
   stateRoot
-} from "../../../chunks/chunk-JUWPWXLU.mjs";
+} from "../../../chunks/chunk-7VRE7NCW.mjs";
 import {
   configCommand,
   findExecutable,
-  harnessStatus,
+  harnessStatus
+} from "../../../chunks/chunk-AUZWHKOH.mjs";
+import "../../../chunks/chunk-36FSY2OO.mjs";
+import "../../../chunks/chunk-V3Y7YCP5.mjs";
+import {
   inventory
-} from "../../../chunks/chunk-BL2SAKB4.mjs";
+} from "../../../chunks/chunk-2KB2SYCY.mjs";
 import {
   generate
-} from "../../../chunks/chunk-KAGPQ25E.mjs";
-import "../../../chunks/chunk-IBXOHYV3.mjs";
-import "../../../chunks/chunk-HEQ7RCYR.mjs";
+} from "../../../chunks/chunk-QTTYKJUO.mjs";
 import {
   writeFileAtomic
-} from "../../../chunks/chunk-UVTIYA2T.mjs";
+} from "../../../chunks/chunk-FABKJUBV.mjs";
 import {
   pluginRoot
 } from "../../../chunks/chunk-A2FJXY6R.mjs";
 import {
   runBounded,
   toolArgv
-} from "../../../chunks/chunk-DBTIKLNY.mjs";
-import "../../../chunks/chunk-74EZTOT7.mjs";
+} from "../../../chunks/chunk-HV3TXR3Z.mjs";
+import "../../../chunks/chunk-QXB623HK.mjs";
 import {
   replyLanguageOf
-} from "../../../chunks/chunk-AI24R4OH.mjs";
-import "../../../chunks/chunk-7GRMYZ55.mjs";
+} from "../../../chunks/chunk-IDXVFHG2.mjs";
+import "../../../chunks/chunk-DNO7AEPH.mjs";
 import {
   configDir
-} from "../../../chunks/chunk-I4GEWSOI.mjs";
+} from "../../../chunks/chunk-J7JXZZPH.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
 import fs3 from "node:fs";

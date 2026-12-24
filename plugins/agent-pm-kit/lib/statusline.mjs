@@ -1,17 +1,18 @@
-import "../chunks/chunk-JUWPWXLU.mjs";
+import "../chunks/chunk-7VRE7NCW.mjs";
 import {
   acquire,
   release,
   writeFileAtomic
-} from "../chunks/chunk-UVTIYA2T.mjs";
+} from "../chunks/chunk-FABKJUBV.mjs";
 import {
   configDir
-} from "../chunks/chunk-I4GEWSOI.mjs";
+} from "../chunks/chunk-J7JXZZPH.mjs";
 
 // plugins/agent-pm-kit/lib/statusline-core.ts
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+var KEPT = ["scoped", "scoped_weekly", "banked", "banked_at", "bank_tried_at"];
 var ESC = "\x1B";
 var C = {
   blue: `${ESC}[38;2;0;153;255m`,
@@ -212,7 +213,7 @@ ${rateLines.join("\n")}`;
       session_id: j?.session_id ?? null,
       source: "statusline"
     };
-    for (const k of ["scoped", "scoped_weekly"]) if (file && k in file) usage[k] = file[k];
+    for (const k of KEPT) if (file && k in file) usage[k] = file[k];
   }
   return { out, usage };
 }

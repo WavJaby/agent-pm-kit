@@ -3,15 +3,19 @@
 
 Fresh = <config dir>/usage-now.json with both windows read within --max-age s (the statusLine writes it too, each window with its own written_at). Else, or with --force: polls the CLI's get_usage control request
 (`claude -p` stream-json: account-level, no model call, the CLI owns token refresh) and rewrites usage-now.json with source get_usage. A failed poll leaves usage-now.json as is and exits 1.
-Every reading is appended to the usage log, at most one row per --log-every s and account, or when the 7 d reset moved. Row: t, used7, reset, used5, reset5, acct; with model-scoped limits also scoped {model: use of its own cap} and scoped_w.
+After a successful poll, at most once per BANK_EVERY_S per dir (success or failure: the endpoint answers 429 to a faster caller): one bank read, GET /api/oauth/usage?cedar_ember=1 with the dir's OAuth bearer from .credentials.json
+(just refreshed by the poll; never refreshed, written or printed here), BANK_TIMEOUT_S bound. banked = sorted expiry times (epoch s) of the usable resets that refill the weekly window, one per reset; banked_at = its read time; bank_tried_at = last attempt.
+The last good banked/banked_at carry over each poll until the next good read; absent = never read (a failed bank read never fails the reading), [] = read, none.
+Every reading is appended to the usage log, at most one row per --log-every s and account, or when the 7 d reset moved. Row: t, used7, reset, used5, reset5, acct; with model-scoped limits also scoped {model: use of its own cap} and scoped_w; banked + banked_at when held.
 --all-accounts: every config dir lib/account.mjs finds, polled in parallel -> one object {acct: {cfg, policy, t3_provider, five_hour, ...}}. A failed dir carries "error" and is not polled again for BACKOFF_S.
 Exit 1 if an account's poll failed in this run; a dir with neither an OAuth record nor an earlier success is no known account: its error is listed, the exit code stays 0.
 A reading of a dir without an account key is printed but not logged: readers take a row without acct as another account's.
 
-Reads: <config dir>/usage-now.json, <state>/{accounts,tools}.json, the usage log's tail, <state>/cache/usage-refresh/polls.json
+Reads: <config dir>/{usage-now,.credentials}.json, <state>/{accounts,tools}.json, the usage log's tail, <state>/cache/usage-refresh/polls.json
+Network: the CLI's get_usage; api.anthropic.com/api/oauth/usage (read only, the bank read)
 Default: mutating
 """
-import argparse, json, os, signal, sys, tempfile, threading, time
+import argparse, json, os, signal, sys, tempfile, threading, time, urllib.error, urllib.request
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths
@@ -24,6 +28,12 @@ BACKOFF_S = 900  # every probe spawns a CLI process: a failing dir is retried at
 TAIL_BYTES = 1 << 20  # hours of rows; an account absent from the tail was last logged longer ago than any --log-every -> due
 POLLS = os.path.join(_paths.CACHE, "usage-refresh", "polls.json")  # {dir: {ok: last success t, fail: last failure t, 0 after a success}}
 NT = os.name == "nt"
+# bank read: T3 claudeResetCredits.ts request (same URL, headers, 10 s bound); the redeem endpoint is never called
+BANK_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1"
+BANK_TIMEOUT_S = 10
+BANK_EVERY_S = 3600  # PM call 2026-12-23: 429 on a second read within the hour
+BANK_KEYS = ("banked", "banked_at", "bank_tried_at")  # carried across polls; statusline-core.ts KEPT lists them too
+BANK_KINDS = {"weekly", "full"}  # refill the weekly window; session (5 h only) and fable (gives back Fable's share only) do not
 
 
 def account(command):
@@ -80,6 +90,78 @@ def poll(cand, timeout):
     raise ValueError("poll failed: get_usage gave no response")
 
 
+def grant_kind(g):
+    """cedar_ember grant -> session | weekly | fable | full: T3's (= Claude Code's) grouping, gives_back_weekly first, then type, then what it clears."""
+    if g.get("gives_back_weekly"):
+        return "fable"
+    if g.get("type") in ("session", "weekly", "full"):
+        return g["type"]
+    clears = g.get("clears") or []
+    session, other = "five_hour" in clears, any(c != "five_hour" for c in clears)
+    return "session" if session and not other else "weekly" if other and not session else "full"
+
+
+def banked_claude(body, now):
+    """/api/oauth/usage body -> sorted expiries (epoch s) of usable weekly/full resets, one per resets_left; ValueError on another shape.
+    cedar_ember null or not eligible -> []. A grant without ends_at has no expiry to pace to: left out.
+    usable_now ignored: it is the moment's redeem gate (e.g. usage still too low), not whether the bank exists; pacing plans to redeem later."""
+    try:
+        ce = body["cedar_ember"]
+        if ce is None or not ce["eligible"]:
+            return []
+        out = []
+        for g in ce.get("grants") or []:
+            if not isinstance(g, dict) or g.get("paused") or grant_kind(g) not in BANK_KINDS or not g.get("ends_at"):
+                continue
+            end = int(datetime.fromisoformat(g["ends_at"].replace("Z", "+00:00")).timestamp())
+            if end > now:
+                out += [end] * int(g["resets_left"])
+        return sorted(out)
+    except (KeyError, TypeError, AttributeError, ValueError) as e:
+        raise ValueError(f"unexpected bank reply ({type(e).__name__})") from None
+
+
+_VERSION, _VERSION_LOCK = [], threading.Lock()
+
+
+def cli_version(timeout):
+    """-> `claude --version`'s number, once per process (the bank read's user-agent, as the CLI sends it). ValueError when unknown."""
+    with _VERSION_LOCK:
+        if not _VERSION:
+            cli = _paths.tool("claude")
+            try:
+                rc, out, _ = _paths.run_no_pipes([cli, "--version"], timeout) if cli else (1, "", "")
+            except OSError:
+                rc, out = 1, ""
+            v = out.split()[0] if rc == 0 and out.split() else None
+            _VERSION.append(v)
+        if not _VERSION[0]:
+            raise ValueError("claude --version gave no number")
+        return _VERSION[0]
+
+
+def fetch_bank(token, version):
+    """The only /api/oauth/usage call -> parsed body. Errors carry no token: urllib's messages hold the URL and status only."""
+    req = urllib.request.Request(BANK_URL, headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
+                                                    "User-Agent": f"claude-cli/{version} (external, cli)"})
+    with urllib.request.urlopen(req, timeout=BANK_TIMEOUT_S) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def bank(cand, now, fetch=fetch_bank):
+    """Config dir -> banked list; ValueError with a token-free reason on any failure (no credentials file, HTTP error, network, shape). fetch: the selftest's fake."""
+    token = ((_paths.read_json(os.path.join(cand["dir"], ".credentials.json")).get("claudeAiOauth") or {}).get("accessToken") or "").strip()
+    if not token:
+        raise ValueError("no OAuth token in .credentials.json")
+    try:
+        body = fetch(token, cli_version(BANK_TIMEOUT_S))
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"bank read: http {e.code}") from None
+    except (OSError, ValueError) as e:  # URLError, timeout, bad JSON; message dropped: never risk echoing a header
+        raise ValueError(f"bank read failed ({type(e).__name__})") from None
+    return banked_claude(body, now)
+
+
 def last_row(log, acct):
     """-> newest claude row of the account in the log's tail, or None."""
     try:
@@ -114,6 +196,8 @@ def log_row(rd, acct, log, every, now):
         row = {"t": now, "used7": w.get("used_percentage"), "reset": w["resets_at"], "used5": f.get("used_percentage"), "reset5": f.get("resets_at"), "acct": acct}
         if rd.get("scoped"):
             row["scoped"], row["scoped_w"] = rd["scoped"], [s["used_pct_of_weekly"] for s in rd.get("scoped_weekly") or []]
+        if "banked" in rd:
+            row["banked"], row["banked_at"] = rd["banked"], rd.get("banked_at")
         os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
         q.append_rows(log, [row])
 
@@ -132,7 +216,14 @@ def refresh(cand, a):
     rd = _paths.read_json(path)
     polled = a.force or not all(fresh(rd, k, a.max_age, now) for k in ("five_hour", "seven_day"))
     if polled:
-        rd = poll(cand, a.timeout)
+        prev, rd = rd, poll(cand, a.timeout)
+        rd.update({k: prev[k] for k in BANK_KEYS if k in prev})
+        if now - (rd.get("bank_tried_at") or 0) >= BANK_EVERY_S:
+            rd["bank_tried_at"] = now
+            try:
+                rd["banked"], rd["banked_at"] = bank(cand, now), now
+            except ValueError:
+                pass  # last good banks kept; the reading stands
         _paths.write_json(path, rd)
     log_row(rd, cand["acct"], a.log, a.log_every, now)
     return rd, polled
@@ -303,6 +394,76 @@ def selftest():
         with open(log, "ab") as f:
             f.write(filler * (TAIL_BYTES // len(filler) + 1))
         verdict("log tail: row before the tail unread; a codex row without acct is no match", last_row(log, key) is None and last_row(log, None) is None)
+        verdict("no .credentials.json: reading landed without banked", "banked" not in _paths.read_json(os.path.join(dirs["default"], "usage-now.json")))
+
+        # bank read, in process: fixture body in the cedar_ember shape of T3 claudeResetCredits.ts (grant ids and counts invented, field set as the endpoint sends)
+        now = 2_000_000_000
+        def grant(**kw):
+            return {"id": "g", "resets_left": 1, "usable_now": True, "paused": False, "ends_at": "2033-05-20T00:00:00Z", **kw}
+        body = {"cedar_ember": {"eligible": True, "next_grant_id": "g", "grants": [
+            grant(type="full", resets_left=2, ends_at="2033-05-21T00:00:00.000Z"),  # 2e9 + 246_400 x2
+            grant(type="weekly"),                                                    # 2e9 + 160_000
+            grant(clears=["seven_day"]),                                             # weekly by clears
+            grant(clears=["five_hour"]), grant(type="session"),                      # 5 h only: out
+            grant(type="full", gives_back_weekly=True),                              # fable: out
+            grant(type="full", paused=True),                                         # paused: out
+            grant(type="full", usable_now=False),                                    # not redeemable yet: in, 2e9 + 160_000
+            grant(type="full", resets_left=0), grant(type="full", ends_at=None),     # none left / no expiry: out
+            grant(type="full", ends_at="2033-05-18T00:00:00Z")]}}                    # expired: out
+        verdict("banked: weekly/full, not paused, one per reset, sorted", banked_claude(body, now) == [2_000_160_000, 2_000_160_000, 2_000_160_000, 2_000_246_400, 2_000_246_400])
+        verdict("banked: not eligible or null -> []", banked_claude({"cedar_ember": {"eligible": False}}, now) == [] and banked_claude({"cedar_ember": None}, now) == [])
+        try:
+            banked_claude({"other": 1}, now)
+            verdict("banked: shape without cedar_ember -> ValueError", False)
+        except ValueError:
+            verdict("banked: shape without cedar_ember -> ValueError", True)
+        cand = {"dir": dirs["x"], "acct": "acct-x", "isDefault": False}
+        _paths.write_json(os.path.join(dirs["x"], ".credentials.json"), {"claudeAiOauth": {"accessToken": " tok-secret "}})
+        _VERSION[:] = ["9.9.9"]
+        seen = []
+        def ok(token, version):
+            seen.append((token, version))
+            return body
+        def http401(token, version):
+            raise urllib.error.HTTPError(BANK_URL, 401, "Unauthorized", {}, None)
+        def offline(token, version):
+            raise urllib.error.URLError("down")
+        verdict("bank: token trimmed, version passed", bank(cand, now, ok) == banked_claude(body, now) and seen == [("tok-secret", "9.9.9")])
+        for name, f in (("401", http401), ("network", offline)):
+            try:
+                bank(cand, now, f)
+                verdict(f"bank {name}: ValueError", False)
+            except ValueError as e:
+                verdict(f"bank {name}: ValueError without the token", "tok-secret" not in str(e))
+        g = globals()
+        saved = g["poll"], g["bank"]
+        reply_rd = {"five_hour": {"used_percentage": 1, "resets_at": now + 3600}, "seven_day": {"used_percentage": 2, "resets_at": now + 86400}, "written_at": now, "source": "get_usage"}
+        ns = argparse.Namespace(force=True, max_age=300, timeout=5, log=os.path.join(d, "bank-log.jsonl"), log_every=0)
+        try:
+            g["poll"] = lambda c, t: dict(reply_rd)
+            g["bank"] = lambda c, n: [now + 5]
+            u = os.path.join(dirs["x"], "usage-now.json")
+            verdict("e2e poll without credentials recorded the attempt", "bank_tried_at" in _paths.read_json(u) and "banked" not in _paths.read_json(u))
+            os.remove(u)
+            rd, _ = refresh(cand, ns)
+            verdict("refresh: banked in usage-now.json and the row", rd["banked"] == [now + 5] and _paths.read_json(os.path.join(dirs["x"], "usage-now.json"))["banked"] == [now + 5]
+                    and lines(ns.log)[-1]["banked"] == [now + 5])
+            calls_n = []
+            g["bank"] = lambda c, n: calls_n.append(n) or [now + 6]
+            rd, _ = refresh(cand, ns)
+            verdict("refresh: within BANK_EVERY_S no bank read; last banks carried onto reading and row", calls_n == [] and rd["banked"] == [now + 5]
+                    and lines(ns.log)[-1]["banked"] == [now + 5] and lines(ns.log)[-1]["banked_at"] == rd["banked_at"])
+            _paths.write_json(u, {**_paths.read_json(u), "bank_tried_at": rd["bank_tried_at"] - BANK_EVERY_S})
+            g["bank"] = lambda c, n: (_ for _ in ()).throw(ValueError("bank read: http 429"))
+            rd, _ = refresh(cand, ns)
+            verdict("refresh: hour over, read fails -> reading lands, last good banks kept, retry an hour later",
+                    rd["banked"] == [now + 5] and lines(ns.log)[-1]["used7"] == 2 and time.time() - rd["bank_tried_at"] < 60)
+            fresh_dir = os.path.join(d, ".claude-y")
+            os.makedirs(fresh_dir)
+            rd, _ = refresh({"dir": fresh_dir, "acct": "acct-y", "isDefault": False}, ns)
+            verdict("refresh: failed first bank read -> reading and row land without banked", "banked" not in rd and "banked" not in lines(ns.log)[-1] and lines(ns.log)[-1]["used7"] == 2)
+        finally:
+            g["poll"], g["bank"] = saved
     print("selftest:", "FAIL " + ", ".join(fails) if fails else "PASS")
     return 1 if fails else 0
 

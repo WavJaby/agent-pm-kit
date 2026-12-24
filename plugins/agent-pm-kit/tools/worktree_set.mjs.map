@@ -2,6 +2,6 @@
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/tools/worktree_set.mjs"],
   "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\nimport { main } from \"../lib/worktree-set.ts\";\n\nmain();\n"],
-  "mappings": ";;;;;;;;;;;;;;AAIA,KAAK;",
+  "mappings": ";;;;;;;;;;;;AAIA,KAAK;",
   "names": []
 }

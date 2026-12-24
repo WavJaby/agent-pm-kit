@@ -1,6 +1,6 @@
 import {
   stateRoot
-} from "./chunk-JUWPWXLU.mjs";
+} from "./chunk-7VRE7NCW.mjs";
 
 // plugins/agent-pm-kit/lib/run-tool.mjs
 import { spawn, spawnSync } from "node:child_process";
@@ -91,4 +91,4 @@ export {
   runBounded,
   runToolBounded
 };
-//# sourceMappingURL=chunk-DBTIKLNY.mjs.map
+//# sourceMappingURL=chunk-HV3TXR3Z.mjs.map

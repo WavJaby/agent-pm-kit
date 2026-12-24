@@ -362,20 +362,20 @@ def build_accounts(meters, now, state=None, fits=None, spend=None):
             scoped7 = float(sc) if sc is not None else None
             age_min = (now - t7) / 60.0
             policy = ql.policy_of(pol, ac, now)
-            ra = ql.reset_at_of(pol, ac, now)
+            plan = plan_by_ac[ac]
+            k_ent = ((fits or {}).get("k75") or {}).get(plan)
+            ra, bank = ql.reset_plan(pol, ac, now, raw_rows, qp.k_value(k_ent))
             if policy == "stop" and ql.stop_even(pol, ac):
                 lin = ql.even_share(reset7, now, ra)
                 if lin is not None and u7 - lin <= 0:
                     policy = "pace"
-            plan = plan_by_ac[ac]
             fc5 = qp.forecast(l_rows, ac, "5h", qp.RATE_S["5h"])
             fc7 = qp.forecast(l_rows, ac, "7d", qp.RATE_S["7d"])
             # r7_24h is in 7d %/h; pace_projection converts it to 5h %/h with k.
             r7_24h = fc7["rate"] if fc7 is not None else None
-            k_ent = ((fits or {}).get("k75") or {}).get(plan)
             acct_dict = {
                 "acct": ac, "budget": rl.budget_id(ac), "harness": harness, "platform": plat,
-                "plan": plan, "policy": policy, "reset_at": ra,
+                "plan": plan, "policy": policy, "reset_at": ra, "bank": bank,
                 "name": ql.name_of(ac), "t3_provider": (pol.get(ac) or {}).get("t3_provider"),
                 "used7": u7, "meter7": r7.get("meter7"), "err7": r7.get("err7"), "reset7": reset7, "scoped7": scoped7,
                 "used5": float(r5["used5"]) if r5 else None, "meter5": r5.get("meter5") if r5 else None,

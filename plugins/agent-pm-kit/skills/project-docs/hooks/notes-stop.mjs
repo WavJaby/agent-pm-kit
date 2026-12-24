@@ -13,11 +13,11 @@ import {
   optInLines,
   projectRoot,
   projectStateRoot
-} from "../../../chunks/chunk-JUWPWXLU.mjs";
+} from "../../../chunks/chunk-7VRE7NCW.mjs";
 import {
   runTool,
   runToolBounded
-} from "../../../chunks/chunk-DBTIKLNY.mjs";
+} from "../../../chunks/chunk-HV3TXR3Z.mjs";
 import {
   PLATFORM_NAMES,
   PM,
@@ -28,7 +28,7 @@ import {
   renderHookOutput,
   role,
   sticky
-} from "../../../chunks/chunk-I4GEWSOI.mjs";
+} from "../../../chunks/chunk-J7JXZZPH.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts
 import { spawnSync } from "node:child_process";

@@ -437,10 +437,79 @@ def policy_of(pol, ac, now=None):
     return e.get("policy") or "pace"
 
 
-def reset_at_of(pol, ac, now=None):
-    """Budget key's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None once it passes. Window-reset end: end_at_window_reset."""
+def reset_at_of(pol, ac, now=None, rows=None, k=None):
+    """Budget key's early 7 d reset in force -> epoch s or None: reset_plan's first element. The one reader every caller uses, so all agree."""
+    return reset_plan(pol, ac, now, rows, k)[0]
+
+
+def reset_plan(pol, ac, now=None, rows=None, k=None):
+    """-> (reset_at, bank): the manager's reset_at (config.py accounts --reset-at) while in force wins, bank None; else bank_plan(rows, now, k) -> (its reset_at, it), or (None, None).
+    rows = the account's usage-log rows, oldest first (the newest is the reading; those since its banked_at show a spent bank); None or [] -> manual only. k = the 7d/5h ratio pace_projection takes, None = unknown.
+    Derived at read time, never written: end_at_window_reset ends only the manual one."""
     at = (pol.get(ac) or {}).get("reset_at")
-    return at if _config.live(at, now) else None
+    if _config.live(at, now):
+        return at, None
+    b = bank_plan(rows, time.time() if now is None else now, k) if rows else None
+    return (b["reset_at"], b) if b else (None, None)
+
+
+BANK_NOISE_PCT = 1  # Claude used7 drop within one window up to this = rounding, not a redeem: every in-window drop in the 2026-12-24 log (130 k rows, 3 accounts) outside a redeem was exactly 1 point; a redeem refills to ~0
+
+
+def banks_spent(rows, platform):
+    """Redeems seen in rows (the account's, oldest first, all read since the bank read): Claude: used7 falls by > BANK_NOISE_PCT while the 7 d reset stays; Codex: the 7 d reset moves before the old one passed (a redeem restarts the window)."""
+    n = 0
+    seen = [r for r in rows if r.get("used7") is not None and r.get("reset") is not None]
+    for a, b in zip(seen, seen[1:]):
+        if platform == "codex":
+            n += not same_window(a["reset"], b["reset"]) and b["t"] < a["reset"] - RESET_JITTER_S
+        else:
+            n += same_window(a["reset"], b["reset"]) and b["used7"] < a["used7"] - BANK_NOISE_PCT
+    return n
+
+
+def bank_plan(rows, now, k=None):
+    """When to redeem the next banked reset, from the newest reading of rows (one account's, oldest first; banked = sorted bank expiries, banked_at = their read time). None when no bank counts.
+    L = 100 - used7, R = the provider's 7 d reset, E_i = unexpired expiries, less one per redeem since banked_at (banks_spent: the earliest went; the next bank read lists the rest).
+    Codex (a redeem restarts the window): reset_at = E_1 when E_1 < R.
+    Claude (a redeem refills, R stays): m = 100 k / 5 (%/h: every 5 h window full; k None -> no cap). Bank i counts when E_i <= R, or with k when using it now gains more than keeping it: min(100, max(0, m (R-now) - L - 100 c)) > min(100, m (E_i - R)), c = banks counted before it.
+      n counted; D_j = min(E_(j+1), R) for j < n, D_n = R; rate = min(m, max_j (L + 100 j) / (D_j - now)); reset_at = min(now + L / rate, D_0): the pace that uses every counted bank and ends at 0 at R.
+    -> {reset_at, n, expires (E_1), now (L = 0: redeem now), spent}. Antigravity rows hold no banks -> None."""
+    r = next((x for x in reversed(rows) if x.get("used7") is not None), None)
+    if r is None or not r.get("banked") or r.get("reset") is None or r["reset"] <= now:
+        return None
+    plat = row_platform(r)
+    R, L = float(r["reset"]), max(0.0, 100.0 - float(r["used7"]))
+    spent = banks_spent([x for x in rows if x.get("acct") == r.get("acct") and x["t"] >= (r.get("banked_at") or r["t"])], plat)
+    E = sorted(float(e) for e in r["banked"] if e > now)[spent:]
+    if not E:
+        return None
+    if plat == "codex":
+        return {"reset_at": E[0], "n": 1, "expires": E[0], "now": L == 0, "spent": spent} if E[0] < R else None
+    h = lambda t: (t - now) / 3600.0  # noqa: E731 -- hours from now
+    m = 100.0 * k / 5.0 if k else None
+    n = 0
+    for e in E:
+        if e <= R or (m is not None and min(100.0, max(0.0, m * h(R) - L - 100.0 * n)) > min(100.0, m * (h(e) - h(R)))):
+            n += 1
+        else:
+            break  # later expiries gain more by keeping
+    if not n:
+        return None
+    D = [min(E[j], R) for j in range(n)] + [R]
+    rate = max((L + 100.0 * j) / max(h(D[j]), 1e-9) for j in range(n + 1))
+    if m is not None:
+        rate = min(rate, m)
+    at = min(now + 3600.0 * L / rate, D[0])
+    return {"reset_at": at, "n": n, "expires": E[0], "now": L == 0, "spent": spent}
+
+
+def bank_rows(row, log=LOG):
+    """Newest reading -> the rows bank_plan needs: the account's since its banked_at (read from the log), [row] without banks. For callers holding only the newest reading (sampler, config.py)."""
+    if not row or not row.get("banked"):
+        return [row] if row else []
+    since = row.get("banked_at") or row["t"]
+    return [r for r in load_samples(since, log, row_platform(row)) if r.get("acct") == row.get("acct")] or [row]
 
 
 def window_bound(e):
@@ -480,15 +549,15 @@ def stop_even(pol, ac):
     return e.get("policy") == "stop" and e.get("policy_end") == "even"
 
 
-def end_at_even_rate(entries, latest, now):
-    """The one writer of stop's even-rate end (quota_sample --write, with end_at_window_reset). A stop with policy_end "even" -> policy, policy_until, policy_end dropped once used7 <= the even share of its newest reading (even_share, toward reset_at when in force: the ahead quota_status prints).
-    latest as end_at_window_reset; no reading or no reset ahead -> kept. -> True when entries changed."""
+def end_at_even_rate(entries, latest, now, rows=None):
+    """The one writer of stop's even-rate end (quota_sample --write, with end_at_window_reset). A stop with policy_end "even" -> policy, policy_until, policy_end dropped once used7 <= the even share of its newest reading (even_share, toward reset_at_of when in force: the ahead quota_status prints).
+    latest as end_at_window_reset; rows = {budget: bank_rows of its newest reading} for a bank-derived reset_at (k unknown here); no reading or no reset ahead -> kept. -> True when entries changed."""
     changed = False
     for acct in list(entries):
         e, rd = entries[acct], latest.get(acct) or {}
         if not stop_even(entries, acct) or rd.get("used") is None or rd.get("reset") is None:
             continue
-        share = even_share(rd["reset"], now, reset_at_of(entries, acct, now))
+        share = even_share(rd["reset"], now, reset_at_of(entries, acct, now, (rows or {}).get(acct)))
         if share is None or rd["used"] > share:
             continue
         for k in ("policy", "policy_until", "policy_end"):
@@ -503,7 +572,7 @@ TAIL_BYTES = 1 << 20  # ~1 MB of log = hours of rows at today's ~3 rows/min: hol
 
 
 def latest_7d(accts, log=LOG, platform=DEFAULT_PLATFORM):
-    """-> {budget key: {"used": 7 d used %, "reset": 7 d resets_at}}; platform=None scans all usage-log formats. Reads the log's last TAIL_BYTES, the whole log only when a requested key is missing there; {} without a log."""
+    """-> {budget key: {"used": 7 d used %, "reset": 7 d resets_at, "row": the raw row}}; platform=None scans all usage-log formats. Reads the log's last TAIL_BYTES, the whole log only when a requested key is missing there; {} without a log."""
     want, found = set(accts), {}
     used_key, reset_key = QUOTAS["7d"]
 
@@ -527,7 +596,7 @@ def latest_7d(accts, log=LOG, platform=DEFAULT_PLATFORM):
                     continue
                 acct, used, reset = r.get("acct"), r.get(used_key), r.get(reset_key)
             if acct in want and _num(reset):
-                found[acct] = {"used": used if _num(used) else None, "reset": reset}  # append-only log: last reading wins
+                found[acct] = {"used": used if _num(used) else None, "reset": reset, "row": r}  # append-only log: last reading wins
 
     try:
         size = os.path.getsize(log)

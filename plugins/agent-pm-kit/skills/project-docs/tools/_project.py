@@ -42,6 +42,7 @@ NOTES = f"{PRIVATE}/hidden-note"
 NOTES_INDEX = f"{NOTES}/.notes-index.json"
 NOTES_HASHES = f"{NOTES}/.notes-hashes.json"
 PAPERS = f"{PRIVATE}/papers"
+PAPER_SOURCE = f"{PAPERS}/*/source/**"  # fetched e-prints verbatim (is_paper_source); a worktree set's corpus member leaves them out (lib/worktree-set.ts create, materialize)
 OPT_IN = f"{PRIVATE}/.project-docs"
 DRIFT_STATE = f"{PRIVATE}/.drift-state"
 INDEX = f"{PRIVATE}/.index.json"
@@ -207,12 +208,44 @@ def walk_tree(root: Path, suffixes: tuple[str, ...] | None = None) -> tuple[list
     return sorted(files), sorted(dirs_seen)
 
 
+_PAPER_SOURCE_RE = re.compile(re.escape(PAPER_SOURCE).replace(r"/\*\*", "/.+").replace(r"\*", "[^/]+") + r"\Z")  # PAPER_SOURCE as a glob: `*` one segment, `/**` any depth
+
+
 def is_paper_source(rel: str) -> bool:
-    """`rel` (docs-relative posix) is a file under `papers/<paper>/source/`: the fetched e-print verbatim (authors' template READMEs etc.), not ours."""
-    if not rel.startswith(PAPERS + "/"):
-        return False
-    parts = rel[len(PAPERS) + 1:].split("/")  # <paper>/source/<file>
-    return len(parts) > 2 and parts[1] == "source"
+    """`rel` (docs-relative posix) is a file under `papers/<paper>/source/` (PAPER_SOURCE): the fetched e-print verbatim (authors' template READMEs etc.), not ours."""
+    return _PAPER_SOURCE_RE.match(rel) is not None
+
+
+def materialize(docs: Path, rels: list[str], *, write: bool = True) -> list[str]:
+    """Checks out the paper sources at or under each docs-relative `rel` (`.agent/papers/<p>`, a file in it, `.agent/papers`, `.agent`) when the corpus worktree is sparse
+    (a worktree set's docs/.agent leaves PAPER_SOURCE out): one `git sparse-checkout add` of `/papers/<p>/source/**` per paper with a left-out file.
+    -> the papers with a left-out file (added unless write=False); [] on a full checkout.
+    Absent sources read as "no paper" (paper.py) and stay behind a move (docs_move: `git rm` keeps skip-worktree entries in the index), so both call this first."""
+    member = docs / PRIVATE
+    if not (member / ".git").exists():  # plain dir: git would answer for the outer repo
+        return []
+
+    def g(*args: str, stdin: str | None = None) -> str:
+        r = subprocess.run(["git", "--literal-pathspecs", "-C", str(member), *args], input=stdin, capture_output=True, text=True, encoding="utf-8")
+        if r.returncode:
+            raise SystemExit(f"git {' '.join(args)} (in {member}): {(r.stderr or r.stdout).strip()}")
+        return r.stdout
+
+    if subprocess.run(["git", "-C", str(member), "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True).stdout.strip() != "true":
+        return []
+    specs = []
+    for rel in rels:
+        if rel == PRIVATE or rel.startswith(PRIVATE + "/"):
+            specs.append(rel[len(PRIVATE) + 1:] or ".")
+    if not specs:
+        return []
+    papers = sorted({line[2:].split("/")[1] for line in g("ls-files", "-t", "-z", "--", *specs).split("\0")
+                     if line.startswith("S ") and is_paper_source(f"{PRIVATE}/{line[2:]}")})  # S = skip-worktree: left out of this checkout
+    if papers and write:
+        def pattern(name: str) -> str:  # PAPER_SOURCE member-relative, the paper's name literal in gitignore syntax
+            return "/" + PAPER_SOURCE[len(PRIVATE) + 1:].replace("*", re.sub(r"([\\*?\[\]!#])", r"\\\1", name), 1)
+        g("sparse-checkout", "add", "--stdin", stdin="".join(pattern(p) + "\n" for p in papers))
+    return papers
 
 
 def rel_posix(path: Path, base: Path) -> str:
