@@ -37,8 +37,8 @@ node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
 # <<< project-docs pre-commit <<<
 """
 FRESH = "#!/bin/sh\n" + BLOCK
-LEGACY_LINE = "# project-docs:pre-commit-shim"  # the whole-file shim of 0.1.17 and older, on line 2; migrations/0.1.18_precommit_block.py converts it
-CHAINED = "pre-commit.project-docs-chained"  # 0.1.17's renamed foreign hook; --init and that migration fold it back into pre-commit
+LEGACY_LINE = "# project-docs:pre-commit-shim"  # the whole-file shim of 0.1.17 and older, on line 2; --init converts it
+CHAINED = "pre-commit.project-docs-chained"  # 0.1.17's renamed foreign hook; --init folds it back into pre-commit
 SHELL = re.compile(r"#!\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(?:sh|bash|dash|zsh|ksh)(?:\s|$)")
 
 
@@ -203,13 +203,6 @@ def state(repo: Path) -> tuple[str, str]:
     if not corpus_ignored(repo):
         return "leaky", f"the gate is installed but docs/{PRIVATE}/ is not gitignored"
     return "ok", f"{target} -> node ~/.agent-pm-kit/launch.mjs pre-commit"
-
-
-def legacy_pending(repo: Path) -> bool:
-    """The old shim is in pre-commit, or its chained hook is left beside it: what migration 0.1.18_precommit_block converts."""
-    directory = hooks_dir(repo)
-    text = _read(directory / "pre-commit")
-    return (text is not None and _legacy(text)) or (directory / CHAINED).exists()
 
 
 def plan(repo: Path) -> list[str]:

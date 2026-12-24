@@ -233,7 +233,7 @@ def main() -> int:
         return 0
     pairs = [archive_pair(a) for a in args.moves] if args.archive else move_pairs(args.moves)
     move(root, pairs, write=args.write, allow_basename_change=args.allow_basename_change)
-    import docs_readme  # its DOCS is repo_root()'s, the same root main() moves under; move() itself takes any root (0.1.18), so the refresh is here
+    import docs_readme  # its DOCS is repo_root()'s, the same root main() moves under; move() itself takes any root, so the refresh is here
     docs_readme.refresh([p for pair in pairs for p in pair], write=args.write)
     if not args.write:
         print("\nDry run. Nothing changed. Pass --write to apply.")
@@ -325,8 +325,7 @@ def area_rewrite(docs: Path, moves: _Moves) -> tuple[str, int, str] | None:
 
 def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basename_change: bool = False, say=print) -> int:
     """Move docs-relative OLD -> NEW pairs under root/docs together and rewrite every reference; write False = report only. -> references rewritten.
-    Invalid pair -> SystemExit before anything changes. Pairs are applied as one move (each token resolved once against the whole mapping). The one mover:
-    docs migrations import this, never a second copy."""
+    Invalid pair -> SystemExit before anything changes. Pairs are applied as one move (each token resolved once against the whole mapping)."""
     ROOT, DOCS = root, root / "docs"
     own = own_roots(DOCS)
     # Dry run too: a source a sparse corpus worktree left out would not resolve as a reference target, and `git rm` of its paper dir would keep it in the index.
@@ -355,7 +354,7 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
     moves = _Moves(root, pairs)
     # A project rule (CLAUDE.md / AGENTS.md) naming a doc that is being retired must not become a rule naming history ("start every session at
     # archive/legacy/HANDOFF.md"): what replaces it is the manager's decision, so it is listed and left to dangle, where drift `dangling` shows it.
-    # A live private doc moving under archive/; a whole old-layout tree moving into docs/.agent (0.1.18: `archive` -> `.agent/archive`) retires nothing.
+    # Retiring = a live private doc moving under archive/.
     retiring = any(old.startswith(PRIVATE + "/") and not is_archived(old) and is_archived(new) for old, new in pairs)
     edits: dict[Path, tuple[str, str]] = {}
     listed: list[str] = []

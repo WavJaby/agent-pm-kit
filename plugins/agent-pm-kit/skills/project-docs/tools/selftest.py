@@ -974,22 +974,25 @@ def plain_worktree_leg(tmp: Path) -> None:
     check("--checkout of a plain project's worktree reads its markers under the project's own keys", seen == ["src/main/java/demo/Thing.java#Thing.run"], dry.stdout + dry.stderr)
 
 
-# The retired stub tree, written literally: what the stub-era extract left behind. Sources have moved on since -- two functions swapped, a field renamed away, one file gone -- so stub order and source order part.
+# Notes whose sources have moved on: order in STORE_NOTES and source order part, a field is renamed away (`max`), one file is gone (Host.java).
 STORE_PY = 'def second() -> int:\n    return 2\n\n\ndef first() -> int:\n    return 1\n'
-STORE_PYI = ('"""module trap: cold start 3 s"""\n\n'
-             'def first() -> int:\n    """\n    first trap\n    ## not a heading\n    """\n\n'
-             'def second() -> int:\n    """second trap"""\n')
 STORE_THING = 'package demo;\n\npublic class Thing {\n    private int limit = 3;\n\n    public void run() {}\n\n    public void stop() {}\n}\n'
-STORE_THING_STUB = ('package demo;\n\npublic class Thing {\n'
-                    '    /** retry bound */\n    private int max;\n'
-                    '    /**\n     * run trap\n     * ## not a heading\n     * \\## already escaped\n     */\n    public void run();\n'
-                    '    /** stop trap */\n    public void stop();\n}\n')
-STORE_HOST_STUB = 'package host;\n\npublic class Host {\n    /** host trap */\n    public void go();\n}\n'
 # Reads the store through notes.py's own reader; argv: tools dir, cwd: the fixture project.
 STORE_READER = """import json, sys
 sys.path.insert(0, sys.argv[1])
 import notes
 print(json.dumps({name: text for m in sorted(notes._note_paths()) for name, text in notes._store_read(m).items()}))
+"""
+# Writes STORE_NOTES (stdin: JSON) through notes.py's own writer; argv as STORE_READER.
+STORE_WRITER = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import notes
+files = {}
+for name, text in json.load(sys.stdin).items():
+    files.setdefault(name.partition("#")[0], {})[name] = text
+for key, held in files.items():
+    notes._store_write(key, held)
+notes._write_index()
 """
 STORE_THING_ID = "@code/src/main/java/demo/Thing.java#Thing"
 STORE_NOTES = {
@@ -1004,41 +1007,26 @@ STORE_NOTES = {
 
 
 def note_store_leg(tmp: Path) -> None:
-    """Retired stubs -> `.note` files: Python, Java and an `@code/` file, with literal file text, the reader's map and `query --all` on the store."""
-    print("\nnote store: migrate-store from the retired stub tree")
+    """The `.note` store: Python, Java and an `@code/` file, with literal file text, the reader's map and `query --all` on the store."""
+    print("\nnote store: writer, reader, query")
     N = "notes.py"
     proj, code = tmp / "ns-proj", tmp / "ns-code"
     (proj / "docs" / PRIVATE).mkdir(parents=True)
     (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
     git_repo(code)
     hub = proj / "docs" / NOTES
-    for path, text in ((proj / "scripts" / "tool.py", STORE_PY), (code / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING),
-                       (hub / "scripts" / "tool.pyi", STORE_PYI), (hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING_STUB),
-                       (hub / "src" / "main" / "java" / "host" / "Host.java", STORE_HOST_STUB)):
+    for path, text in ((proj / "scripts" / "tool.py", STORE_PY), (code / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING)):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    stubs = sorted(p for p in hub.rglob("*") if p.suffix in (".pyi", ".java"))
-    before = [p.read_bytes() for p in stubs]
     store = [hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java.note", hub / "scripts" / "tool.py.note", hub / "src" / "main" / "java" / "host" / "Host.java.note"]
-    check("before migration no command sees a stub's notes", tool(N, "query", "--all", cwd=proj).stdout == "no notes\n")
-
-    dry = tool(N, "migrate-store", cwd=proj)
-    listing = (f"docs/{NOTES}/@code/src/main/java/demo/Thing.java.note  (3 notes)\n    Thing.run\n    Thing.stop\n    Thing.max\n"
-               f"docs/{NOTES}/scripts/tool.py.note  (3 notes)\n    <module>\n    second\n    first\n"
-               f"docs/{NOTES}/src/main/java/host/Host.java.note  (1 notes)\n    Host.go\n"
-               "\n7 notes in 3 files from 3 stubs; 0 other .note file(s) kept\nread-only; pass --write to write the .note files\n")
-    check("migrate-store lists symbols per file, in source order", dry.stdout == listing, dry.stdout + dry.stderr)
-    check("the dry run writes nothing", not list(hub.rglob("*.note")))
-    planned = tool(N, "migrate-store", "--json", cwd=proj)
-    check("--json is the plan as {note key: text}", planned.returncode == 0 and json.loads(planned.stdout or "null") == STORE_NOTES, planned.stdout + planned.stderr)
-
-    migrated = tool(N, "migrate-store", "--write", cwd=proj)
+    writer = tmp / "ns-writer.py"
+    writer.write_text(STORE_WRITER, encoding="utf-8")
+    wrote = bounded(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / N), "python", str(writer), str(TOOLS)], proj, stdin=json.dumps(STORE_NOTES))
     expected = [b"## Thing.run\nrun trap\n\\## not a heading\n\\\\## already escaped\n\n## Thing.stop\nstop trap\n\n## Thing.max\nretry bound\n",
                 b"## <module>\nmodule trap: cold start 3 s\n\n## second\nsecond trap\n\n## first\nfirst trap\n\\## not a heading\n",
                 b"## Host.go\nhost trap\n"]
     got = [p.read_bytes() if p.is_file() else None for p in store]
-    check("--write writes one .note per annotated file, text literal", migrated.returncode == 0 and got == expected, f"{got}\n{migrated.stdout}{migrated.stderr}")
-    check("the stubs are left as they were", [p.read_bytes() for p in stubs] == before and len(stubs) == 3)
+    check("one .note per annotated file, symbols in source order, text literal", wrote.returncode == 0 and got == expected, f"{got}\n{wrote.stdout}{wrote.stderr}")
 
     reader = tmp / "ns-reader.py"
     reader.write_text(STORE_READER, encoding="utf-8")
@@ -1054,24 +1042,11 @@ def note_store_leg(tmp: Path) -> None:
     stale = tool(N, "stale", cwd=proj).stdout
     check("the source-less file reads STRANDED", "STRANDED src/main/java/host/Host.java" in stale, stale)
 
-    print("\nnote store: refusals and reruns")
+    print("\nnote store: refusals")
     for bad, message in (("## Host.go\na\n\n## Host.go\nb\n", "appears twice"), ("stray\n## Host.go\na\n", "before the first")):
         store[2].write_text(bad, encoding="utf-8")
         broken = read_store()
         check(f"a .note with a heading error is refused ({message})", broken.returncode != 0 and message in broken.stderr, broken.stdout + broken.stderr)
-    store[2].write_bytes(expected[2])
-    again = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a rerun changes nothing", again.returncode == 0 and [p.read_bytes() for p in store] == expected, again.stdout + again.stderr)
-    # A user who updated and ran `extract` before the migration: the .note file it started is merged, never overwritten.
-    store[1].write_bytes(expected[1] + b"\n## first.extra\nwritten after the update\n")
-    (hub / "scripts" / "tool.pyi").unlink()
-    kept = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a .note no stub feeds is kept as it is", kept.returncode == 0 and "1 other .note file(s) kept" in kept.stdout
-          and store[1].read_bytes() == expected[1] + b"\n## first.extra\nwritten after the update\n", kept.stdout + kept.stderr)
-    store[0].write_bytes(expected[0].replace(b"stop trap", b"stop trap, edited after the update"))
-    clash = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a name stub and .note hold with different text is refused, store untouched", clash.returncode != 0 and "Thing.java#Thing.stop differ" in clash.stderr
-          and b"edited after the update" in store[0].read_bytes(), clash.stdout + clash.stderr)
 
 
 def docs_move_leg(tmp: Path) -> None:

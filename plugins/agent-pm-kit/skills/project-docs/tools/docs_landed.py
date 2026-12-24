@@ -4,9 +4,9 @@
 # ///
 """List code-repo commits since a date that may have landed one doc item, ranked.
 
-For the migration step that turns old notes into items: a note's state can be stale against the code (work merged after the note's last line),
+An item's recorded state can be stale against the code (work merged after its last state row),
 and a landing made outside the PM leaves no ledger row, so `docs_state.py show` cannot see it. This lists candidates; the agent judges each one
-and records a real landing (`docs_state.py rec` `commits`) or a corrected `State:` line. Nothing is matched by meaning, only by names and words.
+and records a real landing (`docs_state.py rec` `commits`) or a corrected item state (`state`). Nothing is matched by meaning, only by names and words.
 Recall is not promised: a rebased landing whose branch is gone and whose message names nothing of the section stays invisible.
 
 ITEM = `<doc>#<id>`, doc docs-relative (`.agent/plan/x.md`) or bare (`plan/x.md`, read under `.agent/`). Taken from its section (heading to the
