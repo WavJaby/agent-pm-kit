@@ -31,13 +31,15 @@ export type Landed = { landed: Record<string, string>; unchanged: string[] };
 class UsageError extends Error {}
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-const run = (dir: string, args: string[]) => spawnSync("git", args, { cwd: dir, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
+const run = (dir: string, args: string[], input?: string) => spawnSync("git", args, { cwd: dir, input, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
 
-function git(dir: string, ...args: string[]): string {
-  const r = run(dir, args);
+function gitInput(dir: string, input: string | undefined, ...args: string[]): string {
+  const r = run(dir, args, input);
   if (r.status === 0) return r.stdout.trimEnd();
   throw r.error ?? new Error(`git ${args.join(" ")} (in ${dir}): ${(r.stderr || r.stdout).trim() || `exit ${r.status}`}`);
 }
+
+const git = (dir: string, ...args: string[]): string => gitInput(dir, undefined, ...args);
 
 const succeeds = (dir: string, ...args: string[]): boolean => run(dir, args).status === 0;
 const branchExists = (repo: string, branch: string): boolean => succeeds(repo, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`);
@@ -174,6 +176,27 @@ function copyIncluded(main: string, wt: string): void {
   }
 }
 
+// The corpus member's checkout: everything but the paper e-prints (DOCS_TABLE.PAPER_SOURCE, member-relative), up to 89 % of a corpus's bytes;
+// project-docs' paper tools check one out on demand (_project.materialize). Non-cone: cone mode names directories, not `*/source/` under each paper.
+export const SPARSE_MEMBER = ["/*", `!/${path.posix.relative(DOCS_TABLE.PRIVATE, DOCS_TABLE.PAPER_SOURCE)}`];
+
+// `git worktree add ...add` in repo, then added() (the branch exists from here); sparse: --no-checkout, the sparse patterns, then the checkout of branch.
+// A sparse step that fails removes the member at once: left with --no-checkout it has no index, so status lists every file as deleted,
+// removeSet refuses it as dirty and a rerun takes it as made (isMember).
+function addMember(repo: string, dir: string, branch: string, sparse: boolean, added: () => void, ...add: string[]): void {
+  git(repo, "worktree", "add", ...(sparse ? ["--no-checkout"] : []), ...add);
+  added();
+  if (!sparse) return;
+  try {
+    gitInput(dir, SPARSE_MEMBER.join("\n") + "\n", "sparse-checkout", "set", "--no-cone", "--stdin");
+    git(dir, "checkout", "-q", branch);
+  } catch (e) {
+    try { git(repo, "worktree", "remove", "--force", dir); }
+    catch (cleanup) { throw new Error(`${message(e)}; removing ${dir} failed: ${message(cleanup)}`); }
+    throw e;
+  }
+}
+
 // project: any dir of the project (main, a set, a member); the set goes under its main checkout, so sets never nest.
 export function create(project: string, id: string, from?: string): string {
   if (!ID_RE.test(id)) throw new UsageError(`not a set id (letters, digits, . _ -): ${id}`);
@@ -204,11 +227,9 @@ export function create(project: string, id: string, from?: string): string {
         if (isMember(dir, repo)) continue;
         // tracked ignore rules only reach a worktree once committed: unignored, the outer's `add -A` would record the member as a gitlink
         if (!succeeds(wt, "check-ignore", "-q", `${p}/`)) throw new Error(`${p}/ is not ignored in the set: commit the ignore rule first`);
-        if (!fresh && branchExists(repo, id)) git(repo, "worktree", "add", dir, id);
-        else {
-          git(repo, "worktree", "add", "-b", id, dir, privateDefault(repo));
-          made.push(repo);
-        }
+        const sparse = isPrivateRepo(p);
+        if (!fresh && branchExists(repo, id)) addMember(repo, dir, id, sparse, () => {}, dir, id);
+        else addMember(repo, dir, id, sparse, () => made.push(repo), "-b", id, dir, privateDefault(repo));
         rulesAdded ||= RULE_REPOS.includes(p);
       }
       if (rulesAdded) projectRules(wt, repos);
@@ -225,9 +246,15 @@ export function create(project: string, id: string, from?: string): string {
   });
 }
 
+// --sparse: a file present under a path the sparse patterns leave out (a fetched or checked-out paper source) is staged too; without it `add -A` fails
+// on a new one and skips a changed one silently. Absent left-out files stay unstaged (skip-worktree); on a full checkout the flag changes nothing.
 function commitDirty(dir: string, subject: string): void {
   if (!dirty(dir)) return;
-  git(dir, "add", "-A");
+  // an empty index under a non-empty HEAD = a checkout stopped half-way (`worktree add --no-checkout`): `add -A` would commit every file as deleted
+  if (git(dir, "ls-files") === "" && run(dir, ["ls-tree", "--name-only", "HEAD"]).stdout.trim() !== "") {
+    throw new Error(`${dir}: the index is empty but HEAD is not (a checkout stopped half-way); committing would delete every file. Run \`git checkout -q HEAD\` there`);
+  }
+  git(dir, "add", "-A", "--sparse");
   git(dir, "commit", "-q", "-m", subject);
 }
 

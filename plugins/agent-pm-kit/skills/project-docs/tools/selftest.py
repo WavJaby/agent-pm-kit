@@ -1125,6 +1125,39 @@ def docs_archive_leg(tmp: Path) -> None:
         check(f"--archive refuses {arg}: {why}", p.returncode != 0 and why in p.stdout + p.stderr and (agent / "report" / "R2.md").is_file(), p.stdout + p.stderr)
 
 
+def sparse_papers_leg(tmp: Path) -> None:
+    """A worktree set's corpus member leaves paper sources out (worktree_set create): paper.py checks one paper out on its first call; docs_move of a paper dir
+    moves its left-out source too (absent, `git rm` would keep it in the index) and rewrites a link into it."""
+    print("\nsparse corpus member: paper.py and docs_move check left-out sources out")
+    root = git_repo(tmp / "sparse-proj")
+    (root / ".gitignore").write_text(f"/docs/{PRIVATE}/\n", encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-qm", "base"], ["branch", "-M", "main"]):
+        run(["git", *args], root, check=True)
+    (root / "docs").mkdir()
+    agent = git_repo(root / "docs" / PRIVATE)
+    for rel, text in {"papers/p1/README.md": "study\n", "papers/p1/source/main.tex": "\\section{Sparse intro}\n",
+                      "papers/p2/README.md": "study\n", "papers/p2/source/a.tex": "\\section{Moved}\n",
+                      "plan/a.md": "See [p2](../papers/p2/source/a.tex).\n"}.items():
+        (agent / rel).parent.mkdir(parents=True, exist_ok=True)
+        (agent / rel).write_text(text, encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-qm", "corpus"]):
+        run(["git", *args], agent, check=True)
+    made = run(["node", str(TOOLS.parents[2] / "tools" / "worktree_set.mjs"), "create", "s1", "--project", str(root)], root)
+    wt = Path(made.stdout.strip().splitlines()[-1]) if made.returncode == 0 else root / "missing"
+    member = wt / "docs" / PRIVATE
+    check("the set's corpus member leaves paper sources out", (member / "papers/p1/README.md").is_file() and not (member / "papers/p1/source").exists(), made.stdout + made.stderr)
+    out = tool("paper.py", "outline", "p1", cwd=wt)
+    check("paper.py outline checks the paper's source out and reads it", out.returncode == 0 and "Sparse intro" in out.stdout and (member / "papers/p1/source/main.tex").is_file(), out.stdout + out.stderr)
+    check("only that paper's source", not (member / "papers/p2/source").exists())
+    mv = tool("docs_move.py", "--write", f"{PRIVATE}/papers/p2:{PRIVATE}/archive/papers/p2", cwd=wt)
+    for args in (["add", "-A", "--sparse"], ["commit", "-qm", "archive p2"]):
+        run(["git", *args], member, check=True)
+    tracked = run(["git", "ls-files", "papers/p2", "archive/papers/p2"], member).stdout.split()
+    check("docs_move of a paper dir moves its left-out source along: nothing stays in the index", tracked == ["archive/papers/p2/README.md", "archive/papers/p2/source/a.tex"], mv.stdout + mv.stderr + repr(tracked))
+    plan = (member / "plan/a.md").read_text(encoding="utf-8")
+    check("a link into the moved source is rewritten", "](../archive/papers/p2/source/a.tex)" in plan, plan)
+
+
 def docs_drift_external_leg(tmp: Path) -> None:
     """A name outside the corpus resolves from a declared external root, root-relative, and from no other place."""
     print("\ndocs_drift: external roots")
@@ -4918,7 +4951,7 @@ def ts_leg(tmp: Path) -> None:
     check("TS missing grammar refuses the run and touches nothing", done.returncode != 0 and "its grammar does not import" in done.stderr and [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before, done.stdout + done.stderr)
 
 
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")

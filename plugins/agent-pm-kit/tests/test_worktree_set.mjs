@@ -129,6 +129,116 @@ test("create: a failure removes what it made and nothing it did not", { timeout:
   assert.equal(git(project, "branch", "--list", "task-2"), "");
 }));
 
+// main's corpus with two fetched papers, committed: the sources a new set's corpus member leaves out
+const withPapers = (put, git, main) => {
+  put("docs/.agent/papers/p1/README.md", "study p1\n");
+  put("docs/.agent/papers/p1/source/main.tex", "\\section{p1}\n");
+  put("docs/.agent/papers/p2/README.md", "study p2\n");
+  put("docs/.agent/papers/p2/source/a.tex", "p2 v1\n");
+  git(main("docs/.agent"), "add", "-A");
+  git(main("docs/.agent"), "commit", "-q", "-m", "papers");
+};
+const sparseOn = (tryGit, dir) => tryGit(dir, "config", "--bool", "core.sparseCheckout").out.trim() === "true";
+const changed = (git, dir) => git(dir, "show", "--name-status", "--format=", "HEAD").split("\n").sort();
+
+test("create: the corpus member leaves paper sources out; commit stages no deletion, a new or changed source; land and remove work; main stays full", { timeout: LIMIT },
+  fixture(({ main, put, git, tryGit, ok, create, head }) => {
+    withPapers(put, git, main);
+    const wt = create("task-1");
+    const member = path.join(wt, "docs/.agent");
+    assert.equal(fs.existsSync(path.join(member, "papers/p1/source")), false);
+    assert.ok(fs.existsSync(path.join(member, "papers/p1/README.md")));
+    assert.match(git(member, "ls-files", "-t", "papers/p1/source/main.tex"), /^S /);
+    assert.equal(git(member, "status", "--porcelain", "--untracked-files=all"), "");
+    assert.equal(sparseOn(tryGit, member), true);
+    for (const dir of [main("docs/.agent"), path.join(wt, ".agents")]) assert.equal(sparseOn(tryGit, dir), false, dir);
+    assert.ok(fs.existsSync(main("docs/.agent/papers/p1/source/main.tex")));
+
+    edit(member, "plan/a.md", "plan v2\n");
+    ok(["commit", wt, "edit"]);
+    assert.deepEqual(changed(git, member), ["M\tplan/a.md"]); // absent sources stay in the tree
+
+    edit(member, "papers/p3/source/new.tex", "fetched in the set\n"); // P3: plain `add -A` leaves it untracked and fails
+    assert.deepEqual(JSON.parse(ok(["commit", wt, "fetch"])).errors, {});
+    assert.deepEqual(changed(git, member), ["A\tpapers/p3/source/new.tex"]);
+
+    git(member, "sparse-checkout", "add", "/papers/p1/source/**"); // what _project.materialize runs
+    edit(member, "papers/p1/source/main.tex", "\\section{p1 edited}\n"); // P5: plain `add -A` drops it silently
+    ok(["commit", wt, "edit source"]);
+    assert.deepEqual(changed(git, member), ["M\tpapers/p1/source/main.tex"]);
+    assert.equal(git(member, "status", "--porcelain", "--untracked-files=all"), "");
+
+    put("docs/.agent/papers/p2/source/a.tex", "p2 v2 by main\n"); // main edits a source the set left out
+    git(main("docs/.agent"), "commit", "-q", "-am", "main edits p2");
+    const out = JSON.parse(ok(["land", wt]));
+    assert.equal(head(main("docs/.agent")), out.landed["docs/.agent"]);
+    assert.equal(head(member), out.landed["docs/.agent"]);
+    assert.equal(fs.existsSync(path.join(member, "papers/p2/source/a.tex")), false);
+    assert.equal(fs.readFileSync(main("docs/.agent/papers/p2/source/a.tex"), "utf8"), "p2 v2 by main\n");
+    assert.equal(fs.readFileSync(main("docs/.agent/papers/p3/source/new.tex"), "utf8"), "fetched in the set\n");
+    assert.equal(git(main("docs/.agent"), "status", "--porcelain"), "");
+
+    ok(["remove", wt]);
+    assert.equal(fs.existsSync(wt), false);
+    assert.equal(sparseOn(tryGit, main("docs/.agent")), false);
+    assert.equal(git(main("docs/.agent"), "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
+  }));
+
+test("commit on a full set (T3, older sets): `add -A --sparse` stages exactly what `add -A` would", { timeout: LIMIT },
+  fixture(({ home, project, main, put, git, ok }) => {
+    withPapers(put, git, main);
+    const wt = path.join(home, ".t3", "worktrees", "proj", "t3-1");
+    git(project, "worktree", "add", "-q", "-b", "t3-1", wt);
+    for (const p of PRIVATE) git(main(p), "worktree", "add", "-q", "-b", "t3-1", path.join(wt, p));
+    const member = path.join(wt, "docs/.agent");
+    edit(member, "plan/a.md", "plan v2\n");
+    edit(member, "papers/p1/source/main.tex", "\\section{edited}\n");
+    edit(member, "papers/p3/source/new.tex", "new\n");
+    fs.rmSync(path.join(member, "papers/p2/source/a.tex"));
+    assert.deepEqual(JSON.parse(ok(["commit", wt, "wip"])).errors, {});
+    assert.deepEqual(changed(git, member), ["A\tpapers/p3/source/new.tex", "D\tpapers/p2/source/a.tex", "M\tpapers/p1/source/main.tex", "M\tplan/a.md"]);
+  }));
+
+test("create: a sparse checkout that fails removes the member and the set; a rerun works", { timeout: LIMIT },
+  fixture(({ project, main, put, git, tryGit, fails, create }) => {
+    withPapers(put, git, main);
+    // a held config lock fails `sparse-checkout set` (it writes extensions.worktreeConfig) after `worktree add --no-checkout`: the member has no index yet.
+    // A failing post-checkout hook would not do: it fails after the checkout filled the index.
+    const lock = main("docs/.agent/.git/config.lock");
+    fs.writeFileSync(lock, "");
+    fails(["create", "task-1"], /sparse-checkout set/);
+    assert.equal(fs.existsSync(path.join(project, ".worktrees", "task-1")), false);
+    for (const dir of [project, main("docs/.agent"), main(".agents")]) {
+      assert.equal(git(dir, "branch", "--list", "task-1"), "", dir);
+      assert.equal(git(dir, "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1, dir);
+    }
+    fs.rmSync(lock);
+    const wt = create("task-1");
+    const member = path.join(wt, "docs/.agent");
+    assert.equal(sparseOn(tryGit, member), true);
+    assert.equal(fs.existsSync(path.join(member, "papers/p1/source")), false);
+    assert.equal(git(member, "status", "--porcelain"), "");
+  }));
+
+test("commit refuses a member whose checkout stopped half-way (empty index): it never records every file as deleted", { timeout: LIMIT },
+  fixture(({ main, git, cli, ok, create, head }) => {
+    const wt = create("task-1");
+    const member = path.join(wt, "docs/.agent");
+    git(main("docs/.agent"), "worktree", "remove", member);
+    git(main("docs/.agent"), "worktree", "add", "-q", "--no-checkout", member, "task-1"); // the state a create killed between its steps leaves
+    const tip = head(member);
+    edit(wt, "code.txt", "v2\n");
+    const r = cli(["commit", wt, "wip"]);
+    assert.equal(r.rc, 1, r.err);
+    assert.match(JSON.parse(r.out).errors["docs/.agent"], /index is empty but HEAD is not/);
+    assert.equal(head(member), tip);
+    assert.equal(git(wt, "log", "-1", "--format=%s"), "wip"); // the others still commit
+    git(member, "checkout", "-q", "HEAD"); // the fix the error names
+    ok(["commit", wt, "wip2"]);
+    assert.equal(head(member), tip);
+    assert.equal(git(member, "status", "--porcelain"), "");
+  }));
+
 test("commit: every dirty checkout in one command; a clean one reports its HEAD", { timeout: LIMIT }, fixture(({ git, ok, create, head }) => {
   const wt = create("task-1");
   const untouched = head(path.join(wt, ".agents"));

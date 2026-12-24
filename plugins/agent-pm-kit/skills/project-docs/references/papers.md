@@ -28,6 +28,8 @@ A literature MCP (Undermind and the like) is a **discovery** layer; it never cha
 
 **A figure's numbers are almost always recoverable locally** (the e-print ships the figure files). Three tiers, cheapest first; stop at the one that answers:
 
+In a worktree set the corpus member leaves every `papers/*/source/` out: a grep over `papers/` finds nothing there and says nothing. Run `paper.py outline <paper>` first (any `paper.py` call checks that paper's source out), or search sources in the main checkout.
+
 ```bash
 grep -rc includegraphics <paper>/source/   # 0 -> figures are inline TikZ/pgfplots
 pdftotext -layout <paper>/source/figs/x.pdf -   # a vector chart's own text layer
