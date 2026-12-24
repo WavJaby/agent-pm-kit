@@ -405,8 +405,7 @@ cases("docs_graph modules and project roots", {
     await r.git("proj", "worktree", "add", "-q", r.at("wt"), "-b", "feat");
     r.put("wt/src/x.py", "");
     for (const cwd of [A, `${A}/plan`, "wt/src"]) has(await r.ok("docs_graph", cwd, "around", "plan/p.md#P2"), "node plan/p.md#P2 section L3-5");
-    const say = (s) => r.put(`.claude/projects/t/${s}.jsonl`, `${JSON.stringify({ type: "user", uuid: "u", promptId: "00000001-0000", promptSource: "sdk", timestamp: "2026-12-02T00:00:00.000Z", message: { role: "user", content: "x" } })}\n`);
-    const recs = await Promise.all([["proj", "aaaaaaaa"], ["wt", "bbbbbbbb"]].map(([cwd, s]) => { say(s); return r.feed("docs_state", cwd, { msgs: { [`${s}.00000001`]: [{ text: `from ${s}` }] } }, "rec"); }));
+    const recs = await Promise.all([["proj", "aaaaaaaa"], ["wt", "bbbbbbbb"]].map(([cwd, s]) => { r.say(s); return r.feed("docs_state", cwd, { msgs: { [`${s}.00000001`]: [{ text: `from ${s}` }] } }, "rec"); }));
     assert.deepEqual(recs.map((p) => p.rc), [0, 0], recs.map((p) => p.all).join("\n"));
     const reqs = r.ledger("proj").filter((x) => x.t === "req");
     assert.deepEqual(reqs.map((x) => x.id), ["req:1", "req:2"]);
