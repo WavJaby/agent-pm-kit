@@ -11,8 +11,8 @@ import { tool } from "./tool.mjs";
 
 export const PRIVATE = "docs/.agent";
 export const NOTES = `${PRIVATE}/hidden-note`;
-// Slowest test alone 11 s (worktree commit gate, 2026-12-25, Windows 11, 20 cpus); ends a hang, no performance gate.
-const LIMIT = loadedMs(11);
+// Slowest test alone 17 s (a shell hook ending in exit, 2026-12-25, Windows 11, 20 cpus); ends a hang, no performance gate.
+const LIMIT = loadedMs(17);
 // A session variable or a hook's git variables would redirect the tools under test.
 const DROPPED = [...AMBIENT, "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"];
 // uv keeps its cache and Pythons under the home on POSIX: a temp home would fetch the grammars again in every test.

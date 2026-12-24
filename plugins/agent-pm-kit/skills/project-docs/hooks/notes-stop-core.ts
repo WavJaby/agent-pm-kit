@@ -846,8 +846,8 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
 }
 
 // Called by notes-stop.mjs: hook event -> one outcome -> one rendered response.
-// `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: selftest
-// compares it with _project.code_files, so "the two walkers agree" is a gate instead of a comment.
+// `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: tests/cli/test_docs_gate.mjs
+// holds it and _project.code_files to one list, so "the two walkers agree" is a gate instead of a comment.
 // Not called at import: a test that imports this module must not wait on stdin.
 export async function main(platform: PlatformName): Promise<void> {
   if (process.argv[2] === "--code-files") {
