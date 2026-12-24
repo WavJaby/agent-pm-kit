@@ -222,28 +222,27 @@ def _members(obj: _Obj) -> dict[str, _Obj]:
     return out
 
 
-def _doc_lines(lines: list[str], first: int, last: int) -> tuple[str, ...]:
+def _lines(text: str) -> list[str]:
+    """Source lines as `ast` numbers them. `str.splitlines` also breaks at a form feed or U+2028, which shifts every line after it."""
+    lines = re.split(r"\r\n|\r|\n", text)
+    return lines if lines[-1] else lines[:-1]
+
+
+def _doc_lines(lines: list[str], doc: ast.Constant) -> tuple[str, ...]:
     """The docstring's source lines with delimiters removed and common indentation dropped, one entry per source line.
 
-    Built from the source rather than from griffe's cleaned value because the two do not line up: cleaning drops a leading blank line, and a marker index into the cleaned text then names the wrong source line.
+    Built from the literal's own span (prefix, code before it and a comment after it are not text), not from the cleaned value: cleaning drops a leading blank line, and a marker index into the cleaned text then names the wrong source line.
     """
-    raw = [lines[i] if i < len(lines) else "" for i in range(first - 1, last)]
-    if not raw:
-        return ()
-    head = raw[0].lstrip()
-    for q in QUOTES:
-        if head.startswith(q):
-            head = head[len(q):]
-            break
+    raw = lines[doc.lineno - 1:doc.end_lineno]
+    raw[-1] = raw[-1].encode()[:doc.end_col_offset].decode()  # end first: a one-line literal is cut on both sides
+    raw[0] = raw[0].encode()[doc.col_offset:].decode()
+    head = raw[0].lstrip("rRuU")
+    head = head[len(next(q for q in QUOTES if head.startswith(q))):]
     tail = raw[-1] if len(raw) > 1 else head
-    for q in QUOTES:
-        if tail.rstrip().endswith(q):
-            tail = tail.rstrip()[: -len(q)]
-            break
+    tail = tail[:-len(next(q for q in QUOTES if tail.endswith(q)))]
     if len(raw) == 1:
         return (tail.strip(),)
-    body = textwrap.dedent("\n".join([*raw[1:-1], tail])).splitlines()
-    return (head.strip(), *body)
+    return (head.strip(), *textwrap.dedent("\n".join([*raw[1:-1], tail])).split("\n"))
 
 
 def _body_lineno(lines: list[str], obj: _Obj) -> int | None:
@@ -267,7 +266,7 @@ class PythonBackend(Backend):
         visitor = _Visitor()
         visitor.visit(ast.parse(text))
         mod = visitor.module
-        lines = text.splitlines()
+        lines = _lines(text.removeprefix("\ufeff"))  # ast columns do not count a BOM
         objs = _members(mod)
         # **The module is a symbol like any other**, and its docstring is a file-level note. Nothing is its own member, so it is added here or a marker written at module scope has no possible owner.
         objs[mod.path] = mod
@@ -276,7 +275,7 @@ class PythonBackend(Backend):
             doc = None
             if obj.doc is not None:
                 first, last = obj.doc.lineno, obj.doc.end_lineno or obj.doc.lineno
-                doc = Doc(inspect.cleandoc(obj.doc.value.rstrip()), first, last, _doc_lines(lines, first, last))
+                doc = Doc(inspect.cleandoc(obj.doc.value.rstrip()), first, last, _doc_lines(lines, obj.doc))
             members = tuple(n for n, m in obj.members.items() if m.kind != _ALIAS) if obj.kind == "module" else ()
             key = MODULE if obj is mod else path.removeprefix(f"{_ROOT}.")
             out[key] = Symbol(key, obj.kind, obj.lineno, obj.endlineno, _body_lineno(lines, obj), doc, members)
@@ -284,7 +283,7 @@ class PythonBackend(Backend):
 
     def strip(self, text: str, cuts: list[Cut]) -> str:
         """Line-based on purpose: re-emitting the human half from the cleaned value would reformat a docstring the author wrote and did not ask to have rewritten."""
-        lines = text.splitlines()
+        lines = _lines(text)
         for cut in sorted(cuts, key=lambda c: -c.first):
             first, last, marker = cut.first, cut.last, cut.marker
             kept = lines[first - 1: marker - 1]
@@ -293,15 +292,14 @@ class PythonBackend(Backend):
             # The trailing declaration block belongs to the *tool*, not to the note, and sits after it. It has to survive the strip -- deleting it would silently undo a tool's `Default:` and leave `tool_inventory.py --check` failing for a reason nothing points at.
             tail = [ln for ln in lines[marker - 1: last - 1] if self.declared.match(ln.strip())]
             opening = kept[0].strip() if kept else ""
-            only_quote = opening in ('"""', "'''") or not kept
+            only_quote = opening.lstrip("rRuU") in ('"""', "'''") or not kept
             if only_quote and not tail:
                 lines[first - 1: last] = []  # the docstring was nothing but the note
                 continue
             if tail:
-                indent = indent_of(kept[0]) if kept else ""
                 if not kept:
-                    kept = [f'{indent}"""']
-                kept += ["", *[indent + t for t in tail]]
+                    kept = [indent_of(lines[first - 1]) + '"""']
+                kept += ["", *tail]  # source lines: they bring their own indentation
             quote = '"""' if '"""' in kept[0] else "'''"
             if kept[-1].rstrip().endswith(quote) and len(kept) > 1:
                 pass  # already closed on its own last line

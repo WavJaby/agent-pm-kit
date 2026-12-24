@@ -21,7 +21,7 @@ _BRACE_OR_DIRECTIVE = re.compile(rb"^[^\S\n]*(?:\#|%:)[ \t]*(\w*)[^\n]*|[{}]|<%|
 
 
 def _is_doc(node: Node | None) -> bool:
-    return node is not None and node.type == "comment" and node.text.startswith(b"/**") and not node.text.startswith(b"/**<")
+    return node is not None and node.type == "comment" and node.text.startswith(b"/**") and not node.text.startswith((b"/**<", b"/**/"))
 
 
 def _nodes(root: Node):
@@ -39,7 +39,7 @@ def _scope(node: Node, guards: tuple[str, ...] = ()):
         if condition is not None and condition.has_error:
             yield node, guards
             return
-        directive = node.children[0].text.decode().removeprefix("#")
+        directive = node.children[0].text.decode().removeprefix("#").strip()  # `#  if`: a key holds no whitespace
         if condition:
             directive += "=" + quote(condition.text.decode(), safe="!&|")
         guards = (*guards, directive)

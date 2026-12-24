@@ -36,7 +36,7 @@ def _text(node: Node) -> str:
 
 
 def _is_doc(node: Node | None) -> bool:
-    return node is not None and node.type == "block_comment" and node.text.startswith(b"/**")
+    return node is not None and node.type == "block_comment" and node.text.startswith(b"/**") and not node.text.startswith(b"/**/")
 
 
 def _doc_of(node: Node) -> Doc | None:
@@ -52,7 +52,7 @@ def _param_types(params: Node | None) -> list[str]:
         if t is None:
             continue
         s = re.sub(r"\s+", "", _text(t))
-        s = re.sub(r"\b[\w$]+\.", "", s)  # java.util.Map -> Map: a dot in a key means nesting
+        s = re.sub(r"[\w$]+\.", "", s)  # java.util.Map -> Map: a dot in a key means nesting
         out.append(s + ("..." if spread else ""))
     return out
 
