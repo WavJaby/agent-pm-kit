@@ -6,12 +6,13 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { Source } from "../files-under.ts";
 import { writeFileAtomic } from "../lockfile.ts";
 import { stateRoot } from "../paths.ts";
 import { isObj, parseJson, update, type Parsed, type Parser } from "./parse.ts";
 
 // Constants, since a bundle has no source file to hash. tests/test_quota_store.mjs holds the hash of the code each one stands for: raise the number with the code.
-export const PARSER_VERSION = 1; // parse*.ts + brief.ts SENDER_LINE
+export const PARSER_VERSION = 1; // parse.ts, platform/{claude,codex}-usage.ts, brief.ts SENDER_LINE
 export const NUMERIC_VERSION = 1; // numeric.ts
 
 export const storeDir = (): string => path.join(stateRoot(), "cache", "quota-report", "v3");
@@ -35,14 +36,24 @@ function write(file: string, value: unknown): void {
   }
 }
 
-/** Parse of one source as it is now: the stored one, extended by the appended bytes, or a new one; written back when it moved. Throws when the source cannot be read. */
-export function parsed<T>(source: string, parser: Parser<T>): T {
-  const { size, mtimeNs } = fs.statSync(source, { bigint: true });
-  const file = entryFile(source), tag = `${parser.name}-${PARSER_VERSION}`, stored = read(file);
+const READS = 64; // entries read at once: bounds open files and the parses held in memory; 87 entries: 0.05 s, one at a time 0.17 s
+
+/** Parse of one listed source: the stored one, extended by the appended bytes, or a new one; written back when it moved. null when the source cannot be read (deleted since the listing). */
+async function parsed<T>({ file: source, size, mtime_ns }: Source, parser: Parser<T>): Promise<T | null> {
+  const file = entryFile(source), tag = `${parser.name}-${PARSER_VERSION}`, stored = parseJson(await fs.promises.readFile(file, "utf8").catch(() => ""));
   const old = stored?.path === source && stored.parser === tag && isObj(stored.data) ? (stored as Parsed<T>) : null;
-  const now = update(source, old, Number(size), String(mtimeNs), parser);
+  let now: Parsed<T>;
+  try { now = update(source, old, size, mtime_ns, parser); } catch (e) { if ((e as NodeJS.ErrnoException).code) return null; throw e; }
   if (now !== old) write(file, { path: source, parser: tag, ...now });
   return now.data;
+}
+
+/** The readable sources with their parses, in the order given. */
+export async function* parses<T>(sources: readonly Source[], parser: Parser<T>): AsyncGenerator<[file: string, data: T], void> {
+  for (let i = 0; i < sources.length; i += READS) {
+    const batch = sources.slice(i, i + READS), got = await Promise.all(batch.map((s) => parsed(s, parser)));
+    for (const [k, data] of got.entries()) if (data !== null) yield [batch[k]!.file, data];
+  }
 }
 
 /** Exact text of plain JSON data; undefined when a number JSON cannot hold (NaN, Infinity) sits in it. */

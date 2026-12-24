@@ -177,12 +177,13 @@ function sameUsage(u, want, what) {
   assert.ok(want.recs.length > 0, what);
   assert.deepEqual(recsOf(u), want.recs, what);
   assert.deepEqual(u.left, want.left, what);
+  assert.equal(u.unread, null, what);
   assert.deepEqual(Object.fromEntries(u.sessions), want.sess, what);
 }
 
-test("usage: records, sessions and accounts, whole and since", () => {
-  for (const round of ["cold", "warm"]) for (const s of [0, T]) sameUsage(q.claudeUsage(s), py.usage[s], `claude ${round} ${s}`);
-  for (const round of ["cold", "warm"]) for (const s of [0, T + 6]) sameUsage(q.codexUsage(s), py.codex[s], `codex ${round} ${s}`);
+test("usage: records, sessions and accounts, whole and since", async () => {
+  for (const round of ["cold", "warm"]) for (const s of [0, T]) sameUsage(await q.claudeUsage(s), py.usage[s], `claude ${round} ${s}`);
+  for (const round of ["cold", "warm"]) for (const s of [0, T + 6]) sameUsage(await q.codexUsage(s), py.codex[s], `codex ${round} ${s}`);
   sameUsage(q.t3Usage(), py.t3, "t3");
 });
 
@@ -194,15 +195,15 @@ test("usage log: meters, latest reading, spans, plans", () => {
   assert.deepEqual(Object.fromEntries([...q.byPlan([...rows, ...q.loadMeters(0, "codex"), ...q.loadMeters(0, "antigravity")], q.policies())].map(([k, v]) => [k, v.length])), py.plans);
 });
 
-test("intervals and token buckets", () => {
+test("intervals and token buckets", async () => {
   let i = 0;
   for (const p of ["claude", "codex"]) for (const o of [{}, { quota: "7d", window: 7200 }, { clock: true }]) {
-    const got = q.intervalsByAcct(q.loadMeters(0, p), q.spendBuckets(q.loadUsage(0, p).recs), o), want = py.intervals[i++];
+    const got = q.intervalsByAcct(q.loadMeters(0, p), q.spendBuckets((await q.loadUsage(0, p)).recs), o), want = py.intervals[i++];
     close(Object.fromEntries(got.by), want.by, 1e-12, `${p} ${JSON.stringify(o)}`);
     assert.deepEqual(got.skipped.map((s) => [s.t0, s.t1, s.why, s.acct]), want.skipped);
     assert.ok(Object.values(want.by).flat().length > 5 && want.skipped.length > 0);
   }
-  close([...q.tokenBuckets(q.claudeUsage().recs)].flatMap(([a, b]) => [...b].flatMap(([m, x]) => Object.entries(x).map(([k, v]) => [a, m, k, v]))), py.tokens, 1e-12);
+  close([...q.tokenBuckets((await q.claudeUsage()).recs)].flatMap(([a, b]) => [...b].flatMap(([m, x]) => Object.entries(x).map(([k, v]) => [a, m, k, v]))), py.tokens, 1e-12);
 });
 
 test("bank plans", () => {

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Codex rollout -> spend and session of one file (rolloutParser, through store.ts) and the newest rate or context reading (backward scan).
+// Codex rollout -> spend and session of one file (rolloutParser, through lib/quota/store.ts) and the newest rate or context reading (backward scan).
 // Source: $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl and flat $CODEX_HOME/archived_sessions/rollout-*.jsonl (T3 moves ended delegated threads there); the .zst copies of older sessions are not read.
 // Spend: a token_usage_record is one response; its model is turn_context.payload.model of the same file, joined by turn_id when read (rolloutSpend), so a response before its turn_context still finds it.
 // Windows are keyed by window_minutes, never by slot name: primary held 5 h in some periods and 7 d in others.
 // Tokens: input = input_tokens - cached_input_tokens, cache_read = cached_input_tokens, output (reasoning is inside it); cache writes stay 0 (no billing rule known).
-import fs from "node:fs";
 import path from "node:path";
 import { SENDER_LINE } from "../brief.ts";
+import { filesUnder, type Source } from "../files-under.ts";
 import { linesBackward } from "../lines-backward.ts";
-import { cut, epoch, isObj, parseJson, type Parser, type Tokens } from "./parse.ts";
+import { cut, epoch, isObj, parseJson, type Parser, type Tokens } from "../quota/parse.ts";
 
 export const CODEX_LIMIT_ID = "codex"; // other ids, e.g. "premium", are another meter
 export type QuotaKey = "5h" | "7d";
@@ -83,19 +83,8 @@ export const rolloutSpend = ({ usage, models }: Rollout): RolloutSpend[] =>
 const ROLLOUT_DIRS = ["sessions", "archived_sessions"];
 
 /** Plain rollout files under root, sorted by path; [] when missing. */
-export function rolloutPaths(root: string): string[] {
-  const out: string[] = [];
-  const walk = (dir: string): void => {
-    let items: fs.Dirent[];
-    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of items) {
-      if (e.isDirectory()) walk(path.join(dir, e.name));
-      else if (e.name.startsWith("rollout-") && e.name.endsWith(".jsonl")) out.push(path.join(dir, e.name));
-    }
-  };
-  for (const d of ROLLOUT_DIRS) walk(path.join(root, d));
-  return out.sort();
-}
+export const rollouts = async (root: string): Promise<Source[]> =>
+  (await Promise.all(ROLLOUT_DIRS.map((d) => filesUnder(path.join(root, d), (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"))))).flat().sort((a, b) => (a.file < b.file ? -1 : 1));
 
 export type Windows = Partial<Record<QuotaKey, [used: number | null, reset: number | null]>>;
 
@@ -121,9 +110,9 @@ function readingOf(d: any): Reading | null {
 }
 
 /** Newest codex reading under root, or null (passive source: no network, no model call). Newest mtime first; a file holds no reading newer than its mtime, so the scan stops at the first file older than the best reading. */
-export function latestReading(root: string): Reading | null {
+export async function latestReading(root: string): Promise<Reading | null> {
   let best: Reading | null = null;
-  const files = rolloutPaths(root).map((file) => ({ file, mtime: fs.statSync(file).mtimeMs / 1000 })).sort((a, b) => b.mtime - a.mtime);
+  const files = (await rollouts(root)).sort((a, b) => b.mtime - a.mtime);
   for (const { file, mtime } of files) {
     if (best && mtime < best.t) break;
     for (const { line } of linesBackward(file)) {

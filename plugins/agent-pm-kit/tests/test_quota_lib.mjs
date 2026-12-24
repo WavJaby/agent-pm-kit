@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { linesBackward } from "../lib/lines-backward.ts";
 import * as q from "../lib/quota/lib.ts";
-import { contextOf, latestReading } from "../lib/quota/parse-codex.ts";
+import { contextOf, latestReading } from "../lib/platform/codex-usage.ts";
 import { epoch } from "../lib/quota/parse.ts";
 import { lib } from "./harness.mjs";
 
@@ -122,7 +122,7 @@ test("intervals: stretches and clock hours, spend by minute, what gave none", ()
   assert.deepEqual(q.splitPriced(s.by.get("a"), recs), { kept: [s.by.get("a")[1]], left: [s.by.get("a")[0]] });
 });
 
-test("codex: guardian and probe sessions keep their $ and are no workers; the newest reading and context", () => withDir((d) => {
+test("codex: guardian and probe sessions keep their $ and are no workers; the newest reading and context", () => withDir(async (d) => {
   const home = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   Object.assign(process.env, { HOME: d, USERPROFILE: d });
   try {
@@ -141,16 +141,31 @@ test("codex: guardian and probe sessions keep their $ and are no workers; the ne
       write("rollout-s.jsonl", { id: "s", source: { subagent: {} }, parent_thread_id: "w", cwd: "/w/p" }, "Task: sub\nKind: review\n"),
       write("rollout-w.jsonl", { id: "w", cwd: "/w/p/" }, `${sender}Task: real\nPhase: plan\n`, [limits("codex", 11), limits("codex", 12), limits("premium", 99)]),
     ];
-    const { recs, sessions } = q.codexUsage(0, { root: d, auth: null });
+    const { recs, sessions } = await q.codexUsage(0, { root: d, auth: null });
     assert.deepEqual(recs.map((r) => r.usd), [0.01, 0.01, 0.01, 0.01]);
     assert.deepEqual(files.map((f) => { const s = sessions.get(f); return [s.scope, s.child, s.delegated, s.task, s.phase, s.task_kind, s.project]; }), [
       ["guardian", false, false, null, null, null, "p"], ["probe", false, false, null, null, null, "repo"], ["subagent", true, false, "sub", null, "review", "p"], ["delegated", false, true, "real", "plan", null, "p"]]);
-    assert.deepEqual(latestReading(d), { t: T + 12, windows: { "7d": [12, 5] } });
+    assert.deepEqual(await latestReading(d), { t: T + 12, windows: { "7d": [12, 5] } });
     assert.deepEqual(contextOf(files[3]), { t: T + 99, tokens: 99, window: 400, model: "gpt-6-luna" });
     assert.equal(contextOf(files[0]), null);
   } finally {
     for (const [k, v] of Object.entries(home)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
+}));
+
+test("antigravity usage on a Node without node:sqlite: no rows and one reason, no throw; nothing to read is no reason", () => withDir((d) => {
+  const db = path.join(d, "statev2.sqlite"), real = process.getBuiltinModule;
+  try {
+    for (const without of [undefined, () => undefined]) { // before 22.3; 22.3 to 22.12
+      process.getBuiltinModule = without;
+      fs.rmSync(db, { force: true });
+      assert.equal(q.t3Usage(0, { db }).unread, null);
+      fs.writeFileSync(db, "");
+      const { recs, sessions, left, unread } = q.t3Usage(0, { db });
+      assert.deepEqual([recs, sessions.size, left], [[], 0, {}]);
+      assert.equal(unread, `T3 usage not read: needs Node 22.13 or newer (node:sqlite), this is ${process.versions.node}`);
+    }
+  } finally { process.getBuiltinModule = real; }
 }));
 
 test("times: ISO with zone, a bare date is local", () => {

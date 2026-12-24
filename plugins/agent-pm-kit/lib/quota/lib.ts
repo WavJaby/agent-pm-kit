@@ -9,17 +9,19 @@ import path from "node:path";
 import { candidates } from "../account-core.ts";
 import { KIND_LINE, TASK_LINE } from "../brief.ts";
 import { live } from "../config.ts";
+import { filesUnder } from "../files-under.ts";
 import { linesBackward } from "../lines-backward.ts";
 import { accountsFile, home, stateRoot, usageLog } from "../paths.ts";
 import { QUOTA_GROUPS, quotaGroup } from "../platform/antigravity.ts";
+import { transcriptParser } from "../platform/claude-usage.ts";
 import { CODEX_ACCT, configDir as codexHome } from "../platform/codex.ts";
+import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
 import { T3_DELEGATED_PREFIX, isBrief, stripSenderHeader } from "../sticky.ts";
 import * as numeric from "./numeric.ts";
 import type { Interval } from "./numeric.ts";
-import { TOKEN_TYPES, cost, isObj, parseJson, transcriptParser, type Tokens } from "./parse.ts";
-import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutPaths, rolloutSpend, type QuotaKey, type Rollout } from "./parse-codex.ts";
+import { TOKEN_TYPES, cost, isObj, parseJson, type Tokens } from "./parse.ts";
 import { loadTurns } from "./parse-t3.ts";
-import { NUMERIC_VERSION, memo, parsed } from "./store.ts";
+import { NUMERIC_VERSION, memo, parses } from "./store.ts";
 
 export type Platform = "claude" | "codex" | "antigravity";
 export const DEFAULT_PLATFORM: Platform = "claude"; // usage-log rows without a platform field are Claude's (every row written before 2026-11-24)
@@ -340,8 +342,8 @@ export type Tags = { task: string | null; phase: string | null; task_kind: strin
 /** project = remote:<host>/<dir> for an import; child = a sub-agent's file; delegated = a T3 delegated child; prompt = head of the first prompt; acct = acct of the last record; tags of worker sessions only. */
 export type Session = { project: string; machine: string; child: boolean; parent: string | null; title: string | null; prompt: string | null; first: string | null; delegated: boolean; scope: Scope; id: string; acct: string | null } & Tags;
 export type UsageRecord = { t: number; fam: string; path: string; tokens: Tokens; usd: number | null; acct: string | null };
-/** left: turns whose tokens are not complete, by status: never added (antigravity). */
-export type Usage = { recs: UsageRecord[]; sessions: Map<string, Session>; left: Record<string, number> };
+/** left: turns whose tokens are not complete, by status: never added (antigravity). unread: why this host's usage could not be read at all, for the caller to show; null = it was read. */
+export type Usage = { recs: UsageRecord[]; sessions: Map<string, Session>; left: Record<string, number>; unread: string | null };
 
 const T3_ROLE_PREAMBLE = /^Act as the \S+ sub-agent for this task\.\n\n/; // T3 composes a child's first prompt as this preamble (when delegate_task sets a role) + the task text
 const DELEGATED_SHAPE = /^(Act as|You are) (the |an? )?\S*\s*(sub-?agent|child)/i; // Codex only: a rollout has no delegate_task record. Not exact: children that open otherwise are missed, owner prompts that match are misread
@@ -425,33 +427,12 @@ export function usageRoots(first?: string): Root[] {
   return [...out, ...hosts.map((h) => ({ machine: h, dir: path.join(remote, h) }))];
 }
 
-/** *.jsonl under root written at or after since, sorted by path. */
-function jsonlSince(root: string, since: number): string[] {
-  const out: string[] = [], dirs = [root];
-  for (let dir = dirs.pop(); dir !== undefined; dir = dirs.pop()) {
-    let items: fs.Dirent[];
-    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
-    for (const e of items) {
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) dirs.push(p);
-      else if (e.name.endsWith(".jsonl") && (since <= 0 || (fs.statSync(p, { throwIfNoEntry: false })?.mtimeMs ?? -1) / 1000 >= since)) out.push(p);
-    }
-  }
-  return out.sort();
-}
-
-/** Parse of a source through the store; null when it cannot be read (deleted since the listing). */
-function tryParsed<T>(file: string, parser: Parameters<typeof parsed<T>>[1]): T | null {
-  try { return parsed(file, parser); } catch { return null; }
-}
-
 /** Claude usage since a time. A sub-agent file takes its parent session's account. Opens only sources written since then; repeats (resumed transcripts repeat messages) are dropped by (message id, requestId) in path order over all roots, so the result does not depend on the store.
  *  delegated: the session-acct thread, a recorded fact; without a row an exact delegate_task brief seen in another transcript. No prompt-shape rule: an owner prompt that looks like a brief is misread (do not add it back). */
-export function claudeUsage(since = 0, { roots = usageRoots(), resolve = accountMap().resolve, threads = sessionThreads() }: { roots?: Root[]; resolve?: Resolve; threads?: Map<string, string> } = {}): Usage {
+export async function claudeUsage(since = 0, { roots = usageRoots(), resolve = accountMap().resolve, threads = sessionThreads() }: { roots?: Root[]; resolve?: Resolve; threads?: Map<string, string> } = {}): Promise<Usage> {
   const recs: UsageRecord[] = [], sessions = new Map<string, Session>(), seen = new Set<string>(), uses = new Map<string, string>(), results = new Map<string, string>();
-  for (const { machine, dir } of roots) for (const file of jsonlSince(dir, since)) {
-    const e = tryParsed(file, transcriptParser);
-    if (!e) continue;
+  const listed = await Promise.all(roots.map(({ dir }) => filesUnder(dir, (name) => name.endsWith(".jsonl"))));
+  for (const [i, { machine, dir }] of roots.entries()) for await (const [file, e] of parses(listed[i]!.filter((s) => s.mtime >= since), transcriptParser)) {
     const rel = path.relative(dir, file).split(path.sep), child = rel.includes("subagents"), id = path.basename(file, ".jsonl"), parent = child ? (rel[1] ?? null) : null;
     const s: Session = { project: machine === LOCAL ? rel[0]! : `remote:${machine}/${rel[0]}`, machine, child, parent, title: e.custom_title ?? e.summary, prompt: e.prompt, first: e.first, delegated: false, scope: "main", id, acct: null, ...NO_TASK };
     for (const [k, v] of Object.entries(e.uses)) uses.set(k, v);
@@ -477,7 +458,7 @@ export function claudeUsage(since = 0, { roots = usageRoots(), resolve = account
     }
     if (isWorkerSession(s)) Object.assign(s, workerTags(s.first));
   }
-  return { recs, sessions, left: {} };
+  return { recs, sessions, left: {}, unread: null };
 }
 
 const PROMPT_CHARS = 160;
@@ -501,12 +482,9 @@ function rolloutScope({ meta }: Rollout): Scope {
 }
 
 /** Codex usage since a time: every response, usd null = unpriced model, 0 = free under the sign-in. Repeats are dropped by response id in path order. Guardian and probe sessions keep their records (totals stay whole) and are no workers. */
-export function codexUsage(since = 0, { root = codexHome(), auth = codexAuthMode(root) }: { root?: string; auth?: string | null } = {}): Usage {
+export async function codexUsage(since = 0, { root = codexHome(), auth = codexAuthMode(root) }: { root?: string; auth?: string | null } = {}): Promise<Usage> {
   const recs: UsageRecord[] = [], sessions = new Map<string, Session>(), seen = new Set<string>();
-  for (const file of rolloutPaths(root)) {
-    if (since > 0 && (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? -1) / 1000 < since) continue;
-    const e = tryParsed(file, rolloutParser);
-    if (!e) continue;
+  for await (const [file, e] of parses((await rollouts(root)).filter((s) => s.mtime >= since), rolloutParser)) {
     for (const { id, t, model, tokens, usd } of rolloutSpend(e)) {
       if (id !== null && seen.has(id)) continue;
       if (id !== null) seen.add(id);
@@ -517,7 +495,7 @@ export function codexUsage(since = 0, { root = codexHome(), auth = codexAuthMode
       sessions.set(file, session(m.id || path.basename(file), review ? "" : m.first, review ? m.thread_source : "", m.project, scope, m.parent));
     }
   }
-  return { recs, sessions, left: {} };
+  return { recs, sessions, left: {}, unread: null };
 }
 
 /** model -> $/MTok in TOKEN_TYPES order; API list price, not a bill; no entry = unpriced. aistudio.google.com/docs/pricing, read 2026-11-24; Gemini caching is implicit only: cache write 0. */
@@ -529,7 +507,7 @@ export const T3_PRICE: Readonly<Record<string, Readonly<Tokens>>> = {
 
 /** Antigravity usage since a time: T3's complete turns, acct = quota group; prices: injected by tests, so no check depends on the shipped table. */
 export function t3Usage(since = 0, { db = path.join(home(), ".t3", "userdata", "statev2.sqlite"), prices = T3_PRICE }: { db?: string; prices?: typeof T3_PRICE } = {}): Usage {
-  const { turns, threads } = loadTurns(db, "antigravity"), out: Usage = { recs: [], sessions: new Map(), left: {} };
+  const { turns, threads, unread } = loadTurns(db, "antigravity"), out: Usage = { recs: [], sessions: new Map(), left: {}, unread };
   for (const x of turns) {
     if (x.t < since) continue;
     if (!x.tokens) { out.left[x.status] = (out.left[x.status] ?? 0) + 1; continue; }
@@ -540,7 +518,8 @@ export function t3Usage(since = 0, { db = path.join(home(), ".t3", "userdata", "
   return out;
 }
 
-export const loadUsage = (since = 0, platform: Platform = DEFAULT_PLATFORM): Usage => (platform === "codex" ? codexUsage(since) : platform === "antigravity" ? t3Usage(since) : claudeUsage(since));
+/** The first read of a host parses every source written since then (24 h: seconds; all: minutes): a hook never waits for it. */
+export const loadUsage = async (since = 0, platform: Platform = DEFAULT_PLATFORM): Promise<Usage> => (platform === "codex" ? codexUsage(since) : platform === "antigravity" ? t3Usage(since) : claudeUsage(since));
 
 // ---- buckets and intervals
 
@@ -563,11 +542,11 @@ export const spendBuckets = (recs: Iterable<UsageRecord>): Buckets => bucket(rec
 /** MTok per token type of one family. */
 export const tokenBuckets = (recs: Iterable<UsageRecord>, fam = "opus"): Buckets => bucket(recs, (r) => (r.fam === fam ? TOKEN_TYPES.map((k, i) => [k, r.tokens[i]! / 1e6] as const) : []));
 
-/** unpriced: {model or NO_TURN: responses left out}. localOnly: this machine's transcripts only. */
-export function loadSpend(since = 0, platform: Platform = DEFAULT_PLATFORM, { localOnly = false }: { localOnly?: boolean } = {}): { spend: Buckets; unpriced: Record<string, number> } {
-  const { recs, sessions } = loadUsage(since, platform), unpriced: Record<string, number> = {};
+/** unpriced: {model or NO_TURN: responses left out}. localOnly: this machine's transcripts only. unread: as in Usage. */
+export async function loadSpend(since = 0, platform: Platform = DEFAULT_PLATFORM, { localOnly = false }: { localOnly?: boolean } = {}): Promise<{ spend: Buckets; unpriced: Record<string, number>; unread: string | null }> {
+  const { recs, sessions, unread } = await loadUsage(since, platform), unpriced: Record<string, number> = {};
   for (const r of recs) if (r.usd === null) unpriced[r.fam] = (unpriced[r.fam] ?? 0) + 1;
-  return { spend: spendBuckets(localOnly ? recs.filter((r) => sessions.get(r.path)!.machine === LOCAL) : recs), unpriced };
+  return { spend: spendBuckets(localOnly ? recs.filter((r) => sessions.get(r.path)!.machine === LOCAL) : recs), unpriced, unread };
 }
 
 export type FreeRule = "exclude" | "include";

@@ -25,12 +25,13 @@ function tokensOf(u: Record<string, any>): Tokens {
   return [u.inputTokens - cached - made, u.outputTokens, cached, made, 0];
 }
 
-/** Turns of one provider instance and the threads they belong to (first = the thread's first user message); none without a database. Throws on a Node without node:sqlite (before 22.13): missing usage must not read as no usage. */
-export function loadTurns(db: string, instance: string): { turns: T3Turn[]; threads: Map<string, T3Thread> } {
+/** Turns of one provider instance and the threads they belong to (first = the thread's first user message); none without a database.
+ *  unread: why a database that is there was not read, null = it was. Node before 22.13 has no node:sqlite: the caller shows the reason, so missing usage never reads as no usage. */
+export function loadTurns(db: string, instance: string): { turns: T3Turn[]; threads: Map<string, T3Thread>; unread: string | null } {
   const threads = new Map<string, T3Thread>();
-  if (!fs.existsSync(db)) return { turns: [], threads };
-  const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite") | undefined;
-  if (!sqlite) throw new Error(`T3 usage needs node:sqlite (Node 22.13 or newer; this is ${process.versions.node})`);
+  if (!fs.existsSync(db)) return { turns: [], threads, unread: null };
+  const sqlite = process.getBuiltinModule?.("node:sqlite") as typeof import("node:sqlite") | undefined; // getBuiltinModule itself: 22.3
+  if (!sqlite) return { turns: [], threads, unread: `T3 usage not read: needs Node 22.13 or newer (node:sqlite), this is ${process.versions.node}` };
   const c = new sqlite.DatabaseSync(db, { readOnly: true });
   try {
     c.exec(`pragma busy_timeout = ${BUSY_MS}`);
@@ -45,7 +46,7 @@ export function loadTurns(db: string, instance: string): { turns: T3Turn[]; thre
       const msg = first.get(thread) as { payload: string } | undefined;
       threads.set(thread, { title: String((title.get(thread) as { title: unknown } | undefined)?.title ?? ""), first: msg ? (JSON.parse(msg.payload).text ?? "") : "" });
     }
-    return { turns: [...turns.values()], threads };
+    return { turns: [...turns.values()], threads, unread: null };
   } finally {
     c.close();
   }
