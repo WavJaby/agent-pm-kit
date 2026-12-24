@@ -453,18 +453,18 @@ def reset_plan(pol, ac, now=None, rows=None, k=None):
     return (b["reset_at"], b) if b else (None, None)
 
 
-BANK_NOISE_PCT = 1  # Claude used7 drop within one window up to this = rounding, not a redeem: every in-window drop in the 2026-12-24 log (130 k rows, 3 accounts) outside a redeem was exactly 1 point; a redeem refills to ~0
+REFILL_NOISE_PCT = 1  # used % drop within one window up to this = rounding, not a refill (refilled): every in-window drop in the 2026-12-24 log (130 k rows, 3 accounts) outside a redeem was exactly 1 point; a redeem refills to ~0
 
 
 def banks_spent(rows, platform):
-    """Redeems seen in rows (the account's, oldest first, all read since the bank read): Claude: used7 falls by > BANK_NOISE_PCT while the 7 d reset stays; Codex: the 7 d reset moves before the old one passed (a redeem restarts the window)."""
+    """Redeems seen in rows (the account's, oldest first, all read since the bank read): Claude: a 7 d refill (refilled); Codex: the 7 d reset moves before the old one passed (a redeem restarts the window)."""
     n = 0
     seen = [r for r in rows if r.get("used7") is not None and r.get("reset") is not None]
     for a, b in zip(seen, seen[1:]):
         if platform == "codex":
             n += not same_window(a["reset"], b["reset"]) and b["t"] < a["reset"] - RESET_JITTER_S
         else:
-            n += same_window(a["reset"], b["reset"]) and b["used7"] < a["used7"] - BANK_NOISE_PCT
+            n += refilled(a, b, "7d")
     return n
 
 
@@ -544,13 +544,13 @@ def end_at_window_reset(entries, latest):
 
 
 def stop_even(pol, ac):
-    """Stop that ends at the even rate: policy_end "even" (tools/config.py --policy stop alone). Readers: stop until policy_until or until the file drops it; quota_status reads it as pace once ahead <= 0."""
+    """Stop that ends at the even rate: policy_end "even" (tools/config.py --policy stop alone). Readers: stop until policy_until or until the sampler drops it from the file (end_at_even_rate)."""
     e = pol.get(ac) or {}
     return e.get("policy") == "stop" and e.get("policy_end") == "even"
 
 
 def end_at_even_rate(entries, latest, now, rows=None):
-    """The one writer of stop's even-rate end (quota_sample --write, with end_at_window_reset). A stop with policy_end "even" -> policy, policy_until, policy_end dropped once used7 <= the even share of its newest reading (even_share, toward reset_at_of when in force: the ahead quota_status prints).
+    """The one writer of stop's even-rate end (quota_sample --write, with end_at_window_reset). A stop with policy_end "even" -> policy, policy_until, policy_end dropped once used7 <= the even share of its newest reading (even_share, toward reset_at_of when in force).
     latest as end_at_window_reset; rows = {budget: bank_rows of its newest reading} for a bank-derived reset_at (k unknown here); no reading or no reset ahead -> kept. -> True when entries changed."""
     changed = False
     for acct in list(entries):
@@ -828,9 +828,27 @@ def append_rows(path, rows):
         os.close(fd)
 
 
-def same_span(r, s, reset):
-    """Samples r, s lie in one quota window of one account (each account is its own series)."""
-    return r.get("acct") == s.get("acct") and same_window(r.get(reset), s.get(reset))
+def refilled(a, b, quota):
+    """Quota refilled between consecutive readings a -> b of one account with the reset time unmoved (a redeemed Claude bank): used % fell by > REFILL_NOISE_PCT. Live rows compare meter5 / meter7: estimates step back at a crossing."""
+    used, reset = QUOTAS[quota]
+    meter = used.replace("used", "meter")
+    u0, u1 = (r[used] if r.get(meter) is None else r[meter] for r in (a, b))
+    return same_window(a.get(reset), b.get(reset)) and u1 < u0 - REFILL_NOISE_PCT
+
+
+def same_span(r, prev, quota):
+    """Reading r continues the span of prev, the reading just before it: one account, one window, no refill between. Within a span used % only rises, so every rate, rise or interval stays inside one."""
+    reset = QUOTAS[quota][1]
+    return r.get("acct") == prev.get("acct") and same_window(r.get(reset), prev.get(reset)) and not refilled(prev, r, quota)
+
+
+def last_span(rows, quota):
+    """One account's readings of quota, oldest first -> the trailing ones in the newest reading's window, from its last refill on; [] -> []."""
+    reset = QUOTAS[quota][1]
+    i = len(rows) - 1
+    while i > 0 and same_window(rows[i - 1].get(reset), rows[-1].get(reset)) and same_span(rows[i], rows[i - 1], quota):
+        i -= 1
+    return rows[max(i, 0):]
 
 
 def _jsonl(path):
@@ -1256,13 +1274,14 @@ def same_window(a, b):
 ALIGN_TOL_S = 90
 
 
-def _clock_hours(rows, by_min, used, reset, skipped):
-    """[HH:00, HH+1:00) local hours (UTC-offset whole hours assumed; true for the zones in use) fully inside one quota window. rows: one account's series."""
+def _clock_hours(rows, by_min, quota, skipped):
+    """[HH:00, HH+1:00) local hours (UTC-offset whole hours assumed; true for the zones in use) fully inside one span (same_span). rows: one account's series."""
+    used = QUOTAS[quota][0]
     segs = []
     for r in rows:
         if r.get(used) is None:
             continue
-        if segs and same_span(r, segs[-1][-1], reset):
+        if segs and same_span(r, segs[-1][-1], quota):
             segs[-1].append(r)
         else:
             segs.append([r])
@@ -1297,8 +1316,8 @@ def _clock_hours(rows, by_min, used, reset, skipped):
 def intervals_by_acct(rows, spend, quota="5h", window=1800, skipped=None, clock=False):
     """-> {acct: list of (t0, t1, {key: value}, delta_used)}: each account's samples are one series (the log interleaves accounts), paired with that account's spend.
     spend: {acct: {(epoch_minute, key): value}} (spend_buckets or token_buckets).
-    skipped: optional list; receives (t0, t1, reason, acct) for stretches shorter than window: cut by a reset, or still open at the last sample.
-    clock: True -> window ignored; intervals are clock hours [HH:00, HH+1:00) clipped to one quota window (_clock_hours); partial hours go to skipped. Fits keep the default (sample-anchored) so their numbers do not move."""
+    skipped: optional list; receives (t0, t1, reason, acct) for stretches shorter than window: cut by a reset or refill, or still open at the last sample.
+    clock: True -> window ignored; intervals are clock hours [HH:00, HH+1:00) clipped to one span (_clock_hours); partial hours go to skipped. Fits keep the default (sample-anchored) so their numbers do not move."""
     series = collections.defaultdict(list)
     for r in rows:
         series[r.get("acct")].append(r)
@@ -1324,12 +1343,12 @@ def _intervals(rows, spend, quota, window, skipped, clock):
     for (m, f), v in spend.items():
         by_min[m][f] = v
     if clock:
-        return _clock_hours(rows, by_min, used, reset, skipped)
+        return _clock_hours(rows, by_min, quota, skipped)
     out, start, prev = [], None, None
     for r in rows:
         if r.get(used) is None:
             continue
-        if start is None or not same_span(r, start, reset):
+        if start is None or not same_window(r.get(reset), start.get(reset)) or not same_span(r, prev, quota):
             if skipped is not None and start is not None and prev is not start:
                 skipped.append((start["t"], prev["t"], "cut by quota reset (< window)"))
             start = prev = r

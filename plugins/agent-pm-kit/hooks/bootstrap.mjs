@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 import {
   NAME,
-  canonPath,
   codexHomes,
   findRoot,
-  home,
   hookError,
   layoutOn,
   mainCheckout,
@@ -19,18 +17,18 @@ import {
 } from "../chunks/chunk-DYIAJA4F.mjs";
 import {
   t3Thread
-} from "../chunks/chunk-C3XP4MKV.mjs";
-import "../chunks/chunk-JETQMNBQ.mjs";
+} from "../chunks/chunk-MAYZ7MST.mjs";
+import "../chunks/chunk-WDTPIMMZ.mjs";
 import "../chunks/chunk-OTSJPZ26.mjs";
-import "../chunks/chunk-36FSY2OO.mjs";
+import "../chunks/chunk-IVBFRSXA.mjs";
 import {
   candidates
-} from "../chunks/chunk-V3Y7YCP5.mjs";
-import "../chunks/chunk-3BAE4A6E.mjs";
+} from "../chunks/chunk-XR26OA2H.mjs";
+import "../chunks/chunk-ZG5CVB4I.mjs";
 import {
   privateRepos
-} from "../chunks/chunk-2KB2SYCY.mjs";
-import "../chunks/chunk-QTTYKJUO.mjs";
+} from "../chunks/chunk-E4OKDTJH.mjs";
+import "../chunks/chunk-R2B6QKOP.mjs";
 import {
   writeFileAtomic
 } from "../chunks/chunk-FABKJUBV.mjs";
@@ -47,8 +45,8 @@ import {
   rulesSha,
   setUnchanged,
   staleCopies
-} from "../chunks/chunk-QXB623HK.mjs";
-import "../chunks/chunk-DNO7AEPH.mjs";
+} from "../chunks/chunk-IUBYV7C3.mjs";
+import "../chunks/chunk-CKPJHG5R.mjs";
 import {
   PM,
   addContext,
@@ -57,7 +55,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-J7JXZZPH.mjs";
+} from "../chunks/chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/bootstrap.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -331,16 +329,6 @@ function syncRules(state, root) {
   return true;
 }
 var PLATFORM_NAME = { antigravity: "Antigravity", codex: "Codex" };
-function t3RulesLacking(instances) {
-  const key = (p) => process.platform === "win32" ? canonPath(p).toLowerCase() : canonPath(p);
-  const want = key(path4.join(home(), ".gemini", "config", "rules"));
-  return instances.filter(({ dir }) => {
-    const cfg = path4.join(dir, "config");
-    if (fs4.existsSync(path4.join(cfg, "rules"))) return false;
-    const { entries: entries2 } = readJson3(path4.join(cfg, "rules.json"));
-    return !(Array.isArray(entries2) && entries2.some((e) => typeof e?.path === "string" && key(e.path) === want));
-  }).map(({ id }) => id);
-}
 function t3HooksLacking(instances) {
   return instances.filter(({ dir }) => {
     const own = readJson3(path4.join(dir, "config", "hooks.json"))?.[NAME];
@@ -353,17 +341,15 @@ function platformNudge(state, root) {
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const mark = path4.join(state, "platform-nudged");
   const details = /* @__PURE__ */ new Set();
-  const t3 = t3AntigravityInstances();
   for (const [p, name] of Object.entries(PLATFORM_NAME)) {
     const rec = done.platforms?.[p];
     if (rec?.choice !== "import") continue;
     if (rec.rules_sha !== shipped && !setUnchanged(root, done)) details.add(`${name}: rules written from an earlier rule set`);
     if (p === "codex" && codexStale(state, done).blocked.length) details.add(`${name}: AGENTS.override.md is missing or not setup's, and its inputs changed`);
-    if (p === "antigravity") for (const id of t3RulesLacking(t3)) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
   }
   const agyHooks = done.platforms?.["antigravity-hooks"];
   if (agyHooks && typeof agyHooks === "object" && Object.keys(agyHooks).length) {
-    for (const id of t3HooksLacking(t3)) details.add(`Antigravity: T3 Code instance ${id.slice(0, 8)} does not have the agent-pm-kit hooks`);
+    for (const id of t3HooksLacking(t3AntigravityInstances())) details.add(`Antigravity: T3 Code instance ${id.slice(0, 8)} does not have the agent-pm-kit hooks`);
   }
   const list = [...details].join("; ");
   const digest = list ? createHash2("sha256").update(list).digest("hex") : "";

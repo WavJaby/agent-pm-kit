@@ -365,10 +365,6 @@ def build_accounts(meters, now, state=None, fits=None, spend=None):
             plan = plan_by_ac[ac]
             k_ent = ((fits or {}).get("k75") or {}).get(plan)
             ra, bank = ql.reset_plan(pol, ac, now, raw_rows, qp.k_value(k_ent))
-            if policy == "stop" and ql.stop_even(pol, ac):
-                lin = ql.even_share(reset7, now, ra)
-                if lin is not None and u7 - lin <= 0:
-                    policy = "pace"
             fc5 = qp.forecast(l_rows, ac, "5h", qp.RATE_S["5h"])
             fc7 = qp.forecast(l_rows, ac, "7d", qp.RATE_S["7d"])
             # r7_24h is in 7d %/h; pace_projection converts it to 5h %/h with k.
@@ -390,7 +386,7 @@ def build_accounts(meters, now, state=None, fits=None, spend=None):
 
 
 def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None, wall=None, spend=None):
-    """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5)}, tables used for their costs)."""
+    """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5, run7_fable)}, tables used for their costs). run7_fable = the Fable dispatches' part of run7, also in % of the whole week, net of the rise of Fable's own meter."""
     spread = fits.get("spread") or rp.DEFAULT_SPREAD
     by_budget = {a["budget"]: a for a in accounts}
     rep_ids = {r["id"] for r in rows if r["type"] == "report" and r.get("id")}
@@ -418,7 +414,6 @@ def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, no
     tables = {kind: rp.build_table(kind, cfg, own, bench, fits, done, offer, extra_cells=extra_cells[kind],
                                    trial_states=trial_states, wall=wall) for kind in extra_cells}
     open_by_ac = collections.defaultdict(list)
-    first_by_ac = {}
     for r, a, t0, cell in open_dispatches:
         table = tables.get(r.get("kind"))
         cell_row = table["by_cell"].get(cell) if table else None
@@ -426,8 +421,7 @@ def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, no
             continue
         c = rp.table_cost(cell_row, a.get("plan"))
         if c["pct7d"] is not None and c["pct5h"] is not None:
-            open_by_ac[a["acct"]].append((c["pct7d"], c["pct5h"]))
-            first_by_ac[a["acct"]] = min(first_by_ac.get(a["acct"], now), t0)
+            open_by_ac[a["acct"]].append((t0, cell[0] == ql.FABLE, (c["pct7d"], c["pct5h"])))
     since = now - qp.RATE_S["7d"]
     out = {}
     for a in accounts:
@@ -435,7 +429,7 @@ def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, no
         disps = open_by_ac.get(ac)
         if not disps:
             continue
-        t0 = first_by_ac[ac]
+        t0 = min(d[0] for d in disps)
         plat = a["platform"]
         plan = a.get("plan")
         ac_rows = [r for r in meters.get(plat, ()) if r.get("acct") == ac]
@@ -445,18 +439,25 @@ def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, no
         ac_spend = None if (plat in ql.WINDOW_PLATFORMS or spend is None) else [r for r in spend.get(plat, ()) if r[5] == ac]
         rise = [0.0, 0.0]
         for i, w in enumerate(("7d", "5h")):
-            used_k, reset_k = ql.QUOTAS[w]
-            series = [r for r in ac_rows if r.get(used_k) is not None]
-            x, y = _latest_at(series, t0), _latest_at(series, now)
-            if x and y:
+            series = [r for r in ac_rows if r["t"] <= now and r.get(ql.QUOTAS[w][0]) is not None]
+            x = _latest_at(series, t0)
+            if x:
                 k_q = k if w == "7d" else 1.0
                 est_now, _ = qp.live_used(series, ac_spend, w5, k_q, est_err, now, quota=w, plat=plat, since=since)
-                if ql.same_window(x.get(reset_k), y.get(reset_k)):
+                if x["t"] >= ql.last_span(series, w)[0]["t"]:
                     est_t0, _ = qp.live_used(series, ac_spend, w5, k_q, est_err, t0, quota=w, plat=plat, since=since)
                     rise[i] = est_now - est_t0
-                else:
+                else:  # reset or refilled since t0: the rise is what the meter shows now
                     rise[i] = est_now
-        out[ac] = rp.running_cost(disps, rise[0], rise[1], spread)
+        run7_fable = 0.0
+        fable = [d for d in disps if d[1]]
+        if fable:
+            series = [r for r in ac_rows if r["t"] <= now and r.get("used7") is not None and ql.fable7(r) is not None]
+            x = _latest_at(series, min(d[0] for d in fable))
+            in_span = x and x["t"] >= ql.last_span(series, "7d")[0]["t"]
+            rise_f = ql.fable7(series[-1]) - (ql.fable7(x) if in_span else 0.0) if x else 0.0
+            run7_fable = rp.running_cost([d[2] for d in fable], rise_f, 0.0, spread)[0]
+        out[ac] = (*rp.running_cost([d[2] for d in disps], rise[0], rise[1], spread), run7_fable)
     return out, tables
 
 
@@ -525,10 +526,10 @@ def run_rank(a, now=None):
             if not rp._acct_matches_cell(account, cell):
                 continue
             cost = rp.table_cost(row, account.get("plan"))
-            run7, run5 = i["running"].get(account["acct"], (0.0, 0.0))
+            run7, run5, run7_fable = i["running"].get(account["acct"], rp.NO_RUN)
             p_info = (row["P"], row["pass_weight"], row["fail_weight"], row["prior"])
             result = rp.eval_cell_on_account(cell, p_info, cost, account, run7, run5, i["fits"].get("spread") or rp.DEFAULT_SPREAD,
-                                             i["now"], uncosted=cost["pct7d"] is None or cost["pct5h"] is None)
+                                             i["now"], uncosted=cost["pct7d"] is None or cost["pct5h"] is None, run7_fable=run7_fable)
             if not result["closed"]:
                 return True
         return False
@@ -555,7 +556,7 @@ def account_rows(state=None, now=None):
     """quota_status: one route_pick.account_row per account with a 7 d reading (kind-free state; open dispatches counted)."""
     i = _inputs(state, now)
     spread = i["fits"].get("spread") or rp.DEFAULT_SPREAD
-    return [rp.account_row(a, *i["running"].get(a["acct"], (0.0, 0.0)), i["now"], spread) for a in i["accounts"]]
+    return [rp.account_row(a, *i["running"].get(a["acct"], rp.NO_RUN)[:2], i["now"], spread) for a in i["accounts"]]
 
 
 def _json_row(r):

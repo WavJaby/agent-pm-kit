@@ -4,6 +4,32 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.1.36] - 2026-12-25
+
+### Added
+- Setup and INSTALL say, before you agree to the `sample` job, that it reads each Claude config dir's OAuth token from `.credentials.json` and sends it to `api.anthropic.com/api/oauth/usage`, at most once an hour per account, to read banked resets; the token is never stored, logged or refreshed, and nothing is redeemed.
+- INSTALL lists the rule modules `code-search-auto`, `code-search-builtin` and `web-research`, and the Codex and Antigravity hooks setup can install.
+
+### Fixed
+- A banked reset redeemed on Claude refills the 7 d window without moving its reset time, and burn rates were measured across the drop (`quota_status` printed `r7 -3.63 %/h`). Rates, %/$ fit intervals, the 7 d / 5 h ratio, live estimates and the running cost of open dispatches now start at the refill, for the 5 h window too; right after one, a rate shows `-` until enough time has passed.
+- `route.py rank` counted a Fable task's cost against Fable's own weekly cap in whole-week units, half its real size. Room is now computed per window in that window's units, with only open Fable dispatches as the cap's running cost, and the tighter window decides room and closing.
+- A `stop` policy without an end is ended at its even rate only by the usage sampler; `route.py` and `quota_status` no longer end it on their own at read time with other inputs.
+- `quota_status.py --help` now says that it updates the transcript cache; it claimed to be read-only.
+- INSTALL's uninstall steps removed the whole `.git/hooks/pre-commit`, which other tools share, and left the Codex and Antigravity hooks calling a deleted launcher. They now run `git_hooks.py --uninstall` per project and `setup.py hooks --platform codex|antigravity --remove` while the plugin is installed, and warn that deleting `~/.agent-pm-kit` deletes your personal memory.
+- INSTALL and the setup skill now name the right place for the reply language (`~/.agent-pm-kit/options.json`, set with `setup.py language <tag>`), worker worktrees (`<main checkout>/.worktrees/<id>`), the ignore line of `docs/.agent` (`.git/info/exclude`) and the linked rules (`~/.agent-pm-kit/rules/shared/`).
+- The README support matrix covers Codex and Antigravity as PM in T3 Code, and marks what is only partly supported.
+- The design-principles and delegation-orchestrator skills point to the rules instead of a CLAUDE.md that does not hold them; the Claude Code binding names how to read a headless worker's context size.
+- The docs check after a turn skipped every directory named `src`, so a broken link or a new section under `docs/.agent/reference/src/` was never reported; it now covers them and skips only paper sources (`papers/*/source/`). An edit of `.agents/AGENTS.md` or `.agents/rules/*.md` now triggers the check too.
+- A docs check that failed to run said nothing. It now gives one notice with the error, logs it once, and runs again after the next document change; on a timeout the whole process tree is ended, so Windows keeps no orphan.
+- `setup.py own-rules scan` of an installed plugin never marked another platform's tool names: it read them from TypeScript sources a release does not carry. The names now live in one data file, `lib/platform/tools.json`, that the hooks and setup both load; a missing table is an error, no longer "no names".
+- Two processes writing `setup.json` at once (a setup step and the `sync` a session start runs) could drop each other's record: every update now reads and writes under one lock.
+- The Stop gate's list of already blocked message keys (`project-state-blocked.json`) is updated under a lock, so parallel sessions no longer lose keys and block twice, and drops sessions whose last block is over 30 days old. The file has a new shape: a session open across the update may be blocked once more for a message it was already blocked on.
+- Setup no longer adds an entry to the `config/rules.json` of T3 Code's Antigravity instances: T3 links each instance's `config/rules` to `~/.gemini/config/rules` itself, so the entry named the same rules a second time. Session start and doctor stop reporting a missing entry; `setup.py compare --platform antigravity` has no `t3` rows.
+- Migration `0.1.36_t3_rules_entry` (global) takes out the entries setup added, after a backup: entries you wrote stay, and a file setup created is deleted when nothing else is in it. Until it has run, `setup.py remove --platform antigravity` refuses, so no entry is left behind without a record.
+
+### Action needed
+None.
+
 ## [0.1.35] - 2026-12-25
 
 ### Added

@@ -18,7 +18,7 @@ import {
   readHookEvent,
   role,
   sticky
-} from "../../../chunks/chunk-J7JXZZPH.mjs";
+} from "../../../chunks/chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-context-core.ts
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";

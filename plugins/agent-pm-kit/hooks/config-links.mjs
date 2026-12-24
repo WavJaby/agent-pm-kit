@@ -15,7 +15,7 @@ import {
   readHookEvent,
   role,
   sticky
-} from "../chunks/chunk-J7JXZZPH.mjs";
+} from "../chunks/chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/config-links.ts
 import { createHash } from "node:crypto";

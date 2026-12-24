@@ -1010,21 +1010,44 @@ function shellFiles(command, base) {
   return [...files];
 }
 
+// plugins/agent-pm-kit/lib/platform/tools.json
+var tools_default = {
+  claude: {
+    "dispatch-native": ["Agent"],
+    "dispatch-t3": ["mcp__t3-code__delegate_task"],
+    "cancel-t3": ["mcp__t3-code__task_cancel"],
+    "pending-t3": ["mcp__t3-code__t3_pending_request"],
+    "send-t3": ["mcp__t3-code__t3_thread_send"],
+    read: ["Read", "Bash", "PowerShell"],
+    edit: ["Edit", "Write", "MultiEdit"]
+  },
+  codex: {
+    "dispatch-native": [],
+    "dispatch-t3": ["mcp__t3_code_direct__delegate_task"],
+    "cancel-t3": ["mcp__t3_code_direct__task_cancel"],
+    "pending-t3": ["mcp__t3_code_direct__t3_pending_request"],
+    "send-t3": ["mcp__t3_code_direct__t3_thread_send"],
+    read: ["Bash"],
+    edit: ["apply_patch"]
+  },
+  antigravity: {
+    "dispatch-native": [],
+    "dispatch-t3": ["mcp_t3-code_delegate_task", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    "cancel-t3": ["mcp_t3-code_task_cancel", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    "pending-t3": ["mcp_t3-code_t3_pending_request", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    "send-t3": ["mcp_t3-code_t3_thread_send", "mcp_t3-code_tool_call", "call_mcp_tool"],
+    read: ["read_file", "run_command"],
+    edit: ["edit_file", "write_file"]
+  }
+};
+
 // plugins/agent-pm-kit/lib/platform/antigravity.ts
 var sessionEnv = PLATFORM_SESSION_ENV.antigravity;
 var sandboxed = true;
 var workerNoteLines = [
   "WSL: run WSL commands as `wsl.exe -d <distro> -e ...` with the sandbox-exit request; read WSL files the same way (`wsl.exe -d <distro> -e cat <linux path>`), never with the file-read tool on a `\\\\wsl.localhost\\` path (it prompts the manager)."
 ];
-var tools = {
-  "dispatch-native": [],
-  "dispatch-t3": ["mcp_t3-code_delegate_task", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  "cancel-t3": ["mcp_t3-code_task_cancel", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  "pending-t3": ["mcp_t3-code_t3_pending_request", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  "send-t3": ["mcp_t3-code_t3_thread_send", "mcp_t3-code_tool_call", "call_mcp_tool"],
-  read: ["read_file", "run_command"],
-  edit: ["edit_file", "write_file"]
-};
+var tools = tools_default.antigravity;
 var T3_TOOL_KIND = {
   delegate_task: "dispatch-t3",
   task_cancel: "cancel-t3",
@@ -1268,16 +1291,7 @@ import fs3 from "node:fs";
 import path4 from "node:path";
 var sessionEnv2 = PLATFORM_SESSION_ENV.claude;
 var sandboxed2 = false;
-var tools2 = {
-  "dispatch-native": ["Agent"],
-  "dispatch-t3": ["mcp__t3-code__delegate_task"],
-  "cancel-t3": ["mcp__t3-code__task_cancel"],
-  "pending-t3": ["mcp__t3-code__t3_pending_request"],
-  "send-t3": ["mcp__t3-code__t3_thread_send"],
-  read: ["Read", "Bash", "PowerShell"],
-  // Bash/PowerShell: literal reads (shellFiles); PowerShell parses Get-Content only
-  edit: ["Edit", "Write", "MultiEdit"]
-};
+var tools2 = tools_default.claude;
 var TOOL_KIND2 = new Map(
   Object.entries(tools2).flatMap(([kind, names]) => names.map((name) => [name, kind]))
 );
@@ -1374,15 +1388,7 @@ import fs4 from "node:fs";
 import path5 from "node:path";
 var sessionEnv3 = PLATFORM_SESSION_ENV.codex;
 var sandboxed3 = true;
-var tools3 = {
-  "dispatch-native": [],
-  "dispatch-t3": ["mcp__t3_code_direct__delegate_task"],
-  "cancel-t3": ["mcp__t3_code_direct__task_cancel"],
-  "pending-t3": ["mcp__t3_code_direct__t3_pending_request"],
-  "send-t3": ["mcp__t3_code_direct__t3_thread_send"],
-  read: ["Bash"],
-  edit: ["apply_patch"]
-};
+var tools3 = tools_default.codex;
 var TOOL_KIND3 = new Map(
   Object.entries(tools3).flatMap(([kind, names]) => names.map((name) => [name, kind]))
 );
@@ -1714,4 +1720,4 @@ export {
   latestAgentDispatches,
   configDir2 as configDir
 };
-//# sourceMappingURL=chunk-J7JXZZPH.mjs.map
+//# sourceMappingURL=chunk-I6JFOMWZ.mjs.map

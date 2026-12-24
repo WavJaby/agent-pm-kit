@@ -16,7 +16,7 @@ import {
 } from "./chunk-HV3TXR3Z.mjs";
 import {
   NOTE_MAX
-} from "./chunk-QXB623HK.mjs";
+} from "./chunk-IUBYV7C3.mjs";
 import {
   WORKER,
   addContext,
@@ -27,7 +27,7 @@ import {
   role,
   sticky,
   stripSenderHeader
-} from "./chunk-J7JXZZPH.mjs";
+} from "./chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/intake.ts
 import { spawnSync } from "node:child_process";
@@ -251,4 +251,4 @@ export {
   intakeBlock,
   main
 };
-//# sourceMappingURL=chunk-IPWBIRTN.mjs.map
+//# sourceMappingURL=chunk-7XMLBT6C.mjs.map

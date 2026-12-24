@@ -21,7 +21,7 @@ import {
   effective,
   family,
   forFamily
-} from "./chunk-36FSY2OO.mjs";
+} from "./chunk-IVBFRSXA.mjs";
 import {
   pluginRoot
 } from "./chunk-A2FJXY6R.mjs";
@@ -34,14 +34,14 @@ import {
   nativeRuleFiles,
   preSplit,
   workerRules
-} from "./chunk-QXB623HK.mjs";
+} from "./chunk-IUBYV7C3.mjs";
 import {
   claudeImported,
   claudePreSplitImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "./chunk-DNO7AEPH.mjs";
+} from "./chunk-CKPJHG5R.mjs";
 import {
   WORKER,
   addContext,
@@ -50,7 +50,7 @@ import {
   replyIsRead,
   role,
   sticky
-} from "./chunk-J7JXZZPH.mjs";
+} from "./chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/session-note.ts
 import { spawnSync } from "node:child_process";
@@ -232,4 +232,4 @@ export {
   workerNote,
   main
 };
-//# sourceMappingURL=chunk-5CYTZMDD.mjs.map
+//# sourceMappingURL=chunk-25K2UUI6.mjs.map

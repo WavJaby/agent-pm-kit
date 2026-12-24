@@ -14,15 +14,15 @@ import {
   configCommand,
   findExecutable,
   harnessStatus
-} from "../../../chunks/chunk-AUZWHKOH.mjs";
-import "../../../chunks/chunk-36FSY2OO.mjs";
-import "../../../chunks/chunk-V3Y7YCP5.mjs";
+} from "../../../chunks/chunk-7RTIV7CG.mjs";
+import "../../../chunks/chunk-IVBFRSXA.mjs";
+import "../../../chunks/chunk-XR26OA2H.mjs";
 import {
   inventory
-} from "../../../chunks/chunk-2KB2SYCY.mjs";
+} from "../../../chunks/chunk-E4OKDTJH.mjs";
 import {
   generate
-} from "../../../chunks/chunk-QTTYKJUO.mjs";
+} from "../../../chunks/chunk-R2B6QKOP.mjs";
 import {
   writeFileAtomic
 } from "../../../chunks/chunk-FABKJUBV.mjs";
@@ -33,14 +33,14 @@ import {
   runBounded,
   toolArgv
 } from "../../../chunks/chunk-HV3TXR3Z.mjs";
-import "../../../chunks/chunk-QXB623HK.mjs";
+import "../../../chunks/chunk-IUBYV7C3.mjs";
 import {
   replyLanguageOf
 } from "../../../chunks/chunk-IDXVFHG2.mjs";
-import "../../../chunks/chunk-DNO7AEPH.mjs";
+import "../../../chunks/chunk-CKPJHG5R.mjs";
 import {
   configDir
-} from "../../../chunks/chunk-J7JXZZPH.mjs";
+} from "../../../chunks/chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
 import fs3 from "node:fs";
@@ -667,36 +667,32 @@ function classifyRulesAntigravity(out, ctx) {
   if (!recorded) return { status: "pass", reason: "not chosen in setup" };
   if (recorded.choice === "skip") return { status: "pass", reason: "declined in setup" };
   const files = Array.isArray(data.files) ? data.files : [];
-  const t3 = Array.isArray(data.t3) ? data.t3 : [];
   const expected = Array.isArray(recorded.rules) && recorded.rules.length ? /* @__PURE__ */ new Set([...recorded.rules.filter((name) => typeof name === "string" && name.startsWith("shared/")).map((name) => name.slice("shared/".length)), "personal"]) : null;
   const fileConflicts = files.filter((row) => row?.status === "conflict");
-  const t3Conflicts = t3.filter((row) => row?.status === "conflict");
-  if (fileConflicts.length || t3Conflicts.length) {
-    const names = [...fileConflicts.map((row) => String(row.rule ?? row.path ?? "unknown")), ...t3Conflicts.map((row) => String(row.path ?? row.dir ?? "t3"))];
+  if (fileConflicts.length) {
+    const names = fileConflicts.map((row) => String(row.rule ?? row.path ?? "unknown"));
     return {
       status: "fail",
       reason: `conflict: ${names.slice(0, 3).join(", ")}`,
-      detail: { fileConflicts: fileConflicts.map((row) => row.path), t3Conflicts: t3Conflicts.map((row) => row.path) },
-      fix: { kind: "report", action: "Move conflicting rule file(s) aside or fix unparseable T3 rules.json, then rerun setup.", owner: "user" }
+      detail: { fileConflicts: fileConflicts.map((row) => row.path) },
+      fix: { kind: "report", action: "Move conflicting rule file(s) aside, then rerun setup.", owner: "user" }
     };
   }
   const ownAbsent = files.filter((row) => row?.status === "absent" && row?.own === true);
   const absentFiles = files.filter((row) => row?.status === "absent" && row?.own !== true && (expected === null || expected.has(String(row.rule ?? ""))));
-  const missingT3 = t3.filter((row) => row?.status === "missing");
-  if (absentFiles.length || ownAbsent.length || missingT3.length) {
+  if (absentFiles.length || ownAbsent.length) {
     const parts = [];
     if (absentFiles.length) parts.push(`absent rule(s): ${absentFiles.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
     if (ownAbsent.length) parts.push(`own rule(s) without import file: ${ownAbsent.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
-    if (missingT3.length) parts.push(`T3 rules.json missing entry (${missingT3.length})`);
     const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "antigravity"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
     return {
       status: "warn",
       reason: parts.join("; "),
-      detail: { absent: absentFiles.map((row) => row.rule), own: ownAbsent.map((row) => row.rule), t3Missing: missingT3.map((row) => row.dir) },
+      detail: { absent: absentFiles.map((row) => row.rule), own: ownAbsent.map((row) => row.rule) },
       fix: { kind: "offer", action, owner: "agent-pm-kit" }
     };
   }
-  return { status: "pass", reason: "Antigravity rules up to date", detail: { files: files.filter((row) => row?.status === "ours").length, t3: t3.length } };
+  return { status: "pass", reason: "Antigravity rules up to date", detail: { files: files.filter((row) => row?.status === "ours").length } };
 }
 var runRulesAntigravity = needsUv(async (ctx) => {
   const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--platform", "antigravity"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });

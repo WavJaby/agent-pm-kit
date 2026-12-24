@@ -13,34 +13,34 @@ import {
   configCommand,
   harnessStatus,
   isHarnessName
-} from "../../../chunks/chunk-AUZWHKOH.mjs";
+} from "../../../chunks/chunk-7RTIV7CG.mjs";
 import {
   workerNote
-} from "../../../chunks/chunk-5CYTZMDD.mjs";
+} from "../../../chunks/chunk-25K2UUI6.mjs";
 import {
   mirrorStateNote
-} from "../../../chunks/chunk-2WUXR4ON.mjs";
+} from "../../../chunks/chunk-Q65WW2XS.mjs";
 import {
   startDetached
 } from "../../../chunks/chunk-DYIAJA4F.mjs";
 import "../../../chunks/chunk-OTSJPZ26.mjs";
 import {
   effective
-} from "../../../chunks/chunk-36FSY2OO.mjs";
+} from "../../../chunks/chunk-IVBFRSXA.mjs";
 import {
   candidates
-} from "../../../chunks/chunk-V3Y7YCP5.mjs";
+} from "../../../chunks/chunk-XR26OA2H.mjs";
 import {
   record
-} from "../../../chunks/chunk-3BAE4A6E.mjs";
+} from "../../../chunks/chunk-ZG5CVB4I.mjs";
 import {
   commit,
   create,
   defaultRef,
   discard,
   heads
-} from "../../../chunks/chunk-2KB2SYCY.mjs";
-import "../../../chunks/chunk-QTTYKJUO.mjs";
+} from "../../../chunks/chunk-E4OKDTJH.mjs";
+import "../../../chunks/chunk-R2B6QKOP.mjs";
 import {
   LOCK_WAIT_MS,
   acquire,
@@ -54,21 +54,21 @@ import {
   ensureTmpExclude,
   intakeBlock,
   seedStateNote
-} from "../../../chunks/chunk-IPWBIRTN.mjs";
+} from "../../../chunks/chunk-7XMLBT6C.mjs";
 import {
   pluginRoot
 } from "../../../chunks/chunk-A2FJXY6R.mjs";
 import {
   killProcessTree
 } from "../../../chunks/chunk-HV3TXR3Z.mjs";
-import "../../../chunks/chunk-QXB623HK.mjs";
-import "../../../chunks/chunk-DNO7AEPH.mjs";
+import "../../../chunks/chunk-IUBYV7C3.mjs";
+import "../../../chunks/chunk-CKPJHG5R.mjs";
 import {
   WORKER,
   ownSession,
   parseBrief,
   sticky
-} from "../../../chunks/chunk-J7JXZZPH.mjs";
+} from "../../../chunks/chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/worker-run.ts
 import { spawn, spawnSync } from "node:child_process";

@@ -12,10 +12,14 @@ import {
 import {
   paceBand,
   resetPromptState
-} from "./chunk-JETQMNBQ.mjs";
+} from "./chunk-WDTPIMMZ.mjs";
 import {
   readLedger
-} from "./chunk-3BAE4A6E.mjs";
+} from "./chunk-ZG5CVB4I.mjs";
+import {
+  locked,
+  writeFileAtomic
+} from "./chunk-FABKJUBV.mjs";
 import {
   pluginRoot
 } from "./chunk-A2FJXY6R.mjs";
@@ -33,7 +37,7 @@ import {
   role,
   sticky,
   transcriptPlatform
-} from "./chunk-J7JXZZPH.mjs";
+} from "./chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/project-state.ts
 import { spawnSync } from "node:child_process";
@@ -50,7 +54,8 @@ function entryPaths(entryUrl) {
 }
 var TOOL_TIMEOUT_MS = 2e4;
 var SESSION_BLOCK_DIFF_LIMIT = 0.7;
-var SESSION_BLOCK_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
+var SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
+var BLOCKED_LOCK_WAIT_MS = 5e3;
 function guidance(paths) {
   return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${uvRun(paths.docsStatePy, "show")}\` and from the session by \`${uvRun(paths.contextUsagePy, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.`;
 }
@@ -68,18 +73,25 @@ function unrecorded(transcript, rows, since) {
   return (transcript?.managerMessages(since) ?? []).filter((m) => !recorded.has(m.key));
 }
 var blockedFile = () => join(stateRoot(), "project-state-blocked.json");
-function firstBlocks(missing) {
-  let seen = [];
-  try {
-    seen = JSON.parse(readFileSync(blockedFile(), "utf8"));
-  } catch {
-  }
-  const fresh = missing.filter((m) => !seen.includes(m.key));
-  if (fresh.length) {
-    mkdirSync(dirname(blockedFile()), { recursive: true });
-    writeFileSync(blockedFile(), JSON.stringify([...seen, ...fresh.map((m) => m.key)]));
-  }
-  return fresh;
+function firstBlocks(session, missing) {
+  if (!missing.length) return missing;
+  const file = blockedFile();
+  mkdirSync(dirname(file), { recursive: true });
+  return locked(`${file}.lock`, () => {
+    let seen = {};
+    try {
+      seen = JSON.parse(readFileSync(file, "utf8")) ?? {};
+    } catch {
+    }
+    const before = seen[session]?.keys ?? [];
+    const fresh = missing.filter((m) => !before.includes(m.key));
+    if (fresh.length) {
+      const now = Date.now();
+      const live = Object.entries(seen).filter(([, s]) => s !== void 0 && now - s.t <= SESSION_RETENTION_MS);
+      writeFileAtomic(file, JSON.stringify({ ...Object.fromEntries(live), [session]: { t: now, keys: [...before, ...fresh.map((m) => m.key)] } }));
+    }
+    return fresh;
+  }, BLOCKED_LOCK_WAIT_MS);
 }
 function blockReason(missing, docsStatePy) {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
@@ -103,7 +115,7 @@ function compactBlock(p, contextUsagePy, env = process.env) {
   if (!m || typeof m.band !== "string" || !BAND_NAME.test(m.band)) return "";
   const { queued, boundary } = p.transcript.compactState(thread);
   if (queued || boundary && boundary.epoch > m.t) return "";
-  if (!firstBlocks([{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
+  if (!firstBlocks(p.sessionId ?? "", [{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
   return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`${uvRun(contextUsagePy, `--extend K --session ${p.sessionId}`)}\` (K in thousand tokens), stating the size and reason.`;
 }
 var askedFile = () => join(stateRoot(), "project-docs-asked.json");
@@ -202,7 +214,7 @@ function cleanSessionBlocks(dir, currentSessionId, now) {
     if (name === `${currentSessionId}.json`) continue;
     const file = join(dir, name);
     try {
-      if (now - statSync(file).mtimeMs > SESSION_BLOCK_RETENTION_MS) unlinkSync(file);
+      if (now - statSync(file).mtimeMs > SESSION_RETENTION_MS) unlinkSync(file);
     } catch {
     }
   }
@@ -229,7 +241,7 @@ function handle(mode, p, paths) {
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
-    const fresh = a ? firstBlocks(unrecorded(p.transcript, a.rows, a.since)) : [];
+    const fresh = a ? firstBlocks(p.sessionId ?? "", unrecorded(p.transcript, a.rows, a.since)) : [];
     const reasons = [compactBlock(p, paths.contextUsagePy), fresh.length ? blockReason(fresh, paths.docsStatePy) : ""].filter(Boolean);
     if (reasons.length) block(p, reasons.join(" "));
     return;
@@ -265,4 +277,4 @@ export {
   t3Thread,
   main
 };
-//# sourceMappingURL=chunk-C3XP4MKV.mjs.map
+//# sourceMappingURL=chunk-MAYZ7MST.mjs.map

@@ -28,8 +28,6 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
   Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<stem>.md per shared_delivered rule (kit rules of shared/ + the user's own shared/ files; `trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/shared/<rule>.md>)`, inlined at load); output agy_bytes = the inlined bytes (reported, never refused);
   plus agent-pm-kit-personal.md importing <state>/personal/index/INDEX.md the same way; a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
-  Each T3 Code instance (~/.t3/userdata/providers/antigravity/<id>/) gets {"path": "<~/.gemini/config/rules>"} in config/rules.json (other entries kept; unparseable = conflict; an instance with its own config/rules/ is left out,
-  t3_own_rules); compare lists each under t3; skip and remove take out only the entry setup added, and delete the file when setup made it and nothing is left.
   Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the shared_delivered rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps per home inputs_sha over what it was generated from (compare: inputs_changed); a changed input -> the bootstrap hook starts sync.
   Import on either platform creates the personal store as Claude's does. --writable-root NAME=yes|no (codex, repeatable; NAME = personal): adds / removes that kit dir in each home's config.toml [sandbox_workspace_write] writable_roots
   (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entries.
@@ -66,7 +64,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 
 Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json (hooks)}, <t3 instance>/config/{rules.json,hooks.json (hooks)}, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--writable-root),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json (hooks)}, <t3 instance>/config/hooks.json (hooks), <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--writable-root),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
@@ -75,6 +73,7 @@ from datetime import datetime
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
 from _paths import BCP47, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, dir_key, state_notes_dir, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
+TOOL_NAMES = os.path.join(PLUGIN_ROOT, "lib", "platform", "tools.json")  # {platform: {kind: [tool name]}}, the one table: the adapters import it too
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
 BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
@@ -89,6 +88,7 @@ RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit -> <state>/rules/sha
 MIGRATION = "0.1.19_rules_dir"
 MODULES_MIGRATION = "0.1.19_rules_modules"
 SPLIT_MIGRATION = "0.1.25_rules_split"
+T3_ENTRY_MIGRATION = "0.1.36_t3_rules_entry"
 TARGETS = ("CLAUDE.md", "settings.json")
 NT = os.name == "nt"
 # config links (section below): one setup shared by several Claude config dirs
@@ -686,21 +686,22 @@ def copy_rules(modules, keep=()):
     Removes only what installed_before names and the set no longer holds (a module no longer chosen, a rule a newer version dropped): any other file is the user's.
     A name in keep whose file exists stays as it is: the user's text. A wanted name whose file is the user's (not installed before, not kept, other bytes) -> SystemExit before any write."""
     want = installed_names(modules)
-    prev = installed_before()
-    theirs = [r for r in want if users_file(r, prev, keep)]
-    if theirs:
-        raise SystemExit(f"{NAME}: {', '.join(theirs)} in {installed_dir()} is your own file under a plugin rule name: rename it, or keep it (apply --keep), then rerun")
-    for rule in want:
-        path = installed_path(rule)
-        if rule not in keep or not os.path.isfile(path):
-            write_if_changed(path, read_bytes(source_file(rule)))
-    for rule in installed_before() - set(want):
-        path = installed_path(rule)
-        if os.path.isfile(path):
-            os.remove(path)
-    rec = setup_record()
-    if rec.get("installed") != want:
-        write_record({**rec, "installed": want})
+
+    def change(rec):  # files + record under one lock: a session start's `sync` rewrites the same copies from the same list
+        prev = recorded_names(rec)
+        theirs = [r for r in want if users_file(r, prev, keep)]
+        if theirs:
+            raise SystemExit(f"{NAME}: {', '.join(theirs)} in {installed_dir()} is your own file under a plugin rule name: rename it, or keep it (apply --keep), then rerun")
+        for rule in want:
+            path = installed_path(rule)
+            if rule not in keep or not os.path.isfile(path):
+                write_if_changed(path, read_bytes(source_file(rule)))
+        for rule in prev - set(want):
+            path = installed_path(rule)
+            if os.path.isfile(path):
+                os.remove(path)
+        return {**rec, "installed": want}
+    update_record(change)
 
 
 def recorded_keep(modules):
@@ -723,8 +724,7 @@ def pick_keep(names, modules):
 
 def save_keep(keep):
     """setup.json "keep" = keep (empty drops it); every other record stays."""
-    rec = {k: v for k, v in setup_record().items() if k != "keep"}
-    write_record({**rec, **({"keep": keep} if keep else {})})
+    update_record(lambda rec: {**{k: v for k, v in rec.items() if k != "keep"}, **({"keep": keep} if keep else {})})
 
 
 def counted_in(name, m, rec):
@@ -775,8 +775,8 @@ def apply(cfg, choice, modules=None, keep=None):
         personal["store_created"] = init_store()
         personal["linked"] = [rules_link(d, "personal") for d in link_rules(dirs, "personal")] if os.path.isdir(link_dir("personal")) else []
     rec = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": installed_names(mods) if choice == "import" else "declined", "modules": mods, "offered": list(manifest()), **({"keep": keep} if keep else {})}
-    others = {k: v for k, v in setup_record().items() if k in ("installed", "settings", "t3", "antigravity", "platforms")}  # the other steps' records outlive a rules choice
-    write_record({**rec, **others})
+    kept_keys = ("installed", "settings", "t3", "antigravity", "platforms")  # the other steps' records outlive a rules choice
+    update_record(lambda cur: {**rec, **{k: v for k, v in cur.items() if k in kept_keys}})
     return {"linked": [rules_link(d) for d in changed], **({"personal": personal} if personal else {}), **rec}
 
 
@@ -977,11 +977,12 @@ def section_sha(body):
 
 
 def adapter_tools(plat):
-    """-> tool names of lib/platform/<plat>.ts "tools" (the one table; no adapter -> none). Plain words (Read, Bash, Agent) out: they read as prose."""
-    src = read_text(os.path.join(PLUGIN_ROOT, "lib", "platform", f"{plat}.ts"))
-    block = re.search(r"export const tools\b[^\n]*=\s*\{(.*?)\n\};", src, re.S)
-    names = [n for arr in re.findall(r"\[([^\]]*)\]", block.group(1) if block else "") for n in re.findall(r'"([^"]+)"', arr)]
-    return {n for n in names if re.search(r"_|[a-z][A-Z]", n)}
+    """-> plat's tool names in TOOL_NAMES. Plain words (Read, Bash, Agent) out: they read as prose. No name left -> SystemExit: an empty set would drop the signal silently."""
+    kinds = read_json(TOOL_NAMES).get(plat) or {}
+    names = {n for arr in kinds.values() for n in arr if re.search(r"_|[a-z][A-Z]", n)}
+    if not names:
+        raise SystemExit(f"{NAME}: no {plat} tool names in {TOOL_NAMES}: missing or damaged plugin file, reinstall the plugin")
+    return names
 
 
 def own_signals():
@@ -1087,17 +1088,18 @@ def platforms_record():
 
 def save_platform(key, value):
     """setup.json "platforms".<key> = value (None drops it); every other record stays."""
-    rec = setup_record()
-    p = dict(rec.get("platforms") or {})
-    if value is None:
-        p.pop(key, None)
-    else:
-        p[key] = value
-    if p:
-        rec["platforms"] = p
-    else:
-        rec.pop("platforms", None)
-    write_record(rec)
+    update_platform(key, lambda _: value)
+
+
+def update_platform(key, change):
+    """setup.json "platforms".<key> = change(its value now, None when absent) under the record lock: a value derived from the recorded one is derived here."""
+    update_record(lambda rec: with_platform(rec, key, change((rec.get("platforms") or {}).get(key))))
+
+
+def with_platform(rec, key, value):
+    """-> rec with "platforms".<key> = value (None drops it)."""
+    p = {k: v for k, v in {**(rec.get("platforms") or {}), key: value}.items() if v is not None}
+    return {k: v for k, v in {**rec, "platforms": p}.items() if k != "platforms" or p}
 
 
 def sha(data):
@@ -1141,7 +1143,7 @@ def agy_plan():
 
 
 def agy_sync(rec):
-    """sync: with Antigravity imported, its import files follow the installed set (written when missing or older, removed when gone); a conflict is left for apply to name. -> written paths."""
+    """sync (caller holds setup.json's lock): with Antigravity imported, its import files follow the installed set (written when missing or older, removed when gone); a conflict is left for apply to name. -> written paths."""
     agy = (rec.get("platforms") or {}).get("antigravity") or {}
     if agy.get("choice") != "import" or not os.path.isdir(gemini_dir()):
         return []
@@ -1149,68 +1151,8 @@ def agy_sync(rec):
     changed = write_set(plan)
     files = {os.path.basename(p): sha(d) for p, d in plan if d is not None}
     if files != agy.get("files"):
-        save_platform("antigravity", {**agy, "files": files})
+        write_record(with_platform(setup_record(), "antigravity", {**agy, "files": files}))
     return changed
-
-
-# T3 Code runs `agy acp --gemini-dir <instance>` and brings no config/rules/ into <instance>; agy also loads the folders <instance>/config/rules.json
-# lists -> one entry there naming ~/.gemini/config/rules. The file is otherwise the user's: only an entry setup added (platforms.antigravity.t3) is ever removed.
-def t3_instances():
-    return sorted(d for d in glob.glob(os.path.join(os.path.expanduser("~"), ".t3", "userdata", "providers", "antigravity", "*")) if os.path.isdir(d))
-
-
-def t3_manifest(inst):
-    return os.path.join(inst, "config", "rules.json")
-
-
-def t3_read(path):
-    """-> (object, indexes of the entries naming the rules dir); absent -> ({}, []); not {"entries": [...]}-shaped JSON -> (None, [])."""
-    raw = read_bytes(path)
-    if raw is None:
-        return {}, []
-    try:
-        obj = json.loads(raw.decode("utf-8-sig"))
-    except ValueError:
-        return None, []
-    if not isinstance(obj, dict) or not isinstance(obj.get("entries", []), list):
-        return None, []
-    me = canon(agy_rules_dir())
-    return obj, [i for i, e in enumerate(obj.get("entries", [])) if isinstance(e, dict) and isinstance(e.get("path"), str) and canon(e["path"]) == me]
-
-
-def t3_status(inst):
-    """-> own_rules (the instance has config/rules/: an entry would load the rules twice) | conflict (unparseable) | present | missing."""
-    if os.path.isdir(os.path.join(inst, "config", "rules")):
-        return "own_rules"
-    obj, mine = t3_read(t3_manifest(inst))
-    return "conflict" if obj is None else "present" if mine else "missing"
-
-
-def t3_plan(on, recorded):
-    """on: every instance gets the entry, but one with its own config/rules/ loses setup's; off: setup's entries go. recorded = {canon(rules.json): {"created": setup made the file}}.
-    -> (write_set plan, the new record, conflicts, instances skipped for their own config/rules/)."""
-    plan, rec, conflicts, skipped = [], dict(recorded), [], []
-    for inst in t3_instances():
-        p = t3_manifest(inst)
-        key, st = canon(p), t3_status(inst)
-        add = on and st != "own_rules"
-        if on and st == "own_rules":
-            skipped.append(inst)
-        if not add and key not in rec:
-            continue
-        obj, mine = t3_read(p)
-        if obj is None:
-            conflicts.append({"path": p, "status": "conflict", "detail": 'not {"entries": [...]} JSON: left unchanged; fix or move it aside, then rerun'})
-        elif add and not mine:
-            rec[key] = {"created": read_bytes(p) is None}
-            obj["entries"] = obj.get("entries", []) + [{"path": os.path.abspath(agy_rules_dir()).replace(os.sep, "/")}]
-            plan.append((p, (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")))
-        elif not add:
-            created = rec.pop(key)["created"]
-            if mine:
-                obj["entries"] = [e for i, e in enumerate(obj["entries"]) if i not in mine]
-                plan.append((p, None if created and obj == {"entries": []} else (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")))
-    return plan, rec, conflicts, skipped
 
 
 def codex_paths(h):
@@ -1272,8 +1214,7 @@ def platform_compare(plat):
         recorded = set((rec.get("files") or {}).values())
         own = set(own_shared())
         files = [{"rule": r, "path": p, "status": agy_status(p, r, recorded), **({"own": True} if r in own else {})} for r, p in agy_paths().items()]
-        t3 = [{"dir": d, "path": t3_manifest(d), "status": t3_status(d)} for d in t3_instances()]
-        return {"present": True, "dir": gemini_dir(), "files": files, **({"t3": t3} if t3 else {}), "older_pm_kit": olds(user_files(plat)),
+        return {"present": True, "dir": gemini_dir(), "files": files, "older_pm_kit": olds(user_files(plat)),
                 "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
     homes = codex_homes()
     if not homes:
@@ -1287,12 +1228,10 @@ def platform_compare(plat):
     return {"present": True, "homes": out, "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
 
 
-def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
-    """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing
-    (antigravity: takes setup's entry out of each T3 instance's config/rules.json again).
+def platform_apply(plat, choice, roots=None, keep=None):
+    """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing.
     keep None = the recorded kept names; a list is recorded (either choice).
     roots (codex import only): {name: bool} for codex_writable_roots; None leaves them.
-    update_t3 (Antigravity import): False leaves the T3 manifests and their ownership as recorded.
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
         return {"present": False}
@@ -1306,12 +1245,10 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
     rec = platforms_record().get(plat) or {}
     if plat == "antigravity":
         if rules is None:
-            plan, t3, conflicts, _ = t3_plan(False, rec.get("t3") or {})
-            changed = write_set(plan)
             if keep is not None:
                 save_keep(kept)
-            save_platform(plat, {**head, "files": rec.get("files") or {}, **({"t3": t3} if t3 else {})})
-            return {"written": changed, **head, **({"conflicts": conflicts} if conflicts else {})}
+            update_platform(plat, lambda cur: {"files": {}, **(cur or {}), **head})  # other keys stay: T3_ENTRY_MIGRATION reads one
+            return {"written": [], **head}
         refuse_agy_path()
         own = set(own_shared())
         inlined = {}  # the text agy will load: the person's own file, a kept kit file, else the shipped one
@@ -1323,24 +1260,21 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
             raise SystemExit(f"{NAME}: over Antigravity's {AGY_MAX} B per-file cap (would be truncated): {', '.join(big)}")
         agy_bytes = sum(os.path.getsize(p) for p in inlined.values())  # reported only (manager decision O3): no token-budget refusal
         plan, conflicts = agy_plan()
-        t3_writes, t3, t3_conflicts, skipped = [], rec.get("t3"), [], []
-        if update_t3:
-            t3_writes, t3, t3_conflicts, skipped = t3_plan(True, t3 or {})
-        if conflicts or t3_conflicts:
-            return {"conflicts": conflicts + t3_conflicts}
+        if conflicts:
+            return {"conflicts": conflicts}
         copy_rules(mods, kept)
         if keep is not None:
             save_keep(kept)
         created = init_store()
-        changed = write_set(plan + t3_writes)
-        t3_record = {"t3": t3} if t3 or (not update_t3 and "t3" in rec) else {}
-        save_platform(plat, {**head, "dir": gemini_dir(), "files": {os.path.basename(p): sha(d) for p, d in plan if d is not None}, **t3_record})
-        return {"written": changed, "store_created": created, "agy_bytes": agy_bytes, **({"t3_own_rules": skipped} if skipped else {}), **head}
+        changed = write_set(plan)
+        files = {os.path.basename(p): sha(d) for p, d in plan if d is not None}
+        update_platform(plat, lambda cur: {**(cur or {}), **head, "dir": gemini_dir(), "files": files})
+        return {"written": changed, "store_created": created, "agy_bytes": agy_bytes, **head}
     homes = codex_homes()
     if rules is None:
         if keep is not None:
             save_keep(kept)
-        save_platform(plat, {**head, "homes": rec.get("homes") or {}})
+        update_platform(plat, lambda cur: {**head, "homes": (cur or {}).get("homes") or {}})
         return {"written": [], **head}
     conflicts = [{"path": codex_paths(h)[1], "status": "conflict", "detail": "AGENTS.override.md not written by setup: never replaced; merge it into AGENTS.md or move it aside, then rerun"}
                  for h in homes if ours_head(codex_paths(h)[1], OVR_HEAD) == "conflict"]
@@ -1394,11 +1328,16 @@ def wr_roots(text):
 def codex_writable_roots(want):
     """want {name of WRITABLE_ROOTS: bool}, a name left out stays as it is. True adds that dir to writable_roots in each Codex home's config.toml (and creates it), recorded per file
     (WR_RECORD); False removes what setup added, never the user's own line. A config that is no TOML, a non-list value or a multi-line array -> conflict, kept. -> {written, conflicts}."""
-    rec = dict(platforms_record().get(WR_RECORD) or {})
     out = {"written": [], "conflicts": []}
     for name, on in want.items():
         if on:
             os.makedirs(WRITABLE_ROOTS[name](), exist_ok=True)
+    update_platform(WR_RECORD, lambda cur: wr_apply(dict(cur or {}), want, out))
+    return out
+
+
+def wr_apply(rec, want, out):
+    """codex_writable_roots' file edits, reported in out. -> the WR_RECORD value after them."""
     for h in codex_homes():
         p = os.path.join(h, "config.toml")
         text = (read_bytes(p) or b"").decode("utf-8-sig")
@@ -1425,8 +1364,7 @@ def codex_writable_roots(want):
             rec.pop(canon(p), None)
         if write_if_changed(p, new.encode("utf-8")):
             out["written"].append(p)
-    save_platform(WR_RECORD, rec or None)
-    return out
+    return rec or None
 
 
 def deny_rules_text():
@@ -1474,19 +1412,17 @@ def platform_remove(plat):
     """Deletes setup's own files of plat (ours only; a conflict is listed as kept); the user's files are never touched. -> {removed, kept}."""
     out = {"removed": [], "kept": []}
     if plat == "antigravity":
-        recorded = set(((platforms_record().get(plat) or {}).get("files") or {}).values())
+        rec = platforms_record().get(plat) or {}
+        if "t3" in rec:  # dropping the record here would orphan the entries it names
+            raise SystemExit(f"{NAME}: setup.json records entries an older setup added to T3 Code's config/rules.json: migration {T3_ENTRY_MIGRATION} takes them out "
+                             f"(tools/migrate.py apply {T3_ENTRY_MIGRATION}); remove refuses until it has run")
+        recorded = set((rec.get("files") or {}).values())
         for r, p in agy_paths().items():
             st = agy_status(p, r, recorded)
             if st == "ours":
                 out["removed"] += write_set([(p, None)])
             elif st == "conflict":
                 out["kept"].append({"path": p, "status": st})
-        plan, _, conflicts, _ = t3_plan(False, (platforms_record().get(plat) or {}).get("t3") or {})
-        changed = write_set(plan)
-        for p, data in plan:
-            if p in changed:
-                out["removed" if data is None else "edited"] = out.get("removed" if data is None else "edited", []) + [p]
-        out["kept"] += [{"path": c["path"], "status": c["status"]} for c in conflicts]
         save_platform(plat, None)
         return out
     for h in codex_homes():
@@ -1541,8 +1477,15 @@ def codex_hooks(remove=False):
     homes = codex_homes()
     if not homes:
         return {"present": False}
-    rec = dict(platforms_record().get("codex-hooks") or {})
     out = {"backup": backup_files([codex_hooks_file(h) for h in homes]), "homes": [], "conflicts": []}
+    update_platform("codex-hooks", lambda cur: codex_hooks_apply(dict(cur or {}), homes, remove, out))
+    if not remove:
+        out["next"] = CODEX_TRUST_STEP
+    return out
+
+
+def codex_hooks_apply(rec, homes, remove, out):
+    """codex_hooks' file edits, reported in out. -> the "codex-hooks" value after them."""
     for h in homes:
         p = codex_hooks_file(h)
         key = os.path.abspath(h)
@@ -1585,10 +1528,11 @@ def codex_hooks(remove=False):
         if row["added"] or row["replaced"] or row["removed"]:
             write_bytes(p, (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         out["homes"].append(row)
-    save_platform("codex-hooks", rec or None)
-    if not remove:
-        out["next"] = CODEX_TRUST_STEP
-    return out
+    return rec or None
+
+
+def t3_instances():
+    return sorted(d for d in glob.glob(os.path.join(os.path.expanduser("~"), ".t3", "userdata", "providers", "antigravity", "*")) if os.path.isdir(d))
 
 
 def agy_hook_homes():
@@ -1616,8 +1560,13 @@ def agy_hooks(remove=False):
     homes = agy_hook_homes()
     if not homes:
         return {"present": False}
-    rec = dict(platforms_record().get("antigravity-hooks") or {})
     out = {"backup": backup_files([agy_hooks_file(h) for h in homes]), "homes": [], "conflicts": []}
+    update_platform("antigravity-hooks", lambda cur: agy_hooks_apply(dict(cur or {}), homes, remove, out))
+    return out
+
+
+def agy_hooks_apply(rec, homes, remove, out):
+    """agy_hooks' file edits, reported in out. -> the "antigravity-hooks" value after them."""
     want = None if remove else agy_hook_def()
     for h in homes:
         p = agy_hooks_file(h)
@@ -1661,14 +1610,13 @@ def agy_hooks(remove=False):
     if remove:
         for k in [k for k in rec if not os.path.exists(agy_hooks_file(k))]:
             rec.pop(k, None)
-    save_platform("antigravity-hooks", rec or None)
-    return out
+    return rec or None
 
 
 def platform_targets(plat):
     """-> every path setup may write for plat: what backup --platform saves."""
     if plat == "antigravity":
-        return user_files(plat) + list(agy_paths().values()) + [t3_manifest(d) for d in t3_instances()] + [agy_hooks_file(h) for h in agy_hook_homes()]
+        return user_files(plat) + list(agy_paths().values()) + [agy_hooks_file(h) for h in agy_hook_homes()]
     return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"), codex_hooks_file(h))]
 
 
@@ -1719,7 +1667,15 @@ def setup_record():
     return read_json(os.path.join(state_root(), "setup.json"))
 
 
+def update_record(change):
+    """setup.json = change(the record as it is now), read and written under the lock `sync` holds. The one read-modify-write of a caller that does not hold that lock.
+    The lock is not re-entrant: change never calls update_record / save_platform, and code already under the lock (sync_rules, personal.sync) uses write_record."""
+    with locked(os.path.join(state_root(), "setup.json")):
+        write_record(change(setup_record()))
+
+
 def write_record(rec):
+    """Caller holds setup.json's lock; anything else goes through update_record."""
     write_if_changed(os.path.join(state_root(), "setup.json"), (json.dumps(rec, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
@@ -1758,10 +1714,11 @@ def settings(cfg, keys, take):
     report["changed"] = cur != orig and write_if_changed(path, (json.dumps(cur, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     ops = report.pop("ops")
     if ops:  # setup.json "settings" {canon cfg: {created, ops}}: what remove reverts
-        rec = setup_record()
-        mine = rec.setdefault("settings", {}).setdefault(canon(cfg), {"created": not existed, "ops": []})
-        mine["ops"] += ops
-        write_record(rec)
+        def add_ops(rec):
+            mine = rec.setdefault("settings", {}).setdefault(canon(cfg), {"created": not existed, "ops": []})
+            mine["ops"] += ops
+            return rec
+        update_record(add_ops)
     if off:
         report["skipped"] = [{"key": k, "module": owned[k]} for k in off]
         report["off_reverted"] = undone
@@ -1778,18 +1735,25 @@ def _at(obj, keys):
 def revert_settings(cfg, only=None):
     """Undoes the settings ops setup recorded for cfg, newest first, each only where the value is still the one setup wrote; a settings.json setup created and left empty is removed.
     only: top-level keys whose ops go (the rest stay recorded); None = every op. -> {reverted: [dotted], kept: [dotted, changed since]}."""
-    rec = setup_record()
-    mine = rec.get("settings", {}).pop(canon(cfg), None)
     out = {"reverted": [], "kept": []}
+    if canon(cfg) in (setup_record().get("settings") or {}):  # before the lock: it would create <state>
+        update_record(lambda rec: revert_ops(rec, cfg, only, out))
+    return out
+
+
+def revert_ops(rec, cfg, only, out):
+    """revert_settings' file edits, reported in out. -> rec without the ops it undid."""
+    mine = rec.get("settings", {}).pop(canon(cfg), None)
     if mine and only is not None:
         rest = [op for op in mine["ops"] if op["path"][0] not in only]
         if len(rest) == len(mine["ops"]):
-            return out
+            rec["settings"][canon(cfg)] = mine
+            return rec
         if rest:
             rec["settings"][canon(cfg)] = {**mine, "ops": rest}
         mine = {**mine, "ops": [op for op in mine["ops"] if op["path"][0] in only]}
     if not mine:
-        return out
+        return rec
     path = os.path.join(cfg, "settings.json")
     cur = read_settings(path)
     orig = json.loads(json.dumps(cur))
@@ -1814,8 +1778,7 @@ def revert_settings(cfg, only=None):
         dump_settings(path, cur)
     if not rec["settings"]:
         rec.pop("settings")
-    write_record(rec)
-    return out
+    return rec
 
 
 # ---- project memory: project facts live in docs/.agent only; each platform's own memory is turned off where it has a switch
@@ -1967,10 +1930,13 @@ def record_write(key, p, new):
     old = read_bytes(p)
     if old == new:
         return False
-    rec = platforms_record().get(key) or {}
-    rec.setdefault(canon(p), {"was": None if old is None else old.decode("utf-8")})["now"] = sha(new)
-    write_if_changed(p, new)
-    save_platform(key, rec)
+
+    def change(cur):
+        rec = cur or {}
+        rec.setdefault(canon(p), {"was": None if old is None else old.decode("utf-8")})["now"] = sha(new)
+        write_if_changed(p, new)
+        return rec
+    update_platform(key, change)
     return True
 
 
@@ -2022,8 +1988,9 @@ def agy_memory_off(root):
 def memory_remove():
     """Reverts `memory off` on every platform, each file only while it still holds what setup wrote. -> {reverted, kept}."""
     out = {"reverted": [], "kept": []}
-    for plat in ("claude", "codex-home", "antigravity"):
-        for p, r in (platforms_record().get(f"memory-{plat}") or {}).items():
+
+    def revert(cur):  # -> None: the record goes
+        for p, r in (cur or {}).items():
             if sha(read_bytes(p)) != r["now"]:
                 out["kept"].append(p)
             elif r["was"] is None:
@@ -2032,7 +1999,8 @@ def memory_remove():
             else:
                 write_if_changed(p, r["was"].encode("utf-8"))
                 out["reverted"].append(p)
-        save_platform(f"memory-{plat}", None)
+    for plat in ("claude", "codex-home", "antigravity"):
+        update_platform(f"memory-{plat}", revert)
     return out
 
 
@@ -2598,49 +2566,18 @@ def platforms_selftest(ok, run):
         ok(run(h, "drop-old", "--platform", "antigravity") == {os.path.join(h, ".gemini", "GEMINI.md"): ["Git"]}, "agy drop-old")
         ok(read_bytes(os.path.join(h, ".gemini", "GEMINI.md")) == b"# Mine\n", f"agy drop-old: {read_bytes(os.path.join(h, '.gemini', 'GEMINI.md'))!r}")
         run(h, "apply", "--platform", "antigravity", "--choice", "import")
-    # ---- T3 Code instances: a fresh one (no config/) and one whose rules.json holds the user's entry
+    # ---- an older setup's T3 record: kept by import and skip (its migration needs it), remove refuses
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))
-        base = os.path.join(h, ".t3", "userdata", "providers", "antigravity")
-        new, old = os.path.join(base, "aaa"), os.path.join(base, "bbb")
-        os.makedirs(new)
-        pn, po = os.path.join(new, "config", "rules.json"), os.path.join(old, "config", "rules.json")
-        foreign = b'{"entries": [{"path": "D:/mine"}]}'
-        write_bytes(po, foreign)
-        ours = {"path": os.path.join(h, ".gemini", "config", "rules").replace("\\", "/")}
-        statuses = lambda: [x["status"] for x in run(h, "compare", "--platform", "antigravity").get("t3", [])]
-        ok(statuses() == ["missing", "missing"], "t3 compare before apply")
-        bdir = run(h, "backup", "--platform", "antigravity").strip()
-        a = run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        ok({pn, po} <= set(a["written"]) and read_json(pn) == {"entries": [ours]} and read_json(po) == {"entries": [{"path": "D:/mine"}, ours]}, f"t3 import: {read_json(pn)} {read_json(po)}")
-        ok(statuses() == ["present", "present"] and run(h, "apply", "--platform", "antigravity", "--choice", "import")["written"] == [], "t3 rerun")
-        sk = run(h, "apply", "--platform", "antigravity", "--choice", "skip")
-        ok(sk["written"] == [pn, po] and not os.path.exists(pn) and read_json(po) == {"entries": [{"path": "D:/mine"}]}, f"t3 skip: {sk}")
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        rm = run(h, "remove", "--platform", "antigravity")
-        ok(pn in rm["removed"] and rm["edited"] == [po] and read_json(po) == {"entries": [{"path": "D:/mine"}]}, f"t3 remove: {rm}")
-        write_bytes(po, foreign)
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        run(h, "restore", bdir)
-        ok(not os.path.exists(pn) and read_bytes(po) == foreign, "t3 restore")
-        run(h, "remove", "--platform", "antigravity")  # drops the records restore left
-        # an entry the user wrote is theirs: not recorded, so remove leaves it
-        hand = json.dumps({"entries": [ours]}).encode()
-        write_bytes(pn, hand)
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        run(h, "remove", "--platform", "antigravity")
-        ok(read_bytes(pn) == hand, "t3 hand-written entry touched")
-        # unparseable: conflict, nothing at all written
-        write_bytes(po, b"{not json")
+        manifest, sj = os.path.join(h, ".t3", "userdata", "providers", "antigravity", "aaa", "config", "rules.json"), os.path.join(h, st, "setup.json")
+        t3 = {manifest: {"created": True}}
+        write_bytes(manifest, b'{"entries": []}')
+        write_bytes(sj, json.dumps({"platforms": {"antigravity": {"t3": t3}}}).encode())
+        for choice in ("import", "skip"):
+            run(h, "apply", "--platform", "antigravity", "--choice", choice)
+            ok(read_json(sj)["platforms"]["antigravity"].get("t3") == t3 and read_bytes(manifest) == b'{"entries": []}', f"agy {choice}: T3 record lost or rules.json touched")
         t = tree_snapshot(h)
-        c = run(h, "apply", "--platform", "antigravity", "--choice", "import", rc=1)
-        ok([x["path"] for x in c.get("conflicts", [])] == [po] and tree_snapshot(h) == t, f"t3 unparseable: {c!r:.300}")
-        # an instance that gained its own config/rules/: left out, setup's earlier entry taken out again
-        write_bytes(po, foreign)
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        os.makedirs(os.path.join(old, "config", "rules"))
-        a = run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        ok(a.get("t3_own_rules") == [old] and read_json(po) == {"entries": [{"path": "D:/mine"}]} and statuses() == ["present", "own_rules"], f"t3 own rules: {a!r:.300}")
+        ok("0.1.36_t3_rules_entry" in str(run(h, "remove", "--platform", "antigravity", rc=1)) and tree_snapshot(h) == t, "agy remove: T3 record not refused")
     # ---- the person's own shared/ file: Codex's override and Antigravity's import file carry it; gone -> its import file goes on the next apply
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))
@@ -3035,6 +2972,48 @@ def own_rules_selftest(ok, run):
         rows = {r["key"]: r for r in run(h, "own-rules", "scan")}
         got = [(rows[k]["state"], rows[k]["recorded"]) for k in (ca, cx, ag)]
         ok(got == [("answered", "shared"), ("changed", "platform"), ("new", None)], f"own scan: record states {got}")
+
+
+def tool_names_selftest(ok):
+    """adapter_tools: every platform has names; a missing table and an empty platform refuse, never an empty set."""
+    global TOOL_NAMES
+    for plat in PLATFORMS:
+        ok(adapter_tools(plat), f"tool names: none for {plat}")
+    real = TOOL_NAMES
+    with tempfile.TemporaryDirectory() as h:
+        TOOL_NAMES = os.path.join(h, "tools.json")
+        try:
+            for label, data in (("missing table", None), ("empty platform", b'{"codex": {"read": [], "edit": []}}')):
+                if data is not None:
+                    write_bytes(TOOL_NAMES, data)
+                try:
+                    got = adapter_tools("codex")
+                except SystemExit:
+                    continue
+                ok(False, f"tool names: {label} gave {got}")
+        finally:
+            TOOL_NAMES = real
+
+
+RECORD_HOLD_S = 1  # how long the first writer sits between its read and its write: a second writer that takes no lock (one small file write) finishes inside it
+
+
+def update_record_selftest(ok):
+    """Two processes update different keys at once: the first waits inside its change until the second wrote (only without the lock) or RECORD_HOLD_S passed. Both keys and the older one stay."""
+    wait = "def wait(p, s):\n    end = time.monotonic() + s\n    while not os.path.exists(p) and time.monotonic() < end:\n        time.sleep(0.01)\n"
+    head = f"import os, sys, time\nsys.path.insert(0, {os.path.dirname(os.path.abspath(__file__))!r})\nimport setup\n{wait}held, done = sys.argv[1:]\n"
+    first = head + f"def change(rec):\n    open(held, 'w').close()\n    wait(done, {RECORD_HOLD_S})\n    return {{**rec, 't3': True}}\nsetup.update_record(change)\n"
+    second = head + f"wait(held, {LOCK_WAIT_S})\nsetup.save_platform('codex', {{'choice': 'skip'}})\nopen(done, 'w').close()\n"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        path = os.path.join(h, f".{NAME}", "setup.json")
+        write_bytes(path, b'{"antigravity": false}')
+        env = {**os.environ, "HOME": h, "USERPROFILE": h}
+        procs = [subprocess.Popen([sys.executable, "-c", code, os.path.join(h, "held"), os.path.join(h, "done")], env=env, stderr=subprocess.PIPE, text=True) for code in (second, first)]
+        errs = [p.communicate()[1] for p in procs]
+        ok([p.returncode for p in procs] == [0, 0], f"update_record: {errs}")
+        got = read_json(path)
+        ok(got == {"antigravity": False, "t3": True, "platforms": {"codex": {"choice": "skip"}}}, f"update_record: a concurrent key was lost: {got}")
+        ok(not os.path.exists(path + ".lock"), "update_record: lock left")
 
 
 def keep_selftest(ok, run):
@@ -3574,11 +3553,13 @@ def selftest():
     keep_selftest(ok, run)
     sync_selftest(ok, run)
     own_rules_selftest(ok, run)
+    tool_names_selftest(ok)
+    update_record_selftest(ok)
     real_after = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex and Antigravity hooks, personal store, own-rules scan")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex and Antigravity hooks, personal store, own-rules scan, concurrent record updates")
     return 1 if fails else 0
 
 
@@ -3738,7 +3719,7 @@ def main():
     elif a.mode == "t3":
         if a.path not in ("yes", "no"):
             ap.error("t3 needs yes or no")
-        write_record({**setup_record(), "t3": a.path == "yes"})
+        update_record(lambda rec: {**rec, "t3": a.path == "yes"})
         emit({"t3": a.path == "yes"})
     elif a.mode == "language":
         opts = os.path.join(state_root(), "options.json")
@@ -3764,7 +3745,7 @@ def main():
                 tj = os.path.join(state_root(), "tools.json")
                 with locked(tj):  # read-modify-write: schedule.py install stores the other tools in the same file
                     write_if_changed(tj, (json.dumps({**read_json(tj), "agy": os.path.abspath(agy)}, indent=1) + "\n").encode("utf-8"))
-            write_record({**setup_record(), "antigravity": a.path == "yes"})
+            update_record(lambda rec: {**rec, "antigravity": a.path == "yes"})
             emit({"antigravity": a.path == "yes", "agy": agy if a.path == "yes" else None})
     elif a.mode == "remove":
         emit({"rules_link": unlink_rules(cfg), "personal_link": unlink_rules(cfg, "personal"), "settings": revert_settings(cfg)})

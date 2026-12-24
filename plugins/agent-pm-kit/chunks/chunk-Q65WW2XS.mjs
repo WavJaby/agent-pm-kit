@@ -14,7 +14,7 @@ import {
   readHookEvent,
   role,
   stripSenderHeader
-} from "./chunk-J7JXZZPH.mjs";
+} from "./chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/lib/state-note.ts
 import fs from "node:fs";
@@ -110,4 +110,4 @@ export {
   mirrorStateNote,
   main
 };
-//# sourceMappingURL=chunk-2WUXR4ON.mjs.map
+//# sourceMappingURL=chunk-Q65WW2XS.mjs.map

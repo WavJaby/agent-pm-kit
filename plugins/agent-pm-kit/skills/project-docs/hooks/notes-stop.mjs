@@ -15,7 +15,6 @@ import {
   projectStateRoot
 } from "../../../chunks/chunk-7VRE7NCW.mjs";
 import {
-  runTool,
   runToolBounded
 } from "../../../chunks/chunk-HV3TXR3Z.mjs";
 import {
@@ -28,7 +27,7 @@ import {
   renderHookOutput,
   role,
   sticky
-} from "../../../chunks/chunk-J7JXZZPH.mjs";
+} from "../../../chunks/chunk-I6JFOMWZ.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts
 import { spawnSync } from "node:child_process";
@@ -279,19 +278,20 @@ async function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
   let held, own;
   const ctx = {
     prefix: statePrefix,
+    deadline: Date.now() + CHECKS_TIMEOUT_MS,
     prompt: mode === "prompt",
     worker: !pm,
     held: () => held ??= heldFiles(root, ev.sessionId),
     own: () => own ??= ownFiles(root, ev.sessionId, ev.platform)
   };
   if (mode === "prompt") {
-    const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => o.message);
+    const parts = [await driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => o.message);
     return parts.length ? tell(parts.join("\n\n")) : void 0;
   }
   const notes = await notesCheck(root, ev, ctx);
   if (pm || notes?.kind === "block") return notes;
   const notesMessage = notes;
-  const drift = driftCheck(root, ev, ctx);
+  const drift = await driftCheck(root, ev, ctx);
   if (drift?.kind === "block") return notesMessage ? { kind: "block", reason: `${drift.reason}
 
 ${notesMessage.message}` } : drift;
@@ -307,7 +307,7 @@ ${base.message}`) : nudge;
 async function notesCheck(root, ev, ctx) {
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return void 0;
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
-    const { report = "", failure } = await runStale(root, ctx);
+    const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.py stale", script: NOTES_PY, args: ["stale"], inputs: () => staleInputs(root) });
     if (failure) return blockOnce(root, failure, `project-docs: \`notes.py stale\` failed, so no note is being checked. Repair what it names.
 
 ${failure}`, ctx);
@@ -360,38 +360,44 @@ function staleInputs(root) {
     annotated.map((key) => sig(keyPath(root, key) ?? ""))
   ])).digest("hex");
 }
-var STALE_TIMEOUT_MS = 12e4;
-async function runStale(root, ctx) {
+var CHECKS_TIMEOUT_MS = 12e4;
+async function runCheck(root, ctx, { id, label, script, args, inputs }) {
   const stamp = stampPath(root, ctx.prefix);
   const state = readStamp(stamp);
-  if (state.failed && state.failed.inputs === staleInputs(root)) return { failure: state.failed.text };
-  const s = await runToolBounded(NOTES_PY, ["stale"], { cwd: root, timeoutMs: STALE_TIMEOUT_MS });
+  const last = state.failed?.[id];
+  if (last && last.inputs === inputs()) return { out: "", failure: last.text, repeated: true };
+  const s = await runToolBounded(script, args, { cwd: root, timeoutMs: Math.max(0, ctx.deadline - Date.now()) });
   if (s.status === 0 && !s.timedOut && !s.error) {
-    if (state.failed) writeFileSync(stamp, JSON.stringify({ ...state, failed: void 0 }));
-    return { report: `${s.stdout || ""}`.trim() };
+    if (last) writeFileSync(stamp, JSON.stringify({ ...state, failed: { ...state.failed, [id]: void 0 } }));
+    return { out: s.stdout.trim() };
   }
-  const err = (s.timedOut ? s.stderr.trim() || `timed out after ${Math.round(STALE_TIMEOUT_MS / 1e3)} s` : `${s.stderr || s.error || ""}`).trim();
+  const err = (s.stderr || s.error || "").trim() || (s.timedOut ? `timed out (${CHECKS_TIMEOUT_MS / 1e3} s for all checks of one run)` : "");
   const why = s.timedOut ? "ETIMEDOUT" : s.status ?? s.error ?? "unknown";
-  const text = `notes.py stale failed (${why}): ${err.slice(-2e3)}`;
-  hookError("notes-stop.stale", new Error(`notes.py stale failed: ${err.split(/\r?\n/).at(-1)}`));
-  writeFileSync(stamp, JSON.stringify({ ...state, failed: { inputs: staleInputs(root), text } }));
-  return { failure: text };
+  const text = `${label} failed (${why}): ${err.slice(-2e3)}`;
+  hookError(`notes-stop.${id}`, new Error(`${label} failed: ${err.split(/\r?\n/).at(-1)}`));
+  writeFileSync(stamp, JSON.stringify({ ...state, failed: { ...state.failed, [id]: { inputs: inputs(), text } } }));
+  return { out: "", failure: text };
 }
 function docsFingerprint(root) {
   const parts = docsStats(root).map(({ p, sig }) => `${p}:${sig}`);
   if (!parts.length) return null;
-  for (const name of ["CLAUDE.md", "AGENTS.md"]) {
-    const p = join(root, name);
-    if (existsSync(p)) {
-      const s = statSync(p);
-      parts.push(`${p}:${s.size}:${s.mtimeMs}`);
-    }
-  }
+  for (const p of instructionFiles(root)) parts.push(`${p}:${sigOf(p)}`);
   return createHash("sha1").update(parts.sort().join("\n")).digest("hex").slice(0, 16);
 }
+function instructionFiles(root) {
+  const rules = join(root, ".agents", "rules");
+  let names = [];
+  try {
+    names = readdirSync(rules).filter((n) => n.endsWith(".md"));
+  } catch {
+  }
+  return [join(root, "CLAUDE.md"), join(root, "AGENTS.md"), join(root, ".agents", "AGENTS.md"), ...names.map((n) => join(rules, n))].filter((p) => statSync(p, { throwIfNoEntry: false })?.isFile());
+}
+var PAPER_SOURCE_DIR = new RegExp(`^${DOCS_TABLE.PAPER_SOURCE.replace("/**", "").replaceAll(".", "\\.").replace("*", "[^/]+")}$`);
 function docsStats(root) {
   const out = [];
-  const stack = [docsPaths(root).docs];
+  const { docs } = docsPaths(root);
+  const stack = [docs];
   while (stack.length) {
     const dir = stack.pop();
     let entries;
@@ -403,7 +409,8 @@ function docsStats(root) {
     for (const e of entries) {
       const p = join(dir, e.name);
       if (e.isDirectory()) {
-        if (e.name !== "src" && (!e.name.startsWith(".") || e.name === DOCS_TABLE.PRIVATE)) stack.push(p);
+        if (e.name.startsWith(".") && e.name !== DOCS_TABLE.PRIVATE) continue;
+        if (!PAPER_SOURCE_DIR.test(p.slice(docs.length + 1).replaceAll("\\", "/"))) stack.push(p);
       } else if (e.name.endsWith(".md")) {
         const s = statSync(p);
         out.push({ p, sig: `${s.size}:${s.mtimeMs}` });
@@ -426,7 +433,7 @@ function parseFindings(out) {
   return out.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^===/.test(l) && !/Read-only: nothing was changed\.$/.test(l));
 }
 var pmSession = (ev) => role(ev) === PM;
-function driftCheck(root, ev, ctx) {
+async function driftCheck(root, ev, ctx) {
   if (!layoutOn(root)) return void 0;
   const fingerprint = docsFingerprint(root);
   if (!fingerprint) return void 0;
@@ -437,20 +444,20 @@ function driftCheck(root, ev, ctx) {
   } catch {
   }
   if (state.fingerprint === fingerprint) return void 0;
-  const r = runTool(DRIFT_PY, DRIFT_CHECKS.flatMap((c) => ["--only", c]), {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 12e4
-  });
-  if (r.status !== 0) return void 0;
-  const findings = parseFindings(`${r.stdout || ""}`);
+  const { out, failure, repeated } = await runCheck(root, ctx, { id: "drift", label: "docs_drift.py", script: DRIFT_PY, args: DRIFT_CHECKS.flatMap((c) => ["--only", c]), inputs: () => fingerprint });
+  if (failure) return repeated ? void 0 : (ctx.prompt ? tell : say)(`project-docs: the docs check failed, so no document is being checked. It runs again after the next document change.
+
+${failure}`);
+  const findings = parseFindings(out);
   const checks = DRIFT_CHECKS.join(",");
   const seeding = !state.fingerprint || state.checks !== checks;
   const held = seeding ? /* @__PURE__ */ new Set() : ctx.held();
   const own = seeding || !ctx.worker ? void 0 : ctx.own();
   const isHeld = (f) => {
     const p = findingPath(f);
-    return p !== void 0 && (held.has(`docs/${p}`) || own !== void 0 && !own.has(`docs/${p}`));
+    if (p === void 0) return false;
+    const names = [`docs/${p}`, p];
+    return names.some((n2) => held.has(n2)) || own !== void 0 && !names.some((n2) => own.has(n2));
   };
   const old = state.baseline || [];
   const heldNow = findings.filter(isHeld), heldOld = old.filter(isHeld);
@@ -537,7 +544,7 @@ function oneLineCheck(root, ctx) {
     state = JSON.parse(readFileSync(dp.driftState, "utf8"));
   } catch {
   }
-  const seeding = !state.oneLine;
+  const seeding = !state.oneLine || state.oneLineSkip !== DOCS_TABLE.PAPER_SOURCE;
   const old = state.oneLine ?? {};
   const held = seeding ? /* @__PURE__ */ new Set() : ctx.held();
   const now = {};
@@ -590,7 +597,7 @@ function oneLineCheck(root, ctx) {
     const added = shape.parts.filter((s) => !before.includes(s));
     if (shape.one !== null && added.length) hits.push(`${rel}: new symbol(s) ${named(added)}`);
   }
-  if (seeding || JSON.stringify(now) !== JSON.stringify(old)) writeFileSync(dp.driftState, JSON.stringify({ ...state, oneLine: now }));
+  if (seeding || JSON.stringify(now) !== JSON.stringify(old)) writeFileSync(dp.driftState, JSON.stringify({ ...state, oneLine: now, oneLineSkip: DOCS_TABLE.PAPER_SOURCE }));
   if (seeding || !hits.length) return void 0;
   return tell("project-docs: this turn changed what these files hold. Does each one's `one_line` (for code: the module docstring's first line) still state its whole content? Rewrite it, or split at a seam (skill project-docs). A reminder, nothing blocks; asked once per change.\n" + hits.map((h) => `- ${h}`).join("\n"));
 }
