@@ -6,10 +6,10 @@ import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
+import { claudeImported, moduleOn, platformImported } from "./modules.ts";
 import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { toolArgv } from "./run-tool-core.ts";
-import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
+import { NOTE_MAX, fitRules, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
@@ -65,25 +65,24 @@ export function workerNote({ route, cwd, root, platform, model }: NoteCtx): stri
   let caps = "";
   try { caps = capLine(model ?? "", route === "agent" ? "native" : undefined, platform); } catch (e) { hookError("session-note:config", e); }
   const state = stateRoot();
-  const record = route === "session" ? null : setupRecord(state);
-  const reached = route === "session" ? true : rulesReached(route, platform, state, record);
-  const files = route === "agent" && reached ? nativeRuleFiles(root, state, record, (n) => moduleOn(n)) : [];
+  const reached = route === "session" ? true : rulesReached(route, platform, state);
+  const files = route === "agent" && reached ? workerRules(root, state, { reached: false, on: (n) => moduleOn(n) }).map(({ file }) => file) : []; // an older native agent definition may omit the global instructions
   const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
   const adapter = platformAdapter(platform);
   const sandbox = adapter.sandboxed ? SANDBOX_LINE : "";
   const extra = adapter.workerNoteLines ?? [];
   const lines = [docs, route === "paste" ? projectLine(cwd ?? undefined) : "", fallback, caps, sandbox, ...extra].filter(Boolean).join("\n");
   if (route === "session") return lines;
-  const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
+  const rules = workerRules(root, state, { reached, on: (n) => moduleOn(n) });
   if (!rules.length) return lines;
   const open = `${lines}\nWorker rules:\n\n`;
   return open + fitRules(rules, route === "agent" ? NOTE_MAX - sticky("session-note", WORKER, open).length : Infinity);
 }
 
-/** Does the worker's global instruction set already hold shared/ (and the pre-split flat set)? agent: its Claude config link; paste: the platform's imported copy. */
-function rulesReached(route: NoteRoute, platform: PlatformName, state: string, record: unknown): boolean {
+/** Does the worker's global instruction set already hold shared/? agent: its Claude config link; paste: the platform's imported copy. */
+function rulesReached(route: NoteRoute, platform: PlatformName, state: string): boolean {
   if (route === "paste") return platformImported(platform);
-  return preSplit(record) ? claudePreSplitImported(state) : claudeImported(state);
+  return claudeImported(state);
 }
 
 const capOf = (caps: Record<string, unknown>, sub: string) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
