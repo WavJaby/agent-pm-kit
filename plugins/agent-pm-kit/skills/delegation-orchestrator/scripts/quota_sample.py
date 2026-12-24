@@ -4,7 +4,7 @@
 Samples only; the verdict is quota_status.py. Claude: usage_refresh.py --all-accounts; Codex: quota_codex_sample.py, only with `codex` installed.
 Rows -> <state>/usage-log.jsonl: t, used7, reset, used5, reset5, acct (12 hex of SHA-256 of the account uuid); codex rows add platform.
 Codex: one login only, its home $CODEX_HOME else ~/.codex, under acct `codex`; a second login would be routed and paced on that reading.
-Runs only while the user is logged on: Windows Task Scheduler InteractiveToken; Linux stops at logout unless linger is on (tools/schedule.py, setup step 7).
+Runs only while the user is logged on: Windows Task Scheduler InteractiveToken; Linux stops at logout unless linger is on (tools/schedule.mjs, setup step 7).
 
 Due: now - max(newest row of that platform in the usage log, last attempt in the state file) >= cadence - DUE_SLACK_S. The log term survives restarts and a lost state file;
 the attempt term keeps a failing sampler at its own cadence (a broken codex is retried every 5 min, not every minute).
@@ -13,7 +13,7 @@ Children start with CREATE_NO_WINDOW; their output goes to temp files, not pipes
 Overlap guard: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than LOCK_STALE_S, is taken over.
 Overrun trace: a taken-over lock = a run killed at the task limit or crashed -> one row in <state dir>/overruns.jsonl (pid, start, due platforms) + a printed line.
 Opt-in platforms (enabled callable false) are skipped and print 'off'.
-Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
+Scheduled every minute by tools/schedule.mjs: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
 Fit job: `quota_fit.py --write-fits` (fits.json, read by route.py) is due every fit.refresh_h. It starts detached: the run does not wait for it and its result never sets the exit code. One at a time under fit.lock (a separate lock, so a fit never blocks the samplers), own timeout FIT_TIMEOUT_S, its result line in fit.log. --fit-job is its internal entry.
 
 Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file, accounts.json

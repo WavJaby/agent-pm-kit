@@ -78,7 +78,7 @@ Steps 1–4 need the plugin: run them before step 5. `ROOT` is the plugin root n
 1. In each project where the gate was installed, run `uv run --no-project --quiet "$ROOT/skills/project-docs/tools/git_hooks.py" --uninstall`. It removes only the gate's marked block from the pre-commit hook and keeps what other tools put there; a hook left with only its shebang is deleted. A block left behind refuses every commit once `launch.mjs` is gone.
 2. Remove the Codex and Antigravity hooks, if setup installed them: `uv run --no-project --quiet "$ROOT/tools/setup.py" hooks --platform codex --remove` and the same with `--platform antigravity`. Only setup's own entries go; left behind, they call a deleted `launch.mjs`.
 3. Remove the other setup changes: `uv run --no-project --quiet "$ROOT/tools/setup.py" remove` (add `--config-dir DIR` for each other configured Claude dir; `remove --platform antigravity` and `remove --platform codex` remove setup's platform rule files and generated entries). If setup disabled project memory, also run `uv run --no-project --quiet "$ROOT/tools/setup.py" memory remove` to revert only project memory settings that still match setup's values. Setup removes only its own rules links and reverts recorded settings changes; changed keys are kept and reported.
-4. Remove the scheduled jobs: `uv run --no-project --quiet "$ROOT/tools/schedule.py" uninstall`.
+4. Remove the scheduled jobs: `node "$ROOT/tools/schedule.mjs" uninstall`.
 5. Run `claude plugin uninstall agent-pm-kit`.
 6. Delete `~/.agent-pm-kit` (`rm -rf ~/.agent-pm-kit`; PowerShell: `Remove-Item -Recurse -Force ~/.agent-pm-kit`). The steps above leave usage logs, account policy, keep-alive registrations, reports, rule copies and setup's backups there, and your [personal memory](#personal-memory) in `personal/`: copy that folder elsewhere first if you want to keep it. Config-dir links from `links apply` remain and point to the primary's files.
 
@@ -90,7 +90,7 @@ With T3 Code (the `t3` CLI, found through `T3CODE_CLI_PATH` or PATH), keep-alive
 
 ## Settings
 
-Global options such as reply language are kept in `~/.agent-pm-kit/options.json`, written by setup (`setup.py language <tag>`). Skill defaults and their meanings are in `skills/<skill>/config.defaults.json`; current delegation-orchestrator settings include quota thresholds, context bands, worker context caps and routing. Changed keys go in `~/.agent-pm-kit/<skill>/config.json`. Show or edit them with `uv run --no-project --quiet "$ROOT/tools/config.py" show | set KEY VALUE | unset KEY`. Set account policy with `config.py accounts NAME --policy pace|burn|unlimited|stop [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL]`; names come from `tools/accounts.py list`. `--reset-at` records an early reset of the manager's seven-day window. `burn` and `unlimited` without an end stop at the next seven-day reset; `stop` without an end lasts until use falls back to its linear share or the window resets.
+Global options such as reply language are kept in `~/.agent-pm-kit/options.json`, written by setup (`setup.py language <tag>`). Skill defaults and their meanings are in `skills/<skill>/config.defaults.json`; current delegation-orchestrator settings include quota thresholds, context bands, worker context caps and routing. Changed keys go in `~/.agent-pm-kit/<skill>/config.json`. Show or edit them with `node "$ROOT/tools/config.mjs" show | set KEY VALUE | unset KEY`. Set account policy with `config.mjs accounts NAME --policy pace|burn|unlimited|stop [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL]`; names come from `tools/accounts.py list`. `--reset-at` records an early reset of the manager's seven-day window. `burn` and `unlimited` without an end stop at the next seven-day reset; `stop` without an end lasts until use falls back to its linear share or the window resets.
 
 ## State
 
@@ -99,7 +99,7 @@ Global options such as reply language are kept in `~/.agent-pm-kit/options.json`
 ## OS status
 
 - Windows: verified on the maintainer's host; shipped selftests pass. A fresh marketplace install is still to be confirmed.
-- Linux (Arch, systemd user session): verified with all selftests, one observed tick per scheduled job, and one real account poll. Without systemd, `schedule.py install` prints a cron line.
+- Linux (Arch, systemd user session): verified with all selftests, one observed tick per scheduled job, and one real account poll. Without systemd, `schedule.mjs install` prints a cron line.
 - macOS: CI runs the selftests. The Keychain-backed sampler remains unverified and needs a Mac with a login. Install reports from macOS users help close this gap.
 
 To report how the checks and selftests ran on your machine, let `/agent-pm-kit:doctor` (or the last step of setup) prepare the redacted report, then file it with the [install-report issue form](.github/ISSUE_TEMPLATE/install-report.yml) or open the prefilled link it prints.

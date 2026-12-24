@@ -1001,7 +1001,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
 
   // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
   const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
-  const expectedNames = ["worktree_set", "project_rules", "personal.py", "config.py", "docs_state.py", "docs_graph.py", "docs_drift.py", "docs_move.py", "route.py", "quota_status.py", "context_usage.py"];
+  const expectedNames = ["worktree_set", "project_rules", "personal.py", "config", "docs_state.py", "docs_graph.py", "docs_drift.py", "docs_move.py", "route.py", "quota_status.py", "context_usage.py"];
   for (const [label, noteText] of [["claude", claudePm], ["antigravity", pmText]]) {
     const toolLines = noteText.split("\n").filter((l) => /^- [\w.]+: (node|uv run --no-project --quiet) "[^"]+"$/.test(l));
     assert.deepEqual(toolLines.map((l) => l.slice(2, l.indexOf(":"))), expectedNames, label);

@@ -9,7 +9,7 @@ PM-side rules only. Role table: `rules/shared/roles.md`. Worker rules: `rules/wo
 
 Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.py" [args]`; `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir).
 
-Config: thresholds, context bands, worker caps and the routing settings are keys (`context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets a budget's policy (§2.1). The session-start note names every non-default value and each budget's policy; the `pace` hook adds a `CHANGE config` line when either changes.
+Config: thresholds, context bands, worker caps and the routing settings are keys (`context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `node "${CLAUDE_PLUGIN_ROOT}/tools/config.mjs" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets a budget's policy (§2.1). The session-start note names every non-default value and each budget's policy; the `pace` hook adds a `CHANGE config` line when either changes.
 
 Platform: this file names concepts only (*italic*, defined in §11). At session start pick the binding by the PM's platform: Antigravity under T3 Code (tools `mcp_t3-code_*`) -> `references/antigravity-pm.md`; Codex under T3 Code (tools `mcp__t3_code_direct__*`) -> `references/codex.md`; Claude with the T3 Code tools (`delegate_task`, `t3_thread_send`) -> `references/t3.md`; else `references/claude-code.md`. The binding maps each §11 concept to concrete calls and lists what the platform cannot do; where it cannot, follow its fallback. Before routing a worker to Antigravity also load `references/antigravity.md`.
 
@@ -45,7 +45,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 - Machine limits stay: builders are bounded by build space, load and session responsiveness; quota beyond that goes to no-build work (design, research, review, tooling). A project may reserve a slot (named in its plan).
 - Idle slot, room >= 1, `migration-drain: on` (project-docs) and a `drain next:` line in `docs_state.py show` -> one docs-only drain worker at a time (kind `design`), never ahead of real work; `drain all` (manager) lifts the one-at-a-time limit.
 - No fastMode unless the manager turns it on.
-- Thresholds (`route.*`, `pace.*`) are first guesses, re-fit from measured burn (`references/measurements.md`); change them with `tools/config.py set`, never by editing a tool.
+- Thresholds (`route.*`, `pace.*`) are first guesses, re-fit from measured burn (`references/measurements.md`); change them with `tools/config.mjs set`, never by editing a tool.
 
 Main agent: the session's model; rank does not route it. Effort (*Set the PM's own effort*) medium; high for a turn that judges a design, a rule conflict or a non-trivial diff, then back, and say so.
 
@@ -53,7 +53,7 @@ Pipeline: plan -> brief -> implement. A `plan` worker turns 2-3 queued items int
 
 ### 2.1 Accounts
 
-Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`, `Claude and GPT models`) each have their own 5 h and 7 d quota; `quota_status.py --platform` prints current budgets. `tools/accounts.py list` prints Claude names, keys and config dirs (`tools/accounts.py run NAME -- ARGS` starts claude under one). `tools/config.py accounts NAME ...` accepts those Claude names, `codex`, or either Antigravity group; each override is stored under the budget key used by `quota_status.py` and `route.py`.
+Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`, `Claude and GPT models`) each have their own 5 h and 7 d quota; `quota_status.py --platform` prints current budgets. `tools/accounts.py list` prints Claude names, keys and config dirs (`tools/accounts.py run NAME -- ARGS` starts claude under one). `tools/config.mjs accounts NAME ...` accepts those Claude names, `codex`, or either Antigravity group; each override is stored under the budget key used by `quota_status.py` and `route.py`.
 
 | Override | Effect | Ends |
 |---|---|---|
@@ -176,7 +176,7 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 
 ## 10. Tools
 
-- Sampler: the `sample` job (`tools/schedule.py install --job sample`, setup step 7) runs `scripts/quota_sample.py --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.py` (§1).
+- Sampler: the `sample` job (`tools/schedule.mjs install --job sample`, setup step 7) runs `scripts/quota_sample.py --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.py` (§1).
 - `scripts/` (read-only unless noted; flags: `--help`): `quota_fit.py` (cost per task from the brief's `Task:` line, one report per plan; else per-model %/$ per account, pooled per `plan`, never across plans), `quota_series.py` (per-interval %/$ per account), `context_usage.py` (§7), `dispatch_cost.py` (per ledger dispatch row: PM lookup, brief, worker turn 1, worker intake I (before its first work write), worker total; medians; `--id` = one worker's stages E/T/G/W, anomalies, top results).
 - Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py` (`--selftest`).
 - Hook output carrying a sticky-note header: follow its text.

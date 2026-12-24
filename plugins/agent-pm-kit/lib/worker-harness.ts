@@ -413,9 +413,9 @@ export function isHarnessName(name: string): name is HarnessName {
 
 /** The line that sets worker.headless_harnesses to this list. */
 export function configCommand(root: string, harnesses: string[]): string {
-  const file = path.join(root, "tools", "config.py").split(path.sep).join("/");
+  const file = path.join(root, "tools", "config.mjs").split(path.sep).join("/");
   const quoted = file.includes("'") ? `"${file}"` : `'${file}'`;
-  return `uv run --no-project --quiet ${quoted} set ${HARNESSES} '${JSON.stringify(harnesses)}'`;
+  return `node ${quoted} set ${HARNESSES} '${JSON.stringify(harnesses)}'`;
 }
 
 /** Per-harness status: enabled in worker.headless_harnesses, resolved executable or UsageError reason. */

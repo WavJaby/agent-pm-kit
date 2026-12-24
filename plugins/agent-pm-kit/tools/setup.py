@@ -3743,7 +3743,7 @@ def main():
         else:
             if a.path == "yes":
                 tj = os.path.join(state_root(), "tools.json")
-                with locked(tj):  # read-modify-write: schedule.py install stores the other tools in the same file
+                with locked(tj):  # read-modify-write: schedule.mjs install stores the other tools in the same file
                     write_if_changed(tj, (json.dumps({**read_json(tj), "agy": os.path.abspath(agy)}, indent=1) + "\n").encode("utf-8"))
             update_record(lambda rec: {**rec, "antigravity": a.path == "yes"})
             emit({"antigravity": a.path == "yes", "agy": agy if a.path == "yes" else None})

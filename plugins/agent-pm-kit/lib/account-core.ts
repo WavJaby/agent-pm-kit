@@ -34,7 +34,7 @@ export function tierOf(oa: any): string | null {
 
 const PREFIX = ".claude-";
 
-/** Account NAME (tools/accounts.py, tools/config.py accounts): default for the variable unset, else the dir name without .claude-. */
+/** Account NAME (tools/accounts.py, tools/config.mjs accounts): default for the variable unset, else the dir name without .claude-. */
 export const nameOf = (cfg: string, isDefault: boolean): string => (isDefault ? "default" : cfg.startsWith(PREFIX) && cfg.length > PREFIX.length ? cfg.slice(PREFIX.length) : cfg);
 
 /** configDir null = the default (variable unset). */

@@ -735,8 +735,8 @@ test("classifyScheduledJobs: pass, linger=no warn, not installed warn, fail", ()
   assert.equal(missing.status, "warn");
   assert.match(missing.reason, /agent-pm-kit-sample/);
   assert.equal(missing.fix.kind, "offer");
-  assert.ok(missing.fix.action.startsWith("uv run --no-project --quiet \""));
-  assert.match(missing.fix.action, /schedule\.py" install --job sample/);
+  assert.ok(missing.fix.action.startsWith("node \""));
+  assert.match(missing.fix.action, /schedule\.mjs" install --job sample/);
 
   const fail = classifyScheduledJobs({ status: 2, stdout: "", stderr: "boom\n" }, { t3: true }, FAKE_CTX);
   assert.equal(fail.status, "fail");
@@ -790,7 +790,7 @@ test("classifyHarnesses: pass (including off+missing) and fail when on+missing",
   assert.equal(fail.status, "fail");
   assert.equal(fail.reason, "antigravity: agy was not found on PATH");
   assert.equal(fail.fix.kind, "offer");
-  assert.match(fail.fix.action, /^uv run --no-project --quiet '.*config\.py' set worker\.headless_harnesses '\["codex"\]'/);
+  assert.match(fail.fix.action, /^node '.*config\.mjs' set worker\.headless_harnesses '\["codex"\]'/);
 });
 
 test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
@@ -894,7 +894,7 @@ test("sampler-rows: warns on account missing recent sample, handles darwin prefi
   assert.equal(warnDarwin.status, "warn");
   assert.equal(warnDarwin.reason, "macOS Keychain: no sample in 15 min: secondary");
   assert.equal(warnDarwin.fix.kind, "offer");
-  assert.match(warnDarwin.fix.action, /schedule\.py" install --job sample/);
+  assert.match(warnDarwin.fix.action, /schedule\.mjs" install --job sample/);
 
   const bothRecent = [
     JSON.stringify({ t: nowSec - 600, acct: acctA }),

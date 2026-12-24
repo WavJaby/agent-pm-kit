@@ -104,7 +104,7 @@ test("pre-commit gate refuses, naming uv, when uv is neither in tools.json nor o
     assert.match(c.out, /pre-commit: uv not found .*tools\.json/);
     assert.doesNotMatch(c.out, /no-verify/); // rules/git.md: never suggest skipping the gate
 
-    // tools.json records uv (schedule.py install does): same reduced PATH, the gate finds uv there, as lib/run-tool.mjs does
+    // tools.json records uv (schedule.mjs install does): same reduced PATH, the gate finds uv there, as lib/run-tool.mjs does
     if (UV_PATH) {
       fs.writeFileSync(path.join(home, ".agent-pm-kit", "tools.json"), JSON.stringify({ uv: UV_PATH }));
       const d = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "a"], repo, { ...env, PATH: NO_UV_PATH });

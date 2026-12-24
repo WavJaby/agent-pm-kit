@@ -1911,7 +1911,7 @@ class WeeklyRefresh(unittest.TestCase):
             lines = rt.session_notices(self.state, now=NOW)
             self.assertEqual(len(lines), 1)
             self.assertTrue(lines[0].startswith("routing inputs stale (offered list "), lines[0])
-            for cmd in ("route.py offer --refresh", "bench_fetch.py refresh", "schedule.py install --job weekly"):
+            for cmd in ("route.py offer --refresh", "bench_fetch.py refresh", "schedule.mjs install --job weekly"):
                 self.assertIn(cmd, lines[0])
             self.assertEqual(rt.session_notices(self.state, now=NOW), [])  # same stale period: silent
             self.write_agy(["gpt-6.2-sol"], NOW - 1 * 86400)  # refreshed: fresh, reminder re-armed

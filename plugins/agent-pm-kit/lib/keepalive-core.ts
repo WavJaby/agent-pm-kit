@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Idle-aware prompt-cache keep-alive for Claude sessions run in T3 Code: wakes a registered session with `t3 thread send` once it has gone IDLE_S without a turn end.
 // Turn ends: hooks/last-stop.mjs writes <state>/last-stop/<session_id> (epoch s), so every turn end postpones the wake by itself.
-// tools/schedule.py runs `tick` every POLL_S through the launcher; only sessions registered with `arm` are woken, once per idle stretch (sent_for = the turn end it woke for).
+// tools/schedule.mjs runs `tick` every POLL_S through the launcher; only sessions registered with `arm` are woken, once per idle stretch (sent_for = the turn end it woke for).
 // usage: node keepalive.mjs arm <session_id> [thread_id] | disarm <session_id> | status | tick
 //   arm: register while workers or builds run; thread defaults to T3CODE_THREAD_ID; refuses without a t3 CLI (T3CODE_CLI_PATH, else PATH)
 // Writes <state>/keepalive/<session_id>.json and tick.log there; status is read-only.
@@ -15,7 +15,7 @@ import { PM, sticky } from "./sticky.ts";
 import { effective } from "./config.ts";
 
 const TTL_S = 3600; // prompt-cache TTL
-export const POLL_S = 240; // tick interval; tools/schedule.py JOBS["keepalive"] holds the same value (tests/test_parity.py)
+export const POLL_S = 240; // tick interval; tools/schedule.mjs JOBS["keepalive"] holds the same value (tests/test_parity.py)
 const MARGIN_S = 300; // t3 send + turn start + API latency
 // The wake lands <= IDLE_S + POLL_S + latency, under the TTL.
 export const IDLE_S = TTL_S - POLL_S - MARGIN_S;

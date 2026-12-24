@@ -58,9 +58,9 @@ const hooksCodexStaticFix: Fix = { kind: "offer", action: `Run setup.py backup -
 const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
 const hooksAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py hooks --platform antigravity.", owner: "agent-pm-kit" };
 const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
-const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.py install --job <job> on the user's yes.", owner: "agent-pm-kit" };
+const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.mjs install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
-const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.py set, or install the CLI and sign in.", owner: "agent-pm-kit" };
+const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.mjs set, or install the CLI and sign in.", owner: "agent-pm-kit" };
 const routingOfferStaticFix: Fix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
 const replyLanguageStaticFix: Fix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
 const pollHooksStaticFix: Fix = { kind: "report", action: "File the report; the sampler's poll should not fire plugin hooks.", owner: "agent-pm-kit" };
@@ -86,6 +86,11 @@ function q(value: string): string {
 function uvCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []): string {
   const script = ctx?.root ? path.join(ctx.root, relScript) : relScript;
   return ["uv", "run", "--no-project", "--quiet", q(script), ...args].join(" ");
+}
+
+function nodeCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []): string {
+  const script = ctx?.root ? path.join(ctx.root, relScript) : relScript;
+  return ["node", q(script), ...args].join(" ");
 }
 
 function needsUv(run: (ctx: Ctx) => Promise<Outcome>): (ctx: Ctx) => Promise<Outcome> {
@@ -344,7 +349,6 @@ const SHIPPED_SELFTESTS: SelftestSpec[] = [
   { label: "project-docs", id: "project-docs", script: "skills/project-docs/tools/selftest.py" },
   { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.py", args: ["--selftest"] },
   { label: "test_parity", id: "test-parity", script: "tests/test_parity.py" },
-  { label: "test_schedule", id: "test-schedule", script: "tests/test_schedule.py" },
   { label: "node tests", id: "node-tests", nodeTests: true },
 ];
 
@@ -778,18 +782,18 @@ export function classifyScheduledJobs(out: RunOutput, setupRecord: Record<string
     if (lingerNo) parts.push("timers stop at logout");
     const reason = parts.length ? parts.join("; ") : lastLine(out.stderr) || lastLine(out.stdout) || "scheduled jobs not installed";
     const jobArgs = notInstalled.length ? notInstalled.map((name) => name.replace(/^agent-pm-kit-/, "")) : ["sample"];
-    const action = jobArgs.map((job) => uvCmd(ctx, "tools/schedule.py", ["install", "--job", job])).join("; ");
+    const action = jobArgs.map((job) => nodeCmd(ctx, "tools/schedule.mjs", ["install", "--job", job])).join("; ");
     return { status: "warn", reason, detail: { notInstalled, lingerNo, lines: outLines.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   return failOutput(out);
 }
 
-const runScheduledJobs = needsUv(async (ctx) => {
-  const script = path.join(ctx.root, "tools", "schedule.py");
-  if (!fs.existsSync(script)) return { status: "not tested", reason: "schedule.py absent" };
-  const result = await runBounded(toolArgv(script, ["status"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+async function runScheduledJobs(ctx: Ctx): Promise<Outcome> {
+  const script = path.join(ctx.root, "tools", "schedule.mjs");
+  if (!fs.existsSync(script)) return { status: "not tested", reason: "schedule.mjs absent" };
+  const result = await runBounded([process.execPath, script, "status"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyScheduledJobs(result, readJsonFile(path.join(ctx.state, "setup.json")), ctx);
-});
+}
 
 export function classifyPersonalStore(out: RunOutput, ctx?: FixCtx): Outcome {
   const refusal = migrationRefusal(out, ctx);
@@ -952,7 +956,7 @@ export function classifySamplerRows(
   const names = missing.map((entry) => entry.name);
   const prefix = (options.platform ?? process.platform) === "darwin" ? "macOS Keychain: " : "";
   const fix: Fix = options.scheduleWarn
-    ? { kind: "offer", action: uvCmd(options.ctx, "tools/schedule.py", ["install", "--job", "sample"]), owner: "agent-pm-kit" }
+    ? { kind: "offer", action: nodeCmd(options.ctx, "tools/schedule.mjs", ["install", "--job", "sample"]), owner: "agent-pm-kit" }
     : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
   return {
     status: "warn",
@@ -979,9 +983,9 @@ const runSamplerRows = needsUv(async (ctx) => {
   const hasMissing = loggedIn.some((entry) => !recent.has(entry.acct));
   let scheduleWarn = false;
   if (hasMissing) {
-    const schedScript = path.join(ctx.root, "tools", "schedule.py");
+    const schedScript = path.join(ctx.root, "tools", "schedule.mjs");
     if (fs.existsSync(schedScript)) {
-      const schedOut = await runBounded(toolArgv(schedScript, ["status"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+      const schedOut = await runBounded([process.execPath, schedScript, "status"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
       if (schedOut.status === 1) {
         scheduleWarn = classifyScheduledJobs(schedOut, readJsonFile(path.join(ctx.state, "setup.json")), ctx).status === "warn";
       }

@@ -164,7 +164,7 @@ export function main(platform: PlatformName): void {
     sync(path.join(state, "root"), Buffer.from(root, "utf8"));
     let p: HookEvent | undefined;
     try { p = readHookEvent(platform); } catch { }
-    // Only a SessionStart payload spends the notices: a script or `schedule.py install` (empty stdin) would use them up unseen.
+    // Only a SessionStart payload spends the notices: a script or `schedule.mjs install` (empty stdin) would use them up unseen.
     // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
     // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
     // Every role: a T3-delegated worker loads the installed rules too. Before the notices: nudge and platformNudge stay silent on what this sync settles.
