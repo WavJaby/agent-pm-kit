@@ -5,17 +5,24 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
 - The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). The note and docs tools move to them in later 0.2 changes; until then they keep using the Python parsers.
 
 ### Changed
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
 - The released `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command). The other machine needs node 22 or newer and no Python.
 - `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.
+- `config.py` and `schedule.py` are replaced by `config.mjs` and `schedule.mjs`, run with `node`; output, files and installed jobs are the same. The doctor's scheduled-jobs check no longer needs uv.
+- `config.mjs` and `schedule.mjs` take full option names only (`--pol` for `--policy` no longer works). `--until` and `--reset-at` take `HH:MM`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]` with an optional `Z` or `+-hh:mm`; compact dates (`20261202`) and week dates are refused.
 
 ### Fixed
+- Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
+- `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
 
 ### Action needed
+- Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
+- Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
 - Replace `lease.py` and `export_usage.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
 
 ## [0.1.36] - 2026-12-25
