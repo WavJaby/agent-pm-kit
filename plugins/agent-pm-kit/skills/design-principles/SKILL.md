@@ -1,11 +1,11 @@
 ---
 name: design-principles
-description: The full rules behind the Decision gate in the global CLAUDE.md. Load before any non-trivial decision on design, architecture, process or optimisation; before replacing, extending or adding a mechanism, guard, fallback or special case; before the first change in unfamiliar code; before a third fix in one area; before adopting or patching upstream code; and again before reporting such a decision done. For PMs and workers alike. Not needed for lookups, factual answers and small fixes.
+description: The full rules behind the rule Decision gate. Load before any non-trivial decision on design, architecture, process or optimisation; before replacing, extending or adding a mechanism, guard, fallback or special case; before the first change in unfamiliar code; before a third fix in one area; before adopting or patching upstream code; and again before reporting such a decision done. For PMs and workers alike. Not needed for lookups, factual answers and small fixes.
 ---
 
 # Design principles
 
-The global CLAUDE.md `Decision gate` is the short form; this file is the full rule behind each line. Each bullet in Architecture, Evidence and Inherited code is a question to answer, not a rule to recall. Communication rules stay in CLAUDE.md (`Communication`); editing and permission rules in CLAUDE.md (`Execution`).
+The rule Decision gate is the short form; this file is the full rule behind each line. Each bullet in Architecture, Evidence and Inherited code is a question to answer, not a rule to recall. Communication rules stay in the rule Decision gate, section Communication; editing and permission rules in the rule Execution.
 
 ## Architecture
 
