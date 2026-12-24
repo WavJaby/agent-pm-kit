@@ -8,7 +8,7 @@
 
 `Default: mutating` is the tool's weakest guarantee: `init` and `rec` write (ledger, docs; init also the info/exclude line, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
-The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions and item commits. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null, records?: {req id: decision line}} (a key's links = union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at? (an id'd section)}; `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers); `close` {t, node: "req:<n>", reason, ts, session, into?: "req:<m>" (a fold) | ["req:<a>", ...] (a split)}; a `req` row with an existing id rewords it (last text wins), `from?` = the request a split part came from; `dispatch` {t, ts, session, tool, id, task?, role?, nodes?, ...} and `report` {t, id, status, reason?} (lib/dispatch-log.ts; `rec close` also writes `report` status `closed`); `resolve` {t, id: dispatch id, reason, ts, session}; `consult` {t, ts, session, id, thread, answers, resumed?} (lib/dispatch-log.ts); `optin` {t, ts, session} (fresh `init` and migration 0.1.22_optin_row). Migrations write `state`, `away`, `optin` and `close` with `session: null` (a migrated `close` reason starts `migrated:`); `adopt` is a retired row type and old rows are ignored.
+The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions and item commits. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null, records?: {req id: decision line}} (a key's links = union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at? (an id'd section)}; `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers); `close` {t, node: "req:<n>", reason, ts, session, into?: "req:<m>" (a fold) | ["req:<a>", ...] (a split)}; a `req` row with an existing id rewords it (last text wins), `from?` = the request a split part came from; `dispatch` {t, ts, session, tool, id, task?, role?, nodes?, ...} and `report` {t, id, status, reason?} (lib/dispatch-log.ts; `rec close` also writes `report` status `closed`); `resolve` {t, id: dispatch id, reason, ts, session}; `consult` {t, ts, session, id, thread, answers, resumed?} (lib/dispatch-log.ts); `optin` {t, ts, session} (fresh `init` and migration 0.1.22_optin_row). A row with `session: null` was written by `init` (`optin`) or by a 0.1.x migration (a migrated `close` reason starts `migrated:`); `adopt` is a retired row type and old rows are ignored.
 A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts. Every `rec` row's `session` = the writer's full session id (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `ANTIGRAVITY_CONVERSATION_ID`); all unset: the message keys' 8-char prefix and one `seat: unknown` line on stderr.
 
 The opt-in fact is the marker docs/.agent/.project-docs (`rec` refuses without it) and the `optin` row that gives its instant: `rec` and the Stop gate check manager messages from that instant; `ledger_anomalies` judges dispatches from it (`_project.opted_in_at`). A marker rewrite moves nothing. No row = an old layout: `rec` refuses, `show` judges no dispatch. An `adopt` row in an old ledger is ignored.
@@ -18,7 +18,7 @@ init [--gate] [--layout off]: the one entry into project state, from no docs/ at
   join (no git repo, a non-shell hook), and with --layout off on a full project whose docs/.agent holds Markdown outside archive/ (the corpus would be orphaned);
   mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: full; `layout: off`: dispatch-only), on a fresh opt-in (marker created) the `optin` ledger row with the instant; in a git work tree `/docs/.agent/` in
   `$(git rev-parse --git-common-dir)/info/exclude` unless git already ignores it (never .gitignore: no tracked write), verified; docs/.agent's own repo
-  (`_project.init_private_repo`, the one 0.1.18 uses: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
+  (`_project.init_private_repo`: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
   Switching: plain init on a dispatch-only project removes `layout: off` and adds `docs` to .external-roots (the user's docs stay own docs); --layout off on a full one adds the line.
   Ledger, requests and item state carry over. Any failure restores what this run changed (a docs/ or docs/.agent it created is removed). Run again: changes nothing it finds done.
 
@@ -300,7 +300,7 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
     reported = hand_backs(rows)
     finished = {r.get("id") for r in rows if r.get("t") == "report"}  # any status: handed back or ENDED
     resolved = resolved_dispatches(rows)
-    since = opted_in_at(rows)  # None: no optin row yet (a pre-0.1.22 project), so no dispatch is judged
+    since = opted_in_at(rows)  # None: no optin row (a 0.1.x layout), so no dispatch is judged
     code, symbols = code_root(ROOT, None), None
     out = []
     for r in rows:
@@ -1300,7 +1300,7 @@ def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, cappe
         return [f"migration `{mode}`: not a mode (only `{INCREMENTAL}`) -- fix the `migration:` line of docs/{OPT_IN}"]
     if not legacy:
         return [f"migration {INCREMENTAL}: no legacy doc left, modules still to migrate: the flag stays until `drain next` is none (drain line, or a task on each module)"]
-    head = (f"migration {INCREMENTAL}: {len(legacy)} legacy doc(s) left; each task migrates the legacy docs it touches (setup handoff-retire.md, Incremental)"
+    head = (f"migration {INCREMENTAL}: {len(legacy)} legacy doc(s) left; each task migrates the legacy docs it touches (project-docs references/incremental-migration.md)"
             + (" -- docs_state.py show --filter migration lists them" if capped else ""))
     return [head] if capped else [head, *(f"migration {rel} {why}" for rel, why in legacy.items())]
 

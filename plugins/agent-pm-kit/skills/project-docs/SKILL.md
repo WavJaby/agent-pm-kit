@@ -107,7 +107,7 @@ docs/
 
 Links to a file in the corpus are written relative to the file that contains them. A name outside the corpus (another repo, the harness memory, the skills directory) resolves only through a declared external root, root-relative: `project-docs/SKILL.md`, never a bare `SKILL.md`, as a link or in backticks. Roots are declared once per corpus in `docs/.agent/.external-roots` (one directory per line, relative to the project root or absolute; `#` = comment) or for one run with `docs_drift.py --external-root DIR`; `docs_links.py check` reads the same file: a cited code path absent from the code root but present under a declared root is not reported. No shorthand: `state/x.md` written from another directory is a dangling name.
 
-**Own docs.** A project's own, human-maintained documentation system (a docs site such as mkdocs or Docusaurus, an ADR folder, a wiki export) is not our corpus and is never migrated. Declared by location: an `.external-roots` line naming a directory inside `docs/` (`docs/site`, or `docs` for every public doc) makes it an own-docs root (`_project.own_roots`); a line at or inside `docs/.agent` is a `dangling` finding. Its files are read-only for every tool: drift does not walk or judge them, the graph has no node for them, `docs_move` / `docs_frontmatter` refuse them and never rewrite them, and migration 0.1.18 neither counts them as a hybrid layout nor moves them. They stay citable: root-relative like any external root, or by a relative link that lands on one of their files. Our items, ledger and notes stay in `docs/.agent` beside it. An agent-written corpus in public `docs/` is ours and is not declared.
+**Own docs.** A project's own, human-maintained documentation system (a docs site such as mkdocs or Docusaurus, an ADR folder, a wiki export) is not our corpus and is never moved or rewritten. Declared by location: an `.external-roots` line naming a directory inside `docs/` (`docs/site`, or `docs` for every public doc) makes it an own-docs root (`_project.own_roots`); a line at or inside `docs/.agent` is a `dangling` finding. Its files are read-only for every tool: drift does not walk or judge them, the graph has no node for them, `docs_move` / `docs_frontmatter` refuse them and never rewrite them. They stay citable: root-relative like any external root, or by a relative link that lands on one of their files. Our items, ledger and notes stay in `docs/.agent` beside it. An agent-written corpus in public `docs/` is ours and is not declared.
 
 ### Code citations
 
@@ -177,6 +177,8 @@ For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_land
 - `docs_readme.py` never touches prose outside the markers; a README with no markers is skipped and reported. A child with no frontmatter is listed as a gap.
 
 Before starting or adopting a project: [references/adopting.md](references/adopting.md).
+
+Before migrating a legacy doc (`migration: incremental`, a `legacy` mark in a listing): [references/incremental-migration.md](references/incremental-migration.md).
 
 Before writing or changing a runnable tool, or turning repeated commands into a script: [references/tools.md](references/tools.md).
 

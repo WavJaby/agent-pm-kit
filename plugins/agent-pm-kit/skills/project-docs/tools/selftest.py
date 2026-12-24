@@ -974,22 +974,25 @@ def plain_worktree_leg(tmp: Path) -> None:
     check("--checkout of a plain project's worktree reads its markers under the project's own keys", seen == ["src/main/java/demo/Thing.java#Thing.run"], dry.stdout + dry.stderr)
 
 
-# The retired stub tree, written literally: what the stub-era extract left behind. Sources have moved on since -- two functions swapped, a field renamed away, one file gone -- so stub order and source order part.
+# Notes whose sources have moved on: order in STORE_NOTES and source order part, a field is renamed away (`max`), one file is gone (Host.java).
 STORE_PY = 'def second() -> int:\n    return 2\n\n\ndef first() -> int:\n    return 1\n'
-STORE_PYI = ('"""module trap: cold start 3 s"""\n\n'
-             'def first() -> int:\n    """\n    first trap\n    ## not a heading\n    """\n\n'
-             'def second() -> int:\n    """second trap"""\n')
 STORE_THING = 'package demo;\n\npublic class Thing {\n    private int limit = 3;\n\n    public void run() {}\n\n    public void stop() {}\n}\n'
-STORE_THING_STUB = ('package demo;\n\npublic class Thing {\n'
-                    '    /** retry bound */\n    private int max;\n'
-                    '    /**\n     * run trap\n     * ## not a heading\n     * \\## already escaped\n     */\n    public void run();\n'
-                    '    /** stop trap */\n    public void stop();\n}\n')
-STORE_HOST_STUB = 'package host;\n\npublic class Host {\n    /** host trap */\n    public void go();\n}\n'
 # Reads the store through notes.py's own reader; argv: tools dir, cwd: the fixture project.
 STORE_READER = """import json, sys
 sys.path.insert(0, sys.argv[1])
 import notes
 print(json.dumps({name: text for m in sorted(notes._note_paths()) for name, text in notes._store_read(m).items()}))
+"""
+# Writes STORE_NOTES (stdin: JSON) through notes.py's own writer; argv as STORE_READER.
+STORE_WRITER = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import notes
+files = {}
+for name, text in json.load(sys.stdin).items():
+    files.setdefault(name.partition("#")[0], {})[name] = text
+for key, held in files.items():
+    notes._store_write(key, held)
+notes._write_index()
 """
 STORE_THING_ID = "@code/src/main/java/demo/Thing.java#Thing"
 STORE_NOTES = {
@@ -1004,41 +1007,26 @@ STORE_NOTES = {
 
 
 def note_store_leg(tmp: Path) -> None:
-    """Retired stubs -> `.note` files: Python, Java and an `@code/` file, with literal file text, the reader's map and `query --all` on the store."""
-    print("\nnote store: migrate-store from the retired stub tree")
+    """The `.note` store: Python, Java and an `@code/` file, with literal file text, the reader's map and `query --all` on the store."""
+    print("\nnote store: writer, reader, query")
     N = "notes.py"
     proj, code = tmp / "ns-proj", tmp / "ns-code"
     (proj / "docs" / PRIVATE).mkdir(parents=True)
     (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
     git_repo(code)
     hub = proj / "docs" / NOTES
-    for path, text in ((proj / "scripts" / "tool.py", STORE_PY), (code / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING),
-                       (hub / "scripts" / "tool.pyi", STORE_PYI), (hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING_STUB),
-                       (hub / "src" / "main" / "java" / "host" / "Host.java", STORE_HOST_STUB)):
+    for path, text in ((proj / "scripts" / "tool.py", STORE_PY), (code / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING)):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    stubs = sorted(p for p in hub.rglob("*") if p.suffix in (".pyi", ".java"))
-    before = [p.read_bytes() for p in stubs]
     store = [hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java.note", hub / "scripts" / "tool.py.note", hub / "src" / "main" / "java" / "host" / "Host.java.note"]
-    check("before migration no command sees a stub's notes", tool(N, "query", "--all", cwd=proj).stdout == "no notes\n")
-
-    dry = tool(N, "migrate-store", cwd=proj)
-    listing = (f"docs/{NOTES}/@code/src/main/java/demo/Thing.java.note  (3 notes)\n    Thing.run\n    Thing.stop\n    Thing.max\n"
-               f"docs/{NOTES}/scripts/tool.py.note  (3 notes)\n    <module>\n    second\n    first\n"
-               f"docs/{NOTES}/src/main/java/host/Host.java.note  (1 notes)\n    Host.go\n"
-               "\n7 notes in 3 files from 3 stubs; 0 other .note file(s) kept\nread-only; pass --write to write the .note files\n")
-    check("migrate-store lists symbols per file, in source order", dry.stdout == listing, dry.stdout + dry.stderr)
-    check("the dry run writes nothing", not list(hub.rglob("*.note")))
-    planned = tool(N, "migrate-store", "--json", cwd=proj)
-    check("--json is the plan as {note key: text}", planned.returncode == 0 and json.loads(planned.stdout or "null") == STORE_NOTES, planned.stdout + planned.stderr)
-
-    migrated = tool(N, "migrate-store", "--write", cwd=proj)
+    writer = tmp / "ns-writer.py"
+    writer.write_text(STORE_WRITER, encoding="utf-8")
+    wrote = bounded(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / N), "python", str(writer), str(TOOLS)], proj, stdin=json.dumps(STORE_NOTES))
     expected = [b"## Thing.run\nrun trap\n\\## not a heading\n\\\\## already escaped\n\n## Thing.stop\nstop trap\n\n## Thing.max\nretry bound\n",
                 b"## <module>\nmodule trap: cold start 3 s\n\n## second\nsecond trap\n\n## first\nfirst trap\n\\## not a heading\n",
                 b"## Host.go\nhost trap\n"]
     got = [p.read_bytes() if p.is_file() else None for p in store]
-    check("--write writes one .note per annotated file, text literal", migrated.returncode == 0 and got == expected, f"{got}\n{migrated.stdout}{migrated.stderr}")
-    check("the stubs are left as they were", [p.read_bytes() for p in stubs] == before and len(stubs) == 3)
+    check("one .note per annotated file, symbols in source order, text literal", wrote.returncode == 0 and got == expected, f"{got}\n{wrote.stdout}{wrote.stderr}")
 
     reader = tmp / "ns-reader.py"
     reader.write_text(STORE_READER, encoding="utf-8")
@@ -1054,24 +1042,11 @@ def note_store_leg(tmp: Path) -> None:
     stale = tool(N, "stale", cwd=proj).stdout
     check("the source-less file reads STRANDED", "STRANDED src/main/java/host/Host.java" in stale, stale)
 
-    print("\nnote store: refusals and reruns")
+    print("\nnote store: refusals")
     for bad, message in (("## Host.go\na\n\n## Host.go\nb\n", "appears twice"), ("stray\n## Host.go\na\n", "before the first")):
         store[2].write_text(bad, encoding="utf-8")
         broken = read_store()
         check(f"a .note with a heading error is refused ({message})", broken.returncode != 0 and message in broken.stderr, broken.stdout + broken.stderr)
-    store[2].write_bytes(expected[2])
-    again = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a rerun changes nothing", again.returncode == 0 and [p.read_bytes() for p in store] == expected, again.stdout + again.stderr)
-    # A user who updated and ran `extract` before the migration: the .note file it started is merged, never overwritten.
-    store[1].write_bytes(expected[1] + b"\n## first.extra\nwritten after the update\n")
-    (hub / "scripts" / "tool.pyi").unlink()
-    kept = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a .note no stub feeds is kept as it is", kept.returncode == 0 and "1 other .note file(s) kept" in kept.stdout
-          and store[1].read_bytes() == expected[1] + b"\n## first.extra\nwritten after the update\n", kept.stdout + kept.stderr)
-    store[0].write_bytes(expected[0].replace(b"stop trap", b"stop trap, edited after the update"))
-    clash = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a name stub and .note hold with different text is refused, store untouched", clash.returncode != 0 and "Thing.java#Thing.stop differ" in clash.stderr
-          and b"edited after the update" in store[0].read_bytes(), clash.stdout + clash.stderr)
 
 
 def docs_move_leg(tmp: Path) -> None:
@@ -1413,11 +1388,11 @@ def docs_layout_leg(tmp: Path) -> None:
           p.returncode == 0 and m1.startswith("---\none_line: derived kind\n---") and c.startswith("---\nkind: evidence\n"), p.stdout + p.stderr + m1 + c)
 
 
-def migration_tools_leg(tmp: Path) -> None:
-    """V8a: the tool gaps two real-corpus migrations hit -- frontmatter merge + per-entry refusal, line endings kept by every writer, docs_split
+def doc_writers_leg(tmp: Path) -> None:
+    """What a corpus-wide rewrite needs of the tools: frontmatter merge + per-entry refusal, line endings kept by every writer, docs_split
     links / stub frontmatter / set README, `show` anomaly for a stray queued item, docs_move OLD NEW + bare ledger nodes + rewrite scope + archive
     READMEs, docs_readme root-relative dirs."""
-    print("\nmigration tools: frontmatter merge, line endings, split, show, move, readme")
+    print("\ndoc writers: frontmatter merge, line endings, split, show, move, readme")
     root = tmp / "v8a-proj"
     agent = root / "docs" / PRIVATE
     for d in ("plan/t", "plan/s", "plan/u", "report"):
@@ -1581,11 +1556,11 @@ def migration_tools_leg(tmp: Path) -> None:
           and "next plan/t/note.md" not in p.stdout, p.stdout + p.stderr)
 
 
-def migration_fixes_leg(tmp: Path) -> None:
-    """V8d-2: an untouched over-long one_line no longer refuses an entry and is drift `one-line`; the frontmatter dry run lists only its map;
+def one_line_refresh_leg(tmp: Path) -> None:
+    """An untouched over-long one_line no longer refuses an entry and is drift `one-line`; the frontmatter dry run lists only its map;
     move / frontmatter regenerate the marked READMEs they affect; `docs_move --copied-from` respells copied paths; drift is silent on a project
     file with an invalid escape."""
-    print("\nmigration fixes: one_line, README refresh, copied rows, quiet drift")
+    print("\none_line refresh: over-long one_line, README refresh, copied rows, quiet drift")
     root = tmp / "v8d-proj"
     agent = root / "docs" / PRIVATE
     for d in ("plan/t", "plan/v", "report"):
@@ -2392,19 +2367,14 @@ def docs_message_gate_leg(tmp: Path) -> None:
     writers = {
         "docs_state.py": (TOOLS / "docs_state.py", {"req", "msg", "state", "away", "commit", "close", "report", "resolve", "optin"}),
         "dispatch-log.ts": (plugin / "lib" / "dispatch-log.ts", {"dispatch", "report", "consult"}),
-        "0.1.20_state_ledger.py": (plugin / "migrations" / "0.1.20_state_ledger.py", {"state", "away"}),
-        "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
-        "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),
-        "0.1.25_fold_decisions.py": (plugin / "migrations" / "0.1.25_fold_decisions.py", {"msg", "close"}),
-        "0.1.33_req_record_retire.py": (plugin / "migrations" / "0.1.33_req_record_retire.py", {"close"}),
     }
     found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
     doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]
     rows = doc.split("Rows:", 1)[1].split("\nA report", 1)[0]
     declared = set(re.findall(r"`([a-z]+)`\s*\{t(?:[, ])", rows))
     expected = {name: types for name, (_path, types) in writers.items()}
-    check("ledger row inventory matches every writer and lists migrations / retired adopt", found == expected and declared == set().union(*expected.values())
-          and "Migrations write `state`, `away`, `optin` and `close` with `session: null`" in doc and "`adopt` is a retired row type and old rows are ignored" in doc,
+    check("ledger row inventory matches every writer and lists migrated rows / retired adopt", found == expected and declared == set().union(*expected.values())
+          and "A row with `session: null` was written by `init` (`optin`) or by a 0.1.x migration" in doc and "`adopt` is a retired row type and old rows are ignored" in doc,
           f"writers={found}; declared={declared}")
 
     root = tmp / f"message-gate-proj-{time.time_ns()}"
@@ -4145,7 +4115,7 @@ def generated_stale_leg(tmp: Path) -> None:
 BEGIN_LINE = "# >>> project-docs pre-commit >>>"
 END_LINE = "# <<< project-docs pre-commit <<<"
 LAUNCH_LINE = 'node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?'
-# The whole-file shim of 0.1.17 and older, byte for byte: the fixture the migration converts.
+# The whole-file shim of 0.1.17 and older, byte for byte: the fixture --init converts.
 LEGACY_SHIM = r"""#!/bin/sh
 # project-docs:pre-commit-shim -- installed by `git_hooks.py --init`; do not edit. `git commit --no-verify` skips the gate for one commit.
 c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "$@" || exit $?; fi
@@ -4153,14 +4123,6 @@ c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "
 exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
 """
 CHAINED_NAME = "pre-commit.project-docs-chained"
-MIGRATION = "0.1.18_precommit_block"
-MIGRATE = TOOLS.parents[2] / "tools" / "migrate.py"
-
-
-def migrate(root: Path, *args: str) -> tuple[int, object]:
-    """tools/migrate.py <args> --project root -> (exit code, parsed stdout)."""
-    p = run([sys.executable, str(MIGRATE), *args, "--project", str(root)], root)
-    return p.returncode, json.loads(p.stdout)
 
 
 def git_repo(root: Path) -> Path:
@@ -4171,83 +4133,39 @@ def git_repo(root: Path) -> Path:
     return root
 
 
-def req_citation_migration_leg(tmp: Path) -> None:
-    """0.1.22_req_citations through migrate.py: a bare-cited open request gets one migrated `close` row, an uncited one stays open, a `(req:n)` record needs no row, a rerun writes nothing."""
-    REQ_MIG = "0.1.22_req_citations"
-    print("\nmigration 0.1.22_req_citations")
-    repo = git_repo(tmp / "req-citations")
-    agent = repo / "docs" / ".agent"
-    agent.mkdir(parents=True)
-    (agent / ".project-docs").write_text("", encoding="utf-8")
-    ledger = agent / ".ledger.jsonl"
-    stamp = "2026-01-02T00:00:00.000Z"
-    rows = [{"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}] + [
-        {"t": "req", "id": f"req:{n}", "ts": stamp, "session": None, "msg": None, "text": text}
-        for n, text in ((1, "bare cited"), (2, "uncited"), (3, "recorded"))]
-    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    (repo / "docs" / "notes").mkdir()
-    (repo / "docs" / "notes" / "a.md").write_text("# A\n\nThe rule is in req:1 only.\n\n- 2026-01-03 [user] keep it (req:3)\n", encoding="utf-8")
-
-    def close_rows() -> list[dict]:
-        return [r for r in (json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()) if r.get("t") == "close"]
-
-    rc, plans = migrate(repo, "plan", REQ_MIG)
-    lines = plans[0]["lines"] if rc == 0 else []
-    check("plan names the one bare-cited open request and writes nothing",
-          rc == 0 and plans[0]["pending"] and len(lines) == 1 and "close req:1" in lines[0] and "notes/a.md" in lines[0] and close_rows() == [], str(plans))
-    check("the migration is listed while pending", REQ_MIG in [m["id"] for m in migrate(repo, "list")[1]])
-    rc, out = migrate(repo, "apply", REQ_MIG)
-    check("apply succeeds", rc == 0 and out == {"applied": [REQ_MIG]}, str(out))
-    got = close_rows()
-    check("one migrated close row for req:1, naming the citing doc; no row for the uncited or the recorded request",
-          [(r["node"], r["reason"], r["session"]) for r in got] == [("req:1", "migrated: cited as req:1 in notes/a.md", None)], str(got))
-    graph = json.loads(tool("docs_graph.py", "json", cwd=repo).stdout)
-    state = {n["id"]: n.get("state") for n in graph["nodes"] if n.get("type") == "request"}
-    check("graph: req:1 closed by 0.1.22, the uncited req:2 open, the parenthesized req:3 stays open until 0.1.33 runs", state == {"req:1": "closed", "req:2": "open", "req:3": "open"}, str(state))
-    before = ledger.read_bytes()
-    rc, out = migrate(repo, "apply", REQ_MIG)
-    check("a second apply writes nothing and nothing is pending", rc == 0 and ledger.read_bytes() == before and migrate(repo, "plan", REQ_MIG)[1][0]["lines"] == [], str(out))
-
-
-def migration_leg(tmp: Path) -> None:
-    """tools/migrate.py on the real registry: the old shim and the chained layout convert; a refused one is left as it was."""
-    print("\nmigration 0.1.18_precommit_block")
+def old_shim_leg(tmp: Path) -> None:
+    """`git_hooks.py --init` on the 0.1.17 gate: the whole-file shim and the chained layout convert to the block; a refused one is left as it was."""
+    print("\nold shim: --init converts it")
     foreign = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n"
 
-    repo = git_repo(tmp / "mig-shim")
-    (repo / "docs" / ".agent").mkdir(parents=True)
-    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text(json.dumps({"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")  # opted in past 0.1.22: its optin row exists, so only this migration is owed
-    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
-    check("the old shim is pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
-    rc, plans = migrate(repo, "plan", MIGRATION)
-    check("plan describes the change and writes nothing",
-          rc == 0 and plans[0]["pending"] and bool(plans[0]["lines"]) and hook.read_text(encoding="utf-8") == LEGACY_SHIM, str(plans))
-    rc, out = migrate(repo, "apply", MIGRATION)
-    check("apply converts the shim", rc == 0 and out == {"applied": [MIGRATION]}, str(out))
+    def shimmed(name: str, chain: str | None = None) -> tuple[Path, Path, Path]:
+        """A repo whose pre-commit is the old shim, `chain` renamed beside it -> (repo, hook, chained hook)."""
+        repo = git_repo(tmp / name)
+        hook = repo / ".git" / "hooks" / "pre-commit"
+        hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
+        chained = hook.with_name(CHAINED_NAME)
+        if chain is not None:
+            chained.write_text(chain, encoding="utf-8", newline="\n")
+        return repo, hook, chained
+
+    repo, hook, _chained = shimmed("shim-plain")
+    p = tool("git_hooks.py", "--check", cwd=repo)
+    check("--check reports the old shim as stale and writes nothing", p.returncode == 1 and "gate: stale" in p.stdout and hook.read_text(encoding="utf-8") == LEGACY_SHIM, p.stdout + p.stderr)
+    p = tool("git_hooks.py", "--init", cwd=repo)
     text = hook.read_text(encoding="utf-8")
     check("the shim is gone and the file is shell + block",
-          text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and "pre-commit-shim" not in text and "exec" not in text, text)
-    check("it is not pending afterwards", MIGRATION not in [m["id"] for m in migrate(repo, "list")[1]])
+          p.returncode == 0 and text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and "pre-commit-shim" not in text and "exec" not in text, p.stdout + p.stderr + text)
+    check("--check passes afterwards", tool("git_hooks.py", "--check", cwd=repo).returncode == 0)
     (repo / "a.txt").write_text("x\n", encoding="utf-8")
     run(["git", "add", "a.txt"], repo, check=True)
-    _p = run(["git", "commit", "-q", "-m", "clean"], repo); check("the converted gate lets a clean commit land", _p.returncode == 0, _p.stdout + _p.stderr)
+    p = run(["git", "commit", "-q", "-m", "clean"], repo)
+    check("the converted gate lets a clean commit land", p.returncode == 0, p.stdout + p.stderr)
 
-    repo = git_repo(tmp / "mig-chained")
-    (repo / "docs" / ".agent").mkdir(parents=True)
-    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    chained = hook.with_name(CHAINED_NAME)
-    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
-    chained.write_text(foreign, encoding="utf-8", newline="\n")
-    rc, out = migrate(repo, "apply", MIGRATION)
-    check("apply folds the chained hook into the file", rc == 0 and out == {"applied": [MIGRATION]}, str(out))
+    repo, hook, chained = shimmed("shim-chained", foreign)
+    p = tool("git_hooks.py", "--init", cwd=repo)
     text = hook.read_text(encoding="utf-8")
     check("the chained file is gone and its body sits above the block",
-          not chained.exists() and text.index("echo ran") < text.index(BEGIN_LINE), text)
+          p.returncode == 0 and not chained.exists() and text.index("echo ran") < text.index(BEGIN_LINE), p.stdout + p.stderr + text)
     (repo / "a.txt").write_text("x\n", encoding="utf-8")
     run(["git", "add", "a.txt"], repo, check=True)
     os.environ["FOREIGN_RC"] = "3"
@@ -4256,24 +4174,16 @@ def migration_leg(tmp: Path) -> None:
     finally:
         del os.environ["FOREIGN_RC"]
     check("the folded hook still blocks a commit when it fails", failed.returncode != 0)
-    _p = run(["git", "commit", "-q", "-m", "folded passes"], repo); check("and lets it through when it passes", _p.returncode == 0, _p.stdout + _p.stderr)
+    p = run(["git", "commit", "-q", "-m", "folded passes"], repo)
+    check("and lets it through when it passes", p.returncode == 0, p.stdout + p.stderr)
     check("--uninstall returns the folded hook byte for byte",
           tool("git_hooks.py", "--uninstall", cwd=repo).returncode == 0 and hook.read_text(encoding="utf-8") == foreign)
 
-    repo = git_repo(tmp / "mig-python")
-    (repo / "docs" / ".agent").mkdir(parents=True)
-    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    chained = hook.with_name(CHAINED_NAME)
-    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
-    chained.write_text("#!/usr/bin/env python3\nprint('not shell')\n", encoding="utf-8", newline="\n")
+    repo, hook, chained = shimmed("shim-python", "#!/usr/bin/env python3\nprint('not shell')\n")
     before = (hook.read_bytes(), chained.read_bytes())
-    rc, out = migrate(repo, "apply", MIGRATION)
-    check("a chained non-shell hook refuses the migration: exit 1, cause named",
-          rc == 1 and out.get("failed") == MIGRATION and "not a shell script" in out.get("error", ""), str(out))
-    check("both files are left as they were", (hook.read_bytes(), chained.read_bytes()) == before)
-    check("it stays pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
+    p = tool("git_hooks.py", "--init", cwd=repo)
+    check("a chained non-shell hook is refused, cause named, both files left as they were",
+          p.returncode == 1 and "not a shell script" in p.stdout and (hook.read_bytes(), chained.read_bytes()) == before, p.stdout + p.stderr)
 
 
 def ignore_leg(tmp: Path) -> None:
@@ -5023,9 +4933,9 @@ def ts_leg(tmp: Path) -> None:
 
 
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
+        "doc_writers", "docs_drift_orphan", "docs_landed", "one_line_refresh", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "old_shim", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
