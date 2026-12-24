@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: Worker -> what to load and follow; PM -> Kit tools command prefixes (every platform). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps. Never fails the session; an error is logged.
-import { configLine, effective, FAMILIES, family, forFamily } from "./config.ts";
+import { configLine, effective, forFamily } from "./config.ts";
+import { FAMILIES, family } from "./quota/parse.ts";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
