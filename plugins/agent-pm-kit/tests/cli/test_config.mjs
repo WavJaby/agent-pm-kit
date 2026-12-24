@@ -340,7 +340,7 @@ test("accounts NAME ends DATE: any budget; listed as ends, then ended; beside a 
 
 test("accounts NAME ends: not a calendar day, a past day, no date, another word exit 2 and write nothing", () => withConfig(({ fails, login, accountsPath }) => {
   login();
-  for (const date of ["2099-02-30", "2099-1-31", "20990131", "31.01.2099", "2099-01-31T10:00", "soon"]) assert.match(fails("accounts", "work", "ends", date), /YYYY-MM-DD/, date);
+  for (const date of ["2099-02-30", "2099-13-01", "2099-1-31", "20990131", "31.01.2099", "2099-01-31T10:00", "soon"]) assert.match(fails("accounts", "work", "ends", date), /YYYY-MM-DD/, date);
   assert.match(fails("accounts", "work", "ends", "2020-01-31"), /before today/);
   assert.match(fails("accounts", "work", "ends"), /ends needs a date/);
   fails("accounts", "work", "begins", "2099-01-31");

@@ -185,7 +185,7 @@ function decode(b: Buffer): string {
   try { return new TextDecoder(label).decode(b); } catch { return b.toString("latin1"); }
 }
 
-const HOST: Host = {
+export const HOST: Host = {
   // stdin never inherited: bootstrap reads its payload from it, and an open pipe would make install wait for its end
   run: ([cmd, ...args]) => {
     const r = spawnSync(cmd!, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });

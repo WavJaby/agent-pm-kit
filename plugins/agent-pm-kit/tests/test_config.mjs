@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Config delivery: session-note's PM line (non-default values + account policies in force), its Worker cap line, pace's CHANGE config line and the one expiry line of an account override.
+// Config delivery: session-note's PM line (non-default values + account policies in force), its Worker cap line, pace's CHANGE config line and the one expiry line of an account override; the shipped defaults, and the rule that skill and rule text name config keys, never their default numbers.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -89,7 +89,7 @@ test("policyOf: a live override keeps its end; a passed, equal or non-number end
   assert.deepEqual(policyOf({ policy: "burn", policy_until: "tomorrow" }, now), { policy: "pace" }); // fail-safe
   assert.deepEqual(policyOf({}, now), { policy: "pace" }); // unlisted
   assert.deepEqual(policyOf({ policy: "nope" }, now), { policy: "nope" }); // unknown name: as stored, as quota_lib.policy_of
-  assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now), { policy: "unlimited", until: now + 60 }); // twin case in tests/test_config.py
+  assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now), { policy: "unlimited", until: now + 60 }); // twin case in tests/test_parity.py
   assert.deepEqual(policyOf({ policy: "burn", policy_until: now + 60, policy_end: "7d_reset" }, now), { policy: "burn", until: now + 60, end: "7d_reset" }); // ends at the 7d reset
   assert.deepEqual(policyOf({ policy: "burn", policy_until: now - 60, policy_end: "7d_reset" }, now), { policy: "pace" }); // reset passed: pace, as quota_lib.policy_of
   assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now + 61), { policy: "pace" });
@@ -178,3 +178,64 @@ test("temporary config override: applied while live, listed with its end, then t
     assert.deepEqual(diff(after, { ...after, t: after.t + 60 }), []);
   });
 }));
+
+const SCRIPT = (name) => fs.readFileSync(path.join(PLUGIN, "skills", SKILL, "scripts", name), "utf8");
+const v = (k) => D[k].value;
+
+test("shipped route values: each ladder kind in one rung and known to route_log; bar, climb_n, trust keep their types", () => {
+  const kinds = v("route.ladder").split("/").flatMap((rung) => rung.trim().split(/\s+/));
+  assert.equal(new Set(kinds).size, kinds.length);
+  const known = [.../^KINDS = \((.+?)\)/m.exec(SCRIPT("route_log.py"))[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(kinds.filter((k) => !known.includes(k)), []);
+  assert.ok(Number.isInteger(v("route.climb_n")) && v("route.climb_n") >= 1);
+  assert.ok(v("route.bar") > 0 && v("route.bar") < 1);
+  assert.ok(D["route.trust"].allow_off);
+  assert.ok(["gemini-4-neon", "gemini-4-hydrogen"].every((m) => m in v("route.trust")));
+  assert.deepEqual([...new Set(Object.values(v("route.trust")))], ["max"]);
+});
+
+test("report.default_range's choices are the report's presets", () => {
+  const presets = /^RANGE_PRESETS = .*$/m.exec(SCRIPT("quota_report.py"))[0];
+  assert.deepEqual(D["report.default_range"].choices, [...presets.matchAll(/\["(\w+)",/g)].map((m) => m[1]));
+});
+
+// Unit each numeric key's suffix declares -> how that number would be written in prose. A numeric key without a known suffix fails: it has to declare its unit.
+const bare = (n) => `(?<![\\w.])${String(n).replaceAll(".", "\\.")}(?![\\w.]?\\d)`;
+const UNIT = {
+  _s: (n) => `(?<![\\w.])${n} ?(s|seconds?)\\b`, _min: (n) => `(?<![\\w.])${n} ?min(utes?)?\\b`, _h: (n) => `(?<![\\w.])${n} ?(h|hours?)\\b`,
+  _ratio: bare, _logit: bare, _p: bare, // log-odds sd and probability: the number as written
+  _pct: (n) => `(?<![\\w.])${n} ?%`, _k: (n) => `(?<![\\w.])${n} ?[kK]\\b`, _kb: (n) => `(?<![\\w.])${n} ?(KB|kB|kilobytes?)\\b`,
+  _intervals: (n) => `(?<![\\w.])${n} (?:new )?intervals`, _pts: (n) => `(?:[≥>]=? ?${n}(?![\\w.]?\\d)|(?<![\\w.])${n} points)`,
+  _wakes: (n) => `(?<![\\w.])${n} (?:\\w+ )?wakes`, _sends: (n) => `(?<![\\w.])${n} (?:\\w+ )?(?:sends|attempts)`, _n: (n) => `(?<![\\w.])${n} (?:\\w+ )?(?:outcomes|attempts|pseudo-counts?)`,
+  ".bar": (n) => `(?<![\\w.])${String(n).replaceAll(".", "\\.")}(?!\\d)`,
+};
+const skillDirs = fs.readdirSync(path.join(PLUGIN, "skills")).map((s) => path.join(PLUGIN, "skills", s));
+/** [key, pattern] of every shipped number: scalars by unit, [num, den] fractions, the numeric leaves of `_k` maps. */
+function numberPatterns() {
+  const out = [];
+  for (const file of skillDirs.map((d) => path.join(d, "config.defaults.json")).filter((f) => fs.existsSync(f))) {
+    for (const [k, { value }] of Object.entries(JSON.parse(fs.readFileSync(file, "utf8")))) {
+      if (Array.isArray(value) && value.length === 2 && value.every(Number.isInteger)) out.push([k, `(?<![\\w.])${value[0]} ?/ ?${value[1]}(?![\\w.]?\\d)`]);
+      else if (typeof value === "number") {
+        const unit = Object.keys(UNIT).find((s) => k.endsWith(s));
+        assert.ok(unit, `numeric key ${k} has no unit suffix (${Object.keys(UNIT).join(", ")})`);
+        out.push([k, UNIT[unit](value)]);
+      } else if (value && typeof value === "object" && !Array.isArray(value) && k.endsWith("_k")) {
+        const leaves = Object.values(value).flatMap((e) => (e && typeof e === "object" && !Array.isArray(e) ? Object.values(e) : [e])).filter((x) => typeof x === "number");
+        out.push(...leaves.map((x) => [`${k} ${x}`, UNIT._k(x)]));
+      }
+    }
+  }
+  return out;
+}
+
+test("skill and rule text names config keys, not their default numbers", () => {
+  const patterns = numberPatterns();
+  assert.ok(patterns.length);
+  const rules = path.join(PLUGIN, "rules");
+  const texts = [...skillDirs.map((d) => path.join(d, "SKILL.md")).filter((f) => fs.existsSync(f)), ...fs.readdirSync(rules).filter((f) => f.endsWith(".md")).map((f) => path.join(rules, f))];
+  const hits = texts.flatMap((f) => fs.readFileSync(f, "utf8").split("\n").flatMap((line, i) => patterns.flatMap(([k, p]) => [...line.matchAll(new RegExp(p, "g"))].map((m) => `${path.relative(PLUGIN, f)}:${i + 1}: ${k} default ${m[0]}`))));
+  assert.deepEqual(hits, [], "name the config key instead of its number");
+  const byKey = Object.fromEntries(patterns); // the patterns catch the forms older text used
+  for (const [k, text] of [["fit.min_intervals", "has >= 20 new intervals;"], ["worker.caps_k 300", "| ~300k |"], ["worker.wrap_up_pct", "about 70 % of it"], ["route.climb_n", "worth 5 own outcomes"]]) assert.match(text, new RegExp(byKey[k]), k);
+});
