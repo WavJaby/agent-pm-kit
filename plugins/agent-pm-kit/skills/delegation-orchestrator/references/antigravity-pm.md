@@ -35,10 +35,10 @@ As `references/t3.md`, with `t3_thread_list` and `t3_thread_read`. End a worker 
 `run_command` with a short `WaitMsBeforeAsync` (e.g. `500`) and `NotificationTimeoutSeconds` on a command that exits on the result file and prints the verdict line; its completion notification wakes the PM. Where a job is watched via T3, call `t3_background_wait` with its task id before ending the turn.
 
 ## Keep the cache warm
-As `references/t3.md`: `keepalive arm` with the session id (`conversationId`) the SessionStart note's `pending` line names; the wake is a `t3 thread send`. The 1 h TTL it aims at is Claude's; Antigravity's cache TTL is unmeasured.
+As `references/t3.md`: `keepalive arm` with the session id (`conversationId`) the SessionStart note's clean-point line names; the wake is a `t3 thread send`. The 1 h TTL it aims at is Claude's; Antigravity's cache TTL is unmeasured.
 
 ## Compact at a clean point
-As `references/t3.md`, with `t3_thread_send` mode `queue` for `/compact`, then the continuation line. Unmeasured on Antigravity: confirm that a queued `/compact` compacts an Antigravity thread before relying on it; otherwise start a fresh T3 thread at a clean point (`docs_state.py show --clean` exits 0).
+As `references/t3.md`, with `t3_thread_send` mode `queue` for `/compact`, then the continuation line. Unmeasured on Antigravity: confirm that a queued `/compact` compacts an Antigravity thread before relying on it; otherwise start a fresh T3 thread at a clean point (`docs_state.py show --clean --session <id>` exits 0).
 
 ## Set the PM's own effort
 `t3_thread_configure` (via `mcp_t3-code_tool_call`) with the Antigravity effort option (`thought_level`) in `options`.

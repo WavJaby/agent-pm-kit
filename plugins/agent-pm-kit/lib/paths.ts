@@ -46,7 +46,6 @@ export function pluginTools(root: string) {
     personalPy: at("tools", "personal.py"),
     worktreeSetMjs: at("tools", "worktree_set.mjs"),
     projectRulesMjs: at("tools", "project_rules.mjs"),
-    projectStateMjs: at("hooks", "project-state.mjs"),
   };
 }
 

@@ -29,7 +29,7 @@ As `references/t3.md`, with `mcp__t3_code_direct__t3_thread_list` and `mcp__t3_c
 A background shell task that exits on the result file and prints the verdict line; then `mcp__t3_code_direct__t3_background_wait` with its task id before ending the turn.
 
 ## Keep the cache warm
-As `references/t3.md`: `keepalive arm` with the session id the SessionStart note's `pending` line names; the wake is a `t3 thread send`. The 1 h TTL it aims at is Claude's; Codex's cache TTL is unmeasured.
+As `references/t3.md`: `keepalive arm` with the session id the SessionStart note's clean-point line names; the wake is a `t3 thread send`. The 1 h TTL it aims at is Claude's; Codex's cache TTL is unmeasured.
 
 ## Compact at a clean point
 As `references/t3.md`, with `mcp__t3_code_direct__t3_thread_send` mode `queue` for `/compact`, then the continuation line. Unmeasured on Codex: confirm that a queued `/compact` compacts a Codex thread before relying on it.
