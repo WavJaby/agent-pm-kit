@@ -60,6 +60,7 @@ function workerModules(): { modules: string[]; bad: string[] } {
 }
 
 // Vendored WASM: the pinned dev dependencies' own files, each package's licence beside them (MIT: the notice travels with every copy).
+// The runtime also compiles in three ICU headers (tree-sitter lib/src/unicode/) whose licence asks the same; the npm package leaves that notice out -> tools/licenses/icu.LICENSE: the parts of that directory's LICENSE that cover ICU code, without its word-break, time-zone and double-conversion parts.
 function copyWasm(out: string): void {
   const dir = path.join(out, WASM_DIR);
   fs.mkdirSync(dir, { recursive: true });
@@ -67,6 +68,7 @@ function copyWasm(out: string): void {
     fs.copyFileSync(path.join(ROOT, "node_modules", pkg, file), path.join(dir, file));
     fs.copyFileSync(path.join(ROOT, "node_modules", pkg, "LICENSE"), path.join(dir, `${pkg}.LICENSE`));
   }
+  fs.copyFileSync(path.join(ROOT, "tools", "licenses", "icu.LICENSE"), path.join(dir, "icu.LICENSE"));
 }
 
 // Whole-line and block comments removed: a comment naming a call or import.meta.url is no use of it.
