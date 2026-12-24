@@ -28,8 +28,6 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
   Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<stem>.md per shared_delivered rule (kit rules of shared/ + the user's own shared/ files; `trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/shared/<rule>.md>)`, inlined at load); output agy_bytes = the inlined bytes (reported, never refused);
   plus agent-pm-kit-personal.md importing <state>/personal/index/INDEX.md the same way; a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
-  Each T3 Code instance (~/.t3/userdata/providers/antigravity/<id>/) gets {"path": "<~/.gemini/config/rules>"} in config/rules.json (other entries kept; unparseable = conflict; an instance with its own config/rules/ is left out,
-  t3_own_rules); compare lists each under t3; skip and remove take out only the entry setup added, and delete the file when setup made it and nothing is left.
   Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the shared_delivered rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps per home inputs_sha over what it was generated from (compare: inputs_changed); a changed input -> the bootstrap hook starts sync.
   Import on either platform creates the personal store as Claude's does. --writable-root NAME=yes|no (codex, repeatable; NAME = personal): adds / removes that kit dir in each home's config.toml [sandbox_workspace_write] writable_roots
   (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entries.
@@ -66,7 +64,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 
 Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json (hooks)}, <t3 instance>/config/{rules.json,hooks.json (hooks)}, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--writable-root),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json (hooks)}, <t3 instance>/config/hooks.json (hooks), <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--writable-root),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
@@ -90,6 +88,7 @@ RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit -> <state>/rules/sha
 MIGRATION = "0.1.19_rules_dir"
 MODULES_MIGRATION = "0.1.19_rules_modules"
 SPLIT_MIGRATION = "0.1.25_rules_split"
+T3_ENTRY_MIGRATION = "0.1.36_t3_rules_entry"
 TARGETS = ("CLAUDE.md", "settings.json")
 NT = os.name == "nt"
 # config links (section below): one setup shared by several Claude config dirs
@@ -1156,66 +1155,6 @@ def agy_sync(rec):
     return changed
 
 
-# T3 Code runs `agy acp --gemini-dir <instance>` and brings no config/rules/ into <instance>; agy also loads the folders <instance>/config/rules.json
-# lists -> one entry there naming ~/.gemini/config/rules. The file is otherwise the user's: only an entry setup added (platforms.antigravity.t3) is ever removed.
-def t3_instances():
-    return sorted(d for d in glob.glob(os.path.join(os.path.expanduser("~"), ".t3", "userdata", "providers", "antigravity", "*")) if os.path.isdir(d))
-
-
-def t3_manifest(inst):
-    return os.path.join(inst, "config", "rules.json")
-
-
-def t3_read(path):
-    """-> (object, indexes of the entries naming the rules dir); absent -> ({}, []); not {"entries": [...]}-shaped JSON -> (None, [])."""
-    raw = read_bytes(path)
-    if raw is None:
-        return {}, []
-    try:
-        obj = json.loads(raw.decode("utf-8-sig"))
-    except ValueError:
-        return None, []
-    if not isinstance(obj, dict) or not isinstance(obj.get("entries", []), list):
-        return None, []
-    me = canon(agy_rules_dir())
-    return obj, [i for i, e in enumerate(obj.get("entries", [])) if isinstance(e, dict) and isinstance(e.get("path"), str) and canon(e["path"]) == me]
-
-
-def t3_status(inst):
-    """-> own_rules (the instance has config/rules/: an entry would load the rules twice) | conflict (unparseable) | present | missing."""
-    if os.path.isdir(os.path.join(inst, "config", "rules")):
-        return "own_rules"
-    obj, mine = t3_read(t3_manifest(inst))
-    return "conflict" if obj is None else "present" if mine else "missing"
-
-
-def t3_plan(on, recorded):
-    """on: every instance gets the entry, but one with its own config/rules/ loses setup's; off: setup's entries go. recorded = {canon(rules.json): {"created": setup made the file}}.
-    -> (write_set plan, the new record, conflicts, instances skipped for their own config/rules/)."""
-    plan, rec, conflicts, skipped = [], dict(recorded), [], []
-    for inst in t3_instances():
-        p = t3_manifest(inst)
-        key, st = canon(p), t3_status(inst)
-        add = on and st != "own_rules"
-        if on and st == "own_rules":
-            skipped.append(inst)
-        if not add and key not in rec:
-            continue
-        obj, mine = t3_read(p)
-        if obj is None:
-            conflicts.append({"path": p, "status": "conflict", "detail": 'not {"entries": [...]} JSON: left unchanged; fix or move it aside, then rerun'})
-        elif add and not mine:
-            rec[key] = {"created": read_bytes(p) is None}
-            obj["entries"] = obj.get("entries", []) + [{"path": os.path.abspath(agy_rules_dir()).replace(os.sep, "/")}]
-            plan.append((p, (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")))
-        elif not add:
-            created = rec.pop(key)["created"]
-            if mine:
-                obj["entries"] = [e for i, e in enumerate(obj["entries"]) if i not in mine]
-                plan.append((p, None if created and obj == {"entries": []} else (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")))
-    return plan, rec, conflicts, skipped
-
-
 def codex_paths(h):
     return os.path.join(h, "AGENTS.md"), os.path.join(h, "AGENTS.override.md"), os.path.join(h, *DENY_FILE)
 
@@ -1275,8 +1214,7 @@ def platform_compare(plat):
         recorded = set((rec.get("files") or {}).values())
         own = set(own_shared())
         files = [{"rule": r, "path": p, "status": agy_status(p, r, recorded), **({"own": True} if r in own else {})} for r, p in agy_paths().items()]
-        t3 = [{"dir": d, "path": t3_manifest(d), "status": t3_status(d)} for d in t3_instances()]
-        return {"present": True, "dir": gemini_dir(), "files": files, **({"t3": t3} if t3 else {}), "older_pm_kit": olds(user_files(plat)),
+        return {"present": True, "dir": gemini_dir(), "files": files, "older_pm_kit": olds(user_files(plat)),
                 "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
     homes = codex_homes()
     if not homes:
@@ -1290,12 +1228,10 @@ def platform_compare(plat):
     return {"present": True, "homes": out, "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
 
 
-def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
-    """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing
-    (antigravity: takes setup's entry out of each T3 instance's config/rules.json again).
+def platform_apply(plat, choice, roots=None, keep=None):
+    """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing.
     keep None = the recorded kept names; a list is recorded (either choice).
     roots (codex import only): {name: bool} for codex_writable_roots; None leaves them.
-    update_t3 (Antigravity import): False leaves the T3 manifests and their ownership as recorded.
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
         return {"present": False}
@@ -1309,12 +1245,10 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
     rec = platforms_record().get(plat) or {}
     if plat == "antigravity":
         if rules is None:
-            plan, t3, conflicts, _ = t3_plan(False, rec.get("t3") or {})
-            changed = write_set(plan)
             if keep is not None:
                 save_keep(kept)
-            update_platform(plat, lambda cur: {**head, "files": (cur or {}).get("files") or {}, **({"t3": t3} if t3 else {})})
-            return {"written": changed, **head, **({"conflicts": conflicts} if conflicts else {})}
+            update_platform(plat, lambda cur: {"files": {}, **(cur or {}), **head})  # other keys stay: T3_ENTRY_MIGRATION reads one
+            return {"written": [], **head}
         refuse_agy_path()
         own = set(own_shared())
         inlined = {}  # the text agy will load: the person's own file, a kept kit file, else the shipped one
@@ -1326,19 +1260,16 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
             raise SystemExit(f"{NAME}: over Antigravity's {AGY_MAX} B per-file cap (would be truncated): {', '.join(big)}")
         agy_bytes = sum(os.path.getsize(p) for p in inlined.values())  # reported only (manager decision O3): no token-budget refusal
         plan, conflicts = agy_plan()
-        t3_writes, t3, t3_conflicts, skipped = [], rec.get("t3"), [], []
-        if update_t3:
-            t3_writes, t3, t3_conflicts, skipped = t3_plan(True, t3 or {})
-        if conflicts or t3_conflicts:
-            return {"conflicts": conflicts + t3_conflicts}
+        if conflicts:
+            return {"conflicts": conflicts}
         copy_rules(mods, kept)
         if keep is not None:
             save_keep(kept)
         created = init_store()
-        changed = write_set(plan + t3_writes)
-        t3_record = {"t3": t3} if t3 or (not update_t3 and "t3" in rec) else {}
-        save_platform(plat, {**head, "dir": gemini_dir(), "files": {os.path.basename(p): sha(d) for p, d in plan if d is not None}, **t3_record})
-        return {"written": changed, "store_created": created, "agy_bytes": agy_bytes, **({"t3_own_rules": skipped} if skipped else {}), **head}
+        changed = write_set(plan)
+        files = {os.path.basename(p): sha(d) for p, d in plan if d is not None}
+        update_platform(plat, lambda cur: {**(cur or {}), **head, "dir": gemini_dir(), "files": files})
+        return {"written": changed, "store_created": created, "agy_bytes": agy_bytes, **head}
     homes = codex_homes()
     if rules is None:
         if keep is not None:
@@ -1481,19 +1412,17 @@ def platform_remove(plat):
     """Deletes setup's own files of plat (ours only; a conflict is listed as kept); the user's files are never touched. -> {removed, kept}."""
     out = {"removed": [], "kept": []}
     if plat == "antigravity":
-        recorded = set(((platforms_record().get(plat) or {}).get("files") or {}).values())
+        rec = platforms_record().get(plat) or {}
+        if "t3" in rec:  # dropping the record here would orphan the entries it names
+            raise SystemExit(f"{NAME}: setup.json records entries an older setup added to T3 Code's config/rules.json: migration {T3_ENTRY_MIGRATION} takes them out "
+                             f"(tools/migrate.py apply {T3_ENTRY_MIGRATION}); remove refuses until it has run")
+        recorded = set((rec.get("files") or {}).values())
         for r, p in agy_paths().items():
             st = agy_status(p, r, recorded)
             if st == "ours":
                 out["removed"] += write_set([(p, None)])
             elif st == "conflict":
                 out["kept"].append({"path": p, "status": st})
-        plan, _, conflicts, _ = t3_plan(False, (platforms_record().get(plat) or {}).get("t3") or {})
-        changed = write_set(plan)
-        for p, data in plan:
-            if p in changed:
-                out["removed" if data is None else "edited"] = out.get("removed" if data is None else "edited", []) + [p]
-        out["kept"] += [{"path": c["path"], "status": c["status"]} for c in conflicts]
         save_platform(plat, None)
         return out
     for h in codex_homes():
@@ -1602,6 +1531,10 @@ def codex_hooks_apply(rec, homes, remove, out):
     return rec or None
 
 
+def t3_instances():
+    return sorted(d for d in glob.glob(os.path.join(os.path.expanduser("~"), ".t3", "userdata", "providers", "antigravity", "*")) if os.path.isdir(d))
+
+
 def agy_hook_homes():
     """Antigravity homes that carry config/hooks.json: ~/.gemini (when present, for agy CLI/App/IDE) plus every T3 Code instance (T3 reads only its instance file)."""
     return ([gemini_dir()] if os.path.isdir(gemini_dir()) else []) + t3_instances()
@@ -1683,7 +1616,7 @@ def agy_hooks_apply(rec, homes, remove, out):
 def platform_targets(plat):
     """-> every path setup may write for plat: what backup --platform saves."""
     if plat == "antigravity":
-        return user_files(plat) + list(agy_paths().values()) + [t3_manifest(d) for d in t3_instances()] + [agy_hooks_file(h) for h in agy_hook_homes()]
+        return user_files(plat) + list(agy_paths().values()) + [agy_hooks_file(h) for h in agy_hook_homes()]
     return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"), codex_hooks_file(h))]
 
 
@@ -2633,49 +2566,18 @@ def platforms_selftest(ok, run):
         ok(run(h, "drop-old", "--platform", "antigravity") == {os.path.join(h, ".gemini", "GEMINI.md"): ["Git"]}, "agy drop-old")
         ok(read_bytes(os.path.join(h, ".gemini", "GEMINI.md")) == b"# Mine\n", f"agy drop-old: {read_bytes(os.path.join(h, '.gemini', 'GEMINI.md'))!r}")
         run(h, "apply", "--platform", "antigravity", "--choice", "import")
-    # ---- T3 Code instances: a fresh one (no config/) and one whose rules.json holds the user's entry
+    # ---- an older setup's T3 record: kept by import and skip (its migration needs it), remove refuses
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))
-        base = os.path.join(h, ".t3", "userdata", "providers", "antigravity")
-        new, old = os.path.join(base, "aaa"), os.path.join(base, "bbb")
-        os.makedirs(new)
-        pn, po = os.path.join(new, "config", "rules.json"), os.path.join(old, "config", "rules.json")
-        foreign = b'{"entries": [{"path": "D:/mine"}]}'
-        write_bytes(po, foreign)
-        ours = {"path": os.path.join(h, ".gemini", "config", "rules").replace("\\", "/")}
-        statuses = lambda: [x["status"] for x in run(h, "compare", "--platform", "antigravity").get("t3", [])]
-        ok(statuses() == ["missing", "missing"], "t3 compare before apply")
-        bdir = run(h, "backup", "--platform", "antigravity").strip()
-        a = run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        ok({pn, po} <= set(a["written"]) and read_json(pn) == {"entries": [ours]} and read_json(po) == {"entries": [{"path": "D:/mine"}, ours]}, f"t3 import: {read_json(pn)} {read_json(po)}")
-        ok(statuses() == ["present", "present"] and run(h, "apply", "--platform", "antigravity", "--choice", "import")["written"] == [], "t3 rerun")
-        sk = run(h, "apply", "--platform", "antigravity", "--choice", "skip")
-        ok(sk["written"] == [pn, po] and not os.path.exists(pn) and read_json(po) == {"entries": [{"path": "D:/mine"}]}, f"t3 skip: {sk}")
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        rm = run(h, "remove", "--platform", "antigravity")
-        ok(pn in rm["removed"] and rm["edited"] == [po] and read_json(po) == {"entries": [{"path": "D:/mine"}]}, f"t3 remove: {rm}")
-        write_bytes(po, foreign)
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        run(h, "restore", bdir)
-        ok(not os.path.exists(pn) and read_bytes(po) == foreign, "t3 restore")
-        run(h, "remove", "--platform", "antigravity")  # drops the records restore left
-        # an entry the user wrote is theirs: not recorded, so remove leaves it
-        hand = json.dumps({"entries": [ours]}).encode()
-        write_bytes(pn, hand)
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        run(h, "remove", "--platform", "antigravity")
-        ok(read_bytes(pn) == hand, "t3 hand-written entry touched")
-        # unparseable: conflict, nothing at all written
-        write_bytes(po, b"{not json")
+        manifest, sj = os.path.join(h, ".t3", "userdata", "providers", "antigravity", "aaa", "config", "rules.json"), os.path.join(h, st, "setup.json")
+        t3 = {manifest: {"created": True}}
+        write_bytes(manifest, b'{"entries": []}')
+        write_bytes(sj, json.dumps({"platforms": {"antigravity": {"t3": t3}}}).encode())
+        for choice in ("import", "skip"):
+            run(h, "apply", "--platform", "antigravity", "--choice", choice)
+            ok(read_json(sj)["platforms"]["antigravity"].get("t3") == t3 and read_bytes(manifest) == b'{"entries": []}', f"agy {choice}: T3 record lost or rules.json touched")
         t = tree_snapshot(h)
-        c = run(h, "apply", "--platform", "antigravity", "--choice", "import", rc=1)
-        ok([x["path"] for x in c.get("conflicts", [])] == [po] and tree_snapshot(h) == t, f"t3 unparseable: {c!r:.300}")
-        # an instance that gained its own config/rules/: left out, setup's earlier entry taken out again
-        write_bytes(po, foreign)
-        run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        os.makedirs(os.path.join(old, "config", "rules"))
-        a = run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        ok(a.get("t3_own_rules") == [old] and read_json(po) == {"entries": [{"path": "D:/mine"}]} and statuses() == ["present", "own_rules"], f"t3 own rules: {a!r:.300}")
+        ok("0.1.36_t3_rules_entry" in str(run(h, "remove", "--platform", "antigravity", rc=1)) and tree_snapshot(h) == t, "agy remove: T3 record not refused")
     # ---- the person's own shared/ file: Codex's override and Antigravity's import file carry it; gone -> its import file goes on the next apply
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))

@@ -611,10 +611,6 @@ test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), w
         { rule: "personal", path: "/fake/.gemini/config/rules/agent-pm-kit-personal.md", status: "ours" },
         { rule: "unselected-mod", path: "/fake/.gemini/config/rules/agent-pm-kit-unselected-mod.md", status: "absent" },
       ],
-      t3: [
-        { dir: "/fake/t3/a", path: "/fake/t3/a/config/rules.json", status: "present" },
-        { dir: "/fake/t3/b", path: "/fake/t3/b/config/rules.json", status: "own_rules" },
-      ],
       recorded: { choice: "import", rules: ["shared/git", "pm/roles"] },
     }),
     stderr: "",
@@ -634,19 +630,6 @@ test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), w
   assert.match(warnFile.reason, /git/);
   assert.ok(warnFile.fix.action.startsWith("uv run --no-project --quiet \""));
 
-  const warnT3 = classifyRulesAntigravity({
-    status: 0,
-    stdout: JSON.stringify({
-      present: true,
-      files: [{ rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "ours" }],
-      t3: [{ dir: "/fake/t3/a", path: "/fake/t3/a/config/rules.json", status: "missing" }],
-      recorded: { choice: "import", rules: ["shared/git"] },
-    }),
-    stderr: "",
-  }, FAKE_CTX);
-  assert.equal(warnT3.status, "warn");
-  assert.match(warnT3.reason, /T3/);
-
   const conflict = classifyRulesAntigravity({
     status: 0,
     stdout: JSON.stringify({
@@ -658,18 +641,6 @@ test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), w
   }, FAKE_CTX);
   assert.equal(conflict.status, "fail");
   assert.equal(conflict.fix.kind, "report");
-
-  const t3Conflict = classifyRulesAntigravity({
-    status: 0,
-    stdout: JSON.stringify({
-      present: true,
-      files: [{ rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "ours" }],
-      t3: [{ dir: "/fake/t3/a", path: "/fake/t3/a/config/rules.json", status: "conflict" }],
-      recorded: { choice: "import", rules: ["shared/git"] },
-    }),
-    stderr: "",
-  }, FAKE_CTX);
-  assert.equal(t3Conflict.status, "fail");
 
   const bad = classifyRulesAntigravity({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
   assert.equal(bad.status, "fail");

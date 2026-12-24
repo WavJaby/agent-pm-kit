@@ -618,40 +618,36 @@ export function classifyRulesAntigravity(out: RunOutput, ctx?: FixCtx): Outcome 
   if (!recorded) return { status: "pass", reason: "not chosen in setup" };
   if (recorded.choice === "skip") return { status: "pass", reason: "declined in setup" };
   const files = Array.isArray(data.files) ? data.files as Array<Record<string, unknown>> : [];
-  const t3 = Array.isArray(data.t3) ? data.t3 as Array<Record<string, unknown>> : [];
   // agy_paths() lists every shared rule and every module (including unselected or pm/ ones, which stay absent); check absent only for recorded shared/ stems + personal.
   // An own shared/ file (compare: own) is delivered without a record: absent -> warn whatever the record says.
   const expected = Array.isArray(recorded.rules) && recorded.rules.length
     ? new Set([...recorded.rules.filter((name): name is string => typeof name === "string" && name.startsWith("shared/")).map((name) => name.slice("shared/".length)), "personal"])
     : null;
   const fileConflicts = files.filter((row) => row?.status === "conflict");
-  const t3Conflicts = t3.filter((row) => row?.status === "conflict");
-  if (fileConflicts.length || t3Conflicts.length) {
-    const names = [...fileConflicts.map((row) => String(row.rule ?? row.path ?? "unknown")), ...t3Conflicts.map((row) => String(row.path ?? row.dir ?? "t3"))];
+  if (fileConflicts.length) {
+    const names = fileConflicts.map((row) => String(row.rule ?? row.path ?? "unknown"));
     return {
       status: "fail",
       reason: `conflict: ${names.slice(0, 3).join(", ")}`,
-      detail: { fileConflicts: fileConflicts.map((row) => row.path), t3Conflicts: t3Conflicts.map((row) => row.path) },
-      fix: { kind: "report", action: "Move conflicting rule file(s) aside or fix unparseable T3 rules.json, then rerun setup.", owner: "user" },
+      detail: { fileConflicts: fileConflicts.map((row) => row.path) },
+      fix: { kind: "report", action: "Move conflicting rule file(s) aside, then rerun setup.", owner: "user" },
     };
   }
   const ownAbsent = files.filter((row) => row?.status === "absent" && row?.own === true);
   const absentFiles = files.filter((row) => row?.status === "absent" && row?.own !== true && (expected === null || expected.has(String(row.rule ?? ""))));
-  const missingT3 = t3.filter((row) => row?.status === "missing");
-  if (absentFiles.length || ownAbsent.length || missingT3.length) {
+  if (absentFiles.length || ownAbsent.length) {
     const parts: string[] = [];
     if (absentFiles.length) parts.push(`absent rule(s): ${absentFiles.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
     if (ownAbsent.length) parts.push(`own rule(s) without import file: ${ownAbsent.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
-    if (missingT3.length) parts.push(`T3 rules.json missing entry (${missingT3.length})`);
     const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "antigravity"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
     return {
       status: "warn",
       reason: parts.join("; "),
-      detail: { absent: absentFiles.map((row) => row.rule), own: ownAbsent.map((row) => row.rule), t3Missing: missingT3.map((row) => row.dir) },
+      detail: { absent: absentFiles.map((row) => row.rule), own: ownAbsent.map((row) => row.rule) },
       fix: { kind: "offer", action, owner: "agent-pm-kit" },
     };
   }
-  return { status: "pass", reason: "Antigravity rules up to date", detail: { files: files.filter((row) => row?.status === "ours").length, t3: t3.length } };
+  return { status: "pass", reason: "Antigravity rules up to date", detail: { files: files.filter((row) => row?.status === "ours").length } };
 }
 
 const runRulesAntigravity = needsUv(async (ctx) => {
