@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
-import { withHome } from "../harness.mjs";
+import { PLUGIN, withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
 const H = 3600, ST = ".agent-pm-kit", LOG = `${ST}/usage-log.jsonl`;
@@ -88,6 +90,10 @@ test("live estimate: spend since the last meter step, on a cold and a warm store
   assert.match(status(h).lines[0], / used5 40 \(~40\.1\) used7 50 \(~49\.6\) /);
 }));
 
+// a download is valid only with every shipped source, dated
+const FETCHED = { fetched: "2026-12-01", source_date: "2026-12-01" };
+const SOURCES = JSON.parse(fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "data", "benchmarks.json"), "utf8")).sources.map((s) => ({ ...s, ...FETCHED }));
+
 test("open dispatches: their cost less the meter's rise since the first began; a report, an outcome, 3 h of age end them; past 100 on the 5 h window the account closes", () => withHome((h) => {
   const t = nowS(), accts = ["aaaa00000001", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005"];
   const cand = (budget) => ({ model: "opus", effort: "high", harness: "claude-code", budget });
@@ -96,7 +102,7 @@ test("open dispatches: their cost less the meter's rise since the first began; a
   h.write(LOG, jsonl(accts.flatMap((a) => [{ ...reading(a, t - 1200, { used7: a === accts[0] ? 49 : 50, used5: a === accts[4] ? 65 : 10 }), reset: t + 84 * H, reset5: t + 2 * H }, { ...reading(a, t, { used5: a === accts[4] ? 65 : 10 }), reset: t + 84 * H, reset5: t + 2 * H }])));
   h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: Object.fromEntries(accts.map((a) => [a, { plan: "pro" }])) }));
   h.write(`${ST}/routing/fits.json`, JSON.stringify(FITS));
-  h.write(`${ST}/routing/benchmarks.local.json`, JSON.stringify({ v: 1, sources: [], rows: [], cost: { licence: "CC-BY-4.0", attribution: "x", fetched: null, source_date: null, basis: "x", table: [{ model: "opus", effort: "high", cost_p50_usd: 20 }] } })); // x ratio 2 = $40: 4 %7d, 20 %5h, x spread 2 = 40 %5h
+  h.write(`${ST}/routing/benchmarks.local.json`, JSON.stringify({ v: 1, sources: SOURCES, rows: [], cost: { licence: "CC-BY-4.0", attribution: "x", ...FETCHED, basis: "x", table: [{ model: "opus", effort: "high", cost_p50_usd: 20 }] } })); // x ratio 2 = $40: 4 %7d, 20 %5h, x spread 2 = 40 %5h
   h.write(`${ST}/routing/log.jsonl`, jsonl([
     sent(900, "one", accts[0], "d1"), sent(900, "two", accts[1], "d2"), row("report", 60, "two", accts[1], { id: "d2" }),
     sent(900, "three", accts[2], "d3"), row("outcome", 60, "three", accts[2], { outcome: "done", first: true }), sent(3.5 * H, "four", accts[3], "d4"), sent(900, "five", accts[4], "d5"),
