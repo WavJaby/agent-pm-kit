@@ -108,7 +108,7 @@ function kitToolsBlock(root: string): string {
     ["docs_drift.py", uvRun(t.docsDriftPy)],
     ["docs_move.py", uvRun(t.docsMovePy)],
     ["route.py", uvRun(t.routePy)],
-    ["quota_status.py", uvRun(t.quotaStatusPy)],
+    ["quota_status", nodeRun(t.quotaStatusMjs)],
     ["context_usage.py", uvRun(t.contextUsagePy)],
   ];
   return `Kit tools:\n${rows.map(([name, cmd]) => `- ${name}: ${cmd}`).join("\n")}`;

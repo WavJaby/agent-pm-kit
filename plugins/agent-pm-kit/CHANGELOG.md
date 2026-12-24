@@ -11,12 +11,23 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
 - The released `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command). The other machine needs node 22 or newer and no Python.
 - `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.
+- `quota_report_check.py` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log. The flags `--lang` and `--no-browser` are gone.
+- `quota_status.py` is replaced by `quota_status.mjs`, run with `node`, with the same output. Its first run on a host reads the transcripts of the last 24 h into a new store (a few seconds); later runs take well under a second.
+- `quota_series.mjs`, run with `node`, takes the place of `quota_series.py`: same lines, no `--no-cache`, since a stored parse is checked against its source on every read.
+- The pace hook reads the account states itself instead of starting `quota_status`, so a prompt no longer waits for it. It reads the meters only, without the spend since the last meter step: a used % in its text can be up to half a point off `quota_status`.
+- `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
+
+### Removed
+- Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
+- `notes.py migrate-store` and the check for dotted-key note digests.
+- The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
 ### Fixed
 - Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
 
 ### Action needed
-- Replace `lease.py` and `export_usage.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+- If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
+- Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
 
 ## [0.1.36] - 2026-12-25
 
