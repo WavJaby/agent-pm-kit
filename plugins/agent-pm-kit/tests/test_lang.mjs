@@ -140,6 +140,10 @@ test("java: overloads carry parameter types without package prefixes; damaged te
   assert.equal((await parse("A.java", "class A { /**/ int x; }")).get("A.x").doc, null);
 });
 
+test("rust: items of an unsafe extern block are keyed (edition 2024)", async () => {
+  assert.deepEqual(await keys("a.rs", src('unsafe extern "C" {', "    safe fn f();", "    static S: u8;", "}")), ["f", "S"]);
+});
+
 test("rust: impl keys take generics, then cfg, then refuse", async () => {
   assert.deepEqual(await keys("a.rs", src(
     "impl<T> std::fmt::Display for Foo<T> { fn fmt() {} }",

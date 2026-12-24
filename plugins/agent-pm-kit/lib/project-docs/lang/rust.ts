@@ -18,7 +18,6 @@
 //
 // Doc block = the contiguous run of `///` lines, each alone on its line, directly above an item, stepping over its `#[attr]` siblings. The item's span starts at the first attribute below the docs. `/** */` blocks are not read.
 // Partial parse: an ERROR range is skipped and every clean item is keyed; `shape` compares the whole token stream, ERROR leaves included.
-// tree-sitter-rust 0.24.0, the newest on npm, cannot read `unsafe extern "C" { }` (0.24.1 can): the block is a gap and its items have no key.
 import type { Node, Parser } from "web-tree-sitter";
 import { MODULE, endLine, field, moduleSym, qualify, startLine, tokens, withTree, type Backend, type Cut, type Doc, type Language, type Sym } from "./symbol.ts";
 
