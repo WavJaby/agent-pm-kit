@@ -92,10 +92,6 @@ export function activeTemps(now = nowS()): Record<string, { value: any; until: a
   return Object.fromEntries(skills().flatMap((s) => temps(s).filter((t) => live(t.until, now)).map((t) => [`${s}:${t.addr}`, { value: t.value, until: t.until }])));
 }
 
-/** Model families = quota_parse.PRICE keys (tests/test_parity.py holds them equal); family(model) = the first one the id contains, as quota_parse.family. */
-export const FAMILIES = ["fable", "opus", "sonnet", "haiku"];
-export const family = (model: unknown): string | null => FAMILIES.find((f) => String(model ?? "").toLowerCase().includes(f)) ?? null;
-
 /** Per-family value of a `default` + family-entries key = _config.for_family: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off".
  *  runtime (e.g. "native"): an entry `<fam>:<runtime>` goes first, its missing sub-keys from the family's value. */
 export function forFamily(v: Record<string, any>, fam: string | null, runtime?: string): any {

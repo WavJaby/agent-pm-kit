@@ -10,6 +10,10 @@ export const EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m;
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m;
 export const NODES_SEP = /[\s,]+/; // spaces and/or commas; a comma is never part of an id
 
+// T3 sender line on a delegated first prompt (Codex keeps it in the rollout): `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`; group 1 = the sending thread.
+// Python twin: quota_parse_codex.T3_SENDER_RE; tests/test_parity.py holds them equal through sticky.ts stripSenderHeader.
+export const SENDER_LINE = /^\s*\[T3 Code: the agent in T3 thread "([^"\n]*)" sent this message, not the user\.\]\r?\n/;
+
 export interface Brief {
   role: string; // none (or not one of ROLES) = implementer (rules section Worker)
   task: string | null;

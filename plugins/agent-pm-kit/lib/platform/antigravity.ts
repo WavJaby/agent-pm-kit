@@ -267,12 +267,13 @@ export function configDir(_env: NodeJS.ProcessEnv = process.env): string {
   return path.join(home(), ".gemini", "config");
 }
 
-// quota_lib.T3_GROUPS + NO_GROUP: Antigravity quota group of a model = its budget key (route budget_of, usage-log acct); a model no group names -> "(no group)".
+// Antigravity's /usage groups and the model-name words they hold (its own group descriptions, 2026-11-24). A group is the budget key (usage-log acct). Python twin: quota_lib.T3_GROUPS, NO_GROUP.
+export const QUOTA_GROUPS: readonly (readonly [group: string, words: readonly string[]])[] = [["Gemini Models", ["gemini"]], ["Claude and GPT models", ["claude", "gpt"]]];
+
+/** The group whose windows a model draws on; a model no group names -> "(no group)": its tokens count, its window is unknown. */
 export function quotaGroup(model: string | null): string {
   const m = (model ?? "").toLowerCase();
-  if (m.includes("gemini")) return "Gemini Models";
-  if (m.includes("claude") || m.includes("gpt")) return "Claude and GPT models";
-  return "(no group)";
+  return QUOTA_GROUPS.find(([, words]) => words.some((w) => m.includes(w)))?.[0] ?? "(no group)";
 }
 
 // The session's model is fixed at SessionStart (probe rows carry modelName there); a later model switch is not recorded.

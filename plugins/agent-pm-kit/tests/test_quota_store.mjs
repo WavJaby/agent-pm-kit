@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+// lib/quota/store.ts + parse*.ts: what is opened, extended, parsed again; temp homes only.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { SENDER_LINE } from "../lib/brief.ts";
+import { claudeUsage, codexUsage } from "../lib/quota/lib.ts";
+import { NUMERIC_VERSION, PARSER_VERSION, entryFile, memo, storeDir } from "../lib/quota/store.ts";
+import { lib } from "./harness.mjs";
+
+const SINCE = 1_800_000_000;
+const iso = (t) => new Date(t * 1000).toISOString();
+const reply = (t, id, out, extra = {}) => `${JSON.stringify({ type: "assistant", timestamp: iso(t), requestId: `r-${id}`, message: { id, model: "claude-opus-5-5", usage: { input_tokens: 0, output_tokens: out }, ...extra } })}\n`;
+
+/** body(home, projects dir) with the process home at a fresh temp directory. */
+function withHome(body) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "quota-store-")), old = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  const projects = path.join(home, ".claude", "projects", "proj");
+  fs.mkdirSync(projects, { recursive: true });
+  const restore = () => {
+    for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(home, { recursive: true, force: true });
+  };
+  let r;
+  try { r = body(home, projects); } catch (e) { restore(); throw e; }
+  return r instanceof Promise ? r.finally(restore) : (restore(), r);
+}
+
+function put(file, text, mtime = SINCE + 100) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  fs.utimesSync(file, mtime, mtime);
+  return file;
+}
+
+/** Paths fs.openSync / readFileSync touched while body ran, and the bytes readSync took per path. */
+function watched(body) {
+  const real = { openSync: fs.openSync, readFileSync: fs.readFileSync, readSync: fs.readSync }, opened = [], fds = new Map(), bytes = {};
+  fs.openSync = (p, ...a) => { const fd = real.openSync(p, ...a); opened.push(String(p)); fds.set(fd, String(p)); return fd; };
+  fs.readFileSync = (p, ...a) => { opened.push(String(p)); return real.readFileSync(p, ...a); };
+  fs.readSync = (fd, ...a) => { const n = real.readSync(fd, ...a); bytes[fds.get(fd)] = (bytes[fds.get(fd)] ?? 0) + n; return n; };
+  try { return { value: body(), opened, bytes }; } finally { Object.assign(fs, real); }
+}
+
+const outputs = (since = 0) => claudeUsage(since).recs.map((r) => r.tokens[1]);
+
+test("a parser or numeric change moves its version", () => {
+  const dir = path.dirname(lib("quota/store.ts")), code = (f) => fs.readFileSync(path.join(dir, f), "utf8").replaceAll("\r\n", "\n");
+  const sha = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+  const parsers = fs.readdirSync(dir).filter((f) => /^parse.*\.ts$/.test(f)).sort();
+  // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here.
+  assert.deepEqual({ parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("numeric.ts"))] }, { parser: [1, "8e63aadc54dd3c63"], numeric: [1, "5fe2da8bfd66ef09"] });
+});
+
+test("since: only the entries of sources written since then are opened", () => withHome((_, projects) => {
+  const files = [-7200, -60, 60, 100].map((dt, i) => put(path.join(projects, `s${i}.jsonl`), reply(SINCE + dt, `m${i}`, i + 1), SINCE + dt));
+  assert.deepEqual(outputs(), [1, 2, 3, 4]);
+  const { value, opened } = watched(() => outputs(SINCE));
+  assert.deepEqual(value, [3, 4]);
+  assert.deepEqual(opened.filter((p) => p.startsWith(storeDir())), files.slice(2).map(entryFile));
+  assert.deepEqual(opened.filter((p) => files.includes(p)), []); // a warm read opens no source
+}));
+
+test("a grown source is read from its offset; a partial last line waits for its newline", () => withHome((_, projects) => {
+  const big = reply(SINCE, "m1", 1, { content: "x".repeat(100_000) }), file = put(path.join(projects, "s.jsonl"), big);
+  assert.deepEqual(outputs(), [1]);
+  const next = reply(SINCE + 1, "m2", 2);
+  put(file, big + next.slice(0, 40), SINCE + 101);
+  assert.deepEqual(outputs(), [1]);
+  put(file, big + next, SINCE + 102);
+  const { value, bytes } = watched(() => outputs());
+  assert.deepEqual(value, [1, 2]);
+  assert.ok(bytes[file] <= next.length + 4 * 4096, `${bytes[file]} bytes read`); // the appended line + the four edge fingerprints (EDGE = 4096)
+}));
+
+test("a rewritten source is parsed from byte 0: other head, other tail, shrunk, mtime moved back", () => withHome((_, projects) => {
+  const file = path.join(projects, "s.jsonl"), pad = "\n".repeat(5000); // head and tail fingerprints do not overlap
+  const v = (a, b, more = "") => reply(SINCE, "a", a) + pad + reply(SINCE, "b", b) + more, more = reply(SINCE, "c", 9);
+  for (const [name, text, mtime, want] of [["base", v(1, 2), 100, [1, 2]], ["head", v(3, 2, more), 101, [3, 2, 9]], ["tail", v(3, 4, more + more), 102, [3, 4, 9]], ["shrunk", v(5, 6), 103, [5, 6]], ["mtime back", v(7, 6, more), 50, [7, 6, 9]]]) {
+    put(file, text, SINCE + mtime);
+    assert.deepEqual(outputs(), want, name);
+  }
+}));
+
+test("a torn, foreign or older-parser entry is a miss, and is replaced", () => withHome((_, projects) => {
+  const file = put(path.join(projects, "s.jsonl"), reply(SINCE, "m1", 7));
+  assert.deepEqual(outputs(), [7]);
+  const entry = entryFile(file), good = fs.readFileSync(entry, "utf8"), e = JSON.parse(good);
+  const wrong = { ...e, data: { ...e.data, recs: [] } };
+  for (const bad of [good.slice(0, good.length >> 1), "", "null", JSON.stringify({ ...wrong, path: `${file}x` }), JSON.stringify({ ...wrong, parser: "transcript-0" }), JSON.stringify({ ...e, data: null })]) {
+    fs.writeFileSync(entry, bad);
+    assert.deepEqual(outputs(), [7], bad.slice(0, 40));
+    assert.equal(fs.readFileSync(entry, "utf8"), good);
+  }
+}));
+
+test("two writers at once: each reads the same records, and the entries left are whole", () => withHome(async (home, projects) => {
+  const N = 60;
+  for (let i = 0; i < N; i++) put(path.join(projects, `s${String(i).padStart(2, "0")}.jsonl`), reply(SINCE + i, `m${i}`, i + 1));
+  const gate = path.join(home, "go"), code = `import fs from "node:fs"; import { claudeUsage } from ${JSON.stringify(pathToFileURL(lib("quota/lib.ts")).href)};
+    process.stdout.write("ready\\n"); while (!fs.existsSync(process.argv[1])) ; console.log(JSON.stringify(claudeUsage().recs.map((r) => r.tokens[1])));`;
+  const kids = [0, 1].map(() => {
+    const p = spawn(process.execPath, ["--input-type=module", "-e", code, gate], { env: process.env, stdio: ["ignore", "pipe", "inherit"] });
+    let out = "", up;
+    const ready = new Promise((r) => { up = r; });
+    p.stdout.setEncoding("utf8").on("data", (d) => { out += d; up(); });
+    return { ready, done: new Promise((r) => p.on("close", () => r(out))) };
+  });
+  await Promise.all(kids.map((k) => k.ready));
+  fs.writeFileSync(gate, "");
+  const want = Array.from({ length: N }, (_, i) => i + 1);
+  for (const k of kids) assert.deepEqual(JSON.parse((await k.done).split("\n")[1]), want);
+  const { value, opened } = watched(() => outputs());
+  assert.deepEqual(value, want);
+  assert.deepEqual(opened.filter((p) => p.startsWith(projects)), []); // every entry valid: no source parsed again
+}));
+
+test("a rollout that grew keeps the models of its earlier turns", () => withHome((home) => {
+  const line = (t, type, payload) => `${JSON.stringify({ timestamp: iso(t), type, payload })}\n`;
+  const used = (t, turn, id, input) => line(t, "token_usage_record", { turn_id: turn, response_id: id, usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 0 } });
+  const root = path.join(home, ".codex"), file = path.join(root, "sessions", "2027", "rollout-a.jsonl");
+  const head = line(SINCE, "session_meta", { id: "s1", cwd: "/w/proj" }) + line(SINCE, "turn_context", { turn_id: "t1", model: "gpt-6-luna" }) + used(SINCE + 1, "t1", "a", 100_000);
+  put(file, head);
+  const usd = () => codexUsage(0, { root, auth: "chatgpt" }).recs.map((r) => r.usd);
+  assert.deepEqual(usd(), [0.01]); // 0.1 MTok x $0.1
+  put(file, head + used(SINCE + 2, "t1", "b", 1_000_000), SINCE + 101);
+  assert.deepEqual(usd(), [0.01, 0.2]); // above 272k input: 1 MTok x $0.2
+}));
+
+test("memo: one computation per exact arguments and version; what JSON cannot hold is never stored", () => withHome(() => {
+  let runs = 0;
+  const twice = (x) => { runs++; return { y: x.v * 2 }; };
+  const f = memo("twice", 1, twice);
+  assert.deepEqual([f({ v: 0.1 }), f({ v: 0.1 }), runs], [{ y: 0.2 }, { y: 0.2 }, 1]);
+  assert.deepEqual([f({ v: 0.2 }), memo("twice", 2, twice)({ v: 0.1 }), runs], [{ y: 0.4 }, { y: 0.2 }, 3]);
+  assert.deepEqual([f({ v: NaN }), f({ v: NaN }), runs], [{ y: NaN }, { y: NaN }, 5]); // argument
+  const inf = memo("inf", 1, () => { runs++; return { y: Infinity }; });
+  assert.deepEqual([inf(), inf(), runs], [{ y: Infinity }, { y: Infinity }, 7]); // result
+}));
