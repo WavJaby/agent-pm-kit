@@ -57,7 +57,7 @@ put(".agent-pm-kit/accounts.json", JSON.stringify({ accounts: { aaa: { plan: "Ma
 
 const at = (t, type, payload) => ({ timestamp: iso(t), type, payload });
 const spent = (t, turn, id, i, c, o) => at(t, "token_usage_record", { turn_id: turn, response_id: id, usage: { input_tokens: i, cached_input_tokens: c, output_tokens: o } });
-const rollout = (id, meta, prompt, rows) => [at(T, "session_meta", { id, cwd: "C:\\w\\proj\\", ...meta }), at(T, "response_item", { type: "message", role: "user", content: [{ text: "# AGENTS.md instructions x" }, { text: prompt }] }), at(T, "turn_context", { turn_id: "t", model: "gpt-6.2-sol" }), ...rows];
+const rollout = (id, meta, prompt, rows) => [at(T, "session_meta", { id, cwd: ["", "w", "proj", ""].join(path.sep), ...meta }), at(T, "response_item", { type: "message", role: "user", content: [{ text: "# AGENTS.md instructions x" }, { text: prompt }] }), at(T, "turn_context", { turn_id: "t", model: "gpt-6.2-sol" }), ...rows];
 put(".codex/auth.json", '{"auth_mode": "ChatGPT"}');
 put(".codex/sessions/2027/01/rollout-1.jsonl", rollout("c1", {}, `[T3 Code: the agent in T3 thread "pm" sent this message, not the user.]\n\n${BRIEF}`, [spent(T + 5, "t", "x1", 300_000, 20_000, 999), spent(T + 6, "u", "x2", 5000, 100, 10), at(T + 7, "turn_context", { turn_id: "u", model: "codex-auto-review" }), spent(T + 8, "lost", "x3", 10, 0, 1)]));
 put(".codex/archived_sessions/rollout-2.jsonl", rollout("c2", { source: { subagent: {} }, parent_thread_id: "c1", thread_source: "guardian_review" }, "You are a sub-agent", [spent(T + 5, "t", "x1", 300_000, 20_000, 999), spent(T + 9, "t", null, 70, 0, 7), spent(T + 9, "t", null, 70, 0, 7)]));

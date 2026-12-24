@@ -385,7 +385,7 @@ export const PYTHON: Language = {
   defaultPackage: (repo) => {
     const isDir = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
     const src = isDir(path.join(repo, "src")) ? "src/" : "";
-    const packages = fs.readdirSync(path.join(repo, src)).filter((d) => fs.statSync(path.join(repo, src, d, "__init__.py"), { throwIfNoEntry: false })?.isFile());
+    const packages = fs.readdirSync(path.join(repo, src)).filter((d) => fs.existsSync(path.join(repo, src, d, "__init__.py"))); // existsSync: false, not a throw, for a directory this user cannot read
     return packages.length === 1 ? src + packages[0]! : null;
   },
 };

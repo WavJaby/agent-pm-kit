@@ -87,6 +87,19 @@ test("paths alone: skip, note keys, default package", () => {
   }
 });
 
+test("default package: a directory this user cannot read is no package", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX modes and a non-root user" : false }, () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "lang-"));
+  const locked = path.join(repo, "locked");
+  try {
+    for (const d of ["locked", "one"]) { fs.mkdirSync(path.join(repo, d)); fs.writeFileSync(path.join(repo, d, "__init__.py"), ""); }
+    fs.chmodSync(locked, 0o000);
+    assert.equal(lang.defaultPackage(repo), "one");
+  } finally {
+    fs.chmodSync(locked, 0o700);
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("python: decorators resolve through imports, aliases and shadowing", async () => {
   assert.deepEqual(await table("a.py", src(
     "from functools import cached_property as lazy", "import functools as ft", "from typing import overload as ov", "import typing",
