@@ -4,6 +4,20 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). The note and docs tools move to them in later 0.2 changes; until then they keep using the Python parsers.
+
+### Changed
+- `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
+- The released `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command). The other machine needs node 22 or newer and no Python.
+- `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.
+
+### Fixed
+- Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
+
+### Action needed
+- Replace `lease.py` and `export_usage.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+
 ## [0.1.36] - 2026-12-25
 
 ### Added
