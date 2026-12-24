@@ -56,13 +56,10 @@ const TOOLS = join(PLUGIN_ROOT, "skills", "project-docs", "tools");
 const NOTES_PY = join(TOOLS, "notes.py");
 const DRIFT_PY = join(TOOLS, "docs_drift.py");
 
-// `stale-symbol` is deliberately absent: it is a list to read, not a number to drive to zero
-// (a large residue is structural -- telemetry keys, third-party APIs, dynamic attributes), and
-// it is the only check that loads griffe, which is 2.5s against 0.95s for the others.
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
 // `module-size` / `module-data` block too (layout v3 Q3): a module doc larger than its code, or holding data, is new drift.
 const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
-                      "stale-date", "index-vs-file", "generated-stale", "data-table", "module-size", "module-data"];
+                      "stale-date", "generated-stale", "data-table", "module-size", "module-data"];
 
 // Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 

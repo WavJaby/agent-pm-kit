@@ -1,6 +1,6 @@
 """Python backend: the stdlib `ast` reads symbols, docstrings carry the notes.
 
-The symbol model is griffe's static visitor (griffe 1.x `agents/visitor.py`), re-derived on `ast` so the tool needs no third-party parser and every key written under griffe stays the same key:
+The symbol model decides every note key, so a change to it orphans written notes:
 members of a module or class are its defs, classes and `Name` assignments found anywhere in its body except inside a function; a class also gets `self.<name>` assignments of its `__init__`; `@property` / `cached_property` make an attribute spanning the def line (decorators excluded), its setter/deleter adds nothing; `@overload` defs add nothing; an import shadows a name as an alias, which never keys a note; a reassignment under `if` / `except` keeps the first, any other the last; a decorated def or class starts at its first decorator; an attribute's docstring is the string statement right after it.
 """
 
@@ -25,7 +25,7 @@ _ROOT = "<module>"  # the visitor's name for the file: no identifier, so a modul
 
 
 class _Obj:
-    """One node of the symbol tree while it is built: griffe's Object reduced to what a note key and a digest read."""
+    """One node of the symbol tree while it is built: only what a note key and a digest read."""
 
     def __init__(self, name: str, kind: str, parent: _Obj | None, lineno: int = 0, endlineno: int = 0,
                  doc: ast.Constant | None = None, target: str = "") -> None:
@@ -40,7 +40,7 @@ class _Obj:
         return f"{self.parent.path}.{self.name}" if self.parent else self.name
 
     def resolve(self, name: str) -> str:
-        """griffe `Object.resolve`: member (alias -> its target), import, enclosing class name, then the parent scope; unresolved -> the bare name (a builtin)."""
+        """member (alias -> its target), import, enclosing class name, then the parent scope; unresolved -> the bare name (a builtin)."""
         if name in self.members:
             m = self.members[name]
             return m.target if m.kind == _ALIAS else m.path
@@ -54,7 +54,7 @@ class _Obj:
 
 
 def _children(node: ast.AST):
-    """griffe `ast_children`: AST-valued fields in field order, lists flattened."""
+    """AST-valued fields in field order, lists flattened."""
     for field in node._fields:
         value = getattr(node, field, None)
         if isinstance(value, ast.AST):
@@ -87,7 +87,7 @@ def _dotted(node: ast.AST, scope: _Obj) -> str | None:
 
 
 def _target_name(node: ast.AST) -> str:
-    """griffe `get_name`: `Name` or dotted `Attribute`; anything else raises KeyError, which drops the whole assignment."""
+    """`Name` or dotted `Attribute`; anything else raises KeyError, which drops the whole assignment."""
     if isinstance(node, ast.Name):
         return node.id
     if isinstance(node, ast.Attribute):
@@ -192,7 +192,7 @@ class _Visitor:
             parent = parent.parent
         if not names or parent is None:
             return
-        # One docstring and one label set for every name of the assignment, as in griffe: a docstring forwarded from an earlier binding of one name carries to the names after it.
+        # One docstring and one label set for every name of the assignment: a docstring forwarded from an earlier binding of one name carries to the names after it.
         doc = _string(self._next(node))
         labels: set[str] = set()
         for name in names:
@@ -200,7 +200,7 @@ class _Visitor:
                 continue
             if name in parent.members:
                 if isinstance(self.parents[id(node)], (ast.If, ast.ExceptHandler)):
-                    continue  # griffe prefers the no-exception, first-branch binding
+                    continue  # the no-exception, first-branch binding wins
                 existing = parent.members[name]
                 if existing.kind != _ALIAS:
                     labels |= existing.labels

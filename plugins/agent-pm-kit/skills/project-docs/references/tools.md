@@ -55,7 +55,7 @@ No hand-kept exception list; instead:
 - **a backtick span that opens with a command is a command**: `rg --hidden` names ripgrep's flag, not a tool's. Fenced blocks are dropped for the same reason;
 - **a sentence saying the flag is gone is believed**.
 
-The skill's own tools count as tools (`docs_drift.py --source-root` is legitimate). Skipped under `--staged` (the instruction file is often gitignored and untouched by the commit). ⇒ **nothing runs this automatically** -- wire it into whatever the project already runs at review time.
+The skill's own tools count as tools (`docs_drift.py --external-root` is legitimate). Skipped under `--staged` (the instruction file is often gitignored and untouched by the commit). ⇒ **nothing runs this automatically** -- wire it into whatever the project already runs at review time.
 
 ## Less used tools
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Python backend: docstrings carry the notes.
 //
-// Symbol model (griffe's static visitor, so every key written under it stays the same key): members of a module or class are its defs, classes and name assignments found anywhere in its body except inside a function; a class also gets the `self.<name>` assignments of its `__init__`.
+// Symbol model (it decides every note key, so a change to it orphans written notes): members of a module or class are its defs, classes and name assignments found anywhere in its body except inside a function; a class also gets the `self.<name>` assignments of its `__init__`.
 // `@property` / `cached_property` make an attribute spanning the def (decorators excluded), whose setter and deleter add nothing; `@overload` defs add nothing; an import shadows a name as an alias, which never keys a note.
 // A reassignment under `if` / `except` keeps the first binding, any other the last; a decorated def or class starts at its first decorator; an attribute's docstring is the string statement right after it.
 //

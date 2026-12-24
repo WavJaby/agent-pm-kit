@@ -731,7 +731,7 @@ class DocsLayout(unittest.TestCase):
     """docs layout: lib/paths.ts (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
     TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
     # _project.py's docs-layout names; lib/paths.ts DOCS_TABLE must have exactly these keys
-    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "PAPER_SOURCE", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "LEDGER_LOCK", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
+    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "PAPER_SOURCE", "OPT_IN", "DRIFT_STATE", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "LEDGER_LOCK", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
 
     @staticmethod
     def node(expr):

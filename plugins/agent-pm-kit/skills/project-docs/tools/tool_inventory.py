@@ -264,7 +264,7 @@ RETIRED = re.compile(r"\b(deleted|removed|no longer|there is no|is gone|dropped|
 def _skill_flags() -> set[str]:
     """Flags of the skill's own tools.
 
-    A project's instruction file names them (`docs_drift.py --source-root ...`) and they are
+    A project's instruction file names them (`docs_drift.py --external-root ...`) and they are
     real, so counting only the project's tools would report every one of them as a ghost.
     """
     out: set[str] = set()

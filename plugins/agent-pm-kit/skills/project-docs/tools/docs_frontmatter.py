@@ -9,12 +9,7 @@ rewrite once dropped `measured:` and `status:` from docs whose entry named kind 
 the required ones (`one_line`; `kind` where the path states none) are validated; a field it leaves alone is kept unjudged (drift reports it). A
 refused entry is listed and its file untouched, the rest are applied, exit 1. Marked index READMEs above each written doc are regenerated.
 
-**Nothing derivable is typed by hand.** Dates, links, section ids, code citations and inbound
-references are all read out of the files by `docs_index.py`. Two hand-maintained indexes in
-this corpus have drifted, always the same way -- the index older than the file, because people
-edit files and nobody edits the index -- and anything derivable that is also typed rots like
-that. Every field below fails that test in the other direction: it cannot be recovered from
-the document's own text, which is why it has to be written.
+**Nothing derivable is typed by hand**: dates, links, section ids and code citations are read out of the files by the tools that need them, because a derivable fact that is also typed rots. Every field below cannot be recovered from the document's own text, which is why it has to be written.
 
 `kind` and `one_line` are the original two: a document's job, and what it is for. Neither
 decays. `kind` is written only where the path does not already state it (`_project.location_kind`: report/, top-level

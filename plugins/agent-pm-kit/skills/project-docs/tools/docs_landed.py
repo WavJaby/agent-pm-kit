@@ -40,11 +40,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _project import (HEADING_DECOR, HEADING_HASHES, PRIVATE, SECTION_ID_BODY, SECTION_ID_END, code_root, external_root_entries, git, read_doc,  # noqa: E402
+from _project import (PRIVATE, SECTION_HEAD, code_root, external_root_entries, git, read_doc,  # noqa: E402
                       repo_root, to_host)
 
 MIN_NAME = 4  # shorter backticked spans and words (`ok`, `-n`, `x`, "fix", "the") match nearly every commit: noise, not a name
-HEADING = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 ANY_HEADING = re.compile(r"^(#{1,6})\s")
 SPAN = re.compile(r"`([^`\s]+)`")
 WORD = re.compile(r"[\w./-]+")
@@ -56,9 +55,9 @@ def section(text: str, sid: str) -> str | None:
     """The section whose heading carries `sid`, heading line included, up to the next heading of the same or a higher level; fenced blocks are kept."""
     lines = text.split("\n")
     for i, line in enumerate(lines):
-        m = HEADING.match(line)
-        if m and m.group(2) == sid:
-            level, out = len(m.group(1)), [line]
+        m = SECTION_HEAD.match(line)
+        if m and m["id"] == sid:
+            level, out = len(m["hashes"]), [line]
             for nxt in lines[i + 1:]:
                 h = ANY_HEADING.match(nxt)
                 if h and len(h.group(1)) <= level:

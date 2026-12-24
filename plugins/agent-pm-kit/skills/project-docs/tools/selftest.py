@@ -122,8 +122,7 @@ def opt_in(private: Path) -> None:
 
 def _marks(docs: Path, now: str) -> list[dict]:
     """Ledger rows for the `State:` (first per id'd section) and `! AWAY` lines of the live docs, ts = the line's docs-repo commit time (uncommitted: now)."""
-    from _project import HEADING_DECOR, HEADING_HASHES, SECTION_ID_BODY, SECTION_ID_END, is_archived, now_iso
-    section = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
+    from _project import SECTION_HEAD, is_archived, now_iso
 
     def written(path: Path, no: int) -> str:
         r = subprocess.run(["git", "-C", str(path.parent), "blame", "--porcelain", "-L", f"{no},{no}", "--", path.name], capture_output=True, text=True, encoding="utf-8")
@@ -143,8 +142,8 @@ def _marks(docs: Path, now: str) -> list[dict]:
             elif fenced:
                 continue
             elif h := re.match(r"^(#{1,6})\s", line):
-                m = section.match(line)
-                around = [a for a in around if a[0] < len(h.group(1))] + [(len(h.group(1)), m.group(2) if m else None)]
+                m = SECTION_HEAD.match(line)
+                around = [a for a in around if a[0] < len(h.group(1))] + [(len(h.group(1)), m["id"] if m else None)]
             else:
                 sid = next((i for _, i in reversed(around) if i), None)
                 node = f"{rel}#{sid}" if sid else rel
@@ -1098,8 +1097,8 @@ def docs_move_leg(tmp: Path) -> None:
     (root / "gone").rmdir()
     check("the dangling link exists", os.path.lexists(link), "" if made is None else made.stdout + made.stderr)
     # `uv run --isolated` still uses the script-keyed cached env (docs-drift-<hash> under environments-v2, measured: pyvenv.cfg flipped 3.13 -> 3.11), which concurrent 3.13 legs share;
-    # switching it rebuilds in place -> access denied on Windows. Running as `python <file>` with --with takes the script out of the cached env: a throwaway env, same dependency as docs_drift.py's header.
-    drift = run(["uv", "run", "--isolated", "--no-project", "--python", "3.11", "--with", "griffe>=1.0", "python", str(TOOLS / "docs_drift.py"), "--only", "stale-symbol"], root)
+    # switching it rebuilds in place -> access denied on Windows. Running as `python <file>` takes the script out of the cached env: a throwaway env.
+    drift = run(["uv", "run", "--isolated", "--no-project", "--python", "3.11", "python", str(TOOLS / "docs_drift.py"), "--only", "orphan"], root)
     check("drift survives it", "Traceback" not in drift.stderr and drift.returncode in (0, 1), drift.stderr[-800:])
 
 
@@ -1260,19 +1259,6 @@ def docs_drift_external_leg(tmp: Path) -> None:
     undeclared_rows = link_rows()
     check("docs_links: without the declaration the same citation is UNRESOLVED",
           undeclared_rows.get("tooling/ext_code.py") == "UNRESOLVED", str(undeclared_rows))
-
-
-def docs_index_code_root_leg(tmp: Path) -> None:
-    """docs_index finds the code root like the other tools: a repo whose Python package is not under `src/` indexes without a traceback, and its symbols resolve."""
-    print("\ndocs_index: code root")
-    root = tmp / "index-proj"
-    (root / "docs" / ".agent" / "report").mkdir(parents=True)
-    (root / "pkg").mkdir()
-    (root / "pyproject.toml").write_text('[project]\nname = "idx"\n', encoding="utf-8")
-    (root / "pkg" / "__init__.py").write_text("def widget_maker():\n    pass\n", encoding="utf-8")
-    (root / "docs" / ".agent" / "report" / "R1.md").write_text("`widget_maker` in pkg/__init__.py builds widgets.\n", encoding="utf-8")
-    p = tool("docs_index.py", cwd=root)
-    check("docs_index runs on a repo with no src/ and counts the resolved citation", p.returncode == 0 and "1 resolved code citations" in p.stdout, p.stdout + p.stderr)
 
 
 def docs_drift_links_leg(tmp: Path) -> None:
@@ -1452,6 +1438,8 @@ def doc_writers_leg(tmp: Path) -> None:
     rn2 = put(f"docs/{a}/plan/t/rn2.md", "---\nkind: plan\none_line: rn2\n---\n\n## S1 a\n\n## S1 b\n")
     p = tool("docs_renumber.py", "--write", f"{a}/plan/t/rn2.md:8:S2", "--keep", f"{a}/plan/t/rn2.md:*", cwd=root)
     check("docs_renumber: an LF doc stays LF", p.returncode == 0 and "## S2 b" in rn2.read_text(encoding="utf-8") and endings(rn2) == "lf", p.stdout + p.stderr)
+    p = tool("docs_renumber.py", "--write", "--prefix", f"{a}/plan/t/rn2.md:8:S3", "--keep", f"{a}/plan/t/rn2.md:*", cwd=root)
+    check("docs_renumber --prefix: the new id goes in front of the heading text, which stays verbatim", p.returncode == 0 and "\n## S3 -- S2 b\n" in rn2.read_text(encoding="utf-8"), p.stdout + p.stderr)
     data.write_text(json.dumps({f"{a}/plan/t/m3.md": {"one_line": "three again"}}), encoding="utf-8")
     p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
     check("docs_frontmatter: an LF doc it rewrites stays LF", p.returncode == 0 and "three again" in m3.read_text(encoding="utf-8") and endings(m3) == "lf", p.stdout + p.stderr)
@@ -1612,10 +1600,6 @@ def one_line_refresh_leg(tmp: Path) -> None:
           "`../plan/v/other.md`" in r1 and "[t](../plan/t/long.md)" in r1 and "[up](../plan/v/README.md)" in r1 and "`.agent/plan/t/README.md`" in r1
           and "`nowhere/x.md`" in r1 and "2 reference(s)" in dry.stdout, r1 + dry.stdout + p.stdout + p.stderr)
 
-    (root / "scripts").mkdir()
-    (root / "scripts" / "esc.py").write_text('PATH = "C:\\in"\n', encoding="utf-8")  # '\i' is an invalid escape: a SyntaxWarning on parse
-    d = tool("docs_drift.py", "--only", "stale-symbol", cwd=root)
-    check("drift: no SyntaxWarning from a project file on stderr", "SyntaxWarning" not in d.stderr and "=== stale-symbol" in d.stdout, d.stderr)
 
 
 def docs_landed_leg(tmp: Path) -> None:
@@ -2635,12 +2619,6 @@ def docs_request_leg(tmp: Path) -> None:
     (root / "l3afix" / "T.java").unlink()
     (root / "l3afix").rmdir()
 
-    # --- L3a F3: the head markers the index and the drift check read
-    p = py("from _project import SUPERSEDED_MARK, UNKNOWN_MARK\n"
-           "print(bool(SUPERSEDED_MARK.search('! SUPERSEDED 2026-12-01 by M5')), bool(UNKNOWN_MARK.search('! UNKNOWN 2026-12-01 -- figure wrong')))\n"
-           "print(bool(SUPERSEDED_MARK.search('! superseded 2026-12-01 by M5')), bool(SUPERSEDED_MARK.search('**SUPERSEDED** 2026-12-01')))\n")
-    check("F3: `! SUPERSEDED` and `! UNKNOWN` heads match; `! superseded` does not; bold `**SUPERSEDED**` still matches", p.returncode == 0 and p.stdout.splitlines() == ["True True", "False True"], p.stdout + p.stderr)
-
     # --- the latest commit row per node wins; an unmerged branch is `review`
     p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})
     check("second commits entry for a node wins; branch not on main -> review + branch", p.returncode == 0 and p.stdout.splitlines()[0] == f"> {P}#S1 {feat_sha[:7]} review feat", p.stdout + p.stderr)
@@ -3475,24 +3453,6 @@ def pre_commit_leak_leg(root: Path) -> None:
     check("the fixed doc commits", landed.returncode == 0, landed.stdout + landed.stderr)
     run(["git", "rm", "-q", "docs/guide.md"], root, check=True)
     run(["git", "commit", "-q", "-m", "drop guide"], root, check=True)
-
-
-def docs_drift_index_unknown_leg(tmp: Path) -> None:
-    """index-vs-file, UNKNOWN branch: a live index row on a file whose head marks `! UNKNOWN`. SUPERSEDED is tried first and absent here."""
-    print("\ndocs_drift: index-vs-file, `! UNKNOWN` head")
-    root = tmp / "unknown-proj"
-    root.mkdir()
-    new_project(root)
-    docs = root / "docs"
-    docs.mkdir()
-    (docs / "README.md").write_text(
-        "# Index\n\n| Doc | Status |\n|---|---|\n| `held.md` | active |\n| `plain.md` | active |\n", encoding="utf-8")
-    (docs / "held.md").write_text("---\nkind: plan\n---\n\n! UNKNOWN 2026-12-01 -- figure wrong\n\nBody.\n", encoding="utf-8")
-    (docs / "plain.md").write_text("---\nkind: plan\n---\n\nBody.\n", encoding="utf-8")
-    p = tool("docs_drift.py", "--only", "index-vs-file", cwd=root)
-    expected = ("=== index-vs-file: 1 ===\n"
-                "  docs/README.md: calls `held.md` live; the file marks a claim `! UNKNOWN` (known bad)\n")
-    check("live row on a `! UNKNOWN` head -> that one finding, the UNKNOWN text; live plain file -> none", expected in p.stdout, p.stdout + p.stderr)
 
 
 def repo_root_leg(tmp: Path) -> None:
@@ -4932,9 +4892,9 @@ def ts_leg(tmp: Path) -> None:
     check("TS missing grammar refuses the run and touches nothing", done.returncode != 0 and "its grammar does not import" in done.stderr and [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before, done.stdout + done.stderr)
 
 
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "doc_writers", "docs_drift_orphan", "docs_landed", "one_line_refresh", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
-        "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
+        "docs_show", "owed", "derived_landing", "docs_drift_leak", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "old_shim", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.

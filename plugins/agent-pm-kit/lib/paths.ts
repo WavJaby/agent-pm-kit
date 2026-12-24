@@ -106,7 +106,6 @@ export const DOCS_TABLE = Object.freeze({
   PAPER_SOURCE: `${PRIVATE}/papers/*/source/**`, // fetched e-prints verbatim: not corpus (_project.is_paper_source); a worktree set's corpus member leaves them out (worktree-set.ts create)
   OPT_IN: `${PRIVATE}/.project-docs`,
   DRIFT_STATE: `${PRIVATE}/.drift-state`,
-  INDEX: `${PRIVATE}/.index.json`,
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
   LEDGER: `${PRIVATE}/.ledger.jsonl`, // append-only JSONL of machine-written state rows (dispatch, report, ...); tracked by the docs/.agent repo, the only home of manager requests
