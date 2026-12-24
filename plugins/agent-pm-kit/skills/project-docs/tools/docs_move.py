@@ -42,7 +42,7 @@ import re
 import sys
 from pathlib import Path
 
-from _project import AGENTS_SKILLS, ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, instruction_files, is_archived, is_instruction_file, is_own, ledger_path, materialize, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
+from _project import AGENTS_SKILLS, ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, instruction_files, is_archived, is_instruction_file, is_own, ledger_path, materialize, own_roots, read_doc, repo_root, resolve_ref, rewrite_ledger_nodes, write_doc
 import _paths  # noqa: E402  _project put its directory on sys.path; the one atomic replace (retries a transient Windows hold)
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
@@ -142,19 +142,10 @@ class _Moves:
         return (self.root / path).exists()
 
 
-def _resolve(citing_dir: str, name: str, exists) -> tuple[str, str] | None:
-    """(form, repo-relative target) of the first candidate that exists; order as docs_drift._resolve. None = names nothing here."""
-    for form, cand in (("rel", posixpath.join(citing_dir, name)), ("docs", posixpath.join("docs", name)), ("root", name)):
-        cand = posixpath.normpath(cand)
-        if cand != ".." and not cand.startswith("../") and exists(cand):
-            return form, cand
-    return None
-
-
 def _retarget(name: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: bool, word: bool, rebase: bool = False) -> str | None:
     """New spelling of path token `name` cited from old_dir (pre-move) / new_dir (post-move), or None to leave it. rebase: a token that resolves
     from new_dir at all stays (it was written there)."""
-    hit = _resolve(old_dir, name.rstrip("/") or name, moves.exists_before)
+    hit = resolve_ref(old_dir, name.rstrip("/") or name, moves.exists_before)
     if not hit:
         return None
     form, target = hit
@@ -163,7 +154,7 @@ def _retarget(name: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: 
         return None
     if word and posixpath.basename(goal) == posixpath.basename(target):
         return None
-    now = _resolve(new_dir, name.rstrip("/") or name, moves.exists_after)
+    now = resolve_ref(new_dir, name.rstrip("/") or name, moves.exists_after)
     if now and (rebase or now[1] == goal):
         return None
     if form == "rel":

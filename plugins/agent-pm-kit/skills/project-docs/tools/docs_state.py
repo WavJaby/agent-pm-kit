@@ -108,7 +108,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (ARCHIVE, EVIDENCE_DIR, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, git_batch, init_private_repo, is_archived,
+from _project import (ARCHIVE, EVIDENCE_DIR, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PLAN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, git_batch, init_private_repo, is_archived,
                       drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, same_repo, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, _worktrees, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
@@ -952,7 +952,7 @@ def plan_candidates(g: Graph, gs: dict, rows: list[dict]) -> list[str]:
     """Archive candidates, the one derivation (`show` group owed, drift plan-closed): live plan docs (kind plan, status live, under the plan root, not evidence) where neither
     the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an item `open` / `review` by `plan_items`, an open
     request anchored at it (`at`), or a running dispatch naming one of its nodes. Itemless plans qualify: not derivable whether unstarted work is left, so the PM reads each."""
-    from docs_drift import PLAN_ROOT, plan_items  # deferred like derive's legacy_tag import
+    from docs_drift import plan_items  # deferred like derive's legacy_tag import
 
     def doc_of(name: str) -> str:
         node = lookup(g, name) or name
@@ -991,7 +991,7 @@ def plan_candidates(g: Graph, gs: dict, rows: list[dict]) -> list[str]:
                 busy.add(p)
                 stack.append(p)
     return [d for d, n in sorted(g.nodes.items())
-            if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live") and not is_archived(d) and d.startswith(PLAN_ROOT + "/")
+            if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live") and not is_archived(d) and d.startswith(PLAN + "/")
             and EVIDENCE_DIR not in d.split("/")[:-1] and d not in busy]
 
 

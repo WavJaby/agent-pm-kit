@@ -20,10 +20,12 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The pace hook reads the account states itself instead of starting `quota_status`, so a prompt no longer waits for it. It reads the meters only, without the spend since the last meter step: a used % in its text can be up to half a point off `quota_status`.
 - `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
 - `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
+- The project-docs tools share one section-id pattern and one link resolution; a link that leaves `docs/` and re-enters it (`../docs/x.md`) now resolves.
 
 ### Removed
+- project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
 - `docs_state.py show --messages` and `project-state.mjs pending`: `show --clean --session <id>` covers both.
-- `--selftest` of `personal.py` and `accounts.py`, and the doctor check `selftest:accounts`; the tests live in the repo.
+- `--selftest` of `setup.py`, `personal.py` and `accounts.py`, and the doctor checks `selftest:setup` and `selftest:accounts`; the tests live in the repo. The project-docs selftest covers the docs, graph and state tools only.
 - Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
 - `notes.py migrate-store` and the check for dotted-key note digests.
 - The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
@@ -34,6 +36,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
 
 ### Action needed
+- Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
 - If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.

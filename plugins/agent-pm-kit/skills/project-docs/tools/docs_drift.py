@@ -1,25 +1,11 @@
 #!/usr/bin/env python
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["griffe>=1.0"]
 # ///
 """What the docs claim, against what is true. Read-only.
 
-Every check here exists because the drift it finds was found by hand first, in this corpus.
-Nothing is inferred: a check either compares two things the files actually say, or compares a
-claim against the filesystem or the symbol table. Where judgement is needed the check reports
-and stops -- it never decides.
-
-Shape of the drift it catches: the index is older than the file, never the reverse, because people edit files and nobody edits the index:
-
-  README.md            said PLAN.md was a "research plan"
-  the file             said "> **Superseded YYYY-MM-DD.**"
-  README.md            said the seven stages were open
-  the file             said "closed YYYY-MM-DD ... Open: nothing structural"
-  capacity.md          said "Updated: YYYY-MM-DD"
-  its own progress log had YYYY-MM-DD entries -- and plan/README.md copied the wrong date
-  plan/README.md       said progress.md was "active"
-  the file             ended at "## Stage 4 gate -- passed"
+Nothing is inferred: a check either compares two things the files actually say, or compares a claim against the filesystem or git.
+Where judgement is needed the check reports and stops -- it never decides.
 
 Default: read-only
 """
@@ -27,12 +13,10 @@ Default: read-only
 from __future__ import annotations
 
 import argparse
-import ast
 import os
 import posixpath
 import re
 import sys
-import warnings
 from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -45,21 +29,16 @@ from _project import (
     LIVE_TOPS,
     ONE_LINE_MAX_WORDS,
     STATUSES,
-    HEADING_DECOR,
     INCREMENTAL,
-    HEADING_HASHES,
     INDEX_BEGIN,
     MD_HREF,
     MD_MENTION,
-    SUPERSEDED_MARK,
-    UNKNOWN_MARK,
     PAPERS,
     PLAN,
     PRIVATE,
     PUBLIC_KINDS,
     materialize,
-    SECTION_ID_BODY,
-    SECTION_ID_END,
+    SECTION_HEAD,
     EVIDENCE_DIR,
     CodeFile,
     Module,
@@ -83,50 +62,24 @@ from _project import (
     location_kind,
     migration_mode,
     own_roots,
-    package_root,
     private_refs,
     rel_posix,
     repo_root,
+    resolve_doc,
     section_ids,
 )
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
-SRC = package_root(ROOT)
-
-# The indexes that claim to describe other documents. Both are hand-maintained today; the whole
-# point of the gate is that this is exactly the state that rots.
-INDEXES = (DOCS / "README.md", DOCS / PLAN / "README.md")
 
 ISO_DATE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 HEADER_DATE = re.compile(r"^(?:Updated|Written|Measured|Opened|Decided|Read):\s*(20\d{2}-\d{2}-\d{2})", re.M)
-# Anchored at the start of a line, optionally behind a heading marker or a list bullet: a
-# closure marker is a statement the document opens with, not a bolded word inside a sentence.
-# Unanchored, `a phase token (P1, **done**, 9 tests)` read as "this document is closed" -- and
-# it only started reading that way when the file was re-flowed and the sentence moved up into
-# the window, which is the tell that a check scoped this way drifts with formatting.
-CLOSED = re.compile(r"^\s{0,4}(?:[-*+]\s+|#{1,6}\s+|>\s*)?\*\*(?:CLOSED|DONE|Landed|All \w+ landed)\b",
-                    re.I | re.M)
-# `R20`, `T9`, `D6-1`, `S4`, `P0` -- 176 headings carry one. Stable across edits in a way line
-# numbers are not, and already cross-referenced between files.
-SECTION_ID = re.compile(rf"^{HEADING_HASHES}{HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 MD_LINK = re.compile(r"(?:\]\(|`)([A-Za-z0-9_./-]+\.md)(?:\)|`)")  # either form, for a plain census
 # A reference to a *directory*, which is how this corpus names an index: `[plan/paging/](plan/paging/)`
 # and, in the papers index, a bare backticked `note_em_2204.13668/`. The orphan check was
 # written around this convention and could not see it -- every pattern above requires `.md` --
 # so all six index pages it reported were already named by their parent, in the stated form.
 DIR_REF = re.compile(r"(?:\]\(|`)([A-Za-z0-9_./-]+/)(?:\)|`)")
-
-
-def _resolve(here: str, name: str, docs: set[str]) -> str | None:
-    """Doc-relative path for a reference, or None. `..` needs normalising; as_posix does not."""
-    for cand in (posixpath.normpath(posixpath.join(posixpath.dirname(here), name)),
-                 name,
-                 posixpath.normpath(name.removeprefix("docs/"))):
-        if cand in docs:
-            return cand
-    return None
-IDENT = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)(?:\(\))?`")
 
 
 def _beside(path: Path, name: str) -> bool:
@@ -145,7 +98,7 @@ def _text(path: Path) -> str:
 
 
 def _is_archive(path: Path) -> bool:
-    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id. A path outside docs/ (project instruction files, scanned by dangling) is never archive."""
+    """Under archive/ (path, not a field): history. Its own references and ids are not judged by dangling or duplicate-id. A path outside docs/ (project instruction files, scanned by dangling) is never archive."""
     return DOCS in path.parents and is_archived(path.relative_to(DOCS).as_posix())
 
 
@@ -164,47 +117,6 @@ def check_stale_header_date(paths: list[Path]) -> list[str]:
         if body_dates and body_dates[-1] > header.group(1):
             out.append(f"{path.relative_to(ROOT).as_posix()}: header says {header.group(1)}, "
                        f"body has {body_dates[-1]}")
-    return out
-
-
-def check_index_vs_file(paths: list[Path]) -> list[str]:
-    """An index row that calls a file live while the file declares itself superseded or closed.
-
-    Only the unambiguous direction is reported: the file carrying an explicit marker while the
-    index says otherwise. The reverse -- an index calling something done that reads open -- is
-    a judgement and is left alone.
-    """
-    live_words = ("active", "progress", "planning", "research plan", "the plan of record", "open")
-    out = []
-    for index in INDEXES:
-        if not index.exists():
-            continue
-        for line in _text(index).splitlines():
-            if not line.startswith("| `"):
-                continue
-            names = MD_LINK.findall(line)
-            if not names:
-                continue
-            said_live = any(w in line.lower() for w in live_words)
-            for name in names:
-                target = (index.parent / name) if (index.parent / name).exists() else (DOCS / name)
-                if not target.exists() or not said_live:
-                    continue
-                # Characters, not lines. "The head of the document" has to mean the same span
-                # whatever its wrapping: re-flowing one corpus cut it from 33,043 lines to
-                # 19,738 without changing a word, and a 40-line window silently grew to cover
-                # twice the prose. 3,000/2,000 is what 40/25 lines were worth at the old width.
-                body = _text(target)
-                head, tail = body[:3000], body[-2000:]
-                if SUPERSEDED_MARK.search(head):
-                    out.append(f"{index.relative_to(ROOT).as_posix()}: calls `{name}` live; "
-                               f"the file declares itself superseded")
-                elif UNKNOWN_MARK.search(head):
-                    out.append(f"{index.relative_to(ROOT).as_posix()}: calls `{name}` live; "
-                               f"the file marks a claim `! UNKNOWN` (known bad)")
-                elif CLOSED.search(head) or CLOSED.search(tail):
-                    out.append(f"{index.relative_to(ROOT).as_posix()}: calls `{name}` live; "
-                               f"the file reads closed (a DONE/CLOSED/landed marker at its head or tail)")
     return out
 
 
@@ -230,7 +142,7 @@ def _links() -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
         here = path.relative_to(DOCS).as_posix()
         text = _text(path)
         for name in MD_LINK.findall(text):
-            cand = _resolve(here, name, docs)
+            cand = resolve_doc(here, name, docs)
             if cand and cand != here:
                 out[here].add(cand)
                 inbound[cand].add(here)
@@ -253,16 +165,7 @@ def _links() -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
 
 def _named_dirs(here: str, text: str, known: set[str]) -> set[str]:
     """Directories this text names, resolved the way a link is -- from where it is written."""
-    found = set()
-    for name in DIR_REF.findall(text):
-        stripped = name.rstrip("/")
-        for cand in (posixpath.normpath(posixpath.join(posixpath.dirname(here), stripped)),
-                     stripped,
-                     posixpath.normpath(stripped.removeprefix("docs/"))):
-            if cand in known:
-                found.add(cand)
-                break
-    return found
+    return {found for name in DIR_REF.findall(text) if (found := resolve_doc(here, name.rstrip("/"), known))}
 
 
 def check_orphans(inbound: dict[str, set[str]], named_dirs: set[str]) -> list[str]:
@@ -343,7 +246,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
         label = here or path.relative_to(ROOT).as_posix()
         text = _text(path)
         for name in sorted(set(MD_HREF.findall(text))):
-            if _resolve(here, name, docs) is None and not (ROOT / name).exists() and not outside(name, here) and not _beside(path, name):
+            if resolve_doc(here, name, docs) is None and not (ROOT / name).exists() and not outside(name, here) and not _beside(path, name):
                 out.append(f"{label}: links to `{name}`, which does not exist")
         for name in sorted(set(MD_MENTION.findall(text))):
             if (ROOT / name).exists():
@@ -352,7 +255,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
             # one. Skipping those was how `docs/model-workers-inventory.md` -- named by
             # forcing-stream-extraction and absent from the tree -- read as no finding at all.
             if "/" in name:
-                if _resolve(here, name, docs) is None and not outside(name, here):
+                if resolve_doc(here, name, docs) is None and not outside(name, here):
                     out.append(f"{label}: names `{name}`, which does not exist")
             elif name not in basenames and not outside(name):
                 out.append(f"{label}: names `{name}`, and no file of that name in the corpus or a declared root")
@@ -418,106 +321,6 @@ def check_uncovered(paths: list[Path]) -> list[str]:
     return out
 
 
-def check_stale_symbols(paths: list[Path], limit: int, extra_roots: list[Path]) -> list[str]:
-    """Backticked identifiers cited by docs that no longer exist in src/.
-
-    Shape-filtered the same way the doc-to-symbol index is: a dotted path, a leading or embedded
-    underscore, or CamelCase. Plain lowercase words (`decode`, `resume`, `acquire`) are domain
-    vocabulary far more often than citations, and including them buries the real hits.
-    """
-    import griffe
-
-    names: set[str] = set()
-
-    def walk(obj) -> None:
-        for member in obj.members.values():
-            if getattr(member, "is_alias", False):
-                continue
-            names.add(member.name)
-            walk(member)
-
-    for pkg in sorted(p.name for p in SRC.iterdir() if (p / "__init__.py").is_file()):
-        walk(griffe.load(pkg, search_paths=[str(SRC)]))
-    # `--source-root` = an editable source dependency (path dependency in pyproject.toml, not a wheel) the corpus cites
-    # like `src/`; loading only `src/` reported its live symbols as gone -> check too narrow, not docs stale.
-    # Each root is the directory the package sits *in* (`third_party/<dep>` holds `<dep>/`).
-    for root in extra_roots:
-        for pkg in sorted(p.name for p in root.iterdir() if (p / "__init__.py").is_file()):
-            walk(griffe.load(pkg, search_paths=[str(root)]))
-    # The agent tools and the suite are cited too, and both are standalone modules rather than a
-    # package, so they are read with `ast`. Names only -- what is asked here is "does this
-    # identifier exist", never where. `test/` matters more than it looks: thirteen findings were
-    # fixtures and helpers a document names because that is where the behaviour is pinned
-    # (`spill_claims_per_row`, `condition_span_bounds`, `background_workers`).
-    # `src/` and the source roots go through this pass too, not only griffe: griffe never lists parameters, so a
-    # keyword-only argument a doc names read as deleted code. Virtualenvs and dependency caches are skipped (third-party code).
-    sources = [p for root in (ROOT / "scripts", ROOT / "test", SRC, *extra_roots) for p in walk_tree(root, (".py",))[0]]
-    for script in sources:
-        try:
-            # A project file with an invalid escape ('\i') makes ast warn on stderr: someone else's code, not a drift finding.
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", SyntaxWarning)
-                tree = ast.parse(script.read_text(encoding="utf-8", errors="ignore"))
-        except (OSError, SyntaxError):
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                names.add(node.name)
-            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                names.add(node.id)
-            elif isinstance(node, ast.arg):
-                names.add(node.arg)
-
-    cited: dict[str, set[str]] = defaultdict(set)
-    for path in paths:
-        here = path.relative_to(DOCS).as_posix()
-        # An archived doc records what was true then -- naming code that has since been deleted
-        # is its job, not a defect, and the project rule says a historical fact is written as
-        # what was true then. `ARCHITECTURE-BEFORE.md` exists to catalogue removed and dead
-        # paths "with exact locations"; asking it whether they still exist is the wrong question.
-        if _is_archive(path):
-            continue
-        for i, line in enumerate(_text(path).splitlines(), 1):
-            # The line must point at code. Without this the check reported telemetry keys and
-            # action names -- `hot_admit`, `capacity_blocked`, `first_token`, `producer_queue_wait`
-            # -- which are field names in JSON, correctly absent from src/, and drowned the real
-            # hits nine to one. A doc naming a symbol it means as code says which file, nearby.
-            if ".py" not in line:
-                continue
-            for token in IDENT.findall(line):
-                if token.endswith((".py", ".md", ".json", ".sql", ".cu", ".tex", ".ps1")):
-                    continue  # a filename; its last segment is an extension, not a symbol
-                base = token.split(".")[-1]
-                shaped = "_" in token or (token[:1].isupper() and any(c.isupper() for c in token[1:]))
-                if shaped and base not in names:
-                    cited[base].add(f"{here}:{i}")
-    ranked = sorted(cited.items(), key=lambda kv: -len(kv[1]))
-    rel = lambda r: r.relative_to(ROOT).as_posix() + "/" if r.is_relative_to(ROOT) else r.as_posix()  # noqa: E731
-    where = ", ".join(rel(r) for r in (SRC, *extra_roots, ROOT / "scripts", ROOT / "test"))
-    rows = [f"`{name}` cited in {len(places)} place(s), no such symbol in {where} -- e.g. {sorted(places)[0]}"
-            for name, places in ranked[:limit]]
-    # The summary counts rows, so a silently truncated list reads as a finding count and stops
-    # anyone looking further. It did: `stale-symbol 25` was quoted as the size of this problem in
-    # three places, including the handover, and `--symbol-limit 500` says **87**. A cap that
-    # cannot be seen is worse than no cap.
-    if len(ranked) > limit:
-        rows.append(f"... and {len(ranked) - limit} more not listed -- this is `--symbol-limit`, "
-                    f"not the total; {len(ranked)} symbols are cited and missing")
-    # Ranking by symbol hid the only thing that decides what to do about them: **which document
-    # owns them**. Three files in one working set held 57 of 54 distinct symbols' sites, and all
-    # three declare in their own frontmatter that they record removed code -- BEFORE catalogues
-    # dead paths, STAGE-LOG records "what left the tree", AFTER names them in the *from* column
-    # of a current->target mapping. Read the owner before editing a single citation.
-    per_doc: dict[str, int] = defaultdict(int)
-    for _name, places in ranked:
-        for place in places:
-            per_doc[place.split(":")[0]] += 1
-    if per_doc:
-        top = sorted(per_doc.items(), key=lambda kv: -kv[1])[:5]
-        rows.append("by document: " + " · ".join(f"{doc} {n}" for doc, n in top))
-    return rows
-
-
 def check_section_ids(paths: list[Path]) -> list[str]:
     """Section IDs (`R20`, `T9`, `D6-1`) reused for different things, or cited but absent.
 
@@ -533,13 +336,13 @@ def check_section_ids(paths: list[Path]) -> list[str]:
             continue
         seen: dict[str, int] = {}
         for i, line in enumerate(_text(path).splitlines(), 1):
-            m = SECTION_ID.match(line)
+            m = SECTION_HEAD.match(line)
             if not m:
                 continue
-            if m.group(1) in seen:
-                out.append(f"{path.relative_to(DOCS).as_posix()}: section id `{m.group(1)}` "
-                           f"used at line {seen[m.group(1)]} and again at {i}")
-            seen[m.group(1)] = i
+            if m["id"] in seen:
+                out.append(f"{path.relative_to(DOCS).as_posix()}: section id `{m['id']}` "
+                           f"used at line {seen[m['id']]} and again at {i}")
+            seen[m["id"]] = i
     return out
 
 
@@ -920,13 +723,10 @@ def check_module_path(paths: list[Path]) -> list[str]:
     return out
 
 
-PLAN_ROOT = f"{PRIVATE}/plan"
-
-
 def plan_module(rel: str, head_dirs: set[str], head: set[str]) -> str | None:
     """Code path a plan doc's directory maps to (`plan/<repo path>/`: a code dir, or `<dir>/<stem>` naming a stem group); '' = the repo root; None = none.
     `evidence/` components are the plan's data, not part of the path."""
-    d = posixpath.dirname(rel[len(PLAN_ROOT) + 1:])
+    d = posixpath.dirname(rel[len(PLAN) + 1:])
     d = "/".join(p for p in d.split("/") if p and p != EVIDENCE_DIR)
     if not d or d in head_dirs:
         return d
@@ -945,8 +745,8 @@ def check_plan_path(paths: list[Path]) -> list[str]:
     out = []
     for p in paths:
         rel = _live_private(p)
-        if rel and rel.startswith(PLAN_ROOT + "/") and plan_module(rel, head_dirs, head) is None:
-            out.append(f"{rel}: `{posixpath.dirname(rel[len(PLAN_ROOT) + 1:])}/` is no code path at HEAD -- plan/ mirrors the code tree")
+        if rel and rel.startswith(PLAN + "/") and plan_module(rel, head_dirs, head) is None:
+            out.append(f"{rel}: `{posixpath.dirname(rel[len(PLAN) + 1:])}/` is no code path at HEAD -- plan/ mirrors the code tree")
     return out
 
 
@@ -971,7 +771,7 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None)
     """An archive candidate among `paths`: a live plan doc with no open item, open anchored request, or running dispatch on itself or its descendants (`docs_state.plan_candidates`,
     the one derivation `show` also prints). Not proof the work is done (an unstarted slice has no row): read it, then archive (docs_move.py --archive, after the module doc took its design:
     decision line + archive link) or record its open work as a state row. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here, on `graph` when the caller holds one."""
-    rels = {rel for p in paths if (rel := _live_private(p)) and rel.startswith(PLAN_ROOT + "/")}
+    rels = {rel for p in paths if (rel := _live_private(p)) and rel.startswith(PLAN + "/")}
     if not rels:
         return []
     if state is None:  # the graph build and git state are the costly slice: only once a plan doc is in `paths`
@@ -985,11 +785,7 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None)
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
-    parser.add_argument("--symbol-limit", type=int, default=25, help="stale symbols to list (default: %(default)s)")
     parser.add_argument("--quiet", action="store_true", help="counts only, no detail")
-    parser.add_argument("--source-root", action="append", default=[], metavar="DIR",
-                        help="extra package root the docs cite as their own, e.g. an editable "
-                             "path dependency (repeatable; relative to the project root)")
     parser.add_argument("--external-root", action="append", default=[], metavar="DIR",
                         help="directory outside the corpus that a name may resolve under, root-relative, e.g. "
                              "`project-docs/SKILL.md` (repeatable; added to docs/.agent/.external-roots; relative to"
@@ -1009,13 +805,11 @@ def main() -> int:
     external = external_roots(DOCS, args.external_root)
     checks = {
         "stale-date": lambda: check_stale_header_date(paths),
-        "index-vs-file": lambda: check_index_vs_file(paths),
         "dangling": lambda: check_dangling(paths, external),
         "orphan": lambda: check_orphans(inbound, named_dirs),
         "uncovered": lambda: check_uncovered(paths),
         "paper-source": lambda: check_paper_source(paths),
         "duplicate-id": lambda: check_section_ids(paths),
-        "stale-symbol": lambda: check_stale_symbols(paths, args.symbol_limit, extra_roots),
         "leak": lambda: check_leak(paths, args.staged),
         "visibility": lambda: check_visibility(paths, args.staged),
         "graph": check_graph,
@@ -1030,7 +824,6 @@ def main() -> int:
         "plan-closed": lambda: check_plan_closed(paths),
         "plan-path": lambda: check_plan_path(paths),
     }
-    extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)
     unknown = [c for c in selected if c not in checks]
     if unknown:

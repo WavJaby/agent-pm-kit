@@ -4,7 +4,7 @@ Not loaded with the skill: read before changing the skill itself. Holds what no 
 
 ## Why prose is unwrapped
 
-Rule in [SKILL.md](SKILL.md); this is the derivation. No official Anthropic guidance says hard-wrapping input helps or hurts a model reading it; the model-side case is mechanical, not measured (a wrap changes the token sequence for no reason the model needs). Measured cost: any tool reading the corpus by line -- grep, a diff, `stale-symbol` -- treats a wrap as a content boundary, so a reflow can silently move a match across it (2026-09-10: one rewrap dropped six `stale-symbol` findings and read as an improvement). A simplification, not a tuned parameter.
+Rule in [SKILL.md](SKILL.md); this is the derivation. No official Anthropic guidance says hard-wrapping input helps or hurts a model reading it; the model-side case is mechanical, not measured (a wrap changes the token sequence for no reason the model needs). Measured cost: any tool reading the corpus by line -- grep, a diff -- treats a wrap as a content boundary, so a reflow can silently move a match across it (2026-09-10: one rewrap dropped six findings of a line-scoped symbol check, since removed, and read as an improvement). A simplification, not a tuned parameter.
 
 ## SKILL.md and references: measurements and rejected designs
 
@@ -38,7 +38,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 ### Decisions
 
-**Notes only, never stubs.** One `.note` file per source file: `## <symbol>` sections of note text, no signatures. Rejected: signatures-only stubs beside every source file, carrying the notes. A stub is a second copy of the code: it must be regenerated (`sync`) and reconciled (`transplant`; an orphan state that blocked writes), it needs stub generators (stubgen, mypy, griffe), and it conflicts whenever branches disagree on signatures. A store of notes holds no code, so branches that disagree on code never conflict on it, and a symbol that disappears keeps its note as LOST for a decision instead of blocking the write (`notes.py` module docstring, `_store_write`).
+**Notes only, never stubs.** One `.note` file per source file: `## <symbol>` sections of note text, no signatures. Rejected: signatures-only stubs beside every source file, carrying the notes. A stub is a second copy of the code: it must be regenerated (`sync`) and reconciled (`transplant`; an orphan state that blocked writes), it needs stub generators (stubgen, mypy), and it conflicts whenever branches disagree on signatures. A store of notes holds no code, so branches that disagree on code never conflict on it, and a symbol that disappears keeps its note as LOST for a decision instead of blocking the write (`notes.py` module docstring, `_store_write`).
 
 **Keys are qualified names, never line numbers.** A note follows its symbol, not its position. A renamed symbol usually still needs its note, so re-homing it is a decision, not a cleanup (`_lost_notes`, `cmd_stale`).
 
@@ -101,6 +101,6 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 `notes.py` is a language-neutral core over one `Backend` per language. `tools/_lang.py` is the contract (its docstring holds the identity rule and what each method owes the core); `_LANGUAGES` lists the implementations. The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition and a doc block.
 
-Parsers: Python reads with the stdlib `ast`, so the tool needs no third-party parser; its keys follow griffe's static visitor, re-derived on `ast` (`_lang_python.py` header). Java, Rust, C and JavaScript use tree-sitter: `javalang` stops at Java 8 (`_lang_java.py` header).
+Parsers: Python reads with the stdlib `ast`, so the tool needs no third-party parser; its symbol model is written out in the `_lang_python.py` header. Java, Rust, C and JavaScript use tree-sitter: `javalang` stops at Java 8 (`_lang_java.py` header).
 
 Adding a language: one `_lang_<name>.py`, one row in `_LANGUAGES` (`_lang.py`), its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; the hooks cannot import Python, and `test_parity.py` holds the two equal), and a case in `tests/cli/test_languages.mjs`. A backend without a case has not been shown to work.

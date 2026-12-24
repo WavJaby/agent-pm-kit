@@ -26,14 +26,11 @@ import sys
 
 from _project import (
     FRONTMATTER,
-    HEADING_DECOR,
-    HEADING_HASHES,
     INDEX_BEGIN,
     INDEX_END,
     LEDGER,
     ONE_LINE_MAX_WORDS,
-    SECTION_ID_BODY,
-    SECTION_ID_END,
+    SECTION_HEAD,
     doc_kind,
     frontmatter,
     location_kind,
@@ -47,13 +44,11 @@ from docs_move import _files, _Moves, _read, _rewrite, rewritable
 ROOT = repo_root()
 DOCS = ROOT / "docs"
 
-# group 1 is the heading level, which is what decides where a split cuts.
-SECTION_ID = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 
 
 def _one_line(heading: str, sid: str) -> str:
     """Heading text after the id, markdown decoration and leading separators dropped, cut to the one_line budget; the id when nothing is left."""
-    m = SECTION_ID.match(heading)
+    m = SECTION_HEAD.match(heading)
     rest = re.sub(r"[*_`~]", "", heading[m.end():] if m else heading).strip().lstrip(".:-–— ").strip()
     words = rest.split()[:ONE_LINE_MAX_WORDS]
     return " ".join(words) or sid
@@ -83,8 +78,8 @@ def main() -> int:
     body = text[fm.end():] if fm else text
     lines = body.split("\n")
 
-    starts = [(i, m.group(2)) for i, line in enumerate(lines)
-              if (m := SECTION_ID.match(line)) and len(m.group(1)) == args.level]
+    starts = [(i, m["id"]) for i, line in enumerate(lines)
+              if (m := SECTION_HEAD.match(line)) and len(m["hashes"]) == args.level]
     if not starts:
         raise SystemExit(f"no level-{args.level} headings carrying an id; nothing to split")
 
