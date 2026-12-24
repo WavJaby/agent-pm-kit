@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
-"""Smoke check of a generated quota report in a headless browser: the page script runs in every tab and every chart slot draws or says why not.
+"""Smoke check of a quota report: every tab and chart rendered in a headless browser.
 
 Render: Chrome or Edge headless --dump-dom at RENDER_W px, one tab per run (#tab=<key>). Quota, hourly and spend charts are uPlot (canvas): the page script stamps what it drew into data-stamp; time of day and the bars are SVG.
 REPORT: per tab no script error, the tab is the one shown, no slot is left empty. The figures are not compared with the log: tests/test_quota_report.py holds the page to hand-worked values.

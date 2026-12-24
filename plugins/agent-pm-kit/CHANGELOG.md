@@ -11,6 +11,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
 - The released `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command). The other machine needs node 22 or newer and no Python.
 - `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.
+- `quota_report_check.py` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log. The flags `--lang` and `--no-browser` are gone.
 
 ### Fixed
 - Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.

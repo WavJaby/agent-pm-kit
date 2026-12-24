@@ -154,6 +154,8 @@ class FixturePage(unittest.TestCase):
             with self.subTest(tab=key):
                 self.assertEqual(re.findall(r'<div class="item" data-item="([\w-]+)">', pane), [i for i in want if i != "extra" or key != CODEX])  # codex has no extra block
         self.assertEqual(empties(self.tab[CODEX]), {"dispatch": ("cannot", "why_nodispatch"), "machines": ("cannot", "why_local_only")})
+        self.assertIn('data-why="why_local_only">Cannot be computed: this platform is read from this machine only (no remote import)</div>', self.tab[CODEX])
+        self.assertIn('data-empty="few" data-why="u_records" data-n="3" data-k="20">Not enough data: 3 of 20 responses</div>', qr.item_html("tok", qr.empty("few", "u_records", 3, 20)))
         got = empties(self.tab[AG])
         self.assertEqual({i for i, v in got.items() if v == ("cannot", "why_noprice")}, {"dpp", "hourly", "tod", "stack-usd", "stack-est", "model-bars", "fit-dots", "fit-table", "series", "excluded"})
         fit = re.search(r'data-item="fit-table">(.*?)</section>', self.tab[AG], re.S).group(1)
