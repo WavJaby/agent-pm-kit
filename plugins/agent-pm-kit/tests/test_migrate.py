@@ -2430,14 +2430,14 @@ migration.apply(sys.argv[2])
             instances = os.path.join(f["home"], ".t3", "userdata", "providers", "antigravity")
             missing, existing = (os.path.join(instances, n) for n in ("missing", "existing"))
             os.makedirs(missing)
-            manifest = S.t3_manifest(existing)
+            manifest = os.path.join(existing, "config", "rules.json")
             manifest_data = json.dumps({"entries": [{"path": S.agy_rules_dir()}]}, separators=(",", ":")).encode()
             S.write_bytes(manifest, manifest_data)
             rec = S.setup_record()
             owned = {S.canon(manifest): {"created": False}}
             rec["platforms"]["antigravity"]["t3"] = owned
             S.write_record(rec)
-            f["t3"], f["manifest"], f["manifest_data"], f["missing"] = owned, manifest, manifest_data, S.t3_manifest(missing)
+            f["t3"], f["manifest"], f["manifest_data"], f["missing"] = owned, manifest, manifest_data, os.path.join(missing, "config", "rules.json")
             f["codex_config"] = os.path.join(f["codex"], "config.toml")
             S.write_bytes(f["codex_config"], b'[sandbox_workspace_write]\nwritable_roots = ["leave as recorded"]\n')
             self.assertFalse(any("T3" in line for line in self.migration().plan(f["home"])))
@@ -3355,6 +3355,113 @@ class CodexMemoryGlobalMigration(unittest.TestCase):
             platforms = json.load(f)["platforms"]
         self.assertEqual(sorted(platforms), ["memory-antigravity"])
         self.assertEqual(self.mig("list")[1], [])
+
+
+T3_ENTRY_ID = "0.1.36_t3_rules_entry"
+
+
+class T3RulesEntryMigration(unittest.TestCase):
+    """The shipped 0.1.36_t3_rules_entry on a temp HOME: only the entry setup recorded leaves an instance's config/rules.json."""
+
+    def setUp(self):
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        self.env.update(HOME=self.home, USERPROFILE=self.home)
+        self.ours = {"path": os.path.join(self.home, ".gemini", "config", "rules").replace(os.sep, "/")}
+        self.sj = os.path.join(self.home, ".agent-pm-kit", "setup.json")
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+    def read(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def manifest(self, inst, data):
+        path = os.path.join(self.home, ".t3", "userdata", "providers", "antigravity", inst, "config", "rules.json")
+        if data is not None:
+            self.put(path, data)
+        return path
+
+    def record(self, t3):
+        self.put(self.sj, {"t3": True, "platforms": {"antigravity": {"choice": "skip", "t3": t3}, "codex": {"choice": "skip"}}})
+
+    def mig(self, *args, rc=0):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--scope", "global", "--project", self.home], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def listed(self):
+        return T3_ENTRY_ID in [m["id"] for m in self.mig("list")]
+
+    def test_only_the_recorded_entry_goes(self):
+        mine = {"path": "D:/mine"}
+        noted = {**self.ours, "note": "the user's"}
+        made = self.manifest("made", {"entries": [self.ours]})
+        shared = self.manifest("shared", {"entries": [mine, self.ours, noted], "other": 1})
+        emptied = self.manifest("emptied", {"entries": [self.ours]})  # the user's file: stays, though empty
+        added = self.manifest("added", {"entries": [self.ours, mine]})  # setup's file, the user added to it
+        absent = self.manifest("absent", None)
+        hand = self.manifest("hand", {"entries": [self.ours]})  # no record: the user wrote it
+        before = {p: self.read(p) for p in (made, shared, emptied, added, hand)}
+        self.record({made: {"created": True}, shared: {"created": False}, emptied: {"created": False}, added: {"created": True}, absent: {"created": True}})
+        self.assertTrue(self.listed())
+        lines = self.mig("plan", T3_ENTRY_ID)[0]["lines"]
+        self.assertEqual(len(lines), 5, lines)
+        self.assertEqual({p: self.read(p) for p in before}, before)
+        self.assertEqual(self.mig("apply", T3_ENTRY_ID), {"applied": [T3_ENTRY_ID]})
+        self.assertFalse(os.path.exists(made))
+        self.assertFalse(os.path.exists(absent))
+        self.assertEqual(json.loads(self.read(shared)), {"entries": [mine, noted], "other": 1})
+        self.assertEqual(json.loads(self.read(emptied)), {"entries": []})
+        self.assertEqual(json.loads(self.read(added)), {"entries": [mine]})
+        self.assertEqual(self.read(hand), before[hand])
+        self.assertEqual(json.loads(self.read(self.sj)), {"t3": True, "platforms": {"antigravity": {"choice": "skip"}, "codex": {"choice": "skip"}}})
+        # backup first: restore brings back the bytes of every changed file
+        root = os.path.join(self.home, ".agent-pm-kit", "backup")
+        backups = os.listdir(root)
+        self.assertEqual(len(backups), 1)
+        after = {p: self.read(p) for p in (shared, emptied, added, hand, self.sj)}
+        self.assertFalse(self.listed())
+        self.assertEqual(self.mig("apply", T3_ENTRY_ID), {"applied": []})
+        self.assertEqual({p: self.read(p) for p in after}, after)
+        self.assertEqual(os.listdir(root), backups)
+        subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(TOOL), "setup.py"), "restore", os.path.join(root, backups[0])], env=self.env, check=True, capture_output=True)
+        self.assertEqual({p: self.read(p) for p in before}, before)
+
+    def test_unparseable_file_blocks_with_nothing_changed(self):
+        good, bad = self.manifest("good", {"entries": [self.ours]}), self.manifest("bad", b"{not json")
+        self.record({good: {"created": True}, bad: {"created": False}})
+        before = {p: self.read(p) for p in (good, bad, self.sj)}
+        r = self.mig("apply", T3_ENTRY_ID, rc=1)
+        self.assertEqual(r["failed"], T3_ENTRY_ID)
+        self.assertIn("rules.json", r["error"])
+        self.assertEqual({p: self.read(p) for p in before}, before)
+        os.remove(bad)  # moved aside
+        self.assertEqual(self.mig("apply", T3_ENTRY_ID), {"applied": [T3_ENTRY_ID]})
+        self.assertFalse(os.path.exists(good))
+
+    def test_failed_record_write_puts_the_files_back(self):
+        made = self.manifest("made", {"entries": [self.ours]})
+        self.record({made: {"created": True}})
+        before = {p: self.read(p) for p in (made, self.sj)}
+        with mock.patch.dict(os.environ, self.env):
+            spec = importlib.util.spec_from_file_location("apk_t3_entry_for_test", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", T3_ENTRY_ID + ".py"))
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            S = m._setup()
+            with mock.patch.object(m, "_setup", return_value=S), mock.patch.object(S, "write_record", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(RuntimeError, "disk full"):
+                    m.apply(self.home)
+        self.assertEqual({p: self.read(p) for p in before}, before)
+
+    def test_no_record_is_not_pending(self):
+        self.manifest("hand", {"entries": [self.ours]})
+        self.put(self.sj, {"platforms": {"antigravity": {"choice": "skip"}}})
+        self.assertFalse(self.listed())
 
 
 PRIVATE_REPOS_ID = "0.1.30_private_repos"

@@ -400,7 +400,7 @@ def _apply_locked(S, root):
             pr = (data["record"].get("platforms") or {}).get(platform) or {}
             if pr.get("choice") != "import":
                 continue
-            result = S.platform_apply(platform, "import", update_t3=False)
+            result = S.platform_apply(platform, "import")
             if result.get("conflicts"):
                 raise RuntimeError(f"{platform} rules conflict: {result['conflicts']}")
         if S.pre_split(record) or S.flat_rule_links(root):
