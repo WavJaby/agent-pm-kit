@@ -4,4 +4,4 @@
 import { main } from "../lib/hook-run.ts";
 import { platformOf } from "../lib/platform/index.ts";
 
-await main(import.meta.url, platformOf(process.argv), process.argv.slice(2));
+await main(platformOf(process.argv), process.argv.slice(2));

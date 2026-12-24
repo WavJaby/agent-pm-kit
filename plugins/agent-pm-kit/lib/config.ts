@@ -5,12 +5,12 @@
 // Account policy: policyOf is the node reader of an accounts.json entry's policy in force; its twin is quota_lib.policy_of (same rule, tests/test_config.py and tests/test_config.mjs).
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { candidates } from "./account-core.ts";
 import { accountsFile, pluginTools, stateRoot, uvRun } from "./paths.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 
-const SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
-const CONFIG_PY = pluginTools(path.resolve(SKILLS, "..")).configPy;
+const SKILLS = path.join(PLUGIN_ROOT, "skills");
+const CONFIG_PY = pluginTools(PLUGIN_ROOT).configPy;
 const DEFAULTS = "config.defaults.json";
 const nowS = () => Date.now() / 1000;
 

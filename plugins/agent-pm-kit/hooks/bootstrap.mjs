@@ -4,4 +4,4 @@
 import { main } from "../lib/bootstrap.ts";
 import { platformOf } from "../lib/platform/index.ts";
 
-main(import.meta.url, platformOf(process.argv));
+main(platformOf(process.argv));

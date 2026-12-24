@@ -20,9 +20,9 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { runToolBounded } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
+import { join, resolve } from "node:path";
+import { runToolBounded } from "../../../lib/run-tool-core.ts"; // uv from tools.json or PATH, the one way node starts a Python tool
+import { PLUGIN_ROOT } from "../../../lib/plugin-root.ts";
 import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
@@ -51,8 +51,8 @@ type Area = { area: string; owner: string };
 type NoteStat = { rel: string; size: number; mtimeMs: number };
 type DocStat = { p: string; sig: string };
 
-// The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
-const TOOLS = join(dirname(fileURLToPath(import.meta.url)), "..", "tools");
+// From the plugin root: it moves per version, so no home-relative path.
+const TOOLS = join(PLUGIN_ROOT, "skills", "project-docs", "tools");
 const NOTES_PY = join(TOOLS, "notes.py");
 const DRIFT_PY = join(TOOLS, "docs_drift.py");
 

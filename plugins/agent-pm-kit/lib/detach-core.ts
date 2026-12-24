@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { hookError } from "./hook-errors.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 const TAIL = 2000; // chars of output kept for the last line; hookError cuts its message anyway
 type OutputStream = "stdout" | "stderr";
@@ -17,9 +17,8 @@ type OutputStream = "stdout" | "stderr";
  * @param {string[]} args
  * @param {{root?: string, cwd?: string}} [options]
  */
-export function startDetached(cmd: string, args: string[], { root = pluginRoot(import.meta.url), cwd }: { root?: string; cwd?: string } = {}): ReturnType<typeof spawn> {
-  // The launcher is the entry, not this module. A relative URL here broke in a bundle: this code sits in a chunk, so ./detach.mjs named chunks/detach.mjs.
-  // The walk from a chunk's URL still reaches the plugin root (chunks/ lies under it); A2.2 passes the entry URL down instead.
+export function startDetached(cmd: string, args: string[], { root = PLUGIN_ROOT, cwd }: { root?: string; cwd?: string } = {}): ReturnType<typeof spawn> {
+  // The launcher is the entry, not this module. Named from the root: this code sits in a chunk when bundled, so a relative ./detach.mjs would name chunks/detach.mjs.
   const entry = path.join(root, "lib", "detach.mjs");
   const child = spawn(process.execPath, [entry, cmd, ...args], { cwd, detached: true, stdio: "ignore", windowsHide: true });
   child.on("error", (e) => hookError("detach", e));

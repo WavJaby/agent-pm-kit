@@ -26,20 +26,20 @@
 // candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { acquire, release } from "./lockfile.ts";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
-import { runTool, runToolBounded } from "./run-tool.mjs";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
+import { runTool, runToolBounded } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
 import { PM, addContext, deny, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
-const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
-const TOOLS = pluginTools(resolve(dirname(ROUTE_LOG), "..", "..", ".."));
+const ROUTE_LOG = join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts", "route_log.py");
+const TOOLS = pluginTools(PLUGIN_ROOT);
 const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
 const ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
 const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; brief.ts TASK_LINE remains the route key grammar
@@ -326,9 +326,9 @@ export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date(
   return out;
 }
 
-const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
+const DRIFT = join(PLUGIN_ROOT, "skills", "project-docs", "tools", "docs_drift.py");
 const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
-const STATE = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+const STATE = join(PLUGIN_ROOT, "skills", "project-docs", "tools", "docs_state.py");
 const CONTEXT_TIMEOUT_MS = 7_000; // run beside the migration reminder: the same PostToolUse budget
 
 /** PM warnings for an invalid Task token, first Nodes id (must be an id'd section or request), or stale context ids (`doc#Section`, `path#Symbol` after the first);

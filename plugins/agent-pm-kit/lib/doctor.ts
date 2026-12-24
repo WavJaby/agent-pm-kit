@@ -6,10 +6,10 @@ import { parseArgs } from "node:util";
 import { stateRoot } from "./paths.ts";
 import { configDir as claudeConfigDir } from "./platform/claude.ts";
 import { writeFileAtomic } from "./lockfile.ts";
-import { runBounded } from "./run-tool.mjs";
+import { runBounded } from "./run-tool-core.ts";
 import { findExecutable } from "./which.ts";
 import { redactor } from "./redact.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { CHECKS, TAGS, checksForRoot, validateRegistry, type Check, type Ctx, type Fix, type Result, type Row, type Status } from "./doctor-checks.ts";
 
 export const USAGE = `Usage:
@@ -291,14 +291,14 @@ function parseMainArgs(args: string[]) {
   return parsed.values;
 }
 
-async function runDoctor(entryUrl: string, args: string[]): Promise<void> {
+async function runDoctor(args: string[]): Promise<void> {
   const values = parseMainArgs(args);
   if (values.help) {
     process.stdout.write(`${USAGE}\n`);
     process.exitCode = 0;
     return;
   }
-  const root = pluginRoot(entryUrl);
+  const root = PLUGIN_ROOT;
   const fakes = [...new Set((values["fake-selftest"] as string[] | undefined) ?? [])];
   const checks = checksForRoot(root, fakes);
   try { validateRegistry(checks); } catch (error) {
@@ -360,15 +360,15 @@ async function runDoctor(entryUrl: string, args: string[]): Promise<void> {
   process.exitCode = result.counts.fail ? 1 : 0;
 }
 
-async function runFileReport(entryUrl: string, args: string[]): Promise<void> {
+async function runFileReport(args: string[]): Promise<void> {
   const [file, ...rest] = args;
   if (!file) throw new UsageError(USAGE);
   const parsed = parseArgs({ args: rest, options: { repo: { type: "string" } }, allowPositionals: true });
   if (parsed.positionals.length) throw new UsageError(USAGE);
-  await fileReport(pluginRoot(entryUrl), file, parsed.values.repo);
+  await fileReport(PLUGIN_ROOT, file, parsed.values.repo);
 }
 
-export async function main(entryUrl: string): Promise<void> {
+export async function main(): Promise<void> {
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EPIPE") process.exitCode = 1;
     else {
@@ -384,8 +384,8 @@ export async function main(entryUrl: string): Promise<void> {
   }
   try {
     const [command, ...args] = process.argv.slice(2);
-    if (command === "file-report") await runFileReport(entryUrl, args);
-    else await runDoctor(entryUrl, process.argv.slice(2));
+    if (command === "file-report") await runFileReport(args);
+    else await runDoctor(process.argv.slice(2));
   } catch (error) {
     if (error instanceof UsageError || (error as NodeJS.ErrnoException)?.code?.startsWith("ERR_PARSE_ARGS")) {
       process.stderr.write(`doctor: ${errorLine(error)}\n${USAGE}\n`);

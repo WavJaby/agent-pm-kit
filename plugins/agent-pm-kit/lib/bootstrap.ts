@@ -6,7 +6,7 @@
 // Notices: each is built under its own guard and marked as delivered only after it was emitted (a migration notice has no mark: owed until declined); one that throws costs that one only, and it comes back next start.
 // Personal store (lib/personal.ts): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.ts): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
-// Root from the entry URL (pluginRoot), not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
+// Root = PLUGIN_ROOT, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,10 +18,10 @@ import { memoryNotice } from "./memory.ts";
 import { checkNow, deliverNotice } from "./migrations.ts";
 import { NAME, canonPath, findRoot, home, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot, t3AntigravityInstances } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { t3Thread } from "./project-state.ts";
 import { codexStale, preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
-import { toolArgv } from "./run-tool.mjs";
+import { toolArgv } from "./run-tool-core.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
@@ -169,9 +169,9 @@ function t3Registration(cwd: string | null): Notice | null {
 
 const guarded = <T>(fn: () => T): T | null => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };
 
-export function main(entryUrl: string, platform: PlatformName): void {
+export function main(platform: PlatformName): void {
   try {
-    const root = pluginRoot(entryUrl);
+    const root = PLUGIN_ROOT;
     const state = stateRoot();
     fs.mkdirSync(state, { recursive: true });
     sync(path.join(state, "launch.mjs"), fs.readFileSync(path.join(root, "lib", "launch.mjs")));

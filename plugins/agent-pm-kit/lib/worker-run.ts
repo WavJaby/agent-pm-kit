@@ -14,11 +14,11 @@ import { INTAKE_BODY_MAX, ensureTmpExclude, intakeBlock, seedStateNote } from ".
 import { acquire, alive, locked, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { ownSession } from "./platform/index.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
 import { mirrorStateNote } from "./state-note.ts";
 import { WORKER, sticky } from "./sticky.ts";
-import { killProcessTree } from "./run-tool.mjs";
+import { killProcessTree } from "./run-tool-core.ts";
 import { configCommand, HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
 import { commit as commitSet, create as createSet, defaultRef, discard, heads } from "./worktree-set.ts";
 
@@ -653,17 +653,17 @@ function harnesses(root: string, args: string[]): number {
 }
 
 /** worker_run.mjs CLI entry. The supervisor is an internal re-entry through the same executable. */
-export async function main(entryUrl: string): Promise<void> {
+export async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   try {
     switch (command) {
-      case "start": process.exitCode = await start(pluginRoot(entryUrl), process.argv[1]!, args); break;
-      case "answer": process.exitCode = await resume("answer", pluginRoot(entryUrl), process.argv[1]!, args); break;
-      case "continue": process.exitCode = await resume("continue", pluginRoot(entryUrl), process.argv[1]!, args); break;
+      case "start": process.exitCode = await start(PLUGIN_ROOT, process.argv[1]!, args); break;
+      case "answer": process.exitCode = await resume("answer", PLUGIN_ROOT, process.argv[1]!, args); break;
+      case "continue": process.exitCode = await resume("continue", PLUGIN_ROOT, process.argv[1]!, args); break;
       case "wait": process.exitCode = await wait(args); break;
       case "stop": process.exitCode = await stop(args); break;
       case "list": process.exitCode = list(args); break;
-      case "harnesses": process.exitCode = harnesses(pluginRoot(entryUrl), args); break;
+      case "harnesses": process.exitCode = harnesses(PLUGIN_ROOT, args); break;
       case "supervise":
         if (args.length !== 1) throw new UsageError(USAGE);
         await supervise(args[0]!);

@@ -3,11 +3,9 @@
 // tools/setup.py module_on + counted_in decide the same (tests/test_parity.py).
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { NAME, stateRoot } from "./paths.ts";
 import { configDir as claudeConfigDir } from "./platform/claude.ts";
-
-const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 type ModuleEntry = { group?: unknown; default?: unknown; [key: string]: unknown };
 type ModuleManifest = Record<string, ModuleEntry>;

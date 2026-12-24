@@ -7,11 +7,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
 import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
-import { toolArgv } from "./run-tool.mjs";
+import { toolArgv } from "./run-tool-core.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { platformAdapter, readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
 
@@ -186,8 +186,8 @@ function routingLine(root: string): string {
   }
 }
 
-export function main(entryUrl: string, platform: PlatformName): void {
-  const root = pluginRoot(entryUrl);
+export function main(platform: PlatformName): void {
+  const root = PLUGIN_ROOT;
   try {
     const ev = readHookEvent(platform);
     if (ev.event === "SubagentStart") {

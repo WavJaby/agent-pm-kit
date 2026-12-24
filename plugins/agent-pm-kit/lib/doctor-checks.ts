@@ -9,7 +9,7 @@ import { generate } from "./project-rules.ts";
 import { replyLanguageOf } from "./options.ts";
 import { isDeepStrictEqual } from "node:util";
 import { findExecutable } from "./which.ts";
-import { runBounded, toolArgv } from "./run-tool.mjs";
+import { runBounded, toolArgv } from "./run-tool-core.ts";
 import { configCommand, harnessStatus, type HarnessName } from "./worker-harness.ts";
 import { inventory } from "./worktree-set.ts";
 

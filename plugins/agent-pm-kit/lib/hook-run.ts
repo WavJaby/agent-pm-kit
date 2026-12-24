@@ -6,7 +6,7 @@ import path from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { dispatchedPlatform, platformTools, readHookStdin } from "./platform/index.ts";
 import { type DispatchedPlatform, type HookEvent, type HookEventName, type MappedHookEvent, type PlatformName, type ToolKind } from "./platform/types.ts";
-import { pluginRoot } from "./plugin-root.ts";
+import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 export interface HookCommand {
   readonly type: string;
@@ -274,7 +274,7 @@ function parsePayloadObject(stdin: string): Record<string, unknown> {
 }
 
 /** CLI entry point for hooks/run.mjs: `<PlatformEvent>` in argv (after platformOf removes `--platform <name>`), raw hook JSON on stdin. */
-export async function main(entryUrl: string, platform: PlatformName, argv: string[] = []): Promise<void> {
+export async function main(platform: PlatformName, argv: string[] = [], root = PLUGIN_ROOT): Promise<void> {
   try {
     const platformEvent = argv[0];
     if (!platformEvent) {
@@ -296,7 +296,6 @@ export async function main(entryUrl: string, platform: PlatformName, argv: strin
     }
     if (mapped.length === 0) return;
 
-    const root = pluginRoot(entryUrl);
     const config = loadHooksConfig(root);
     const entries = selectMappedEntries(config, mapped, rawPayload, rawStdin, adapter, platform, root);
     if (entries.length === 0) return;

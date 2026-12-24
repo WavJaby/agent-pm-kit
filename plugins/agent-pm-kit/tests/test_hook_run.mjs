@@ -455,7 +455,7 @@ test("end-to-end launch.mjs hook --platform antigravity: SessionStart worker rul
     },
   }));
   // Copy hooks/run.mjs (and point fakePlugin's run.mjs to real lib/hook-run.ts) via a thin wrapper so launch.mjs invokes the real dispatcher against fakePlugin's hooks.json.
-  write("fake-plugin/hooks/run.mjs", `import { main } from ${JSON.stringify(new URL("../lib/hook-run.ts", import.meta.url).href)};\nimport { platformOf } from ${JSON.stringify(new URL("../lib/platform/index.ts", import.meta.url).href)};\nconst p = platformOf(process.argv);\nawait main(import.meta.url, p, process.argv.slice(2));\n`);
+  write("fake-plugin/hooks/run.mjs", `import { main } from ${JSON.stringify(new URL("../lib/hook-run.ts", import.meta.url).href)};\nimport { platformOf } from ${JSON.stringify(new URL("../lib/platform/index.ts", import.meta.url).href)};\nconst p = platformOf(process.argv);\nawait main(p, process.argv.slice(2), ${JSON.stringify(fakePlugin)});\n`);
   const fakeLauncher = installAgyLauncher(home, state, fakePlugin);
 
   const post = run(fakeLauncher, ["hook", "PostToolUse", "--platform", "antigravity"], {
