@@ -33,25 +33,25 @@ test("one line per account under its full key: states, rooms, label, resets; --p
   h.write(".claude-work/.claude.json", JSON.stringify({ oauthAccount: { accountUuid: "uuid-work" } }));
   h.write(LOG, jsonl([
     reading(WORK, t, { used7: 52, used5: 88, reset7: 26.8 }), // 48 left over 15.95 % of the week = 3.01
-    reading("bbbb00000002", t), reading("bbbb00000005", t), // one 7-character prefix, two accounts
+    reading("aaaa00000001", t), reading("aaaa00000006", t), // one 7-character prefix, two accounts
     reading("cccc00000003", t - 1200, { used7: 20 }), // 20 min old: stale; 80 left / 49.8 % = 1.61
-    reading("dddd00000004", t, { used7: 100 }), reading("ffff00000006", t, { used5: 100 }),
+    reading("dddd00000004", t, { used7: 100 }), reading("eeee00000005", t, { used5: 100 }),
     reading("gggg00000007", t, { used7: 90, reset7: -1 }), // window over: nothing used, the whole week left
     { t, platform: "codex", acct: "codex", used5: 20, reset5: t + H, used7: 40, reset: t + 84 * H }, // 60 / 50 = 1.20
     { t, platform: "antigravity", group: "Claude and GPT models", window: "weekly", used_pct: 30, reset_t: t + 84 * H }, // 70 / 50 = 1.40
     { t, platform: "antigravity", group: "Claude and GPT models", window: "5h", used_pct: 5, reset_t: t + 2 * H },
   ]));
-  h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: { [WORK]: { t3_provider: "prov_w" }, bbbb00000002: { policy: "burn" }, bbbb00000005: { policy: "stop" } } }));
+  h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: { [WORK]: { t3_provider: "prov_w" }, aaaa00000001: { policy: "burn" }, aaaa00000006: { policy: "stop" } } }));
   const r = status(h);
   assert.equal(r.rc, 0, r.err);
   const head = (key) => r.lines.find((l) => l.startsWith(key));
-  assert.deepEqual(r.lines.map((l) => l.split(" ")[0]), [WORK, "bbbb00000002", "bbbb00000005", "cccc00000003", "dddd00000004", "ffff00000006", "gggg00000007"].sort());
+  assert.deepEqual(r.lines.map((l) => l.split(" ")[0]), [WORK, "aaaa00000001", "aaaa00000006", "cccc00000003", "dddd00000004", "eeee00000005", "gggg00000007"].sort());
   assert.equal(head(WORK), `${WORK} [work, prov_w] open room 3.01 left 48 % time-left 16 % used5 88 used7 52 r5 - %/h r7 - %/h now7 - %/h target 1.79 %/h clamp - %/h at-reset - % full - 7d reset ${when(t + 26.8 * H)} 5h reset ${when(t + 2 * H)}`); // target 48 / 26.8 h
-  assert.match(head("bbbb00000002"), / first room 1\.00 left 50 % time-left 50 % used5 10 /);
-  assert.match(head("bbbb00000005"), / closed stop room 1\.00 /);
+  assert.match(head("aaaa00000001"), / first room 1\.00 left 50 % time-left 50 % used5 10 /);
+  assert.match(head("aaaa00000006"), / closed stop room 1\.00 /);
   assert.match(head("cccc00000003"), / closed stale 20m room 1\.61 /);
   assert.match(head("dddd00000004"), / closed 7d full room 0\.00 left 0 % /);
-  assert.match(head("ffff00000006"), / closed 5h full room 1\.00 .* bind5 7d reset /);
+  assert.match(head("eeee00000005"), / closed 5h full room 1\.00 .* bind5 7d reset /);
   assert.match(head("gggg00000007"), / open room 1\.00 left 100 % time-left 100 % /);
   assert.match(status(h, "--platform", "codex").lines[0], /^codex open room 1\.20 left 60 % time-left 50 % used5 20 /);
   assert.match(status(h, "--platform", "antigravity").lines[0], /^Claude and GPT models open room 1\.40 left 70 % time-left 50 % used5 5 /);
