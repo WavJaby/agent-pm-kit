@@ -5,8 +5,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}  # a re-pushed tag waits for the run before it: two runs never race on one Release
+  group: release  # one run at a time over all tags: each reads the published versions, then moves `release` and the latest mark
   cancel-in-progress: false
+  queue: max  # default keeps one waiting run and cancels the others: a third tag would drop the second's release
 jobs:
   ci:  # the tagged commit's own CI, in this run: `release` needs it, so a red or cancelled CI publishes nothing (ci.yml skips tag pushes, so it runs once)
     uses: ./.github/workflows/ci.yml
@@ -47,8 +48,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          latest=$(python -I tools/release_branch.py is-latest "$GITHUB_REF_NAME")  # passed on edit too: a rerun must not move the mark either
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release edit "$GITHUB_REF_NAME" --latest="$latest" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest="$latest" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
           fi
