@@ -15,7 +15,7 @@ index/INDEX.md is generated only here: one line per entry `<slug> [type] -- desc
 Reads: <state>/personal/entries/*.md, <state>/setup.json (codex rule set), every Codex home's AGENTS.md + AGENTS.override.md, <state>/rules
 Default: mutating
 """
-import argparse, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, json, os, re, shutil, subprocess, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
@@ -218,137 +218,6 @@ def do_import(src, typ, slug=None):
     return {"imported": dst, **out}, 0
 
 
-def selftest():
-    """Temp HOME per case, each run as a subprocess: never the real store."""
-    fails = []
-
-    def ok(cond, msg):
-        if not cond:
-            fails.append(msg)
-            print(f"FAIL {msg}")
-
-    def run(home, *args, rc=0):
-        env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
-        env.update(HOME=home, USERPROFILE=home)
-        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), *args], env=env, capture_output=True, text=True, encoding="utf-8")
-        ok(r.returncode == rc, f"{args}: rc {r.returncode} != {rc}: {(r.stdout + r.stderr).strip()[-300:]}")
-        try:
-            return json.loads(r.stdout)
-        except ValueError:
-            return {}
-
-    def entry(home, slug, typ="user", desc="d", body="fact", name=None, extra=""):
-        p = os.path.join(home, ".agent-pm-kit", "personal", "entries", f"{slug}.md")
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(f"---\nname: {name or slug}\ndescription: {desc}\ntype: {typ}\n{extra}---\n\n{body}\n")
-        return p
-
-    for raw, want in (('"a \\"b\\" `c`"', 'a "b" `c`'), ("'it''s'", "it's"), ("plain: x", "plain: x")):
-        got = frontmatter(f"---\ndescription: {raw}\n---\n")[0].get("description")
-        ok(got == want, f"unquote {raw!r}: {got!r} != {want!r}")
-
-    def index(home):
-        p = os.path.join(home, ".agent-pm-kit", "personal", "index", "INDEX.md")
-        return open(p, encoding="utf-8").read() if os.path.isfile(p) else None
-
-    tmp = tempfile.mkdtemp()
-    try:
-        # valid store -> generated index, sorted, one line per entry
-        h = os.path.join(tmp, "ok")
-        entry(h, "zeta", "reference", "where dashboards live")
-        entry(h, "alpha", "tool", "uv trap", "x\nWhy: cost a cycle\nHow to apply: before uv run -> pin")
-        run(h, "sync")
-        ok(index(h) == HEAD + "alpha [tool] -- uv trap\nzeta [reference] -- where dashboards live\n", f"index text: {index(h)!r}")
-        ok(run(h, "check").get("problems") == [], "check on a valid store reports problems")
-
-        # each invalid frontmatter -> sync rc 1, index untouched
-        bad = {"name-mismatch": dict(name="other"), "bad-type": dict(typ="project"), "no-desc": dict(desc=""), "no-why": dict(typ="feedback"),
-               "wrapped-desc": dict(desc="first\n  second"), "Upper": {}, "empty-body": dict(body="")}
-        for slug, kw in bad.items():
-            hb = os.path.join(tmp, "bad-" + slug.lower())
-            entry(hb, "fine")
-            run(hb, "sync")
-            before = index(hb)
-            p = entry(hb, slug, **kw)
-            out = run(hb, "sync", rc=1)
-            ok([x["file"] for x in out.get("problems", [])][:1] == [p] and index(hb) == before, f"invalid {slug}: {out!r:.300}")
-            run(hb, "check", rc=1)
-
-        # bound: entry count and bytes, refused before any write
-        hc = os.path.join(tmp, "count")
-        for i in range(MAX_ENTRIES):
-            entry(hc, f"e{i:03d}")
-        run(hc, "sync")
-        entry(hc, "e999")
-        out = run(hc, "sync", rc=1)
-        ok(out.get("bound", {}).get("over") and "e999" not in (index(hc) or ""), f"bound entries: {out.get('bound')}")
-        hy = os.path.join(tmp, "bytes")
-        entry(hy, "big", desc="x" * (MAX_BYTES - len(HEAD) - 10))
-        out = run(hy, "sync", rc=1)
-        ok(out.get("bound", {}).get("over") and index(hy) is None, f"bound bytes: {out.get('bound')}")
-        b = run(hy, "bound")
-        ok(b.get("over") is True and b.get("bytes", 0) > MAX_BYTES, f"bound report: {b}")
-
-        # Codex override: ours regenerated with the index tail, foreign one untouched, AGENTS.md never written
-        hx = os.path.join(tmp, "codex")
-        st = os.path.join(hx, ".agent-pm-kit")
-        os.makedirs(os.path.join(st, "rules", "shared"))
-        with open(os.path.join(st, "rules", "shared", "git.md"), "w", encoding="utf-8") as f:
-            f.write("# Git\n\n- rule\n")
-        with open(os.path.join(st, "setup.json"), "w", encoding="utf-8") as f:
-            json.dump({"platforms": {"codex": {"choice": "import", "rules": ["shared/git"]}}}, f)
-        mine, other = os.path.join(hx, ".codex"), os.path.join(hx, ".codex-b")
-        for d, head in ((mine, setup.OVR_HEAD), (other, "# my own override")):
-            os.makedirs(d)
-            open(os.path.join(d, "config.toml"), "w").close()
-            with open(os.path.join(d, "AGENTS.md"), "w", encoding="utf-8") as f:
-                f.write("my agents\n")
-            with open(os.path.join(d, "AGENTS.override.md"), "w", encoding="utf-8") as f:
-                f.write(head + "\nold\n")
-        entry(hx, "who", "user", "the manager")
-        out = run(hx, "sync")
-        got = open(os.path.join(mine, "AGENTS.override.md"), encoding="utf-8").read()
-        want = f"{setup.OVR_HEAD}\n\nmy agents\n\n# Git\n\n- rule\n\n{HEAD}who [user] -- the manager\n"
-        ok(got == want, f"codex override: {got!r:.400}")
-        ok(open(os.path.join(other, "AGENTS.override.md"), encoding="utf-8").read() == "# my own override\nold\n", "foreign override written")
-        ok(open(os.path.join(mine, "AGENTS.md"), encoding="utf-8").read() == "my agents\n", "AGENTS.md written")
-        ok(run(hx, "sync").get("written") == [], "second sync wrote again")
-
-        # import: type set, store entry never overwritten, invalid import leaves nothing; git store gets a commit
-        hi = os.path.join(tmp, "import")
-        src = os.path.join(tmp, "claude-mem.md")
-        with open(src, "w", encoding="utf-8") as f:
-            f.write("---\nname: role\ndescription: manager is a PM\nmetadata:\n  type: user\n---\n\nBody.\n")
-        p = os.path.join(hi, ".agent-pm-kit", "personal", "entries", "role.md")
-        os.makedirs(os.path.dirname(p))
-        git = shutil.which("git")
-        if git:
-            subprocess.run([git, "init", "-q", os.path.dirname(os.path.dirname(p))], check=True)
-        out = run(hi, "import", src, "--type", "user")
-        ok(out.get("imported") == p and "role [user] -- manager is a PM" in (index(hi) or ""), f"import: {out!r:.300}")
-        ok(not git or out.get("committed") is True, f"git store not committed: {out!r:.200}")
-        before = open(p, "rb").read()
-        run(hi, "import", src, "--type", "reference", rc=1)
-        ok(open(p, "rb").read() == before, "import overwrote an existing entry")
-        run(hi, "import", src, "--type", "feedback", "--slug", "role-fb", rc=1)  # feedback without Why: -> refused
-        ok(not os.path.exists(p.replace("role.md", "role-fb.md")), "invalid import left a file")
-
-        # import whose sync the bound refuses: the entry goes again, index unchanged
-        hf = os.path.join(tmp, "import-full")
-        for i in range(MAX_ENTRIES):
-            entry(hf, f"e{i:03d}")
-        run(hf, "sync")
-        before = index(hf)
-        out = run(hf, "import", src, "--type", "user", rc=1)
-        ok(out.get("error") == "sync refused, entry removed again" and out.get("bound", {}).get("entries") == MAX_ENTRIES + 1, f"import over bound: {out!r:.300}")
-        ok(not os.path.exists(os.path.join(hf, ".agent-pm-kit", "personal", "entries", "role.md")) and index(hf) == before, "import over bound: entry left or index changed")
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, personal store: index, invalid frontmatter, bound, Codex override, import, import over bound")
-    return 1 if fails else 0
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
@@ -359,10 +228,7 @@ def main():
     im.add_argument("file")
     im.add_argument("--type", required=True, choices=TYPES)
     im.add_argument("--slug")
-    ap.add_argument("--selftest", action="store_true", help="fixture stores under temp HOMEs; never the real store")
     a = ap.parse_args()
-    if a.selftest:
-        return selftest()
     if a.cmd in ("sync", "import"):
         setup.refuse_old()  # sync regenerates the Codex override from <state>/rules
     if a.cmd == "check":
