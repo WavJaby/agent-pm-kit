@@ -16,7 +16,7 @@ if (impl !== undefined && !["py", "mjs"].includes(impl)) throw new Error(`--impl
 const CONCURRENT_FILES = "2";
 const env = { ...process.env };
 const cliFiles = `${TESTS}/cli/*.mjs`; // black-box tests through tests/tool.mjs
-const sourceFiles = [`${TESTS}/*.mjs`, cliFiles];
+const sourceFiles = [`${TESTS}/*.mjs`, cliFiles, "tools/test_repo_tools.mjs"];
 // Hook and CLI subprocesses use the artifact. Module imports and fixtures come from the checkout.
 const builtSuites = [
   "account", "codex_pm", "config", "config_links", "dispatch_log", "docs_snap", "doctor", "hook_errors", "hooks", "lang", "language",

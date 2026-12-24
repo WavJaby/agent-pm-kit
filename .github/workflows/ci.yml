@@ -124,7 +124,6 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_benchmarks.py  # routing priors: shipped-file rules, local merge, check CLI; temp state only
       - run: python plugins/agent-pm-kit/tests/test_bench_fetch.py  # benchmark download: Arena / Epoch parsing, paging, cost ratios, atomic write, refusals; fixture replies, temp state only
       - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
-      - run: python -I tools/release_branch.py selftest
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
   version:
@@ -133,11 +132,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # tags: version_check compares the plugin with the nearest one
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.13"
-      - run: python tools/version_check.py --selftest
-      - run: python tools/version_check.py
+          node-version: "22.18"
+      - run: node tools/version_check.ts
   validate:
     runs-on: ubuntu-latest
     steps:
