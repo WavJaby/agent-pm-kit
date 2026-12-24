@@ -5,7 +5,7 @@ description: PM rules for dispatching workers. Load before the first Agent, dele
 
 # Delegation orchestrator
 
-PM-side rules only. Role table: `rules/shared/roles.md`. Worker rules: `rules/worker/worker.md` and the project CLAUDE.md, section Worker. The measurements behind the thresholds: `references/measurements.md`; read it only when a threshold is questioned.
+PM-side rules only. Role table: `rules/shared/roles.md`. Worker rules: `rules/worker/worker.md` and the project's rules (rule Project rules). The measurements behind the thresholds: `references/measurements.md`; read it only when a threshold is questioned.
 
 Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.py" [args]`; `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir).
 
