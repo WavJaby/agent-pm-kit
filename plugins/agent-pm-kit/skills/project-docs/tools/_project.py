@@ -1055,12 +1055,20 @@ def _declared_code_root(project) -> str | None:
     return next((ln for ln in lines if ln and not ln.startswith("#")), None)
 
 
+def real_path(p: str | os.PathLike) -> str:
+    """realpath, or the absolute path when the file system does not answer: a \\\\wsl.localhost share can fail for a moment (WinError 64), which non-strict realpath raises. Both sides of a path comparison go through here."""
+    try:
+        return os.path.realpath(p)
+    except OSError:
+        return os.path.abspath(p)
+
+
 def code_root(project: Path, flag: str | None) -> Path:
     """The code checkout the docs cite: `flag` (--code-root, relative to cwd like any CLI path: `--code-root .` in a worktree = that worktree), else docs/.agent/.code-root (relative to the project), else the project."""
     if flag is not None:
-        return Path(flag).resolve()
+        return Path(real_path(flag))
     entry = _declared_code_root(project)
-    return (project / entry).resolve() if entry else project
+    return Path(real_path(project / entry)) if entry else project
 
 
 @functools.cache

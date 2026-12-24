@@ -109,7 +109,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (ARCHIVE, EVIDENCE_DIR, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PLAN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, git_batch, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, same_repo, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
+                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, real_path, same_repo, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, _worktrees, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
@@ -1032,7 +1032,7 @@ def owed_lines(g: Graph, gs: dict, rows: list[dict], sections: set[str] | None =
 def _canon(path: str) -> str:
     """Comparable worktree path: `worktree list` prints git's resolved path, a dispatch row the path as given -- realpath, not normpath, or a symlinked
     (macOS /var -> /private/var) or 8.3 short (Windows RUNNER~1) spelling of the same dir never matched, and its worktree never read `in use`."""
-    return os.path.normcase(os.path.realpath(path))
+    return os.path.normcase(real_path(path))
 
 
 def _epoch(iso: object) -> float | None:
