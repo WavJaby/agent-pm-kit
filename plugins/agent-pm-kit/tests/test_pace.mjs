@@ -8,7 +8,7 @@ import { diff, line, accountsOf, summarize, wrapNote } from "../lib/pace.ts";
 import { capSub } from "../lib/worker-caps.ts";
 import { SID, hook, withHome } from "./harness.mjs";
 
-// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
+// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...).
 const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
 const QUIET_CTX = CTX.replace("under 50 % (fixture rule)", "normal");
 const STOP = "no new worker on this account";
