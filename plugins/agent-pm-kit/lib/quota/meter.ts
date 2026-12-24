@@ -188,6 +188,12 @@ export type Projection = {
   surplus: boolean; bind5: boolean; // even the upper rate leaves quota unused; the 5 h window fills before it resets
 };
 
+/** The windows in force at now, from an account's newest reading of each quota and its early 7 d reset (null = none): the one place that decides whether a window is over. reset = the 7 d end that counts. */
+export function windowsAt(r7: LiveRow, r5: LiveRow | undefined, resetAt: number | null, now: number): Windows & { reset: number | null; open7: boolean; open5: boolean } {
+  const reset = resetAt !== null && resetAt > now ? resetAt : (r7.reset ?? null), end5 = r5?.reset5 ?? null, open7 = reset !== null && reset > now, open5 = end5 !== null && end5 > now;
+  return { reset, open7, open5, used7: open7 ? r7.used7! : 0, h7: (open7 ? Math.max(reset - now, 1) : WINDOW_S["7d"]) / 3600, used5: open5 ? r5!.used5! : 0, h5: open5 ? (end5 - now) / 3600 : 0 };
+}
+
 /** 7 d % added by the reset at a 5 h rate, each 5 h window capped at 100 %. */
 const added7 = (k: number, w: Windows, rate: number): number =>
   k * ((w.h5 > 0 ? Math.min(max0(100 - w.used5), max0(rate) * Math.min(w.h5, w.h7)) : 0) + (max0(w.h7 - w.h5) / H5) * Math.min(100, H5 * max0(rate)));

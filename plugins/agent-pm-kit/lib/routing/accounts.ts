@@ -7,8 +7,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { policyOf } from "../config.ts";
 import { home, stateRoot, usageLog } from "../paths.ts";
-import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan, loadMeters, loadUsage, nameOf, planKey, policies, resetPlan, sameWindow, type BankPlan, type Platform, type Sample, type UsageRecord } from "../quota/lib.ts";
-import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUsed, projection, type Projection, type Ratio, type Weights5 } from "../quota/meter.ts";
+import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan, loadMeters, loadUsage, nameOf, planKey, policies, resetPlan, sameWindow, stamp, type BankPlan, type Platform, type Sample, type UsageRecord } from "../quota/lib.ts";
+import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUsed, projection, windowsAt, type Projection, type Ratio, type Weights5 } from "../quota/meter.ts";
 import { isObj, parseJson } from "../quota/parse.ts";
 import { unreadReason } from "../quota/parse-t3.ts";
 import { cellKey, taskCosts } from "./bench.ts";
@@ -62,14 +62,13 @@ export function buildAccounts(meters: Meters, now: number, fits: Fits, spend: Sp
       const read = raw.get(acct)!, est = live.get(acct)!, newest = read.findLast((r) => r.used7 != null), r7 = est.findLast((r) => r.used7 != null), r5 = est.findLast((r) => r.used5 != null);
       if (!newest || !r7) continue;
       const plan = plans.get(acct)!, k = fits.k75[plan], policy: string = policyOf(pol[acct], now).policy, { resetAt, bank } = resetPlan(pol, acct, now, read, kValue(k));
-      const provider = r7.reset ?? null, reset = resetAt !== null && resetAt > now ? resetAt : provider, open7 = reset !== null && reset > now, reset5 = r5?.reset5 ?? null, open5 = reset5 !== null && reset5 > now;
-      const week = { ...(open7 ? { used: r7.used7!, meter: r7.meter7 ?? null, err: r7.err7 ?? null } : FRESH), left_s: open7 ? Math.max(reset - now, 1) : WINDOW_S["7d"], reset, provider, fable: newest.scoped?.[SCOPED_FABLE] == null ? null : open7 ? newest.scoped[SCOPED_FABLE]! : 0 };
-      const five = { ...(open5 ? { used: r5!.used5!, meter: r5!.meter5 ?? null, err: r5!.err5 ?? null } : FRESH), reset: reset5 };
+      const w = windowsAt(r7, r5, resetAt, now);
+      const week = { ...(w.open7 ? { used: w.used7, meter: r7.meter7 ?? null, err: r7.err7 ?? null } : FRESH), left_s: w.h7 * 3600, reset: w.reset, provider: r7.reset ?? null, fable: newest.scoped?.[SCOPED_FABLE] == null ? null : w.open7 ? newest.scoped[SCOPED_FABLE]! : 0 };
+      const five = { ...(w.open5 ? { used: w.used5, meter: r5!.meter5 ?? null, err: r5!.err5 ?? null } : FRESH), reset: r5?.reset5 ?? null };
       const age = (now - newest.t) / 60, stale = age > STALE_MIN[platform], r7_24h = forecast(est, acct, "7d")?.rate ?? null;
-      const windows = { used7: week.used, h7: week.left_s / 3600, used5: five.used, h5: open5 ? (reset5 - now) / 3600 : 0 };
       out.push({
         acct, budget: budgetId(acct), harness: HARNESS[platform], platform, plan, policy, name: nameOf(acct), t3_provider: (pol[acct]?.t3_provider as string | undefined) ?? null,
-        week, five, bank, r7_24h, age_min: Math.round(age * 10) / 10, stale, ...projection(windows, forecast(est, acct, "5h"), k, r7_24h, now, policy === "pace" && !stale),
+        week, five, bank, r7_24h, age_min: Math.round(age * 10) / 10, stale, ...projection(w, forecast(est, acct, "5h"), k, r7_24h, now, policy === "pace" && !stale),
       });
     }
   }
@@ -174,13 +173,8 @@ export async function accountRows(platforms: readonly Platform[], now: number): 
 
 // ---- quota_status
 
-const pad = (n: number): string => String(n).padStart(2, "0");
 const num = (v: number | null, digits = 0): string => (v === null ? "-" : v.toFixed(digits));
-function when(t: number | null): string {
-  if (t === null) return "-";
-  const d = new Date(t * 1000);
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+const when = (t: number | null): string => (t === null ? "-" : stamp(t));
 const used = (est: number, meter: number | null, err: number | null): string => (meter !== null && err !== null && err > 0 && err < METER_ERR ? `${meter.toFixed(0)} (~${est.toFixed(1)})` : est.toFixed(0));
 export const labelOf = (r: Pick<AccountRow, "name" | "t3_provider">): string => (r.t3_provider ? `${r.name || "-"}, ${r.t3_provider}` : (r.name ?? ""));
 
