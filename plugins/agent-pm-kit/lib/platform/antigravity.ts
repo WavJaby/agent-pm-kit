@@ -281,6 +281,9 @@ export function sessionAccount(ev: HookEvent): { acct: string; cfg: string } {
   return { acct: quotaGroup(ev.model), cfg: path.basename(configDir()) };
 }
 
+/** Global instruction files Antigravity loads beside config/rules/, present or not: the person's own. */
+export const userFiles = (): string[] => ["AGENTS.md", "GEMINI.md", "config/AGENTS.md", "config/GEMINI.md"].map((f) => path.join(home(), ".gemini", f));
+
 const PROJECT_MDS = ["AGENTS.md", path.join(".agents", "AGENTS.md"), "GEMINI.md"];
 
 /** Antigravity user and project instruction files for cwd (project: outermost first, user excluded). */

@@ -9,7 +9,7 @@ import { NAME, antigravityHomes, codexHomes, docsPaths, findRoot, home, mainChec
 import { generate } from "./project-rules.ts";
 import { replyLanguageOf } from "./options.ts";
 import { isDeepStrictEqual } from "node:util";
-import { findExecutable } from "./which.ts";
+import { cmdArgv, findExecutable } from "./which.ts";
 import { runBounded, toolArgv } from "./run-tool-core.ts";
 import { configCommand, harnessStatus, type HarnessName } from "./worker-harness.ts";
 import { inventory } from "./worktree-set.ts";
@@ -131,13 +131,6 @@ function lastLine(text: string): string {
 
 function lines(text: string): string[] {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-}
-
-function cmdArgv(exe: string, args: string[]): string[] | null {
-  if (process.platform !== "win32" || !exe.toLowerCase().endsWith(".cmd")) return [exe, ...args];
-  if ([exe, ...args].some((part) => /["%]/.test(part))) return null;
-  const command = `""${exe}" ${args.map((arg) => `"${arg}"`).join(" ")}"`;
-  return [process.env.ComSpec || "cmd.exe", "/d", "/s", "/c", command];
 }
 
 async function commandVersion(exe: string | null, shim: string | null, args: string[], ctx: Ctx): Promise<ToolVersion> {

@@ -55,13 +55,13 @@ export function at(home) {
     },
     record: () => h.json(`${STATE}/setup.json`),
     /** Runs setup; asserts the exit code. -> its JSON, else its text (a refusal speaks on stderr). */
-    async run(args, { rc = 0, env = {}, root } = {}) {
-      const r = await h.spawn(args, { env, root });
+    async run(args, { rc = 0, env = {}, root, impl } = {}) {
+      const r = await h.spawn(args, { env, root, impl });
       assert.equal(r.rc, rc, `setup ${args.join(" ")}: ${r.err.slice(-600)}${r.out.slice(-300)}`);
       try { return JSON.parse(r.out); } catch { return r.out || r.err; }
     },
-    spawn(args, { env = {}, root } = {}) {
-      const [cmd, ...pre] = tool("setup", root ? { root } : {});
+    spawn(args, { env = {}, root, impl = process.env.AGENT_PM_KIT_TEST_IMPL || "py" } = {}) {  // setup.mjs lacks verbs of setup.py: only --impl mjs picks it
+      const [cmd, ...pre] = tool("setup", { ...(root ? { root } : {}), impl });
       const full = { ...process.env, UV_CACHE_DIR: UV_CACHE };
       for (const k of AMBIENT) delete full[k];
       Object.assign(full, { HOME: home, USERPROFILE: home }, env);

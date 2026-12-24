@@ -796,16 +796,16 @@ def older_pm_kit(path, every=False):
     lines = text.split("\n")
     by_title = {}
     for rule, f, _ in all_sources():
-        for t, body in sections(read_text(f)):  # a heading cut across audience files: one section, every part's lines, the first file's name
-            first, seen = by_title.get(norm(t), (rule, set()))
-            by_title[norm(t)] = (first, seen | {norm(x) for x in body if norm(x)})
+        for t, body in sections(read_text(f)):  # a heading cut across audience files: one section, every part's lines, named after the file most of its lines are in
+            by_title.setdefault(norm(t), []).append((rule, {norm(x) for x in body if norm(x)}))
     out = []
     for t, h, s, e in spans(lines):
         if h is None or norm(t) not in by_title:
             continue
-        rule, theirs = by_title[norm(t)]
+        parts = by_title[norm(t)]
         mine = [norm(x) for x in lines[s:e] if norm(x)]
-        found = sum(1 for x in mine if x in theirs)
+        rule = max(parts, key=lambda p: sum(x in p[1] for x in mine))[0]
+        found = sum(1 for x in mine if any(x in ls for _, ls in parts))
         match = "same" if 2 * found >= len(mine) else "differs"
         if every or match == "same":
             out.append({"section": t, "rule": rule, "match": match, "found": found, "total": len(mine), "start": h, "end": e})
