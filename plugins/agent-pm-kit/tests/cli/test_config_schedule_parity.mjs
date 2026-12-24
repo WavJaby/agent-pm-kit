@@ -15,6 +15,7 @@ const T = Math.trunc(Date.now() / 1000);
 const RESET = T + 3 * 86400;
 // the tool's own name, and the clock reading of an end counted from now
 const plain = (s) => s.replaceAll("\r\n", "\n").replaceAll("config.py", "config.mjs");
+// `ends DATE` before the options: argparse of Python 3.11 refuses it after one, 3.13 takes it
 const CONFIG_CASES = [
   ["show"], ["show", "--doc"], ["show", "--skill", SKILL], ["accounts"],
   ["set", "route.room_min", "0.8"], ["set", "route.room_min", "1.0"], ["get", "route.room_min"], ["set", "route.room_min", "many"], ["set", "route.room_min", "NaN"], ["set", "route.room_min", "-1"],
@@ -27,7 +28,7 @@ const CONFIG_CASES = [
   ["accounts", "work", "--policy", "burn", "--until", AT, "--plan", "max5x", "--provider", "p1"], ["accounts", "work", "--reset-at", AT], ["accounts", "codex", "--plan", "pro"], ["accounts", "work", "--policy", "turbo"], ["accounts", "nosuch", "--policy", "burn"], ["accounts", "nologin", "--policy", "burn"],
   ["accounts", "work", "--for", "2h"], ["accounts", "--policy", "burn"], ["accounts", "work"],
   ["accounts", "work", "ends", "2099-01-31"], ["accounts", "codex", "ends", "2099-01-31"], ["accounts", "work", "ends", "2099-02-30"], ["accounts", "work", "ends", "2020-01-31"], ["accounts", "work", "ends"], ["accounts"],
-  ["accounts", "work", "ends", ""], ["accounts", "work", "--until", ""], ["accounts", "work", "--policy", "", "--plan", "", "--provider", ""], ["accounts", "codex", "--policy", "", "ends", ""], ["accounts"],
+  ["accounts", "work", "ends", ""], ["accounts", "work", "--until", ""], ["accounts", "work", "--policy", "", "--plan", "", "--provider", ""], ["accounts", "codex", "ends", "", "--policy", ""], ["accounts"],
 ];
 const USAGE = [[], ["bogus"], ["set", "route.bar"], ["accounts", "work", "begins", "x"], ["accounts", "work", "--policy", "burn", "--until", AT, "--for", "2h"]]; // the parser's own texts differ
 
