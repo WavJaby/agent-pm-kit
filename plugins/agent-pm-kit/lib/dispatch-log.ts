@@ -390,7 +390,7 @@ export async function migrationReminder(root: string, rows: any[], legacy: (root
   return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
     (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
     `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${uvRun(TOOLS.docsGraphPy, "around <id>")}\` marks a legacy doc; \`${uvRun(TOOLS.docsStatePy, "show --filter migration")}\` lists all), ` +
-    "with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
+    "with project-docs references/incremental-migration.md as the how.";
 }
 
 /** Rows of the ledger; a torn line is skipped. Absent file: none. */

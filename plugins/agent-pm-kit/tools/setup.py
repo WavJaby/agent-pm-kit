@@ -15,8 +15,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
     compare marks each row of a kept file "kept": true.
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.ts moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
-  A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
-  A setup.json naming flat installed names (one-directory <state>/rules, before the audience split) -> compare and apply refuse, sync does nothing, until migration 0.1.25_rules_split converted it.
+  An old 0.1.x layout on this host -> apply, sync and remove refuse (every platform), nothing written, and print the command that converts it (tools/migrate.mjs check); compare only reads and is not checked.
   Records <state>/setup.json {version, rules_sha, choice, rules, modules, offered, installed, keep (when any)}; rules_sha covers core + chosen modules + the manifest; offered = the manifest's module names the user answered; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
   <state>/rules holds copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM without Developer Mode) and a hard link breaks when the plugin or an editor replaces the file; `sync` keeps the copies current.
 `sync`: run detached by the bootstrap hook when an installed copy differs from this plugin root's file or a Codex override's inputs changed. Rewrites each installed, not kept file of <state>/rules from the plugin, regenerates each Codex override setup wrote (personal.py codex_sync), writes or removes the Antigravity import files when imported (agy_sync);
@@ -72,7 +71,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import BCP47, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, dir_key, state_notes_dir, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
+from _paths import BCP47, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, old_layout, personal_index, replace, dir_key, state_notes_dir, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
 TOOL_NAMES = os.path.join(PLUGIN_ROOT, "lib", "platform", "tools.json")  # {platform: {kind: [tool name]}}, the one table: the adapters import it too
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
@@ -82,13 +81,8 @@ MOD_FIELDS = {"question": str, "example": str, "binds": str, "settings_keys": li
 MOD_OPTIONAL = {"group": str, "default": bool, "label": str}  # group: members share one question, one answer; default: the member on with no choice recorded
 MOD_BINDS = ("pm", "workers", "all")
 SNIPPETS = os.path.join(PLUGIN_ROOT, "settings", "snippets.json")
-BEGIN, END = f"<!-- {NAME}:begin -->", f"<!-- {NAME}:end -->"  # retired @-import block: only detected (refusal) and removed (migration 0.1.19_rules_dir)
 PERSONAL_LINK = ("rules", f"{NAME}-personal")  # -> <store>/index: that dir holds only INDEX.md, so the recursive rules/ scan never loads an entry body
 RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit -> <state>/rules/shared: Claude Code loads every <config>/rules/**/*.md unconditionally, through a junction too (probe on 2.1.334); rule files carry no paths: frontmatter (buggy at user level)
-MIGRATION = "0.1.19_rules_dir"
-MODULES_MIGRATION = "0.1.19_rules_modules"
-SPLIT_MIGRATION = "0.1.25_rules_split"
-T3_ENTRY_MIGRATION = "0.1.36_t3_rules_entry"
 TARGETS = ("CLAUDE.md", "settings.json")
 NT = os.name == "nt"
 # config links (section below): one setup shared by several Claude config dirs
@@ -172,7 +166,7 @@ def source_file(name):
 
 
 def installed_path(name):
-    """-> <state>/rules/<audience>/<stem>.md of an installed name (a pre-split flat name -> <state>/rules/<name>.md)."""
+    """-> <state>/rules/<audience>/<stem>.md of an installed name."""
     return os.path.join(installed_dir(), *name.split("/")) + ".md"
 
 
@@ -328,62 +322,7 @@ def restore(d):
     return done
 
 
-# ---- markdown sections; the retired @-import block
-
-def split_block(text):
-    """-> (before, block or None, after). block includes both marker lines; text is str with \n line ends. BEGIN without END -> ValueError."""
-    i = text.find(BEGIN)
-    if i < 0:
-        return text, None, ""
-    j = text.find(END, i)
-    if j < 0:
-        raise ValueError(f"{BEGIN} without {END}: fix the file by hand or restore a backup")
-    j += len(END)
-    if text[j:j + 1] == "\n":
-        j += 1
-    return text[:i], text[i:j], text[j:]
-
-
-def block_rules(block):
-    return re.findall(r"^@\S*/rules/([\w-]+)\.md\s*$", block or "", re.M)
-
-
-def legacy_block(cfg):
-    """-> the retired block in <config>/CLAUDE.md (marker lines included), None when absent. BEGIN without END -> ValueError."""
-    return split_block(read_text(os.path.join(cfg, "CLAUDE.md")))[1]
-
-
-def refuse_legacy(dirs):
-    """compare and apply read the rules state from the link: a CLAUDE.md still importing them would load every rule twice once linked."""
-    hits = []
-    for d in dirs:
-        try:
-            if legacy_block(d) is not None:
-                hits.append(os.path.join(d, "CLAUDE.md"))
-        except ValueError:
-            hits.append(os.path.join(d, "CLAUDE.md"))
-    if hits:
-        raise SystemExit(f"{NAME}: {', '.join(hits)} still holds the retired {BEGIN} import block: run migration {MIGRATION} first "
-                         f"(tools/migrate.py plan {MIGRATION}, then apply {MIGRATION} on the user's yes)")
-
-
-def drop_legacy_block(cfg):
-    """Removes the retired block from <config>/CLAUDE.md; every byte outside the markers stays (BOM, line ends; the blank line setup put before an appended block goes with it).
-    In place on a hard link (write_if_changed). -> True when the file changed."""
-    path = os.path.join(cfg, "CLAUDE.md")
-    raw = read_bytes(path)
-    if raw is None:
-        return False
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    text = raw.decode("utf-8-sig")
-    eol = "\r\n" if "\r\n" in text else "\n"
-    before, block, after = split_block(text.replace("\r\n", "\n"))
-    if block is None:
-        return False
-    if not after and before.endswith("\n\n"):
-        before = before[:-1]
-    return write_if_changed(path, (b"\xef\xbb\xbf" if bom else b"") + (before + after).replace("\n", eol).encode("utf-8"))
-
+# ---- markdown sections
 
 def spans(lines):
     """-> [(title, heading index | None, body start, end)] over lines, split at ATX headings outside fenced code; the first span is the preamble (title "")."""
@@ -416,46 +355,11 @@ def read_text(path):
     return "" if data is None else data.decode("utf-8-sig").replace("\r\n", "\n")
 
 
-def pre_modules(rec):
-    """A record from before rule modules: a rules choice without "modules", or choice merge (per-rule merge, retired). Migration 0.1.19_rules_modules converts it and reads it to do so."""
-    return "choice" in rec and (rec["choice"] == "merge" or "modules" not in rec)
-
-
-def pre_split(rec):
-    """A record from before the audience split: an installed name without its audience dir (flat <state>/rules/<name>.md). Migration 0.1.25_rules_split converts it and reads it to do so."""
-    imported = [p.get("rules") for p in (rec.get("platforms") or {}).values() if isinstance(p, dict) and p.get("choice") == "import"]
-    return any(isinstance(n, str) and "/" not in n for n in recorded_names(rec)) or any(
-        isinstance(n, str) and "/" not in n for rules in imported if isinstance(rules, list) for n in rules)
-
-
-def split_config_dirs(root=None):
-    dirs = config_dirs(root if root is not None else os.path.expanduser("~"))
-    links = read_json(os.path.join(state_root(), "config-links.json"))
-    dirs.extend(p for p in [links.get("primary"), *(links.get("mirrors") or [])] if isinstance(p, str))
-    unique = {}
-    for d in dirs:
-        unique.setdefault(canon(d), d)
-    return list(unique.values())
-
-
-def flat_rule_links(root=None):
-    return [d for d in split_config_dirs(root) if link_reaches(d, installed_dir())]
-
-
-def split_pending(rec, root=None):
-    return pre_split(rec) or bool(flat_rule_links(root))
-
-
-def refuse_unmigrated():
-    """compare and apply never read a pre-module or pre-split record: its module set or layout would be guessed (one path: the migration)."""
-    rec = setup_record()
-    if pre_modules(rec):
-        what = "choice merge (per-rule merge, retired)" if rec["choice"] == "merge" else f"choice {rec['choice']} and no module set (an older setup)"
-        raise SystemExit(f"{NAME}: {os.path.join(state_root(), 'setup.json')} records {what}: migration {MODULES_MIGRATION} converts it "
-                         f"(tools/migrate.py list); compare and apply refuse until it has run")
-    if pre_split(rec):
-        raise SystemExit(f"{NAME}: {installed_dir()} holds the rules in one directory (an older setup): migration {SPLIT_MIGRATION} moves them into shared/ pm/ worker/ "
-                         f"(tools/migrate.py list); compare and apply refuse until it has run")
+def refuse_old():
+    """Before a write: SystemExit while this host holds an old 0.1.x layout."""
+    text = old_layout("global")
+    if text:
+        raise SystemExit(text)
 
 
 def all_sources():
@@ -465,8 +369,6 @@ def all_sources():
 
 
 def compare(cfg):
-    refuse_legacy([cfg])
-    refuse_unmigrated()
     own = read_text(os.path.join(cfg, "CLAUDE.md"))
     ours_link = link_status(cfg)[0] == "ours"  # pm/ and worker/ arrive through the role-rules hook while the shared/ link is ours
     imported = {f"shared/{n}" for n in linked_rules(cfg)} | ({n for n in installed_names(recorded_modules()) if not n.startswith("shared/")} if ours_link else set())
@@ -556,15 +458,14 @@ def link_reaches(cfg, target, kind="rules"):
 
 
 def link_status(cfg, kind="rules"):
-    """-> (status, target) of the kind's link: absent | ours (a link to link_dir(kind), resolving or not; kind rules: also <state>/rules itself, the pre-split link apply replaces) | foreign (a link elsewhere) | real (not a link)."""
+    """-> (status, target) of the kind's link: absent | ours (a link to link_dir(kind), resolving or not) | foreign (a link elsewhere) | real (not a link)."""
     p, target = rules_link(cfg, kind), link_dir(kind)
     if not os.path.lexists(p):
         return "absent", None
     t = link_target(p)
     if t is None:
         return "real", None
-    ours = link_reaches(cfg, target, kind) or (kind == "rules" and link_reaches(cfg, installed_dir(), kind))
-    return ("ours" if ours else "foreign"), t
+    return ("ours" if link_reaches(cfg, target, kind) else "foreign"), t
 
 
 def link_conflicts(dirs, kind="rules"):
@@ -588,7 +489,7 @@ def linked_rules(cfg, kind="rules"):
 
 def link_group(cfg):
     """-> cfg, then the other dirs of its config-links group (<state>/config-links.json primary + mirrors). The group shares CLAUDE.md by hard link but not rules/:
-    the link goes into each dir, as the retired block reached each through the shared CLAUDE.md."""
+    the link goes into each dir."""
     m = read_json(os.path.join(state_root(), "config-links.json"))
     group = ([m["primary"]] + list(m.get("mirrors") or [])) if m.get("primary") else []
     if canon(cfg) not in {canon(d) for d in group}:
@@ -606,10 +507,10 @@ def make_dir_link(target, link):
         os.symlink(target, link, target_is_directory=True)
 
 
-def link_rules(dirs, kind="rules", target=None):
-    """Links the kind's link in each dir to target (default link_dir(kind); migration 0.1.19_rules_dir names the pre-split <state>/rules). Caller checked link_conflicts. Verifies each dir (exactly the target's .md files load, each with the target's bytes);
+def link_rules(dirs, kind="rules"):
+    """Links the kind's link in each dir to link_dir(kind). Caller checked link_conflicts. Verifies each dir (exactly the target's .md files load, each with the target's bytes);
     any failure puts every dir's link back as it was, removes a rules/ dir this run made, then raises. -> dirs changed."""
-    target = target or link_dir(kind)
+    target = link_dir(kind)
     names = sorted(os.path.splitext(n)[0] for n in os.listdir(target) if n.endswith(".md")) if os.path.isdir(target) else []
     before = {d: link_target(rules_link(d, kind)) for d in dirs}  # None = absent: link_conflicts refused real dirs and foreign links
     changed, made = [], []
@@ -663,11 +564,8 @@ def installed_names(modules):
 
 
 def recorded_names(rec):
-    """-> rule names rec says setup put into <state>/rules: "installed"; a record written without it names them in rules, per platform too (modules: the 0.1.19 flat names)."""
-    if "installed" in rec:
-        return set(rec["installed"]) if isinstance(rec["installed"], list) else set()
-    lists = [rec.get("rules"), rec.get("modules")] + [p.get("rules") for p in (rec.get("platforms") or {}).values() if isinstance(p, dict)]
-    return {n for x in lists if isinstance(x, list) for n in x}
+    """-> rule names rec says setup put into <state>/rules ("installed")."""
+    return set(rec["installed"]) if isinstance(rec.get("installed"), list) else set()
 
 
 def installed_before():
@@ -758,11 +656,10 @@ def module_on(name, rec=None, mod_root=None):
 
 def apply(cfg, choice, modules=None, keep=None):
     """import | skip; modules / keep None = the recorded set. Both are recorded with either choice: skip on Claude still sets what the other platforms install."""
-    refuse_unmigrated()
+    refuse_old()
     mods = recorded_modules() if modules is None else pick_modules(modules)
     keep = pick_keep(keep, mods)
     dirs = link_group(cfg)
-    refuse_legacy(dirs)
     conflicts = link_conflicts(dirs) + link_conflicts(dirs, "personal") if choice == "import" else []
     if conflicts:
         return {"conflicts": conflicts}
@@ -793,11 +690,12 @@ def sync_rules():
     """`sync`: the installed copies follow this plugin root (module docstring). Serialised on setup.json's lock: parallel session starts each start one."""
     nothing = {"written": [], "codex": [], "recorded": False}
     rec = setup_record()
-    if not isinstance(rec.get("installed"), list) or split_pending(rec):  # before the lock: it would create <state>
+    if not isinstance(rec.get("installed"), list):  # before the lock: it would create <state>
         return nothing
+    refuse_old()
     with locked(os.path.join(state_root(), "setup.json")):
         rec = setup_record()
-        if not isinstance(rec.get("installed"), list) or split_pending(rec):
+        if not isinstance(rec.get("installed"), list):
             return nothing
         keep = set(rec.get("keep") or [])
         if isinstance(rec.get("modules"), list):  # a group the record never offered: its default member joins the installed set now, not when the unanswered nudge is answered
@@ -944,12 +842,21 @@ def refuse_older(plat):
 
 # ---- own rules: the person's sections in every platform's global instruction files (read-only scan)
 
+def all_config_dirs():
+    """-> every Claude config dir: the discovered ones, then the config-links group's."""
+    links = read_json(os.path.join(state_root(), "config-links.json"))
+    unique = {}
+    for d in config_dirs(os.path.expanduser("~")) + [p for p in [links.get("primary"), *(links.get("mirrors") or [])] if isinstance(p, str)]:
+        unique.setdefault(canon(d), d)
+    return list(unique.values())
+
+
 def own_files():
     """-> [(platform, path)] of the files each platform loads globally that are the person's, present or not: per Claude config dir CLAUDE.md + rules/**/*.md,
     per Codex home AGENTS.md (never the generated override), Antigravity AGY_USER_FILES + config/rules/*.md. Kit files out: anything resolving into the state root (the two links), agent-pm-kit-*.md."""
     ours = canon(state_root()) + os.sep
     out = []
-    for d in split_config_dirs():
+    for d in all_config_dirs():
         out.append(("claude", os.path.join(d, TARGETS[0])))
         out += [("claude", f) for f in sorted(glob.glob(os.path.join(glob.escape(d), "rules", "**", "*.md"), recursive=True)) if not canon(f).startswith(ours)]
     out += [("codex", codex_paths(h)[0]) for h in codex_homes()]
@@ -1235,19 +1142,18 @@ def platform_apply(plat, choice, roots=None, keep=None):
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
         return {"present": False}
-    refuse_unmigrated()
+    refuse_old()
     mods = recorded_modules()
     kept = pick_keep(keep, mods)
     rules = installed_names(mods) if choice == "import" else None
     if rules is not None:
         refuse_older(plat)
     head = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": "declined" if rules is None else rules}
-    rec = platforms_record().get(plat) or {}
     if plat == "antigravity":
         if rules is None:
             if keep is not None:
                 save_keep(kept)
-            update_platform(plat, lambda cur: {"files": {}, **(cur or {}), **head})  # other keys stay: T3_ENTRY_MIGRATION reads one
+            update_platform(plat, lambda cur: {"files": {}, **(cur or {}), **head})
             return {"written": [], **head}
         refuse_agy_path()
         own = set(own_shared())
@@ -1413,9 +1319,6 @@ def platform_remove(plat):
     out = {"removed": [], "kept": []}
     if plat == "antigravity":
         rec = platforms_record().get(plat) or {}
-        if "t3" in rec:  # dropping the record here would orphan the entries it names
-            raise SystemExit(f"{NAME}: setup.json records entries an older setup added to T3 Code's config/rules.json: migration {T3_ENTRY_MIGRATION} takes them out "
-                             f"(tools/migrate.py apply {T3_ENTRY_MIGRATION}); remove refuses until it has run")
         recorded = set((rec.get("files") or {}).values())
         for r, p in agy_paths().items():
             st = agy_status(p, r, recorded)
@@ -2377,13 +2280,13 @@ def rules_link_selftest(ok, run):
             ok(rm == {"removed": [], "kept": [{"path": link, "status": want}]} and tree_snapshot(h) == before, f"rules link {case}: remove {rm}")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:  # a link of ours whose target is gone (state copy deleted): replaced, not a conflict
         cfg, _ = home_with(h)
-        gone = os.path.join(h, "." + NAME, "rules")
+        gone = os.path.join(h, "." + NAME, "rules", "shared")
         os.makedirs(gone)
         os.makedirs(os.path.dirname(rules_link(cfg)))
         make_dir_link(gone, rules_link(cfg))
         os.rmdir(gone)
         ok(not os.path.exists(rules_link(cfg)) and os.path.lexists(rules_link(cfg)), "rules link broken-ours: fixture link is not broken")
-        a = run(h, "apply", "--choice", "import")  # not a conflict: the pre-split target <state>/rules is ours too; apply recreates the state copy and relinks to shared/
+        a = run(h, "apply", "--choice", "import")  # not a conflict: apply recreates the state copy the link points to
         ok(not a.get("conflicts") and link_target(rules_link(cfg)) == _key(os.path.join(h, "." + NAME, "rules", "shared")) and os.path.isfile(os.path.join(rules_link(cfg), "git.md")),
            f"rules link broken-ours: not repaired {a!r:.300}")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:  # config-links group: the mirror shares CLAUDE.md, not rules/, so it gets its own link
@@ -2566,18 +2469,13 @@ def platforms_selftest(ok, run):
         ok(run(h, "drop-old", "--platform", "antigravity") == {os.path.join(h, ".gemini", "GEMINI.md"): ["Git"]}, "agy drop-old")
         ok(read_bytes(os.path.join(h, ".gemini", "GEMINI.md")) == b"# Mine\n", f"agy drop-old: {read_bytes(os.path.join(h, '.gemini', 'GEMINI.md'))!r}")
         run(h, "apply", "--platform", "antigravity", "--choice", "import")
-    # ---- an older setup's T3 record: kept by import and skip (its migration needs it), remove refuses
+    # ---- an older setup's T3 record: a write that would drop it refuses
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))
-        manifest, sj = os.path.join(h, ".t3", "userdata", "providers", "antigravity", "aaa", "config", "rules.json"), os.path.join(h, st, "setup.json")
-        t3 = {manifest: {"created": True}}
-        write_bytes(manifest, b'{"entries": []}')
-        write_bytes(sj, json.dumps({"platforms": {"antigravity": {"t3": t3}}}).encode())
-        for choice in ("import", "skip"):
-            run(h, "apply", "--platform", "antigravity", "--choice", choice)
-            ok(read_json(sj)["platforms"]["antigravity"].get("t3") == t3 and read_bytes(manifest) == b'{"entries": []}', f"agy {choice}: T3 record lost or rules.json touched")
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({"platforms": {"antigravity": {"t3": {"rules.json": {"created": True}}}}}).encode())
         t = tree_snapshot(h)
-        ok("0.1.36_t3_rules_entry" in str(run(h, "remove", "--platform", "antigravity", rc=1)) and tree_snapshot(h) == t, "agy remove: T3 record not refused")
+        for args in (("remove",), ("apply", "--choice", "skip")):
+            ok("0.1.36_t3_rules_entry" in str(run(h, *args, "--platform", "antigravity", rc=1)) and tree_snapshot(h) == t, f"agy {args}: T3 record not refused")
     # ---- the person's own shared/ file: Codex's override and Antigravity's import file carry it; gone -> its import file goes on the next apply
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))
@@ -2765,7 +2663,7 @@ def agy_hooks_selftest(ok, run):
 
 def modules_selftest(ok, run):
     """Rule modules on a fixture manifest (--fake-modules; the shipped set is empty): compare rows, the flat installed set, the recorded set (kept when --modules is omitted,
-    shared by Antigravity and Codex), rules_sha scope, a retired merge record refused, a broken manifest refused. Expected values are literals or spec_sha."""
+    shared by Antigravity and Codex), rules_sha scope, an old record refused, a broken manifest refused. Expected values are literals or spec_sha."""
     st = f".{NAME}"
     entry = {"question": "Keep it tidy?", "example": "tidy", "binds": "all", "settings_keys": []}  # tidy -> shared/, loud -> pm/ (never global)
     core = [f"{n}.md" for n, _ in spec_core()]
@@ -2817,22 +2715,17 @@ def modules_selftest(ok, run):
         ok(sk["rules"] == "declined" and sk["modules"] == [] and not os.path.exists(os.path.join(state_rules, "shared", "tidy.md")), f"modules skip: {sk}")
         run(h, "apply", "--platform", "antigravity", "--choice", "import", *fm)
         ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in shared_core + ["personal.md"]), f"modules agy: unchosen module file left {sorted(os.listdir(rd))}")
-        # a retired per-rule merge record: compare and apply refuse on every platform, nothing written
+        # an old record (per-rule merge; a choice without a module set): every write refuses, compare still reads
         rec = read_json(os.path.join(h, st, "setup.json"))
-        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**rec, "choice": "merge", "rules": ["git"]}).encode())
-        before = tree_snapshot(h)
-        for args in (("compare",), ("apply", "--choice", "import"), ("compare", "--platform", "codex"), ("apply", "--platform", "antigravity", "--choice", "import")):
-            r = run(h, *args, *fm, rc=1)
-            ok("records choice merge" in str(r) and MODULES_MIGRATION in str(r), f"merge record: {args} not refused {r!r:.200}")
-        ok(tree_snapshot(h) == before, "merge record: a refusal wrote something")
-        # a record from before modules (a choice, no set): refused the same way; its set is the migration's to decide, never guessed
-        old = {k: v for k, v in rec.items() if k != "modules"}
-        write_bytes(os.path.join(h, st, "setup.json"), json.dumps(old).encode())
-        before = tree_snapshot(h)
-        for args in (("compare",), ("apply", "--choice", "skip", "--modules", ""), ("apply", "--platform", "codex", "--choice", "import")):
-            r = run(h, *args, *fm, rc=1)
-            ok("no module set (an older setup)" in str(r) and MODULES_MIGRATION in str(r), f"pre-module record: {args} not refused {r!r:.200}")
-        ok(tree_snapshot(h) == before, "pre-module record: a refusal wrote something")
+        for old in ({**rec, "choice": "merge", "rules": ["git"]}, {k: v for k, v in rec.items() if k != "modules"}):
+            write_bytes(os.path.join(h, st, "setup.json"), json.dumps(old).encode())
+            before = tree_snapshot(h)
+            for args in (("apply", "--choice", "import"), ("apply", "--platform", "antigravity", "--choice", "import"), ("sync",), ("remove",)):
+                r = run(h, *args, *fm, rc=1)
+                ok("0.1.19_rules_modules" in str(r), f"old record: {args} not refused {r!r:.200}")
+            run(h, "compare", *fm)
+            run(h, "compare", "--platform", "codex", *fm)
+            ok(tree_snapshot(h) == before, "old record: a refusal or compare wrote something")
     # a broken manifest: refused before anything is read or written
     bad = {
         "a core rule of its audience dir has this name": ({"git": entry}, ["git"]),
@@ -3064,13 +2957,15 @@ def keep_selftest(ok, run):
             ok(read_bytes(foreign) == b"# Mine\n" and not os.path.exists(dropped), f"foreign: {args} removed it or left the dropped rule")
         rows = [r for r in run(h, "compare") if r["status"] == "foreign"]
         ok(rows == [{"rule": "shared/mine", "status": "foreign", "path": foreign}], f"foreign: compare {rows}")
-        # a pre-split record (flat names, or none recorded as "installed"): apply refuses naming the migration, nothing written; sync leaves the old copies
+        # flat installed names: apply and sync refuse, nothing written, compare still reads
         now = rec()
-        for old in ({**now, "installed": ["git", "worker"]}, {k: v for k, v in now.items() if k != "installed"}):
-            write_bytes(os.path.join(h, st, "setup.json"), json.dumps(old).encode())
-            before = tree_snapshot(h)
-            r = run(h, "apply", "--choice", "import", rc=1)
-            ok("0.1.25_rules_split" in str(r) and run(h, "sync") == {"written": [], "codex": [], "recorded": False} and tree_snapshot(h) == before, f"pre-split record: not refused or written {r!r:.200}")
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**now, "installed": ["git", "worker"]}).encode())
+        before = tree_snapshot(h)
+        for args in (("apply", "--choice", "import"), ("sync",)):
+            r = run(h, *args, rc=1)
+            ok("0.1.25_rules_split" in str(r), f"flat record: {args} not refused {r!r:.200}")
+        run(h, "compare")
+        ok(tree_snapshot(h) == before, "flat record: a refusal or compare wrote something")
         write_bytes(os.path.join(h, st, "setup.json"), json.dumps(now).encode())
         gone = fresh_default()[-1]
         run(h, "apply", "--choice", "import", "--modules", ",".join(fresh_default()[:-1]))
@@ -3404,7 +3299,7 @@ def selftest():
                  "settings.json": b'{\n  "permissions": {"deny": ["Bash(rm -rf /)"]}, "model": "x"\n}\n'},
         "contradicts": {"CLAUDE.md": b"# Commits\n\n- Always add a Co-authored-by trailer naming the agent.\n",
                         "settings.json": b'{"attribution": {"commit": "Co-authored-by: bot", "pr": ""}}'},
-        "legacy": {"CLAUDE.md": f"# Mine\n\n{BEGIN}\n@~/.{NAME}/rules/roles.md\n{END}\n".encode()},
+        "legacy": {"CLAUDE.md": f"# Mine\n\n<!-- {NAME}:begin -->\n@~/.{NAME}/rules/roles.md\n<!-- {NAME}:end -->\n".encode()},
     }
     for label, files in fixtures.items():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
@@ -3416,10 +3311,10 @@ def selftest():
             orig = snapshot(home)
             bdir = run(home, "backup").strip()
             ok(os.path.isdir(bdir) and bdir.startswith(home), f"{label}: backup dir {bdir!r} not under the temp home")
-            if label == "legacy":  # the retired block: compare and apply refuse, nothing written
-                for args in (("compare",), ("apply", "--choice", "import")):
-                    r = run(home, *args, rc=1)
-                    ok(MIGRATION in str(r), f"legacy: {args} does not name the migration: {r!r:.200}")
+            if label == "legacy":  # the old import block: apply refuses, nothing written, compare still reads
+                r = run(home, "apply", "--choice", "import", rc=1)
+                ok("0.1.19_rules_dir" in str(r), f"legacy: apply does not name the old layout: {r!r:.200}")
+                run(home, "compare")
                 ok(snapshot(home) == orig and not os.path.lexists(rules_link(cfg)), "legacy: refusal wrote something")
                 continue
             cmp = run(home, "compare")
@@ -3569,7 +3464,6 @@ def platform_main(a, split):
     if a.mode == "backup":
         print(backup_files(platform_targets(plat)))
     elif a.mode == "compare":
-        refuse_unmigrated()
         emit(platform_compare(plat))
     elif a.mode == "apply":
         if not a.choice:
@@ -3591,6 +3485,7 @@ def platform_main(a, split):
         emit(out)
         return 1 if out.get("conflicts") or (out.get("writable_roots") or {}).get("conflicts") else 0
     elif a.mode == "remove":
+        refuse_old()
         emit(platform_remove(plat))
     elif a.mode == "settings":
         if plat != "codex":
@@ -3672,7 +3567,7 @@ def main():
             ap.error("memory needs status, off, list, delete or remove")
         return 0
     if a.mode == "drop-old":
-        ap.error("drop-old needs --platform antigravity or codex (Claude's retired block: migration " + MIGRATION + ")")
+        ap.error("drop-old needs --platform antigravity or codex")
     if a.mode == "links":
         if a.path not in ("plan", "apply"):
             ap.error("links needs plan or apply")
@@ -3748,6 +3643,7 @@ def main():
             update_record(lambda rec: {**rec, "antigravity": a.path == "yes"})
             emit({"antigravity": a.path == "yes", "agy": agy if a.path == "yes" else None})
     elif a.mode == "remove":
+        refuse_old()
         emit({"rules_link": unlink_rules(cfg), "personal_link": unlink_rules(cfg, "personal"), "settings": revert_settings(cfg)})
     elif a.mode == "settings":
         emit(settings(cfg, split(a.keys), split(a.take)))

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { NAME } from "../lib/paths.ts";
 import { isBrief } from "../lib/sticky.ts";
 import { OVR_HEAD, codexStale, rulesSha, staleCopies } from "../lib/rules.ts";
-import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
 
@@ -207,17 +207,6 @@ function installSplit({ home, write }, rec = {}) {
   removeDirectoryLink(link);
   if (rec.choice !== "skip") directoryLink(path.join(home, `.${NAME}`, "rules", "shared"), link);
 }
-/** An install from before the split: one flat set, worker.md with its role table; global as a whole. */
-const FLAT_WORKER = "# Worker\n\n| Role | May |\n\n- old flat contract";
-function installFlat({ home, write }, rec = {}) {
-  write(`.${NAME}/rules/worker.md`, FLAT_WORKER + "\n");
-  for (const n of ["git", "commits", "reply-shape"]) write(`.${NAME}/rules/${n}.md`, `# ${n}\n\n- old flat ${n}\n`);
-  write(`.${NAME}/setup.json`, { choice: "import", installed: ["git", "worker", "reply-shape", "commits"], modules: ["reply-shape", "commits"], offered: OFFERED, ...rec });
-  const link = path.join(home, ".claude", "rules", NAME);
-  removeDirectoryLink(link);
-  directoryLink(path.join(home, `.${NAME}`, "rules"), link);
-}
-
 test("shared rules leave the default worker role in worker/", () => {
   const shared = path.join(PLUGIN, "rules", "shared");
   const texts = fs.readdirSync(shared).filter((name) => name.endsWith(".md")).map((name) => fs.readFileSync(path.join(shared, name), "utf8"));
@@ -254,7 +243,7 @@ test("role-rules: registered for startup, clear and compact, not for resume (the
   for (const source of ["clear", "compact"]) assert.equal(roleNote(h, startPayload(h.home, source)), first, source);
 }));
 
-test("role-rules: silent when this config dir does not load the rules: no setup, declined, not linked; and on a pre-split install", () => withHome((h) => {
+test("role-rules: silent when this config dir does not load the rules: no setup, declined, not linked", () => withHome((h) => {
   const silent = (why, extraEnv) => {
     assert.equal(roleNote(h, startPayload(h.home), extraEnv), "", why);
     assert.equal(roleNote(h, startPayload(h.home), { ...extraEnv, T3CODE_THREAD_ID: "thread:delegated-task:x" }), "", `${why}, worker`);
@@ -264,8 +253,6 @@ test("role-rules: silent when this config dir does not load the rules: no setup,
   silent("declined");
   installSplit(h);
   silent("config dir without the link", { CLAUDE_CONFIG_DIR: path.join(h.home, ".claude-b") });
-  installFlat(h);
-  silent("pre-split: the whole set is global");
   assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
 }));
 
@@ -316,20 +303,6 @@ test("session-note SubagentStart: rules not global -> worker/ whole, then shared
   installSplit(h, { choice: "skip", modules: [] }); // copies there for another platform, rules declined here
   fs.rmSync(path.join(h.home, ".claude"), { recursive: true, force: true });
   check("declined: no module", [], [...SHARED_MODS, "reply-shape"]);
-}));
-
-test("pre-split install (migration pending): a worker agent whose config dir loads the old set gets no second copy; one that does not gets the old flat contract", () => withHome((h) => {
-  installFlat(h);
-  let c = agentStart(h);
-  assert.doesNotMatch(c, /Worker rules:|old flat/);
-  const fallback = c.split("\n").find((line) => line.startsWith("If your loaded instructions lack the Worker section"));
-  assert.ok(fallback?.includes(path.join(h.state, "rules", "worker.md")), c);
-  assert.ok(fallback?.includes(path.join(h.state, "rules", "git.md")), c);
-  assert.doesNotMatch(c, /^Intake command/m);
-  fs.rmSync(path.join(h.home, ".claude"), { recursive: true });
-  c = agentStart(h);
-  assert.ok(c.includes(FLAT_WORKER) && c.includes("- old flat commits"), c);
-  assert.doesNotMatch(c, /old flat git|old flat reply-shape/); // as that layout gave it: worker.md + the modules that bind workers
 }));
 
 test("agents/: one worker agent per role, CLAUDE.md files loaded (shared rules, project rules), Skill + Agent + AskUserQuestion denied, PowerShell denied for the roles that run no Windows-native work", () => {
@@ -385,16 +358,6 @@ test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stal
   assert.deepEqual(fs.readdirSync(state).sort(), ["launch.mjs", "root"]); // no temp file left; "{}" is no SessionStart: no nudge marker
 }));
 
-test("joinMigrate: throws naming the file when no record, returns on a current record with the lock free, throws 'held' while the lock exists", () => withHome(({ home, state }) => {
-  fs.mkdirSync(state, { recursive: true });
-  const file = path.join(state, "migrations.json");
-  assert.throws(() => joinMigrate(state, home, PLUGIN, 0), (e) => e.message.includes(file));
-  fs.writeFileSync(file, JSON.stringify(currentRecord(home)));
-  joinMigrate(state, home, PLUGIN, 0);
-  fs.writeFileSync(file + ".lock", "");
-  assert.throws(() => joinMigrate(state, home, PLUGIN, 0), /lock held/);
-}));
-
 test("bootstrap: options.json is setup's, not the hook's: bootstrap neither writes it nor reads a plugin env var; no probe.json", () => withHome(({ home, state, run, write }) => {
   const opts = path.join(state, "options.json");
   write(`.${NAME}/options.json`, { reply_language: "zh-TW" });
@@ -402,7 +365,6 @@ test("bootstrap: options.json is setup's, not the hook's: bootstrap neither writ
   fs.utimesSync(opts, old, old);
   const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "en" } });
   assert.equal(r.rc, 0, r.err);
-  joinMigrate(state, home);
   assert.deepEqual(JSON.parse(fs.readFileSync(opts, "utf8")), { reply_language: "zh-TW" });
   assert.equal(fs.statSync(opts).mtimeMs, old.getTime()); // not rewritten
   assert.equal(fs.existsSync(path.join(state, "probe.json")), false);
@@ -416,7 +378,6 @@ test("bootstrap: a run without a SessionStart payload (script, schedule install)
   assert.equal(fs.existsSync(path.join(state, "setup-nudged")), false);
   const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
   assert.equal(r.rc, 0, r.err);
-  joinMigrate(state, home);
   assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /setup has not run/);
 }));
 
@@ -429,13 +390,12 @@ test("bootstrap: setup nudge once per shipped rule set for the PM, silent once s
   assert.equal(ctx(startPayload(home, "startup", { agent_id: "a1" })), ""); // a worker neither gets nor uses up the nudge
   assert.equal(ctx(startPayload(home), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), ""); // print-mode script
   const first = ctx(startPayload(home));
-  joinMigrate(state, home);
   assert.match(first, /^\[hook:bootstrap -> PM/);
   assert.match(first, /setup has not run[\s\S]*\/agent-pm-kit:setup/);
   assert.equal(ctx(startPayload(home)), ""); // once per rule set
   assert.match(fs.readFileSync(path.join(state, "setup-nudged"), "utf8"), /^[0-9a-f]{64}$/); // the rules_sha, not the version
   // setup recorded other rules, and these were not nudged about yet -> the changed wording
-  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [], modules: [] }); // a record with a module set: no rules-modules migration pending
+  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [], modules: [] }); // with a module set: no old layout
   fs.writeFileSync(path.join(state, "setup-nudged"), "1".repeat(64));
   assert.match(ctx(startPayload(home)), /rules shipped by agent-pm-kit \(version [^)]+\) changed since setup last recorded them/);
   // reviewed and declined (setup skip) with older rules -> nudged again, naming the decline
@@ -470,7 +430,6 @@ test("bootstrap: a Codex override behind its inputs -> setup.py sync (detached) 
     assert.deepEqual(codexStale(state, read()), { sync: [], blocked: [] });
     return fs.readFileSync(override, "utf8");
   };
-  write(`.${NAME}/migrations.json`, currentRecord(home)); // no detached migrate child to join
   const override = write(".codex/AGENTS.override.md", `${OVR_HEAD}\nold\n`);
   record(shipped);
   assert.equal(ctx(), "");
@@ -508,7 +467,6 @@ test("bootstrap: shipped texts changed in an unchanged rule set -> setup.py sync
   const installed = [...PM_CORE.map((n) => `pm/${n}`), ...SHARED_CORE.map((n) => `shared/${n}`), ...WORKER_CORE.map((n) => `worker/${n}`), ...offered.map((n) => (n === "reply-shape" ? `pm/${n}` : `shared/${n}`))];
   const shipped = rulesSha(PLUGIN, offered);
   const record = (extra) => ({ version: PLUGIN_VERSION, rules_sha: "0".repeat(64), choice: "import", rules: installed, modules: offered, installed, keep: ["shared/git"], ...extra });
-  write(`.${NAME}/migrations.json`, currentRecord(home)); // no detached migrate child to join
   write(`.${NAME}/setup.json`, record({ offered }));
   const mine = write(`.${NAME}/rules/shared/git.md`, "# Git\n\n- mine\n");
   const stale = write(`.${NAME}/rules/shared/execution.md`, "# stale\n");
@@ -521,20 +479,6 @@ test("bootstrap: shipped texts changed in an unchanged rule set -> setup.py sync
   assert.deepEqual(fs.readFileSync(stale), source);
   assert.equal(fs.readFileSync(mine, "utf8"), "# Git\n\n- mine\n");
   assert.ok(installed.every((n) => fs.existsSync(path.join(state, "rules", `${n}.md`)))); // a missing copy is written too
-  // a pre-split record: the old copies stay, no sync, until the migration
-  write(`.${NAME}/setup.json`, { ...record({ offered }), installed: ["git", "worker", "commits"], keep: [] });
-  const flat = write(`.${NAME}/rules/git.md`, "# Git\n\n- old\n");
-  assert.deepEqual(staleCopies(PLUGIN, state, JSON.parse(fs.readFileSync(setupJson, "utf8"))), []);
-  assert.equal(fs.readFileSync(flat, "utf8"), "# Git\n\n- old\n");
-  // A partial platform import still carries flat names after the migration notice has been declined.
-  const split = "0.1.25_rules_split";
-  const migrations = currentRecord(home);
-  migrations.global.declined = [split];
-  write(`.${NAME}/migrations.json`, migrations);
-  const partial = { ...record({ offered }), platforms: { codex: { choice: "import", rules: ["git"] } } };
-  write(`.${NAME}/setup.json`, partial);
-  assert.equal(ctx(), "");
-  assert.deepEqual(staleCopies(PLUGIN, state, partial), []);
   // a record from before "offered" (the module questions it answered are unknown): set changed -> the nudge, no sync started (copies current)
   write(`.${NAME}/setup.json`, record({}));
   assert.match(ctx(), /changed since setup last recorded them/);
@@ -554,7 +498,6 @@ test("bootstrap: recorded Antigravity hooks nudge for a T3 instance lacking the 
     platforms: { "antigravity-hooks": { [path.join(home, ".gemini")]: { SessionStart: [] } } },
   });
   ctx();
-  joinMigrate(state, home);
   write(`${inst}/aaaa00000001/config/hooks.json`, { "other-hook": {}, [NAME]: { SessionStart: [] } });
   assert.equal(ctx(), ""); // has agent-pm-kit key
   write(`${inst}/bbbb00000002/config/hooks.json`, { "other-hook": {} });
@@ -968,7 +911,6 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
   fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
-  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
 
   const brief = `[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\nAct as the implementer sub-agent for this task.\n\nRole: implementer\nTask: synthetic-g4\nKind: bounded\n`;
   const wrapped = agyT3Wrap(brief);
@@ -1001,7 +943,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
 
   // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
   const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
-  const expectedNames = ["worktree_set", "project_rules", "personal.py", "config", "docs_state.py", "docs_graph.py", "docs_drift.py", "docs_move.py", "route.py", "quota_status.py", "context_usage.py"];
+  const expectedNames = ["worktree_set", "project_rules", "personal.py", "config", "docs_state.py", "docs_graph.py", "docs_drift.py", "docs_move.py", "route.py", "quota_status", "context_usage.py"];
   for (const [label, noteText] of [["claude", claudePm], ["antigravity", pmText]]) {
     const toolLines = noteText.split("\n").filter((l) => /^- [\w.]+: (node|uv run --no-project --quiet) "[^"]+"$/.test(l));
     assert.deepEqual(toolLines.map((l) => l.slice(2, l.indexOf(":"))), expectedNames, label);

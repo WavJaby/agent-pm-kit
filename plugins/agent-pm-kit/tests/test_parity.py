@@ -547,20 +547,6 @@ class Parity(unittest.TestCase):
             finally:
                 setup.RULES_DIR, setup.MOD_ROOT[0] = saved
 
-    def test_pre_split_equal(self):
-        # the hooks leave a pre-split install alone on lib/rules.ts preSplit; setup refuses or skips it on tools/setup.py pre_split: one decision, two languages
-        url = "file:///" + os.path.join(ROOT, "lib", "rules.ts").replace("\\", "/").lstrip("/")
-        sys.path.insert(0, os.path.join(ROOT, "tools"))
-        import setup
-        recs = [({}, False), ({"installed": []}, False), ({"installed": ["shared/git", "pm/git"], "modules": ["tidy"]}, False), ({"installed": ["shared/git", "worker"]}, True), ({"installed": ["git"]}, True),
-                ({"choice": "import", "rules": ["git"]}, True), ({"choice": "skip", "rules": "declined", "modules": []}, False), ({"choice": "skip", "rules": "declined", "modules": ["tidy"]}, True),
-                ({"platforms": {"codex": {"rules": ["git"]}}}, True), ({"platforms": {"codex": {"rules": ["shared/git"]}}}, False)]
-        with tempfile.TemporaryDirectory() as d:
-            js = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify({json.dumps([r for r, _ in recs])}.map(r.preSplit)))"], d)
-        for (rec, want), got in zip(recs, js, strict=True):
-            with self.subTest(rec=rec):
-                self.assertEqual((got, setup.pre_split(rec)), (want, want))
-
     def test_module_on_equal(self):
         # hooks gate text on lib/modules.ts moduleOn; setup gates module-owned settings keys on tools/setup.py module_on: one decision, two languages
         url = "file:///" + os.path.join(ROOT, "lib", "modules.ts").replace("\\", "/").lstrip("/")

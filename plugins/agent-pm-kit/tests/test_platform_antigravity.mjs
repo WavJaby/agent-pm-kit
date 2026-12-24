@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PLUGIN, currentRecord, rows, withHome } from "./harness.mjs";
+import { PLUGIN, rows, withHome } from "./harness.mjs";
 
 const AGY_URL = new URL("../lib/platform/antigravity.ts", import.meta.url).href;
 const NOTES_HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");
@@ -473,7 +473,6 @@ function installAgyLauncher(home, state) {
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
   fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
-  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
   fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "skip", platforms: { antigravity: { choice: "skip" } } }));
   return launcher;
 }

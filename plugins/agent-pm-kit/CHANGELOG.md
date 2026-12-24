@@ -14,6 +14,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.
 - `config.py` and `schedule.py` are replaced by `config.mjs` and `schedule.mjs`, run with `node`; output, files and installed jobs are the same. The doctor's scheduled-jobs check no longer needs uv.
 - `config.mjs` and `schedule.mjs` take full option names only (`--pol` for `--policy` no longer works). `--until` and `--reset-at` take `HH:MM`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]` with an optional `Z` or `+-hh:mm`; compact dates (`20261202`) and week dates are refused.
+- `quota_report_check.py` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log. The flags `--lang` and `--no-browser` are gone.
+- `quota_status.py` is replaced by `quota_status.mjs`, run with `node`, with the same output. Its first run on a host reads the transcripts of the last 24 h into a new store (a few seconds); later runs take well under a second.
+- `quota_series.mjs`, run with `node`, takes the place of `quota_series.py`: same lines, no `--no-cache`, since a stored parse is checked against its source on every read.
+- The pace hook reads the account states itself instead of starting `quota_status`, so a prompt no longer waits for it. It reads the meters only, without the spend since the last meter step: a used % in its text can be up to half a point off `quota_status`.
+- `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
+
+### Removed
+- Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
+- `notes.py migrate-store` and the check for dotted-key note digests.
+- The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
 ### Fixed
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
@@ -23,7 +33,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Action needed
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
-- Replace `lease.py` and `export_usage.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+- If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
+- Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
 
 ## [0.1.36] - 2026-12-25
 

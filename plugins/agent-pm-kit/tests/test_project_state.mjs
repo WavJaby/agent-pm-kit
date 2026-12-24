@@ -304,7 +304,7 @@ test("pending: rewriting the marker (an older or a newer mtime, new content) mov
   }
 }));
 
-test("pending / stop / prompt: a marker with no optin row (pre-0.1.22) gates nothing until migration 0.1.22_optin_row writes the row", () => withHome((h) => {
+test("pending / stop / prompt: a marker with no optin row (pre-0.1.22) gates nothing", () => withHome((h) => {
   const p = project(h, LOOP(), { optin: false });
   assert.equal(pending(h, p, p.transcript).out, "");
   assert.deepEqual([stop(h, p).rc, stop(h, p).out], [0, ""]);
@@ -474,7 +474,7 @@ test("session-start: a Worker, a project without docs/.agent (old layout: the co
   assert.equal(sessionStart(h, p, "startup", {}, { T3CODE_THREAD_ID: "thread:delegated-task:x" }).out, "");
   assert.equal(sessionStart(h, p, "startup", { cwd: h.home }).out, "");
   h.write("old/.git/HEAD", "x");
-  h.write("old/docs/plan/a.md", "# A\n"); // old layout: migration 0.1.18_docs_private pending, never read
+  h.write("old/docs/plan/a.md", "# A\n"); // old layout: never read
   assert.equal(sessionStart(h, p, "startup", { cwd: path.join(h.home, "old") }).out, "");
 }));
 

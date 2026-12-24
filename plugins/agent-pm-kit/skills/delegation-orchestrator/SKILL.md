@@ -1,6 +1,6 @@
 ---
 name: delegation-orchestrator
-description: PM rules for dispatching workers. Load before the first Agent, delegate_task or Workflow call in a session, and before choosing a worker's model, effort, account or context cap, writing a brief, or merging a worker report. Holds the routing pick and board (route.py), account state and room (quota_status.py), one-item briefs, merge-then-dispatch, verify-before-relay, keep-alive wakes, context-budget bands and manager-away decision logging. Workers do not need it.
+description: PM rules for dispatching workers. Load before the first Agent, delegate_task or Workflow call in a session, and before choosing a worker's model, effort, account or context cap, writing a brief, or merging a worker report. Holds the routing pick and board (route.py), account state and room (quota_status.mjs), one-item briefs, merge-then-dispatch, verify-before-relay, keep-alive wakes, context-budget bands and manager-away decision logging. Workers do not need it.
 ---
 
 # Delegation orchestrator
@@ -23,10 +23,10 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 4. **Most room.** The account with the most quota left for the time left to its 7 d reset, if its 5 h window also holds the task beside what already runs there.
 5. **Cheapest** good-enough cell on that account.
 
-`PICK` is the answer, with its reason on the line. Pick another cell when you know something rank does not (this slice, this model's last rounds, a wish of the manager): write `Route: <why>` in the brief. Dispatch with *Route a worker to an account*. `quota_status.py` (`--platform codex` or `antigravity` for the other platforms) prints the used % and both resets behind each account line; its columns: `--help`.
+`PICK` is the answer, with its reason on the line. Pick another cell when you know something rank does not (this slice, this model's last rounds, a wish of the manager): write `Route: <why>` in the brief. Dispatch with *Route a worker to an account*. `quota_status.mjs` (`--platform codex` or `antigravity` for the other platforms) prints the used % and both resets behind each account line; its columns: `--help`.
 
 - `PICK <cell> @<account> [fallback]`: no good-enough cell is open; the cell is the kind's fallback (`route.fallback.<kind>`).
-- `PICK none (<kind>): no open account`: wait for the reset that closes the accounts (`quota_status.py`).
+- `PICK none (<kind>): no open account`: wait for the reset that closes the accounts (`quota_status.mjs`).
 - `TRY`: score >= pick; cost <=80% pick quota; unknown cost needs higher score. A model not on `route.trust` is never dispatched unasked. Ask: `route.py trial MODEL yes [--cap EFFORT] [--part KIND[:EFFORT]...]` or `route.py trial MODEL later|never|keep|drop`. `TRIAL` shows progress; yes=14d, keep promotes, drop removes temp trust.
 - `NOTE` shows a model's hand-written summary and file path; the PM writes the notes.
 - Offered list: read from the platforms (T3 provider caches, else Codex and `agy models`, re-read hourly); `route.py offer --refresh` forces the agy re-read; never hand-set the list.
@@ -35,7 +35,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 
 ## 2. Quota
 
-**Room** = share of the 7 d quota left after running work and this task / share of the 7 d window left. 1 = on the even pace that ends at 100 % at the reset; above 1 quota would be left over; below 1 the account is ahead. `quota_status.py` prints it per account beside `used5 <n> (~<est>)`, `now7` and the 5 h-clamped target `clamp`; never compute it, or apply a policy, by hand.
+**Room** = share of the 7 d quota left after running work and this task / share of the 7 d window left. 1 = on the even pace that ends at 100 % at the reset; above 1 quota would be left over; below 1 the account is ahead. `quota_status.mjs` prints it per account beside `used5 <n> (~<est>)`, `now7` and the 5 h-clamped target `clamp`; never compute it, or apply a policy, by hand.
 
 - Read both resets on each account line (`7d reset`, `5h reset`), not only room: the 7 d reset sets the pace; a `closed: 7d full` or `closed: 5h full` account reopens at its reset.
 - Banked resets (Claude, Codex) set an early 7 d reset by themselves: `7d reset <when> (provider <when>) bank <n> redeem <when> (expires <when>)` = pace to the redeem time, then tell the manager to redeem the earliest-expiring bank; `redeem now` = due. Never set `--reset-at` for a bank.
@@ -53,7 +53,7 @@ Pipeline: plan -> brief -> implement. A `plan` worker turns 2-3 queued items int
 
 ### 2.1 Accounts
 
-Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`, `Claude and GPT models`) each have their own 5 h and 7 d quota; `quota_status.py --platform` prints current budgets. `tools/accounts.py list` prints Claude names, keys and config dirs (`tools/accounts.py run NAME -- ARGS` starts claude under one). `tools/config.mjs accounts NAME ...` accepts those Claude names, `codex`, or either Antigravity group; each override is stored under the budget key used by `quota_status.py` and `route.py`.
+Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`, `Claude and GPT models`) each have their own 5 h and 7 d quota; `quota_status.mjs --platform` prints current budgets. `tools/accounts.py list` prints Claude names, keys and config dirs (`tools/accounts.py run NAME -- ARGS` starts claude under one). `tools/config.mjs accounts NAME ...` accepts those Claude names, `codex`, or either Antigravity group; each override is stored under the budget key used by `quota_status.mjs` and `route.py`.
 
 | Override | Effect | Ends |
 |---|---|---|
@@ -121,7 +121,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
    - Last open item of a plan doc landed: the PM archives the plan doc in the same turn (`docs_move.py --archive <doc>`); `docs_state.py show` lists plans whose items are all landed or dropped.
    - Routing outcomes: `done` = first-time pass (gates pass, review has no must-fix, no rule broken). A landing records it only for a one-dispatch implementer attempt; `>1` dispatch stays open: `<n> rounds: record done or fail --cause`. Several open candidates stay open; record with `--candidate`. A review hand-back closes nothing; record its commit again once landed. `fail` = not a first-time pass; `route.py record TASK --outcome fail --cause model|brief|outside` requires cause (`model` counts, `brief`/`outside` do not; old missing cause = `model`). `abandoned` = replaced or lost; record non-implementer or commit-less attempts by hand. T3 `task_cancel` writes `abandoned`; a cap writes nothing. From the project, `record`/`audit` scope to it (`audit --all`; old rows use `--project '?'`). `docs_state.py show` lists open attempts.
    - A merged feature (full mode): its decision is already on its request (the approving message's `record`, read by `docs_graph.py around req:<n>`); when module-scoped, add it as the module doc's decision line (skill `agent-pm-kit:project-docs`, "Where a fact goes"); then find every live plan slice that overlaps it, by concept (rule Decision gate, Communication: "Before relaying a plan's slice"), and mark each inline with the project-docs SUPERSEDED marker (successor: the commit or `req:<n>`). Why: an unmarked older plan read as current had the PM relay finished work as not done. Dispatch-only (`layout: off`): no plan to mark; `commits` {`req:<n>`: hash} alone closes the request (`close_by_landing`, unless a dispatch of it still runs: then also `close` {`req:<n>`: "landed"}); the user's own docs change only on the manager's direction.
-   - Re-pace on every report: re-run `quota_status.py` in this same turn; add or hold workers by each account's room (§2), within machine limits (extra burn to no-build work). State the room and the adjustment in the reply. Why: dispatch-time pacing alone first overran a 5 h window, then left a second account behind its 7 d target.
+   - Re-pace on every report: re-run `quota_status.mjs` in this same turn; add or hold workers by each account's room (§2), within machine limits (extra burn to no-build work). State the room and the adjustment in the reply. Why: dispatch-time pacing alone first overran a 5 h window, then left a second account behind its 7 d target.
 5. A worker that reports "completed" while it says a build or monitor still runs is not finished: wait for its continuation report. Never start a replacement in the same worktree: two workers on one branch overwrite each other.
 6. A worker that stopped at its context cap: *Continue a capped worker*. *Steer a running worker* only for a running worker or one that ended early with context to spare. One that handed back `need <K>K: <reason>` (id from its cap message): grant when the reason holds and finishing in its context beats a fresh worker's restart (prefix + re-reading) -> `context_usage.py --extend K --session <id>`, then *Steer a running worker* (the same worker: "extended to <K>K, continue"); its hook stays quiet until K, a compaction of its thread ends the extension. Decline -> *Continue a capped worker* from its commit and state note.
 7. A worker reported failed: *Classify a failed worker* before anything is started in its worktree.
@@ -176,9 +176,9 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 
 ## 10. Tools
 
-- Sampler: the `sample` job (`tools/schedule.mjs install --job sample`, setup step 7) runs `scripts/quota_sample.py --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.py` (§1).
-- `scripts/` (read-only unless noted; flags: `--help`): `quota_fit.py` (cost per task from the brief's `Task:` line, one report per plan; else per-model %/$ per account, pooled per `plan`, never across plans), `quota_series.py` (per-interval %/$ per account), `context_usage.py` (§7), `dispatch_cost.py` (per ledger dispatch row: PM lookup, brief, worker turn 1, worker intake I (before its first work write), worker total; medians; `--id` = one worker's stages E/T/G/W, anomalies, top results).
-- Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py` (`--selftest`).
+- Sampler: the `sample` job (`tools/schedule.mjs install --job sample`, setup step 7) runs `scripts/quota_sample.py --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.mjs` (§1).
+- `scripts/` (read-only unless noted; flags: `--help`): `quota_fit.py` (cost per task from the brief's `Task:` line, one report per plan; else per-model %/$ per account, pooled per `plan`, never across plans), `quota_series.mjs` (per-interval %/$ per account), `context_usage.py` (§7), `dispatch_cost.py` (per ledger dispatch row: PM lookup, brief, worker turn 1, worker intake I (before its first work write), worker total; medians; `--id` = one worker's stages E/T/G/W, anomalies, top results).
+- Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py [REPORT]` renders every tab in a headless browser (script errors, charts neither drawn nor explained); it does not compare figures with the log.
 - Hook output carrying a sticky-note header: follow its text.
 - Other machine on the same account: import its usage before a fit or report (`export_usage.mjs --help`).
 

@@ -264,9 +264,9 @@ def corpus_docs(docs: Path) -> list[Path]:
             if not is_paper_source(rel := rel_posix(p, docs)) and not is_own(rel, own)]
 
 
-# --- the private corpus on disk: its layout faults and its own repo. One implementation for docs_state.py init and migration 0.1.18_docs_private. ---
-# Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a pre-0.1.18 layout, migration 0.1.18 moves it.
-# `memory`: retired dir name, never legal in public docs/ -- 0.1.18 moves it private, 0.1.32 homes it.
+# --- the private corpus on disk: its layout faults and its own repo. Used by docs_state.py init. ---
+# Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a 0.1.x layout, init refuses it.
+# `memory`: retired dir name, never legal in public docs/.
 PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", "HANDOFF.md", "hidden-note", ".project-docs")
 # Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
 PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock", ".hook-log*")
@@ -326,7 +326,7 @@ def state_on(docs: Path) -> bool:
 
 
 def opted_in_at(rows: list[dict]) -> str | None:
-    """ts of the last `optin` row of the ledger rows = the opt-in instant (`init` writes one per fresh opt-in, a re-opt-in adds one): the Stop gate checks manager messages from it, `ledger_anomalies` judges dispatches from it. None = no row (a pre-0.1.22 project: migration 0.1.22_optin_row writes it)."""
+    """ts of the last `optin` row of the ledger rows = the opt-in instant (`init` writes one per fresh opt-in, a re-opt-in adds one): the Stop gate checks manager messages from it, `ledger_anomalies` judges dispatches from it. None = no row (a 0.1.x layout; `rec` refuses it)."""
     return next((r["ts"] for r in reversed(rows) if r.get("t") == "optin" and isinstance(r.get("ts"), str)), None)
 
 
@@ -1203,8 +1203,6 @@ STATE_VALUES: dict[str, str | None] = {
     "manager": r"\S.*",  # <action owed by the manager>
     "dropped": r"\d{4}-\d{2}-\d{2} \S.*",  # <date> <why>
 }
-STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")  # matched per line (fenced blocks are skipped by the caller); group 1 = the value as written
-AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")  # searched per line, anywhere in it; group 2 = `what -- why -- evidence`, not split here
 # Head markers read by docs_index and docs_drift. SUPERSEDED: `! SUPERSEDED <date> by <id>` (case-sensitive) or one of the three bold spellings the corpus already has. Three spellings of one concept; normalising them is a separate change, and the gate has to read all three or it under-reports.
 SUPERSEDED_MARK = re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Superseded\b|(?-i:!\s+SUPERSEDED\b)", re.I)
 UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the claim is known bad
@@ -1272,7 +1270,7 @@ def ledger_lock(docs: Path):
 
 
 def now_iso(now: datetime) -> str:
-    """The ledger's ts shape (JS `toISOString()`): UTC, milliseconds, `Z`. Owned here so migrations do not import docs_state (its import resolves the project root)."""
+    """The ledger's ts shape (JS `toISOString()`): UTC, milliseconds, `Z`."""
     return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 

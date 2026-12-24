@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { currentRecord, hook, loadedMs, PLUGIN, startPayload, withHome } from "./harness.mjs";
+import { hook, loadedMs, PLUGIN, startPayload, withHome } from "./harness.mjs";
 
 const CLI = path.join(PLUGIN, "tools", "worktree_set.mjs");
 const PRIVATE = ["docs/.agent", ".agents"];
@@ -471,7 +471,6 @@ test("prune: cleans up landed member branches of removed sets and reports unland
 test("bootstrap gives a T3 PM the main private paths to compare with trackedFolders", { timeout: LIMIT },
   fixture(({ project, main, put, env, run, create }) => {
     const cwd = create("pm-checkout");
-    put("../.agent-pm-kit/migrations.json", currentRecord(cwd));
     const input = startPayload(project, "startup", { cwd });
     const start = (extraEnv) => {
       const result = run(hook("bootstrap.mjs"), [], { input, cwd, extraEnv: { ...env, ...extraEnv } });
@@ -490,7 +489,7 @@ test("bootstrap gives a T3 PM the main private paths to compare with trackedFold
     assert.doesNotMatch(start({ T3CODE_THREAD_ID: "thread:delegated-task:worker" }), /T3 worktree registration/);
   }));
 
-test("a member never writes main's ledger: a doc move that would rewrite it and a project migration are refused", { timeout: loadedMs(40) },
+test("a member never writes main's ledger: a doc move that would rewrite it is refused", { timeout: loadedMs(40) },
   fixture(({ main, put, git, create, exec, env }) => {
     const row = `${JSON.stringify({ t: "dispatch", ts: "2026-01-01T00:00:00Z", node: "docs/.agent/plan/a.md" })}\n`;
     put("docs/.agent/.ledger.jsonl", row);
@@ -508,9 +507,6 @@ test("a member never writes main's ledger: a doc move that would rewrite it and 
     assert.ok(fs.existsSync(path.join(wt, "docs/.agent/plan/a.md")));
     const free = move(".agent/plan/uncited.md:.agent/plan/other.md", "--write");
     assert.equal(free.rc, 0, free.err);
-    const migrate = exec("uv", ["run", "--quiet", path.join(PLUGIN, "tools", "migrate.py"), "apply", "0.1.22_optin_row", "--project", wt], { extraEnv: env, cwd: wt });
-    assert.equal(migrate.rc, 1, migrate.out + migrate.err);
-    assert.match(migrate.out, /not a linked worktree/);
     for (const dir of [main("docs/.agent"), path.join(wt, "docs/.agent")]) assert.equal(fs.readFileSync(path.join(dir, ".ledger.jsonl"), "utf8").replaceAll("\r", ""), row, dir);
   }));
 

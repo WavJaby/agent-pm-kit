@@ -190,7 +190,7 @@ def codex_on():
 CREATE_NO_WINDOW = 0x08000000  # Windows: a node child of a console-less sampler would open a window
 
 
-# Time bounds of the repo's test runners (selftest.py, test_migrate.py, tools/ci_local.py) = slowest time measured alone x this.
+# Time bounds of the repo's test runners (selftest.py, tools/ci_local.py) = slowest time measured alone x this.
 # Loaded / alone measured 2026-12-08 (20 cpus; load = other builds at --jobs 20): whole selftest -j 1 5.6x, one leg 10.8x (185 s / 17 s).
 # 15 = that worst ratio with headroom: a false timeout costs a CI rerun, a late one only minutes.
 TEST_LOAD_FACTOR = 15
@@ -251,17 +251,30 @@ def _text(f, encoding):
     return f.read().decode(encoding, "replace")
 
 
-def account_mjs(command, home=None):
-    """-> JSON of lib/account.mjs current | candidates: the one route from Python to the account discovery. home: HOME for node (it resolves ~ from its env), else inherited."""
+def _node(script, *args, home=None):
+    """-> CompletedProcess of a plugin Node entry (path below the plugin root). home: HOME for node (it resolves ~ from its env), else inherited."""
     node = tool("node")
     if not node:
-        raise SystemExit(f"{NAME}: node not found on PATH or in tools.json (account discovery; node 22+: https://nodejs.org)")
+        raise SystemExit(f"{NAME}: node not found on PATH or in tools.json ({script}; node 22+: https://nodejs.org)")
     env = dict(os.environ, HOME=home, USERPROFILE=home) if home else None
-    r = subprocess.run([node, os.path.join(PLUGIN_ROOT, "lib", "account.mjs"), command], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=60, env=env, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+    return subprocess.run([node, os.path.join(PLUGIN_ROOT, *script.split("/")), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=60, env=env, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+
+
+def account_mjs(command, home=None):
+    """-> JSON of lib/account.mjs current | candidates: the one route from Python to the account discovery. home: see _node."""
+    r = _node("lib/account.mjs", command, home=home)
     if r.returncode:
         raise SystemExit(f"{NAME}: account.mjs {command}: {r.stderr.strip()[-300:]}")
     return json.loads(r.stdout)
+
+
+def old_layout(scope, project=None):
+    """-> the refusal text (lib/legacy-state.ts) while an old layout of scope global | project is owed, "" when none. A writer refuses with it before its first write. project: any dir in it."""
+    r = _node("tools/migrate.mjs", "check", "--scope", scope, *(["--project", str(project)] if project else []))
+    if r.returncode not in (0, 1) or (r.returncode == 1 and not r.stdout.strip()):
+        raise SystemExit(f"{NAME}: migrate.mjs check: rc {r.returncode}: {r.stderr.strip()[-300:]}")
+    return r.stdout.strip() if r.returncode else ""
 
 
 @functools.lru_cache(maxsize=None)  # one node spawn per process: usage_roots, account_map and the report's tier badges all ask

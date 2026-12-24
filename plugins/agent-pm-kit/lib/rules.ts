@@ -82,9 +82,9 @@ export function setUnchanged(root: string, rec: any): boolean {
   return same(rec.offered, offered) && same(rec.installed, [...coreRules(root).map(([n]) => n), ...offered.filter((m) => rec.modules.includes(m)).map((m) => `${BINDS_DIR[listed[m]!.binds as string]}/${m}`)]);
 }
 
-/** Installed names (setup.json rec.installed) whose <state>/rules copy differs from root's file (missing copy included); kept names and names root no longer ships are left out. Pre-split record -> []: the old copies stay until the migration (= setup.py sync_rules). */
+/** Installed names (setup.json rec.installed) whose <state>/rules copy differs from root's file (missing copy included); kept names and names root no longer ships are left out. (= setup.py sync_rules) */
 export function staleCopies(root: string, state: string, rec: any): string[] {
-  if (!Array.isArray(rec?.installed) || preSplit(rec)) return [];
+  if (!Array.isArray(rec?.installed)) return [];
   const keep = new Set<string>(Array.isArray(rec.keep) ? rec.keep : []);
   const read = (f: string): Buffer | null => { try { return fs.readFileSync(f); } catch { return null; } };
   return rec.installed.filter((n: string) => {
@@ -94,27 +94,6 @@ export function staleCopies(root: string, state: string, rec: any): string[] {
     const copy = read(path.join(state, "rules", `${n}.md`));
     return copy === null || !copy.equals(src);
   });
-}
-
-/** A setup record from before the audience split: an installed name without its audience dir (flat <state>/rules/<name>.md; the global rules hold the whole set). Migration 0.1.25_rules_split converts it. tools/setup.py pre_split decides the same (tests/test_parity.py). */
-export function preSplit(rec: any): boolean {
-  if (rec === null || typeof rec !== "object") return false;
-  const platforms: any[] = Object.values(rec.platforms ?? {});
-  const lists = Object.hasOwn(rec, "installed") ? [rec.installed, ...platforms.filter((p) => p?.choice === "import").map((p) => p.rules)]
-    : [rec.rules, rec.modules, ...platforms.map((p) => p?.rules)];
-  return lists.filter(Array.isArray).flat().some((n) => typeof n === "string" && !n.includes("/"));
-}
-
-/** Files to read when an older native agent definition omitted the global instructions. */
-export function nativeRuleFiles(root: string, state: string, rec: any, on: ModuleOn): string[] {
-  const rules = workerRules(root, state, rec, { reached: false, on });
-  if (preSplit(rec) && fs.existsSync(path.join(state, "rules", "worker.md"))) {
-    const dir = path.join(state, "rules");
-    const shared = audienceRules(root, state, "shared", on)
-      .map(({ file }) => path.join(dir, path.basename(file))).filter((file) => fs.existsSync(file));
-    return [...new Set([...rules.map(({ file }) => file), ...shared])];
-  }
-  return rules.map(({ file }) => file);
 }
 
 const part = (file: string): RulePart => ({ file, text: fs.readFileSync(file, "utf8").trim() });
@@ -131,15 +110,8 @@ export function audienceRules(root: string, state: string, audience: Audience, o
   return [...core, ...Object.keys(listed).filter((n) => BINDS_DIR[listed[n]!.binds as string] === audience && on(n)).map((n) => part(path.join(root, "rules", "modules", `${n}.md`)))];
 }
 
-/** Rules a worker still needs at its start, [{file, text}]. reached = its platform's global rules hold what setup installed: then worker/ only, else worker/ + shared/.
- *  Pre-split record: the old layout until the migration ran. reached -> none (the old global set holds worker.md); else the flat worker.md + the flat worker-binding modules that are on; no flat worker.md -> as with nothing installed. */
-export function workerRules(root: string, state: string, rec: any, { reached, on }: { reached: boolean; on: ModuleOn }): RulePart[] {
-  if (preSplit(rec)) {
-    if (reached) return [];
-    const listed = manifestOf(root);
-    const flat = ["worker", ...Object.keys(listed).filter((n) => listed[n]!.binds !== "pm" && on(n))].map((n) => path.join(state, "rules", `${n}.md`));
-    if (fs.existsSync(flat[0]!)) return flat.filter((f) => fs.existsSync(f)).map(part);
-  }
+/** Rules a worker still needs at its start, [{file, text}]. reached = its platform's global rules hold what setup installed: then worker/ only, else worker/ + shared/. */
+export function workerRules(root: string, state: string, { reached, on }: { reached: boolean; on: ModuleOn }): RulePart[] {
   return [...audienceRules(root, state, "worker", on), ...(reached ? [] : audienceRules(root, state, "shared", on))];
 }
 

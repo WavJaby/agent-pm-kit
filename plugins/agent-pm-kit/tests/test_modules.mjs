@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { claudeImported, claudePreSplitImported, moduleOn } from "../lib/modules.ts";
+import { claudeImported, moduleOn } from "../lib/modules.ts";
 
 function withState(rec, fn) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "apk-modules-"));
@@ -94,7 +94,6 @@ test("claudeImported: only a link to shared/ reaches the split rules; actual lin
       fs.mkdirSync(path.join(cfg, "rules"), { recursive: true });
       fs.symlinkSync(shared, path.join(cfg, "rules", "agent-pm-kit"), "junction");
       assert.equal(claudeImported(d), true);
-      assert.equal(claudePreSplitImported(d), false);
     });
     removeDirLink(path.join(cfg, "rules", "agent-pm-kit"));
     withState({ choice: "import" }, (d) => {
@@ -109,7 +108,6 @@ test("claudeImported: only a link to shared/ reaches the split rules; actual lin
       fs.mkdirSync(flat, { recursive: true });
       fs.symlinkSync(flat, path.join(cfg, "rules", "agent-pm-kit"), "junction");
       assert.equal(claudeImported(d), false);
-      assert.equal(claudePreSplitImported(d), true);
     });
     removeDirLink(path.join(cfg, "rules", "agent-pm-kit"));
     withState({ choice: "skip" }, (d) => {
