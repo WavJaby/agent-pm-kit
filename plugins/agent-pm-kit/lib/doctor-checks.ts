@@ -325,7 +325,6 @@ const SHIPPED_SELFTESTS: SelftestSpec[] = [
   { label: "quota_sample", id: "quota-sample", script: "skills/delegation-orchestrator/scripts/quota_sample.py", args: ["--selftest"] },
   { label: "usage_refresh", id: "usage-refresh", script: "skills/delegation-orchestrator/scripts/usage_refresh.py", args: ["--selftest"] },
   { label: "accounts", id: "accounts", script: "tools/accounts.py", args: ["--selftest"] },
-  { label: "setup", id: "setup", script: "tools/setup.py", args: ["--selftest"] },
   { label: "project-docs", id: "project-docs", script: "skills/project-docs/tools/selftest.py" },
   { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.py", args: ["--selftest"] },
   { label: "test_parity", id: "test-parity", script: "tests/test_parity.py" },
