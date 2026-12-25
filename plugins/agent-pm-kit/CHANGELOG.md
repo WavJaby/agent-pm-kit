@@ -31,6 +31,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `notes.py` is replaced by `notes.mjs`, run with `node`: same commands, files and note keys, no uv. Options take full names only.
 - Moving the notes of a whole file (`notes.mjs move OLD NEW`, `@@move`, `renames --accept`) keeps a note whose symbol the new file lacks under its old key and reports it; it used to be deleted.
 - The Stop hook checks hidden notes inside its own process instead of starting uv.
+- Each hook event starts one Node process instead of up to nine; a Claude Code session start uses three and a subagent start two, because Claude Code limits the text of one process. The time per event is about the same. Sessions already open keep working; Codex and Antigravity need no new setup.
+- A hook part that fails or hangs loses only its own output and leaves one row in the hook error log.
+- Hidden notes shown at one tool call are capped at 8,500 characters (was 9,500).
 - The pre-commit gate is installed and removed by `git_hooks.mjs`, run with `node`: same options and output, no uv. The gate block in the hook names the tool without a suffix.
 - `tool_inventory.py` is replaced by `tool_inventory.mjs`, run with `node`. It also lists JavaScript and TypeScript tools: a file that parses its arguments and is run directly. `--check`, and so the pre-commit gate for staged files, asks them for a purpose line and `Default:` in their first comment (project-docs `references/tools.md`).
 - `paper.py` is replaced by `paper.mjs`, run with `node`. `figures` uses `pdftotext` and `pdftoppm` from PATH in place of PyMuPDF, and prints a `uv` command where one is missing.
