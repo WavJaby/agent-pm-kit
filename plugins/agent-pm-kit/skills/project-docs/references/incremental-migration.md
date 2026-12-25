@@ -29,7 +29,7 @@ Archive before any frontmatter rewrite: the rewrite erases the status that says 
 
 ### Oversized docs
 
-Oversized = one `Read` call cannot take the doc whole: every later reader pages through it. `docs_graph.py candidates` nominates by size and by growth since the `one_line` last changed (`unmeasurable` = no history to judge growth). Size only nominates; decide in this order, by how the parts decay and are read, never by byte count:
+Oversized = one `Read` call cannot take the doc whole: every later reader pages through it. `docs_graph.mjs candidates` nominates by size and by growth since the `one_line` last changed (`unmeasurable` = no history to judge growth). Size only nominates; decide in this order, by how the parts decay and are read, never by byte count:
 
 1. Whole doc done (`retires_when` met, its item done) -> `docs_move.mjs --archive`; kind and status unchanged, the path is the retirement.
 2. Decayed content inside a live doc (finished slices, superseded decisions, raw evidence, history) -> out to `archive/` or the doc's `evidence/`, a one-line pointer left behind. Often enough alone.

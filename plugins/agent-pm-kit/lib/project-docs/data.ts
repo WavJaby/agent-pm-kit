@@ -228,6 +228,8 @@ export function tables(text: string): { line: number; body: string[][] }[] {
   return found;
 }
 
+/** A table at or above this share holds measurements, not prose or config. */
+export const DATA_TABLE_SHARE = 0.5;
 /** Share of the filled body cells that read as a measured number, the first column (the row's label) left out; 0 for a table with none. */
 export function numericShare(body: readonly string[][]): number {
   const cells = body.flatMap((row) => row.slice(1)).filter((c) => !EMPTY_CELLS.has(c));

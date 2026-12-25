@@ -30,7 +30,7 @@ Ask in order; the first yes decides. The machine check column names the check th
 | 5 | Raw data, log, study | `evidence/` beside the plan or module that produced it | `data-table`, `uncovered` |
 | 6 | Open work | id'd item in `plan/<repo path>/` (its state: a ledger row, `rec state`); no module yet -> `report/` | `plan-closed`, `plan-path` |
 | 7 | Done plan, rejected option, history, superseded design | `archive/` mirror | `archive-mirror` |
-| 8 | Request and its decision (`rec` item `record`, read by `docs_graph.py around req:<n>`), item state, away decision, dispatch, commit | ledger (tool-written) | `show` anomalies |
+| 8 | Request and its decision (`rec` item `record`, read by `docs_graph.mjs around req:<n>`), item state, away decision, dispatch, commit | ledger (tool-written) | `show` anomalies |
 
 The conclusion goes up the order (the comment, or the module doc's decision line), the numbers down (note, evidence), linked.
 
@@ -115,7 +115,7 @@ A doc cites code root-relative: `[label](src/a.c)` for a file, `[label](src/m.py
 
 ### Graph
 
-`docs_graph.py` reads the corpus as one graph: nodes = docs, their section ids (`doc#R2`) cited code (`path`, `path#Symbol`) and data files (`.csv`/`.jsonl`, Measurements); edges = markdown links, backticked doc paths (`mention`), code citations (`cites`), `relations` and `superseded_by`/`derived_from` (`relation`), and hierarchy (`parent`: a directory's `README.md` parents its docs and the sub-directory READMEs, nearest README above when a directory has none, never across `docs/.agent/`; frontmatter `parent:` overrides). Orient by walking it: `around NODE [--depth N]` (parent chain, children, neighbours, code status), `path A B` (shortest edge path), `json`. A bad edge never stops the load: `docs_drift.py --only graph` reports it.
+`docs_graph.mjs` reads the corpus as one graph: nodes = docs, their section ids (`doc#R2`) cited code (`path`, `path#Symbol`) and data files (`.csv`/`.jsonl`, Measurements); edges = markdown links, backticked doc paths (`mention`), code citations (`cites`), `relations` and `superseded_by`/`derived_from` (`relation`), and hierarchy (`parent`: a directory's `README.md` parents its docs and the sub-directory READMEs, nearest README above when a directory has none, never across `docs/.agent/`; frontmatter `parent:` overrides). Orient by walking it: `around NODE [--depth N]` (parent chain, children, neighbours, code status), `path A B` (shortest edge path), `json`. A bad edge never stops the load: `docs_drift.py --only graph` reports it.
 
 ### Measurements
 
@@ -135,8 +135,8 @@ node $T/paper.mjs tables  <paper> --captions      # every table/figure/algorithm
 node $T/paper.mjs figures <paper> --extract       # tier 2 text, or render for tier 3 (pdftotext / pdftoppm on PATH, else it prints a uv command)
 uv run $T/docs_drift.py            # what the docs claim vs what is true (read-only)
 node $T/docs_links.mjs check      # doc -> code citations vs git (--since BASE, --json); `affirm DOC` sets code_at
-uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
-uv run $T/docs_graph.py candidates # split nominations by size and growth, one line each (read-only: an agent judges, nothing is applied)
+node $T/docs_graph.mjs around NODE  # parent chain, children, neighbours, code status (path A B, json)
+node $T/docs_graph.mjs candidates # split nominations by size and growth, one line each (read-only: an agent judges, nothing is applied)
 uv run $T/docs_landed.py plan/x.md#S3 --since 2026-11-20   # commits naming an item (id, backticked names, branches, feature words), ranked; code root + git external roots; the agent judges
 uv run $T/docs_state.py show       # the state store (ledger, requests, item state, git): delegation-orchestrator §7
 node $T/docs_frontmatter.mjs      # merge fields from a JSON map into each block, null deletes (--write)
@@ -164,7 +164,7 @@ For less used tools (`paper.mjs`, `docs_split.mjs`, `docs_renumber.mjs`, `docs_l
   - `data-table`: a table outside `data:` markers whose body cells (first column excluded) are >= 50 % numbers (`DATA_TABLE_SHARE`, derivation in its docstring). Existing ones sit in the baseline; a new one is reported like any drift finding ([references/adopting.md](references/adopting.md)). Fix: data file + command, then `docs_data.mjs`.
   - `generated-stale`: an `index:` or `data:` block whose regeneration (the tools' own render, in-process) differs from the doc; a `data:` block `docs_data.mjs` refuses is its own finding. Archive exempt. Fix: `docs_readme.mjs --write` / `docs_data.mjs --write`; no hook auto-writes.
   - `orphan` counts a *directory* reference; a document naming itself doesn't count.
-- `docs_graph.py candidates` nominates a live doc for a split by `size` (more than one `Read` takes: over 2000 lines or ~100 KB) and by `growth` (bytes added since its `one_line` took its current value, git of the repo holding it, threshold measured; derivations in `candidates()`); a doc whose history starts with its current `one_line`, or never committed, is listed `unmeasurable`. The `one_line` wording is never a signal. The judgement is the agent's: does the `one_line` still state the whole content, and is there a seam.
+- `docs_graph.mjs candidates` nominates a live doc for a split by `size` (more than one `Read` takes: over 2000 lines or ~100 KB) and by `growth` (bytes added since its `one_line` took its current value, git of the repo holding it, threshold measured; derivations in `candidates()`); a doc whose history starts with its current `one_line`, or never committed, is listed `unmeasurable`. The `one_line` wording is never a signal. The judgement is the agent's: does the `one_line` still state the whole content, and is there a seam.
 - Write-time `one_line` check: the notes-stop hook (opted-in projects; when, see [starting or adopting a project](references/adopting.md)) reminds once per change, never blocks, when a turn created a doc, added a `##`/`###` heading to one, or added a top-level `def`/`class` to a Python module with a docstring: rewrite the `one_line` (docstring first line) or split at a seam while the content is in context. Snapshot under `oneLine` in `docs/.agent/.drift-state`; the first run seeds it silently.
 - `docs_links.mjs check` with no doc named reads every live doc (not under `archive/`, `status` not done/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only, unless `--since` gives the baseline. Run by hand; the Stop hook does not run it.
 - `tool_inventory.mjs` answers "is there already a tool for this" without a stored list: a Python, JavaScript or TypeScript file that parses its arguments and is run directly counts ([references/tools.md](references/tools.md)). `--check` exits 1 on what a human still owes; `--flags` shows the full flag surface.

@@ -5,7 +5,7 @@ import path from "node:path";
 import { PLUGIN } from "./harness.mjs";
 
 // Python only until their slice lands: a ported tool's tests also call these, so --impl mjs runs them as they are. A name leaves the list with its port; one listed and ported fails.
-const PYTHON_ONLY = new Set(["docs_drift", "docs_graph", "docs_landed", "docs_state"]);
+const PYTHON_ONLY = new Set(["docs_drift", "docs_landed", "docs_state"]);
 const RUN = { mjs: [process.execPath], py: ["uv", "run", "--no-project", "--quiet"] };
 
 /** Command words that start tool `name` of the plugin at root: `const [cmd, ...pre] = tool("lease")`. Looks in tools/ and each skill's scripts/ and tools/; <name>.mjs before <name>.py.

@@ -3,9 +3,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { migrationMode, realPath } from "../paths.ts";
-import { PLUGIN_ROOT } from "../plugin-root.ts";
-import { runToolBounded } from "../run-tool-core.ts";
 import { DRY_RUN, runCli, say } from "./cli.ts";
+import { build } from "./graph.ts";
+import { Layout } from "./layout.ts";
 import { docKind, frontmatter, INDEX_BEGIN, INDEX_END, isPrivate, isUnmanaged, readDoc, Refusal, relPosix, requireRoot, sorted, walkTree, writeDoc } from "./project.ts";
 
 const HELP = `usage: docs_readme.mjs [--write] [DIR ...]
@@ -46,26 +46,8 @@ function byId(a: string, b: string): number {
   return i < 0 ? 0 : x[i]! < y[i]! ? -1 : 1;
 }
 
-const ARGV_BUDGET = 12_000; // characters of nodes per call; Windows caps a command line at 32,767
-const LEGACY_MS = 300_000; // ends a hang, no performance gate: one judgement of a 770-doc corpus took 7 s
-
-/** The docs-relative names among rels that are still in an older layout; none unless `migration: incremental` is on. The rule is docs_drift's, asked of its CLI. */
-async function legacyDocs(root: string, rels: readonly string[]): Promise<Set<string>> {
-  const asked = migrationMode(root) === "incremental" ? rels.filter(isPrivate) : []; // a public doc is not ours to lay out
-  const found = new Set<string>();
-  for (let from = 0, to = 0; from < asked.length; from = to) {
-    for (let size = 0; to < asked.length && (to === from || size + asked[to]!.length < ARGV_BUDGET); to++) size += asked[to]!.length + 3;
-    const some = asked.slice(from, to);
-    const r = await runToolBounded(path.join(PLUGIN_ROOT, "skills", "project-docs", "tools", "docs_drift.py"), ["--legacy", ...some], { cwd: root, timeoutMs: LEGACY_MS });
-    if (r.status !== 0) throw new Refusal(`which docs are legacy could not be read (docs_drift.py --legacy): ${r.timedOut ? "timed out" : r.stderr.trim() || r.error}`);
-    const lines = r.stdout.split(/\r?\n/);
-    for (const rel of some) if (lines.some((l) => l.startsWith(`${rel} `))) found.add(rel);
-  }
-  return found;
-}
-
 /** The listing table of dir; "" when it holds nothing to list. */
-function render(root: string, dir: string, legacy: ReadonlySet<string>): string {
+function render(root: string, dir: string, legacy: ReadonlyMap<string, string>): string {
   const docs = docsOf(root), parent = relPosix(dir, docs);
   const fields = (file: string): { kind: string | null; line: string | undefined } => {
     const { text } = readDoc(file), front = frontmatter(text);
@@ -90,10 +72,11 @@ function render(root: string, dir: string, legacy: ReadonlySet<string>): string 
 
 type Listing = { readme: string; text: string | null; newline: "\n" | "\r\n"; next: string; rows: number }; // text null: no markers
 
-/** Every readme with its index block rendered again; the legacy question is asked once for all of them. */
+/** Every readme with its index block rendered again; the legacy question is asked once for all of them, and costs a graph only while the mode is on. */
 async function regenerate(root: string, readmes: readonly string[]): Promise<Listing[]> {
   const read = readmes.map((readme) => ({ readme, ...readDoc(readme) })).map((r) => ({ ...r, marked: r.text.includes(INDEX_BEGIN) && r.text.includes(INDEX_END) }));
-  const legacy = await legacyDocs(root, read.filter((r) => r.marked).flatMap(({ readme }) => children(path.dirname(readme)).map((n) => relPosix(path.join(path.dirname(readme), n), docsOf(root)))));
+  const listed = read.filter((r) => r.marked).flatMap(({ readme }) => children(path.dirname(readme)).map((n) => relPosix(path.join(path.dirname(readme), n), docsOf(root))));
+  const legacy = migrationMode(root) === "incremental" ? await new Layout(build(root)).legacy(listed) : new Map<string, string>();
   return read.map(({ readme, text, newline, marked }) => {
     if (!marked) return { readme, text: null, newline, next: text, rows: 0 };
     const head = text.slice(0, text.indexOf(INDEX_BEGIN)), rest = text.slice(head.length + INDEX_BEGIN.length);
@@ -106,7 +89,7 @@ async function regenerate(root: string, readmes: readonly string[]): Promise<Lis
 
 /** Keeps the listings current after a tool changed docs: every marked README on the parent chain of each docs-relative path in rels (its own directory lists it, each ancestor lists a subdirectory by its README) is regenerated.
  * Pass the old and the new paths of a move. Creates no README. write false: names those that may change (nothing is written yet, so nothing can be rendered). */
-export async function refresh(root: string, rels: readonly string[], { write }: { write: boolean }): Promise<void> {
+export async function refresh(root: string, rels: readonly string[], { write, quiet = false }: { write: boolean; quiet?: boolean }): Promise<void> {
   const docs = docsOf(root), dirs = new Set<string>();
   for (const rel of rels) {
     const parts = rel.replace(/^\/+|\/+$/g, "").split("/").slice(0, -1);
@@ -120,7 +103,7 @@ export async function refresh(root: string, rels: readonly string[], { write }: 
   for (const { readme, text, newline, next } of await regenerate(root, readmes)) {
     if (text === null || next === text) continue;
     writeDoc(readme, next, newline);
-    say(`  docs/${relPosix(readme, docs)}: index regenerated`);
+    if (!quiet) say(`  docs/${relPosix(readme, docs)}: index regenerated`);
   }
 }
 

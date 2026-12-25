@@ -20,7 +20,7 @@ Provenance, required: a csv's first line `# <command>`, or `<stem>.cmd` beside t
 an extracted table with no command is the same hand copy under another name.
 
 Refused (listed, exit 1, the doc untouched): a marker with no `data:end`, a path outside docs/ or missing, an unknown suffix or arg, an unknown
-column in cols= or where=, no provenance, a malformed jsonl line. A changed data file marks its citing section stale in `docs_graph.py`.
+column in cols= or where=, no provenance, a malformed jsonl line. A changed data file marks its citing section stale in `docs_graph`.
 
 Reads: docs/**/*.md and the data files their markers name
 Default: dry-run

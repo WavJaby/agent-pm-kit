@@ -720,7 +720,7 @@ def _index(g: Graph) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
 
 def _state_tail(e: dict) -> str:
     d = e.get("detail") or {}
-    tail = {"GONE": lambda: f"deleted {d.get('sha')}", "MOVED": lambda: f"-> {d.get('new')} {d.get('sha')}",
+    tail = {"GONE": lambda: f"deleted {d['sha']}" if d.get("sha") else "", "MOVED": lambda: f"-> {d.get('new')} {d.get('sha')}",
             "CHANGED": lambda: f"since {str(d.get('since'))[:10]}"}.get(e.get("state") or "", lambda: d.get("reason", ""))()
     return f" {tail}" if tail else ""
 
@@ -821,8 +821,8 @@ def _doc_intake(g: Graph, nid: str) -> list[str]:
     return _budgeted(spans)
 
 
-def _request_intake(g: Graph, nid: str) -> list[str]:
-    """A request: each section whose `cites` edge names it, then the code symbols that section cites. Only edges already in the graph; no citation resolution."""
+def _request_intake(g: Graph, nid: str, symbols: Symbols) -> list[str]:
+    """A request: each section whose `cites` edge names it, then the code symbols that section cites. Only edges already in the graph; a symbol's span is read here, since `around` builds without spans."""
     out, inc = _index(g)
     spans, seen = [], set()
     for e in inc[nid]:
@@ -833,9 +833,12 @@ def _request_intake(g: Graph, nid: str) -> list[str]:
         spans.append((f"docs/{sec['doc']}", sec["line"], sec["end"], short(g, sec["id"])))
         for x in _edges_of(g, sec["id"], out, inc)[0]:
             code = g.nodes.get(x["to"], {})
-            if x["type"] == "cites" and code.get("type") == "code" and "end" in code and x["to"] not in seen:
+            if x["type"] != "cites" or code.get("type") != "code" or "#" not in x["to"] or x["to"] in seen:
+                continue
+            path, _, symbol = x["to"].partition("#")
+            if span := symbols.span(path, symbol):
                 seen.add(x["to"])
-                spans.append((x["to"].partition("#")[0], code["line"], code["end"], short(g, x["to"])))
+                spans.append((path, *span, short(g, x["to"])))
     return _budgeted(spans)
 
 
@@ -848,7 +851,7 @@ def symbol_intake(g: Graph, nid: str, symbols: Symbols) -> list[str]:
     if n["type"] == "doc":
         return _doc_intake(g, nid)
     if n["type"] == "request":
-        return _request_intake(g, nid)
+        return _request_intake(g, nid, symbols)
     if n["type"] == "code" and "#" not in nid:
         if not n.get("lines"):
             return []

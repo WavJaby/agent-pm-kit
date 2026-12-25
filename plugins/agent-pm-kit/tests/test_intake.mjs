@@ -127,15 +127,15 @@ test("seedStateNote copies central state note into .tmp/<task>/state.md when abs
   assert.equal(seedStateNote(repo, "no-such-task"), false);
 }));
 
-test("intakeBlock logs via hookError and emits one-line manual-command warning on rc 1 and timeout", () => withTempHome(async ({ home, state }) => {
+test("intakeBlock logs via hookError and emits one-line manual-command warning on an error, a timeout and a refusal", () => withTempHome(async ({ home, state }) => {
   const failMsg = await intakeBlock({
     root: PLUGIN,
     cwd: home,
     nodes: ["README.md#S1"],
     task: "t-fail",
-    run: async () => ({ status: 1, stdout: "", stderr: "boom error\n", timedOut: false, error: null }),
+    run: async () => ({ ok: false, failure: "throw", error: "boom error\n    at stack" }),
   });
-  assert.match(failMsg, /^Intake failed \(boom error\)\. Run manually: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort README\.md#S1$/);
+  assert.match(failMsg, /^Intake failed \(boom error\)\. Run manually: node ".*docs_graph\.mjs" around --best-effort README\.md#S1$/);
 
   const timeoutMsg = await intakeBlock({
     root: PLUGIN,
@@ -143,12 +143,16 @@ test("intakeBlock logs via hookError and emits one-line manual-command warning o
     nodes: ["README.md#S1"],
     task: "t-to",
     timeoutMs: 2000,
-    run: async () => ({ status: null, stdout: "", stderr: "", timedOut: true, error: null }),
+    run: async () => ({ ok: false, failure: "timeout", error: "x" }),
   });
-  assert.match(timeoutMsg, /^Intake failed \(timed out after 2 s\)\. Run manually: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort README\.md#S1$/);
+  assert.match(timeoutMsg, /^Intake failed \(timed out after 2 s\)\. Run manually: node ".*docs_graph\.mjs" around --best-effort README\.md#S1$/);
+
+  const bare = path.join(home, "bare");
+  fs.mkdirSync(bare);
+  assert.match(await intakeBlock({ root: PLUGIN, cwd: bare, nodes: ["README.md#S1"] }), /^Intake failed \(no project root above the working directory: [^\n]*\)\. Run manually: node /); // the real reader
 
   const errs = rows(path.join(state, "hook-errors.log"));
-  assert.equal(errs.length, 2);
+  assert.equal(errs.length, 3);
   assert.equal(errs[0].hook, "intake");
   assert.match(errs[0].msg, /boom error/);
   assert.equal(errs[1].hook, "intake");
@@ -156,7 +160,7 @@ test("intakeBlock logs via hookError and emits one-line manual-command warning o
 }));
 
 test("intakeBlock appends trailing More nodes command line and counts it within maxChars budget", () => withTempHome(async ({ home }) => {
-  const moreRe = /\n\nMore nodes: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort <id\.\.\.>$/;
+  const moreRe = /\n\nMore nodes: node ".*docs_graph\.mjs" around --best-effort <id\.\.\.>$/;
   const b1 = "node a.md#S1 section L1-10\nread: Read a.md offset=1 limit=10";
   const b2 = "node b.md#S2 section L1-20\n" + "1 out link y.md\n".repeat(20).trimEnd();
   const raw = `${b1}\n\n${b2}\n`;
@@ -166,7 +170,7 @@ test("intakeBlock appends trailing More nodes command line and counts it within 
     cwd: home,
     nodes: ["a.md#S1", "b.md#S2"],
     task: "t-more-fit",
-    run: async () => ({ status: 0, stdout: raw, stderr: "", timedOut: false, error: null }),
+    run: async () => ({ ok: true, value: { text: raw } }),
   });
   assert.match(fit, moreRe);
   assert.ok(fit.length <= INTAKE_BODY_MAX);
@@ -180,7 +184,7 @@ test("intakeBlock appends trailing More nodes command line and counts it within 
     nodes: ["a.md#S1", "b.md#S2"],
     task: "t-more-over",
     maxChars: cap,
-    run: async () => ({ status: 0, stdout: raw, stderr: "", timedOut: false, error: null }),
+    run: async () => ({ ok: true, value: { text: raw } }),
   });
   assert.ok(packed.length <= cap, `${packed.length} > ${cap}`);
   assert.match(packed, moreRe);
@@ -188,7 +192,7 @@ test("intakeBlock appends trailing More nodes command line and counts it within 
   assert.equal(fs.readFileSync(path.join(home, ".tmp", "t-more-over", "intake.txt"), "utf8"), raw);
 }));
 
-test("intake hook: PM sessions and non-brief prompts exit fast with zero Python spawns", () => withHome(({ home, state, run, write }) => {
+test("intake hook: PM sessions and non-brief prompts exit fast without reading the graph", () => withHome(({ home, state, run, write }) => {
   // Point tools.json uv at a non-existent path: any Python spawn would log a hookError.
   write(".agent-pm-kit/tools.json", { uv: path.join(home, "missing-uv-binary") });
 
@@ -218,7 +222,7 @@ test("intake hook: Claude UserPromptSubmit (first prompt once-only), Codex Sessi
   const c1 = run(hook("intake.mjs"), [], { input: ups, platform: "claude" });
   assert.equal(c1.rc, 0, c1.err);
   const c1Ctx = JSON.parse(c1.out).hookSpecificOutput.additionalContext;
-  const moreRe = /\n\nMore nodes: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort <id\.\.\.>$/;
+  const moreRe = /\n\nMore nodes: node ".*docs_graph\.mjs" around --best-effort <id\.\.\.>$/;
   assert.ok(c1Ctx.length <= NOTE_MAX);
   assert.match(c1Ctx, /^\[hook:intake -> Worker; not from the Manager\]\n/);
   assert.match(c1Ctx, /node README\.md#S1 section/);
@@ -314,7 +318,7 @@ test("intake hook: Claude native Agent SubagentStart (single with tool_result, a
   });
   assert.equal(ambigRes.rc, 0, ambigRes.err);
   const ambigCtx = JSON.parse(ambigRes.out).hookSpecificOutput.additionalContext;
-  assert.match(ambigCtx, /^\[hook:intake -> Worker; not from the Manager\]\nIntake not injected, run it yourself: uv run --no-project --quiet ".*docs_graph\.py" around --best-effort <ids\.\.\.>$/);
+  assert.match(ambigCtx, /^\[hook:intake -> Worker; not from the Manager\]\nIntake not injected, run it yourself: node ".*docs_graph\.mjs" around --best-effort <ids\.\.\.>$/);
 
   // 3) Older batch's unclaimed tool_use is ignored when a newer assistant record holds a matching Agent tool_use.
   const parentOlderIgnored = write("parent-older.jsonl", [

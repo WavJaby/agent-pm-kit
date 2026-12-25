@@ -1,28 +1,29 @@
 // SPDX-License-Identifier: MIT
-// Worker intake hook: runs `docs_graph.py around --best-effort <ids...>` once for a worker brief's `Nodes:` line, packs the output within NOTE_MAX (overflow -> <cwd>/.tmp/<task>/intake.txt), ensures `/.tmp/` in git info/exclude, and seeds <cwd>/.tmp/<task>/state.md from the central state note when present.
+// Worker intake hook: reads the docs graph around the ids of a worker brief's `Nodes:` line in a worker thread, packs the output within NOTE_MAX (overflow -> <cwd>/.tmp/<task>/intake.txt), ensures `/.tmp/` in git info/exclude, and seeds <cwd>/.tmp/<task>/state.md from the central state note when present.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parseBrief } from "./brief.ts";
 import { hookError } from "./hook-errors.ts";
-import { NAME, pluginTools, projectRoot, projectStateRoot, stateNotePath, stateRoot, uvRun } from "./paths.ts";
+import { NAME, nodeRun, pluginTools, projectRoot, projectStateRoot, stateNotePath, stateRoot } from "./paths.ts";
 import { latestAgentDispatches } from "./platform/claude-transcript.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { NOTE_MAX } from "./rules.ts";
-import { runToolBounded } from "./run-tool-core.ts";
+import type { intake } from "./project-docs/around.ts"; // type only: the worker thread loads it
+import { runInWorker, type WorkerResult } from "./run-tool-core.ts";
 import { WORKER, addContext, isBrief, role, sticky, stripSenderHeader } from "./sticky.ts";
 
-// Internal bound inside hooks.json's 45 s entry timeout so a hung uv/docs_graph run logs and emits a warning before the harness kills the hook.
+// Internal bound inside hooks.json's 45 s entry timeout so a hung graph read logs and emits a warning before the harness kills the hook.
 export const INTERNAL_TIMEOUT_MS = 40_000;
 export const INTAKE_BODY_MAX = NOTE_MAX - sticky("intake", WORKER, "").length;
 const AGENT_PREFIX = `${NAME}:`;
 const SAFE_TOKEN = /^[A-Za-z0-9._-]+$/;
 const GIT_TIMEOUT_MS = 5_000;
 
-export type RunResult = { status: number | null; stdout: string; stderr: string; timedOut: boolean; error: string | null };
-export type ToolRunner = (script: string, args: string[], opts: { cwd?: string; timeoutMs: number }) => Promise<RunResult>;
+/** The graph's answer for nodes, read from the project above cwd. */
+export type GraphReader = (cwd: string, nodes: readonly string[], timeoutMs: number) => Promise<WorkerResult<Awaited<ReturnType<typeof intake>>>>;
 
 export interface PackOptions {
   maxChars: number;
@@ -37,7 +38,7 @@ export interface IntakeOptions {
   task?: string | null;
   maxChars?: number;
   timeoutMs?: number;
-  run?: ToolRunner;
+  run?: GraphReader;
 }
 
 const cacheDir = (): string => path.join(stateRoot(), "cache", "intake");
@@ -93,7 +94,7 @@ function blockLabel(block: string): string {
 }
 
 /**
- * Pack `docs_graph.py around --best-effort` output to fit within `maxChars`.
+ * Pack the graph's `around` output to fit within `maxChars`.
  * Keeps whole per-id blocks in `Nodes:` order; if even the first block overflows, keeps its leading lines within budget.
  * On any overflow, writes the complete untruncated output to `<cwd>/.tmp/<task>/intake.txt` (when cwd + valid task are known) and appends one footer line.
  */
@@ -150,38 +151,25 @@ export function packIntake(rawOutput: string, nodes: readonly string[], { maxCha
   return `${head}\n\n${ft}`;
 }
 
-function graphAroundCmd(root: string, args: string): string {
-  return uvRun(pluginTools(root).docsGraphPy, `around --best-effort ${args}`);
-}
+const graphAroundCmd = (root: string, args: string): string => nodeRun(pluginTools(root).docsGraphMjs, `around --best-effort ${args}`);
 
-/** Run `docs_graph.py around --best-effort <nodes...>` once, pack to `maxChars` (including the trailing `More nodes:` line), or log via `hookError` and return a one-line warning naming the manual command. */
-export async function intakeBlock({ root, cwd, nodes, task, maxChars = INTAKE_BODY_MAX, timeoutMs = INTERNAL_TIMEOUT_MS, run = runToolBounded }: IntakeOptions): Promise<string> {
+const aroundInWorker: GraphReader = (cwd, nodes, timeoutMs) => runInWorker("lib/project-docs/around.ts", "intake", [cwd, nodes], timeoutMs);
+
+/** The graph's `around` blocks of nodes, packed to maxChars with the trailing `More nodes:` line; a failure is logged and gives one line naming the manual command. */
+export async function intakeBlock({ root, cwd, nodes, task, maxChars = INTAKE_BODY_MAX, timeoutMs = INTERNAL_TIMEOUT_MS, run = aroundInWorker }: IntakeOptions): Promise<string> {
   if (!nodes.length) return "";
-  const script = pluginTools(root).docsGraphPy;
-  const manual = graphAroundCmd(root, nodes.join(" "));
-  let res: RunResult;
-  try {
-    res = await run(script, ["around", "--best-effort", ...nodes], { cwd: cwd || undefined, timeoutMs });
-  } catch (e) {
-    hookError("intake", e);
-    const msg = e instanceof Error ? e.message : String(e);
-    return `Intake failed (${msg}). Run manually: ${manual}`;
-  }
-  if (res.timedOut) {
-    hookError("intake", new Error(`docs_graph.py timed out after ${timeoutMs} ms`));
-    return `Intake failed (timed out after ${Math.round(timeoutMs / 1000)} s). Run manually: ${manual}`;
-  }
-  if (res.error || res.status !== 0) {
-    const detail = res.error ?? (res.stderr.trim().split(/\r?\n/).at(-1) || `exit ${res.status}`);
-    hookError("intake", new Error(`docs_graph.py failed: ${detail}`));
-    return `Intake failed (${detail}). Run manually: ${manual}`;
-  }
-  if (!res.stdout.trim()) return "";
+  const failed = (why: string): string => {
+    hookError("intake", new Error(`docs_graph around: ${why}`));
+    return `Intake failed (${why}). Run manually: ${graphAroundCmd(root, nodes.join(" "))}`;
+  };
+  const r = await run(cwd || process.cwd(), nodes, timeoutMs);
+  if (!r.ok) return failed(r.failure === "timeout" ? `timed out after ${Math.round(timeoutMs / 1000)} s` : r.error.split("\n", 1)[0]!);
+  if ("refused" in r.value) return failed(r.value.refused.split("\n", 1)[0]!);
+  if (!r.value.text.trim()) return "";
   const more = `More nodes: ${graphAroundCmd(root, "<id...>")}`;
   const budget = maxChars - more.length - 2;
   if (budget <= 0) return more.slice(0, Math.max(0, maxChars));
-  const packed = packIntake(res.stdout, nodes, { maxChars: budget, cwd, task });
-  return `${packed}\n\n${more}`;
+  return `${packIntake(r.value.text, nodes, { maxChars: budget, cwd, task })}\n\n${more}`;
 }
 
 function claimMarker(name: string, content = ""): boolean {

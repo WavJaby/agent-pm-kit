@@ -36,7 +36,7 @@ export function pluginTools(root: string) {
   const at = (...parts: string[]): string => path.join(root, ...parts).split(path.sep).join("/");
   return {
     docsStatePy: at("skills", "project-docs", "tools", "docs_state.py"),
-    docsGraphPy: at("skills", "project-docs", "tools", "docs_graph.py"),
+    docsGraphMjs: at("skills", "project-docs", "tools", "docs_graph.mjs"),
     docsDriftPy: at("skills", "project-docs", "tools", "docs_drift.py"),
     docsMoveMjs: at("skills", "project-docs", "tools", "docs_move.mjs"),
     contextUsageMjs: at("skills", "delegation-orchestrator", "scripts", "context_usage.mjs"),

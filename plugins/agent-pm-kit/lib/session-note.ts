@@ -104,7 +104,7 @@ function kitToolsBlock(root: string): string {
     ["personal", nodeRun(t.personalMjs)],
     ["config", nodeRun(t.configMjs)],
     ["docs_state.py", uvRun(t.docsStatePy)],
-    ["docs_graph.py", uvRun(t.docsGraphPy)],
+    ["docs_graph", nodeRun(t.docsGraphMjs)],
     ["docs_drift.py", uvRun(t.docsDriftPy)],
     ["docs_move", nodeRun(t.docsMoveMjs)],
     ["route.py", uvRun(t.routePy)],
