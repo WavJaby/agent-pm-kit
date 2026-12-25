@@ -355,11 +355,12 @@ const key = (r: any): string => `${r.id} ${r.status}`;
 export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date().toISOString(), completions: readonly Completion[] = p.transcript?.completions() ?? []): ReportRow[] {
   const seen = new Set(ledgerRows.filter((r) => r.t === "report").map(key)); // the ledger's reports, then the rows this call adds (two resumed tasks of one attempt: one row)
   const dispatched = new Set(ledgerRows.filter((r) => r.t === "dispatch").map((r) => r.id));
+  const closed = new Set(ledgerRows.filter((r) => r.t === "report" && r.status === "closed").map((r) => r.id)); // the PM ended it: a completion read later adds nothing
   const out: any[] = [];
   for (const c of completions) {
     if (c.consult) continue;
     const row = { id: attemptOf(ledgerRows, c.id), status: c.status };
-    if (!dispatched.has(row.id) || seen.has(key(row))) continue;
+    if (!dispatched.has(row.id) || closed.has(row.id) || seen.has(key(row))) continue;
     seen.add(key(row));
     out.push(reportRow(p.sessionId, row.id, row.status, ts, billingReason(c.status, c.error)));
   }
