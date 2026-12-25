@@ -261,6 +261,22 @@ test("lock: a live holder's run is left alone; a dead or old one is taken over, 
   assert.deepEqual([kept.length, kept.at(-1).pid], [s.OVERRUN_KEEP, s.OVERRUN_KEEP + 4]);
 });
 
+test("the cache is swept once a day, after the samplers; a dry run leaves it", async () => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  const cache = write(".agent-pm-kit/cache/quota-report/cache.bin", "x") ?? p(".agent-pm-kit/cache/quota-report/cache.bin"), age = () => fs.utimesSync(cache, 1, 1), all = { okp: fake(appends(OKP)) };
+  age();
+  await pass(all, { write: false });
+  assert.ok(fs.existsSync(cache));
+  assert.match((await pass(all)).said, /^cache: 1 unused file\(s\) removed$/m);
+  assert.equal(fs.existsSync(cache), false);
+  write(".agent-pm-kit/cache/quota-report/cache.bin", "x");
+  age();
+  await pass(all, { now: now() + 3600 });
+  assert.ok(fs.existsSync(cache)); // swept an hour ago
+  await pass(all, { now: now() + 86400 });
+  assert.equal(fs.existsSync(cache), false);
+});
+
 test("fit: due by fit.refresh_h and fits.json, started once, not before the first log; a failed start stops no sampler", async () => {
   const okp = { okp: fake(appends(OKP)) };
   assert.equal((await pass(okp)).started, 0); // no log: the fit could only fail
