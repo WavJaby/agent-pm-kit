@@ -2,7 +2,7 @@
 // Hook dispatcher of every platform: one process per event. Selects the event's entries from HOOKS, translates tool matchers via ToolKind, runs the handlers together, each under its own guard and time limit, and joins their outputs through the platform adapter.
 import { hookError } from "./hook-errors.ts";
 import { HANDLERS, HOOKS, runHandler, type Handler, type HandlerName, type HookEntry, type HookGroup } from "./hook-handlers.ts";
-import { platformAdapter, platformTools, readHookStdin } from "./platform/index.ts";
+import { callEvent, platformAdapter, platformTools, readHookStdin } from "./platform/index.ts";
 import type { HookCall, HookEvent, HookEventName, HookResult, MappedHookEvent, Platform, PlatformName, ToolKind } from "./platform/types.ts";
 import { runInWorker } from "./run-tool-core.ts";
 
@@ -112,11 +112,11 @@ export function selectEntries(mapped: readonly MappedHookEvent[], rawPayload: Re
 
 const labelOf = (e: HookEntry): string => [e.name, ...e.args].join(" ");
 
-/** A `blocks` handler in a worker thread, the others here. */
+/** A call that `blocks` in a worker thread, the others here. */
 const startHandler: Runner = async (entry, platform) => {
   const call: HookCall = { platform, stdin: entry.stdin, args: entry.args };
   const handler: Handler = HANDLERS[entry.name];
-  if (!handler.blocks) return runHandler(entry.name, call);
+  if (!await handler.blocks?.(callEvent(call), call.args)) return runHandler(entry.name, call);
   const r = await runInWorker<HookResult>("lib/hook-handlers.ts", "runHandler", [entry.name, call], entry.timeoutS * 1000);
   if (r.ok) return r.value;
   throw new Error(r.failure === "timeout" ? timedOut(entry) : r.error);

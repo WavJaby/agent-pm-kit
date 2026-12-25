@@ -21,7 +21,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { runInWorker, type WorkerResult } from "../../../lib/run-tool-core.ts";
+import { runBounded, runInWorker, type WorkerResult } from "../../../lib/run-tool-core.ts";
 import { PLUGIN_ROOT } from "../../../lib/plugin-root.ts";
 import { ACTIVE_SECS, PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, nodeRun, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
@@ -361,7 +361,7 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
     held: () => (held ??= heldFiles(root, ev.sessionId)), own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
   };
   if (mode === "prompt") {
-    const parts = [await driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
+    const parts = [await driftCheck(root, ev, ctx), await oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
     return parts.length ? tell(parts.join("\n\n")) : undefined;
   }
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
@@ -375,7 +375,7 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
   const base = notesMessage && drift ? say(`${notesMessage.message}\n\n${drift.message}`) : notesMessage ?? drift;
   // The one_line reminder outranks a notice (one object per invocation): its snapshot advances only when it is delivered, so a block above
   // just defers it; a notice it displaces is appended, never dropped (the drift warn is one-shot).
-  const nudge = oneLineCheck(root, ctx);
+  const nudge = await oneLineCheck(root, ctx);
   if (!nudge) return base;
   return base ? tell(`${(nudge as MessageOutcome).message}\n\n${(base as MessageOutcome).message}`) : nudge;
 }
@@ -674,20 +674,21 @@ export function pyShape(text: string): { one: string | null; parts: string[] } {
   return { one, parts: [...text.matchAll(PY_SYMBOL)].map((x) => x[1]!) };
 }
 
-function gitList(root: string, args: string[]): string[] {
-  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, ...args, "-z"], { encoding: "utf8", windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+// Asynchronous: the prompt event runs this check in the hook's main thread, beside the other handlers.
+async function gitList(root: string, args: string[]): Promise<string[]> {
+  const done = await runBounded(["git", "-C", root, "-c", `safe.directory=${root}`, ...args, "-z"], { timeoutMs: GIT_TIMEOUT_MS });
   return done.status === 0 ? done.stdout.split("\0").filter(Boolean) : [];
 }
 
-function headText(root: string, rel: string): string {
-  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "show", `HEAD:${rel}`], { encoding: "utf8", windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+async function headText(root: string, rel: string): Promise<string> {
+  const done = await runBounded(["git", "-C", root, "-c", `safe.directory=${root}`, "show", `HEAD:${rel}`], { timeoutMs: GIT_TIMEOUT_MS });
   return done.status === 0 ? done.stdout : ""; // untracked or no HEAD: every symbol is new
 }
 
 const named = (xs: string[]): string => xs.slice(0, SHOWN).join(", ") + (xs.length > SHOWN ? `, +${xs.length - SHOWN}` : "");
 const sigOf = (abs: string): string => { const s = statSync(abs); return `${s.size}:${s.mtimeMs}`; };
 
-function oneLineCheck(root: string, ctx: StopContext): Outcome | undefined {
+async function oneLineCheck(root: string, ctx: StopContext): Promise<Outcome | undefined> {
   const dp = docsPaths(root, ctx.prefix);
   if (!layoutOn(root)) return undefined;
   let state: StopState = {};
@@ -729,7 +730,7 @@ function oneLineCheck(root: string, ctx: StopContext): Outcome | undefined {
   const vanished = Object.entries(old).filter(([rel]) => rel.endsWith(".md") && !(rel in now)).map(([, v]) => v);
   for (const rel of created) if (!vanished.some((v) => same(v, now[rel]!))) hits.push(`${rel}: created`);
 
-  const changedPy = new Set([...gitList(root, ["diff", "--name-only", "HEAD"]), ...gitList(root, ["ls-files", "--others", "--exclude-standard"])]);
+  const changedPy = new Set((await Promise.all([gitList(root, ["diff", "--name-only", "HEAD"]), gitList(root, ["ls-files", "--others", "--exclude-standard"])])).flat());
   for (const rel of changedPy) {
     if (!rel.endsWith(".py") || !keptParts(rel.split("/").slice(0, -1))) continue;
     const abs = join(root, rel);
@@ -747,7 +748,7 @@ function oneLineCheck(root: string, ctx: StopContext): Outcome | undefined {
     }
     const shape = pyShape(text);
     now[rel] = { sig, ...shape };
-    const before = prev ? prev.parts : pyShape(headText(root, rel)).parts;
+    const before = prev ? prev.parts : pyShape(await headText(root, rel)).parts;
     const added = shape.parts.filter((s) => !before.includes(s));
     if (shape.one !== null && added.length) hits.push(`${rel}: new symbol(s) ${named(added)}`);
   }

@@ -54,15 +54,27 @@ export async function main(call: HookCall): Promise<string> {
 }
 
 
+/** False: this call ends after a few small file reads. True: it measures, which reads a whole transcript and the usage log. */
+export function measures(p: HookEvent, mode: string): boolean {
+  if (role(p) === WORKER) return mode === "tool" && wrapUpDue(p) !== null;
+  return replyIsRead(p.platform) && paceDue(p, mode) !== null;
+}
+
+type Due = { file: string; old: any; now: number; cfg: Record<string, any> };
+
+/** What a PM's measure starts from; null = none now: no usage log, or a tool call within pace.check_s of the last one. */
+function paceDue(p: HookEvent, mode: string): Due | null {
+  if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
+  if (!existsSync(usageLog())) return null;
+  const file = join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`), old = readState(file), now = Date.now() / 1000, cfg = effective(SKILL, now);
+  return mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"] ? null : { file, old, now, cfg };
+}
+
 /** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
 export async function pace(p: HookEvent, mode: string, readContext: typeof pmContext = pmContext, readAccounts: RowReader = claudeRows): Promise<string> {
-  if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
-  if (!existsSync(usageLog())) return "";
-  const file = join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`);
-  const old = readState(file);
-  const now = Date.now() / 1000;
-  const cfg = effective(SKILL, now);
-  if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
+  const due = paceDue(p, mode);
+  if (!due) return "";
+  const { file, old, now, cfg } = due;
   const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, readContext)), accts: accountsAt(now, old, readAccounts), fit: fitAt(now, old), ...safeConfigState(now), overrun: lastOverrun() };
   const changes = old.t === undefined ? [] : diff(old, cur);
   let text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
@@ -94,17 +106,9 @@ export function resetPromptState(sessionId: string): void {
 
 /** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said, ext}: last measure time + highest level said under extension ext (null = none). */
 export async function wrapUp(p: HookEvent, readReport: typeof contextReport = contextReport): Promise<string> {
-  const agent = typeof p.subagent?.id === "string" && /^[\w-]+$/.test(p.subagent.id) ? p.subagent.id : "";
-  if (p.subagent?.id != null && !(agent && String(p.subagent?.type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
-  const brief = briefOf(p);
-  const sub = brief.role === "researcher" ? null : capSub(brief.kind as string);
-  if (!sub) return "";
-  const sid = validSession(p.sessionId) ? p.sessionId : "unknown";
-  const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`);
-  const old = readState(file);
-  const now = Date.now() / 1000;
-  const cfg = effective(SKILL, now);
-  if (now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
+  const due = wrapUpDue(p);
+  if (!due) return "";
+  const { file, old, now, cfg, agent, sid, sub } = due;
   const m = await ownContext(p, agent, readReport);
   const caps = m && forFamily(cfg["worker.caps_k"], family(m.model), agent ? "native" : undefined);
   const ext = m ? m.ext : old.ext ?? null;
@@ -113,6 +117,18 @@ export async function wrapUp(p: HookEvent, readReport: typeof contextReport = co
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(file, JSON.stringify({ t: now, said: w.said, ext }));
   return w.text ? sticky("pace", WORKER, w.text) : "";
+}
+
+/** What a worker's measure starts from; null = none now: no role agent of the kit, a kind without a cap, or within pace.check_s of the last one. */
+function wrapUpDue(p: HookEvent): (Due & { agent: string; sid: string; sub: string }) | null {
+  const agent = typeof p.subagent?.id === "string" && /^[\w-]+$/.test(p.subagent.id) ? p.subagent.id : "";
+  if (p.subagent?.id != null && !(agent && String(p.subagent?.type ?? "").startsWith(AGENT_PREFIX))) return null; // a subagent that is no pm-kit role agent (Explore, ...)
+  const brief = briefOf(p);
+  const sub = brief.role === "researcher" ? null : capSub(brief.kind as string);
+  if (!sub) return null;
+  const sid = validSession(p.sessionId) ? p.sessionId : "unknown";
+  const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`), old = readState(file), now = Date.now() / 1000, cfg = effective(SKILL, now);
+  return now - (old.t ?? 0) < cfg["pace.check_s"] ? null : { file, old, now, cfg, agent, sid, sub };
 }
 
 /** {role, kind} of a Worker payload: a native agent's role from its agent_type, kind null (its payload carries the parent's transcript); else the first prompt's `Role:` (default implementer) and `Kind:` lines. */
