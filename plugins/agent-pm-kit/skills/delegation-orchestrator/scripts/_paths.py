@@ -23,11 +23,6 @@ def state_root():
     return os.path.join(os.path.expanduser("~"), "." + NAME)
 
 
-def personal_index():
-    """-> <state>/personal/index/INDEX.md at call time: the personal store's generated index (lib/personal-tool.ts writes it)."""
-    return os.path.join(state_root(), "personal", "index", "INDEX.md")
-
-
 def dir_key(root):
     """One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = lib/paths.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
     return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))

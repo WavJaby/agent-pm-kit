@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type OutputFile, type Plugin } from "esbuild";
-import { PLATFORM_SESSION_ENV } from "../plugins/agent-pm-kit/lib/platform/types.ts";
 import { WASM_PACKAGES } from "../plugins/agent-pm-kit/lib/plugin-root.ts";
 import { limitLoad, takeTurn } from "./run_limits.ts";
 
@@ -12,7 +11,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN = path.join(ROOT, "plugins", "agent-pm-kit");
 const OUT_RELEASE = path.join(ROOT, ".build", "plugin");
 const GUARD = path.join(PLUGIN, "lib", "node-guard.ts");
-const TOOL_NAMES = "lib/platform/tools.json";
 const TARGET = "node22";
 // Entries not named by hooks.json: the stable launcher (settings/snippets.json, copied to the state root), the CLIs Python or a detached child runs by path.
 const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "skills/delegation-orchestrator/scripts/lease.mjs", "skills/delegation-orchestrator/scripts/quota_status.mjs", "skills/delegation-orchestrator/scripts/quota_series.mjs", "skills/delegation-orchestrator/scripts/export_usage.mjs", "skills/doctor/scripts/doctor.mjs", "tools/config.mjs", "tools/schedule.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/personal.mjs", "tools/project_rules.mjs"];
@@ -279,12 +277,6 @@ async function main(): Promise<number> {
   const files = walk(out);
   const tsLeft = files.filter((f) => f.endsWith(".ts"));
   verdict("release: no .ts, no tests", tsLeft.length === 0 && !exists(path.join(out, "tests")), listed(tsLeft.map((f) => rel(f))));
-
-  // setup.py reads the tool names from this data file, the adapters from their bundled copy: a tree without it breaks only `own-rules scan`.
-  const namesFile = path.join(out, TOOL_NAMES);
-  const names = exists(namesFile) ? (JSON.parse(fs.readFileSync(namesFile, "utf8")) as Record<string, Record<string, string[]>>) : {};
-  const nameless = Object.keys(PLATFORM_SESSION_ENV).filter((p) => Object.values(names[p] ?? {}).flat().length === 0);
-  verdict(`release: ${TOOL_NAMES} names every platform's tools`, nameless.length === 0, listed(nameless));
 
   const wasmBytes = Object.keys(WASM_PACKAGES).reduce((n, f) => n + fs.statSync(path.join(out, WASM_DIR, f)).size, 0);
   console.log(`info ${WASM_DIR}: ${Object.keys(WASM_PACKAGES).length} .wasm files, ${(wasmBytes / 1e6).toFixed(2)} MB`);

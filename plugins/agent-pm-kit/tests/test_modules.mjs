@@ -82,6 +82,12 @@ test("moduleOn groups: the chosen member on, the other off; declined rules -> ev
   withState({ choice: "skip", rules: "declined", modules: [], offered: ALL_OFFERED }, (d) => assert.equal(moduleOn("code-search-auto", d, root), false));
 }));
 
+test("moduleOn groups: offered through one member and not chosen -> no member on; a malformed modules list -> only the default member of the group nobody offered", () => withRoot(GROUPED, (root) => {
+  const on = (rec) => { let out; withState(rec, (d) => { out = ALL_OFFERED.filter((n) => moduleOn(n, d, root)); }); return out; };
+  assert.deepEqual(on({ choice: "import", modules: ["tidy"], offered: ["tidy", "code-search-builtin"] }), ["tidy"]);
+  assert.deepEqual(on({ choice: "import", modules: "tidy" }), ["code-search-auto"]);
+}));
+
 test("claudeImported: only a link to shared/ reaches the split rules; actual link target wins over the record", () => {
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "apk-cfg-"));
   const saved = process.env.CLAUDE_CONFIG_DIR;
