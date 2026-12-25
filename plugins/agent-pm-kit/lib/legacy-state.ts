@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { candidates } from "./account-core.ts";
 import { BCP47 } from "./options.ts";
-import { DOCS_TABLE, NAME, docsPaths, home, layoutOn, optInAt, projectRoot, projectStateRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
+import { DOCS_TABLE, NAME, docsPaths, home, layoutOn, optInAt, projectRoot, projectStateRoot, stateOn, stateRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { isNoteKey } from "./project-docs/lang/index.ts";
 import { misplacedPrivate, readLedger, SECTION_HEAD, type LedgerRow } from "./project-docs/project.ts";
@@ -160,7 +160,7 @@ function command(list: readonly Owed[], project: string | null, state: string, r
   const dir = path.join(os.tmpdir(), `${NAME}-${BRANCH}-${Date.now().toString(36)}`).split(path.sep).join("/");
   const inProject = list.some((o) => o.scope !== "global");
   const where = inProject ? `${list.some((o) => o.scope === "global") ? "" : "--scope project "}--project "${project}"` : "--scope global";
-  const run = (args: string): string => uvRun(`${dir}/plugins/${NAME}/tools/migrate.py`, args);
+  const run = (args: string): string => `uv run --no-project --quiet "${dir}/plugins/${NAME}/tools/migrate.py" ${args}`; // that branch's tools are Python
   const record = json(path.join(state, "migrations.json")); // only to word the command: 0.1.x keeps its declined marks here
   const declined = [record["global"], inProject ? obj(record["projects"])[project!] : null].flatMap((e) => (Array.isArray(obj(e)["declined"]) ? obj(e)["declined"] as unknown[] : []));
   return [`git clone --quiet --depth 1 --branch ${BRANCH} "${url}" "${dir}"`,

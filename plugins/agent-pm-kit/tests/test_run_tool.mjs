@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/run-tool.mjs of the tree under test (source, or the built bundle under --built): runBounded, runInWorker; lib/which.ts findExecutable.
+// lib/run-tool-core.ts of the tree under test (source, or the release's own file under --built): runBounded, runInWorker; lib/which.ts findExecutable.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,9 +8,9 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { findExecutable } from "../lib/which.ts";
-import { PLUGIN } from "./harness.mjs";
+import { PLUGIN, SOURCE_PLUGIN } from "./harness.mjs";
 
-const { runBounded, runInWorker } = await import(pathToFileURL(path.join(PLUGIN, "lib", "run-tool.mjs")).href);
+const { runBounded, runInWorker } = await import(pathToFileURL(path.join(PLUGIN, "lib", PLUGIN === SOURCE_PLUGIN ? "run-tool-core.ts" : "run-tool-core.mjs")).href);
 
 const pidAlive = (pid) => {
   if (!pid) return false;
@@ -25,7 +25,7 @@ const CHILD_LIFE_MS = 60000;
 test("runBounded: timeout kills the process tree including a sleeping grandchild", async () => {
   const childScript = [
     'const { spawn } = require("node:child_process");',
-    // Windows: detached opts gc out of libuv's kill-on-close job object (as uv -> python does); POSIX: non-detached keeps gc in child's process group.
+    // Windows: detached opts gc out of libuv's kill-on-close job object (as a launcher that starts its program does); POSIX: non-detached keeps gc in child's process group.
     `const gc = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${CHILD_LIFE_MS})"], { stdio: "ignore", detached: process.platform === "win32", windowsHide: true });`,
     'gc.once("spawn", () => { process.stdout.write(gc.pid + "\\n"); });',
     `setTimeout(() => {}, ${CHILD_LIFE_MS});`,

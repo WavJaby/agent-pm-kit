@@ -24,7 +24,7 @@ function rootModule() {
 test("PLUGIN_ROOT: the tree's root, from the module's own place (source file or chunk) and in a runInWorker thread", async () => {
   const module = pathToFileURL(rootModule()).href;
   assert.equal((await import(module)).PLUGIN_ROOT, PLUGIN);
-  const { runInWorker } = await import(pathToFileURL(path.join(PLUGIN, "lib", "run-tool.mjs")).href);
+  const { runInWorker } = await import(pathToFileURL(path.join(PLUGIN, "lib", PLUGIN === SOURCE_PLUGIN ? "run-tool-core.ts" : "run-tool-core.mjs")).href);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "root-worker-"));
   try {
     const probe = path.join(dir, "probe.mjs");

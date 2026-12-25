@@ -1,6 +1,5 @@
-// Thin entries (req295 B1.11): a file a command line runs (hooks.json, the launcher table, the CLIs a hook or Python spawns) only calls main() of its lib module.
+// Thin entries (req295 B1.11): a file a command line runs (hooks.json, the launcher table, the CLIs a hook spawns) only calls main() of its lib module.
 // Nothing imports an entry, and no file under hooks/, lib/ or skills/ branches on argv[1] (the self-run check is gone).
-// Limit: Python-built import URLs (tests/test_parity.py os.path.join) are not parsed; their module is checked by its own parity test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -128,7 +127,7 @@ const walk = (dir, ext) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(
   return d.isDirectory() ? walk(p, ext) : d.name.endsWith(ext) ? [p] : [];
 });
 
-// Every file a command line runs: hooks.json, the launcher itself and its node table, the CLIs spawned by a hook or Python (account: _paths.py; detach: startDetached).
+// Every file a command line runs: hooks.json, the launcher itself and its node table, the CLIs a hook or an agent spawns (detach: startDetached).
 const ENTRIES = new Set((() => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
   const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
@@ -144,7 +143,7 @@ const COMPUTED_IMPORTS = new Map([
   ["lib/run-tool-core.ts", null],
   ["lib/launch.mjs", null], // the entry its own table names, under the root it reads
   ["tests/test_plugin_root.mjs", "lib/plugin-root.ts"],
-  ["tests/test_run_tool.mjs", "lib/run-tool.mjs"],
+  ["tests/test_run_tool.mjs", "lib/run-tool-core.ts"],
   ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.ts"],
   ["tests/test_lang.mjs", "lib/project-docs/lang/index.ts"],
 ]);
@@ -206,13 +205,9 @@ test("hooks/: only command entries and hooks.json", () => {
   assert.deepEqual(fs.readdirSync(dir).sort(), ["hooks.json", ...entries].sort());
 });
 
-test("TypeScript port: .mjs under lib, hooks and project-docs hooks are entries or launch/run-tool", () => {
+test("TypeScript port: .mjs under lib, hooks and project-docs hooks are entries", () => {
   const dirs = ["lib", "hooks", "skills/project-docs/hooks"];
-  const allowed = new Set([
-    ...ENTRIES,
-    ...["lib/launch.mjs", "lib/run-tool.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel))),
-  ]);
-  const offenders = dirs.flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => !allowed.has(path.normalize(f)));
+  const offenders = dirs.flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => !ENTRIES.has(path.normalize(f)));
   assert.deepEqual(offenders.map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")), []);
 });
 
@@ -221,15 +216,14 @@ test("thin entries: no file under hooks/, lib/ or skills/ branches on argv[1] or
   assert.deepEqual(hits.map((f) => path.relative(PLUGIN, f)), []);
 });
 
-test("thin entries: no module or test imports an entry file (static, dynamic, and template-built import specifiers; Python `from './x.mjs'` strings)", () => {
+test("thin entries: no module or test imports an entry file (static, dynamic, and template-built import specifiers)", () => {
   const specs = /\b(?:from|import)\s*\(?\s*["']([^"']+\.mjs)["']|from \$\{JSON\.stringify\(new URL\("([^"]+\.mjs)"/g; // static, side-effect, dynamic import; template-built
-  const files = [...walk(PLUGIN, ".mjs"), ...walk(path.join(PLUGIN, "tests"), ".py")].filter((f) => path.normalize(f) !== SELF);
+  const files = walk(PLUGIN, ".mjs").filter((f) => path.normalize(f) !== SELF);
   const offenders = [];
   for (const f of files) {
     for (const m of fs.readFileSync(f, "utf8").matchAll(specs)) {
       const spec = m[1] ?? m[2];
-      const base = f.endsWith(".py") ? PLUGIN : path.dirname(f); // a Python test's node snippet resolves from the plugin root
-      const target = path.normalize(path.resolve(base, spec));
+      const target = path.normalize(path.resolve(path.dirname(f), spec));
       if (ENTRIES.has(target)) offenders.push(`${path.relative(PLUGIN, f)} -> ${spec}`);
     }
   }
@@ -243,12 +237,6 @@ test("thin entries: every computed import() (non-literal specifier) is allowlist
   assert.deepEqual([...found].filter((f) => !COMPUTED_IMPORTS.has(f)), []);
   assert.deepEqual([...COMPUTED_IMPORTS.keys()].filter((f) => !found.has(f)), []);
   assert.deepEqual([...COMPUTED_IMPORTS.values()].filter((t) => t !== null).filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))), []);
-});
-
-test("no hook spawns uv directly: Python tools start through lib/run-tool-core.ts (tools.json path, --quiet, --no-project)", () => {
-  for (const d of [path.join(PLUGIN, "hooks"), path.join(PLUGIN, "skills", "project-docs", "hooks")]) for (const f of fs.readdirSync(d).filter((n) => n.endsWith(".mjs"))) {
-    assert.doesNotMatch(fs.readFileSync(path.join(d, f), "utf8"), /spawn(Sync)?\(\s*"uv"/, f);
-  }
 });
 
 test("hook errors: only config-links writes stderr from hook code (its manual relink); every other hook error goes through hookError (lib/hook-errors.ts)", () => {

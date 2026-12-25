@@ -297,7 +297,7 @@ cases("docs_graph", {
     assert.ok(count[6][0] > 0);
     assert.deepEqual(count[30], count[6]);
   },
-}, { forced: ["docs_graph"] });
+});
 
 /** Code and corpus of the module cases: old/ moved to newdir/, one file per exclusion class; others.py is no part of other*. */
 const MODULE_CODE = {
@@ -438,4 +438,4 @@ cases("docs_graph modules and project roots", {
     assert.notEqual(stray.rc, 0);
     has(stray.err, "is in a linked worktree");
   },
-}, { forced: ["docs_graph"] });
+});

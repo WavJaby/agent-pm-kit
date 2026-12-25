@@ -27,7 +27,7 @@ const GPT_GROUP = "Claude and GPT models";
 const lf = (r) => ({ ...r, out: r.out.replaceAll("\r\n", "\n"), err: r.err.replaceAll("\r\n", "\n") });
 
 const withConfig = (fn) => withHome((h) => {
-  const runTool = (name, args, opts) => { const [cmd, ...pre] = tool(name, opts); return lf(h.exec(cmd, [...pre, ...args], { extraEnv: { CODEX_HOME: "" } })); };
+  const runTool = (name, args) => { const [cmd, ...pre] = tool(name); return lf(h.exec(cmd, [...pre, ...args], { extraEnv: { CODEX_HOME: "" } })); };
   const cfg = (...args) => runTool("config", args);
   const ok = (...args) => { const r = cfg(...args); assert.equal(r.rc, 0, `${args.join(" ")}: ${r.err}`); return r.out; };
   const fails = (...args) => { const r = cfg(...args); assert.equal(r.rc, 2, `${args.join(" ")}: ${r.out}${r.err}`); return r.err; };
@@ -43,9 +43,8 @@ const withConfig = (fn) => withHome((h) => {
     // the latest reading's window is the one in force
     writeLog: (reset, used7 = 5) => log([[now() - 7200, reset - 7 * DAY], [now() - 60, reset]].map(([t, r]) => ({ t, acct: WORK, used5: 1, reset5: t + HOUR, used7, reset: r }))),
     writeBudget: (budget, platform, reset, append = false) => log([platform === "antigravity" ? { t: now(), platform, group: budget, window: "weekly", used_pct: 50, reset_t: reset } : { t: now(), platform, acct: budget, used7: 50, reset }], append),
-    // the readers of accounts.json run in whatever language they ship, whichever implementation of config is under test
-    quotaRow: (platform, acct) => { const r = runTool("quota_status", ["--json", "--platform", platform], { impl: null }); assert.equal(r.rc, 0, r.err); return JSON.parse(r.out).find((x) => x.acct === acct); },
-    rankRow: (acct) => { const r = runTool("route", ["rank", "bounded", "--json"], { impl: null }); assert.equal(r.rc, 0, r.err); return JSON.parse(r.out).accounts.find((x) => x.acct === acct); },
+    quotaRow: (platform, acct) => { const r = runTool("quota_status", ["--json", "--platform", platform]); assert.equal(r.rc, 0, r.err); return JSON.parse(r.out).find((x) => x.acct === acct); },
+    rankRow: (acct) => { const r = runTool("route", ["rank", "bounded", "--json"]); assert.equal(r.rc, 0, r.err); return JSON.parse(r.out).accounts.find((x) => x.acct === acct); },
   });
 });
 

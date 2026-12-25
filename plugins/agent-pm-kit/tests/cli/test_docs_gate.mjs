@@ -272,4 +272,4 @@ cases("docs gate", {
     // A .git that git refuses: no walk stands in for it.
     for (const r of [await run("notes", "broken", "pending"), await run("notes", "broken", "pending", "--staged"), await run("tool_inventory", "broken", "--json"), await walker("broken")]) refused(r, /git cannot read/);
   },
-}, { forced: ["git_hooks"] }); // --impl means the gate here: the other tools have one implementation each
+});

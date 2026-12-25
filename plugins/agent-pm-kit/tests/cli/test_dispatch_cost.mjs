@@ -109,7 +109,6 @@ test("dispatch_cost: parts of a ledger dispatch, joined with its routing attempt
   assert.equal(r.rc, 0, r.err);
   const [d] = JSON.parse(r.out);
   assert.deepEqual([d.A.tok, d.shared, d.B_chars, d.C1.tok, d.I.tok, d.calls, Math.round(d.wall_s), d.D.tok, d.running], [230_000, 0, brief.length, 50_000, 50_000, 1, 11, 835_000, false]);
-  if (!tool("dispatch_cost").at(-1).endsWith(".mjs")) return; // the join and the stored cost are not in the Python twin
   assert.deepEqual([d.kind, d.outcome, d.candidate?.effort], ["bounded", "done", "low"]);
   const shown = () => call(h, "--cwd", proj, "--id", "task-1").out;
   assert.match(shown(), /^cost w1 .*I 1r 50K 6% \| E 1r 700K 84%/);

@@ -1,4 +1,4 @@
-// Builds .build/plugin: entries, chunks, path-loaded files and assets.
+// Builds .build/plugin: entries, chunks, libraries and assets.
 // --test also runs the hook and CLI tests against these files.
 // Default: mutating
 import { spawnSync } from "node:child_process";
@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type OutputFile, type Plugin } from "esbuild";
 import { WASM_PACKAGES } from "../plugins/agent-pm-kit/lib/plugin-root.ts";
+import { runGit } from "./repo_cli.ts";
 import { limitLoad, takeTurn } from "./run_limits.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,13 +15,10 @@ const PLUGIN = path.join(ROOT, "plugins", "agent-pm-kit");
 const OUT_RELEASE = path.join(ROOT, ".build", "plugin");
 const GUARD = path.join(PLUGIN, "lib", "node-guard.ts");
 const TARGET = "node22";
-// Path-loaded: lib/launch.mjs starts lib/run-tool.mjs of the current plugin root by a computed path, so the file must exist as a standalone bundle.
-// A library (7 modules import it), so it is built alone with no splitting and never imported through the graph.
-const PATH_LOADED = ["lib/run-tool.mjs"];
 // Standalone entries: one file with no chunks: launch.mjs is copied alone to <state>/launch.mjs (bootstrap); export_usage.mjs is piped to a remote node on stdin (its help text).
 const STANDALONE = ["lib/launch.mjs", "skills/delegation-orchestrator/scripts/export_usage.mjs"];
-// Libraries built as files of their own: the built-tree tests (test_lang.mjs) load them by path.
-const LIBRARIES = ["lib/project-docs/lang/index.ts"];
+// Libraries built as files of their own: the built-tree tests (test_lang.mjs, test_run_tool.mjs, test_plugin_root.mjs) load them by path.
+const LIBRARIES = ["lib/run-tool-core.ts", "lib/project-docs/lang/index.ts"];
 // B1.10: the one non-entry module that may read import.meta.url (its marker walk holds from any location). Elsewhere the code sits in a chunk, so the URL is the chunk's.
 const ROOT_MODULE = "plugins/agent-pm-kit/lib/plugin-root.ts";
 const WASM_DIR = "vendor/tree-sitter";
@@ -34,14 +32,14 @@ function entryList(): string[] {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")) as Hooks;
   const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0]!.replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
   const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]!);
-  const sources = walk(PLUGIN).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")).filter((f) => f.endsWith(".mjs") && !f.startsWith("tests/") && !PATH_LOADED.includes(f));
+  const sources = walk(PLUGIN).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")).filter((f) => f.endsWith(".mjs") && !f.startsWith("tests/"));
   return [...new Set([...fromHooks, ...launch, ...sources])].sort();
 }
 
-// Copy filter: only bundles replace source .mjs and TypeScript. Tests and Python caches stay outside the artifact.
+// Copy filter: only bundles replace source .mjs and TypeScript. Tests stay outside the artifact.
 function keep(src: string): boolean {
   const parts = path.relative(PLUGIN, src).split(path.sep);
-  if (parts.includes("__pycache__")) return false;
+  if (parts.includes("__pycache__")) return false; // left on disk by a checkout that ran 0.1
   if (parts[0] === "tests") return false;
   return !/\.(ts|mjs)$/.test(src);
 }
@@ -126,10 +124,10 @@ function firstWithBody(entry: string): string | undefined {
   return visit(entry);
 }
 
-// A `.mjs` path literal outside an import statement names a file a process runs by path: it must be an entry or path-loaded (B1.3).
+// A `.mjs` path literal outside an import statement names a file a process runs by path: it must be an entry (B1.3).
 function pathRefs(allowed: Set<string>): string[] {
   const offenders: string[] = [];
-  const files = walk(PLUGIN).filter((f) => /\.(mjs|py|json)$/.test(f) && !path.relative(PLUGIN, f).startsWith("tests" + path.sep));
+  const files = walk(PLUGIN).filter((f) => /\.(mjs|json)$/.test(f) && !path.relative(PLUGIN, f).startsWith("tests" + path.sep));
   for (const f of files) {
     const text = fs.readFileSync(f, "utf8");
     for (const m of text.matchAll(/["'`]([^"'`\n]*?\.mjs)["'`]/g)) {
@@ -191,20 +189,22 @@ async function main(): Promise<number> {
   const out = OUT_RELEASE;
   const entries = entryList();
   // Before esbuild: a missing target otherwise crashes the build with "Could not resolve" and no verdict.
-  const absent = [...entries, ...PATH_LOADED].filter((e) => !exists(path.join(PLUGIN, e)));
+  const absent = entries.filter((e) => !exists(path.join(PLUGIN, e)));
   if (absent.length) {
-    verdict(`hooks.json, launcher and path-loaded sources exist (${entries.length} + ${PATH_LOADED.length})`, false, listed(absent));
+    verdict(`hooks.json and launcher sources exist (${entries.length})`, false, listed(absent));
     return summary();
   }
+  // The plugin and its tools run on Node alone. Fixtures may hold the user files the Python backend reads.
+  const py = runGit(ROOT, ["ls-files", "--", "*.py", ":(exclude)plugins/agent-pm-kit/tests/fixtures"]);
+  verdict("no tracked .py outside the test fixtures", py.status === 0 && !py.stdout.trim(), py.status === 0 ? listed(py.stdout.split("\n").filter(Boolean)) : py.stderr.trim());
   const workers = workerModules();
   verdict(`runInWorker modules are string literals naming plugin sources (${workers.modules.length})`, workers.bad.length === 0, listed(workers.bad));
   const entryAbs = new Set(entries.map((e) => path.normalize(path.join(PLUGIN, e))));
   const entryKeys = new Set([...entryAbs].map(rel));
-  const pathAbs = new Set(PATH_LOADED.map((e) => path.normalize(path.join(PLUGIN, e))));
   const standaloneAbs = new Set(STANDALONE.map((e) => path.normalize(path.join(PLUGIN, e))));
   // Modules built as files beside the entries. They get the guard too: a graph without it splits what it shares with the entries into a chunk that the guard's chunk then imports, so it would run before the guard.
   const modules = [...workers.modules, ...LIBRARIES];
-  const guardFor = new Set([...entryAbs, ...pathAbs, ...modules.map((m) => path.normalize(path.join(PLUGIN, m)))]);
+  const guardFor = new Set([...entryAbs, ...modules.map((m) => path.normalize(path.join(PLUGIN, m)))]);
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.cpSync(PLUGIN, out, { recursive: true, filter: keep });
@@ -235,27 +235,26 @@ async function main(): Promise<number> {
   });
   const guardOut = res.outputFiles.find((f) => f.path.endsWith(".mjs") && regionOf(f.text) === rel(GUARD))?.path;
   emit(res.outputFiles, guardOut);
-  // Path-loaded and standalone files: one bundle each (no splitting); the guard is inlined, so no cross-file order to fix.
-  const pathRes = await build({ ...common, entryPoints: [...pathAbs, ...standaloneAbs], bundle: true, splitting: false });
-  emit(pathRes.outputFiles, undefined);
+  // Standalone files: one bundle each (no splitting); the guard is inlined, so no cross-file order to fix.
+  const aloneRes = await build({ ...common, entryPoints: [...standaloneAbs], bundle: true, splitting: false });
+  emit(aloneRes.outputFiles, undefined);
 
   const meta = res.metafile;
   const outputs = Object.keys(meta.outputs);
   const entryOuts = entries.map((e) => rel(path.join(out, e)));
-  const pathOuts = PATH_LOADED.map((e) => rel(path.join(out, e)));
   const chunkOuts = outputs.filter((k) => /\/chunks\/[^/]+\.mjs$/.test(k));
 
-  // B1.3 / B1.10: every hooks.json, launcher, CLI and path-loaded entry produced; the bundle's code names no node_modules path (the bare directory name is a word: the tool inventory skips it; source maps name their sources and are never loaded).
-  const missing = [...entries, ...PATH_LOADED, ...modules.map((m) => m.replace(/\.ts$/, ".mjs"))].filter((e) => !exists(path.join(out, e)));
-  verdict(`entries produced (${entries.length} + ${PATH_LOADED.length} path-loaded)`, missing.length === 0, listed(missing));
-  const nm = [...outputs, ...pathOuts].filter((k) => k.endsWith(".mjs") && /node_modules[\\/]/.test(withoutPackageHeaders(fs.readFileSync(path.join(ROOT, k), "utf8"))));
+  // B1.3 / B1.10: every hooks.json, launcher and CLI entry and every module file produced; the bundle's code names no node_modules path (the bare directory name is a word: the tool inventory skips it; source maps name their sources and are never loaded).
+  const missing = [...entries, ...modules.map((m) => m.replace(/\.ts$/, ".mjs"))].filter((e) => !exists(path.join(out, e)));
+  verdict(`entries produced (${entries.length} + ${modules.length} modules)`, missing.length === 0, listed(missing));
+  const nm = outputs.filter((k) => k.endsWith(".mjs") && /node_modules[\\/]/.test(withoutPackageHeaders(fs.readFileSync(path.join(ROOT, k), "utf8"))));
   verdict("no node_modules path in bundle code", nm.length === 0, listed(nm));
 
   // B1.11: no module imports a command-line entry; metafile = every bundled input of the graph.
   const entryImported = Object.entries(meta.inputs).flatMap(([from, info]) => info.imports.filter((i) => entryKeys.has(i.path)).map((i) => `${from} -> ${i.path}`));
   verdict("B1.11 no entry imported by another module", entryImported.length === 0, listed(entryImported));
-  const pref = pathRefs(new Set([...entryAbs, ...pathAbs]));
-  verdict("B1.3 .mjs path literals name entries or path-loaded files", pref.length === 0, listed(pref));
+  const pref = pathRefs(entryAbs);
+  verdict("B1.3 .mjs path literals name entries", pref.length === 0, listed(pref));
 
   // B1.10: import.meta.url only in entry files and ROOT_MODULE. A bundled package reads its own URL to find files it ships, which are not beside the chunk:
   // allowed only for a package whose files WASM_PACKAGES vendors, since its loader then gets them from wasmPath (tests/test_lang.mjs parses through it in the built tree).
@@ -263,13 +262,13 @@ async function main(): Promise<number> {
   const metaBad = Object.keys(meta.inputs).filter((k) => !entryKeys.has(k) && k !== ROOT_MODULE && !vendored.has(packageOf(k) ?? "") && codeOnly(fs.readFileSync(path.join(ROOT, k), "utf8")).includes("import.meta.url"));
   verdict("B1.10 import.meta.url only in entries, lib/plugin-root.ts and packages with vendored files", metaBad.length === 0, listed(metaBad));
 
-  // N1: the guard is the first code every entry and path-loaded file runs; NODE_MIN matches the bundle target.
+  // N1: the guard is the first code every entry and module file runs; NODE_MIN matches the bundle target.
   const guardSrc = fs.readFileSync(GUARD, "utf8");
   const nodeMin = Number(/export const NODE_MIN = (\d+);/.exec(guardSrc)?.[1]);
   verdict(`N1 NODE_MIN ${nodeMin} = target ${TARGET}`, TARGET === `node${nodeMin}`);
   const guardKey = rel(GUARD);
   const moduleOuts = modules.map((m) => rel(path.join(out, m.replace(/\.ts$/, ".mjs"))));
-  const notFirst = [...entryOuts, ...pathOuts, ...moduleOuts].filter((k) => {
+  const notFirst = [...entryOuts, ...moduleOuts].filter((k) => {
     const first = firstWithBody(path.join(ROOT, k));
     return first === undefined || firstRegion(first) !== guardKey;
   });
@@ -283,7 +282,7 @@ async function main(): Promise<number> {
   const wasmBytes = Object.keys(WASM_PACKAGES).reduce((n, f) => n + fs.statSync(path.join(out, WASM_DIR, f)).size, 0);
   console.log(`info ${WASM_DIR}: ${Object.keys(WASM_PACKAGES).length} .wasm files, ${(wasmBytes / 1e6).toFixed(2)} MB`);
   const bytes = files.reduce((n, f) => n + fs.statSync(f).size, 0);
-  console.log(`info ${path.relative(ROOT, out)}: ${files.length} files, ${(bytes / 1e6).toFixed(2)} MB; ${entryOuts.length} entries, ${pathOuts.length} path-loaded, ${chunkOuts.length} chunks, ${files.filter((f) => f.endsWith(".map")).length} maps`);
+  console.log(`info ${path.relative(ROOT, out)}: ${files.length} files, ${(bytes / 1e6).toFixed(2)} MB; ${entryOuts.length} entries, ${moduleOuts.length} modules, ${chunkOuts.length} chunks, ${files.filter((f) => f.endsWith(".map")).length} maps`);
 
   if (process.argv.includes("--test") && failed.length === 0) testBuiltTree();
 

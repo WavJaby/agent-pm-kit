@@ -50,9 +50,6 @@ export function pluginTools(root: string) {
   };
 }
 
-/** Runnable `uv run --no-project --quiet "<script>" [args]` command string for hook text shown to an agent on any platform (`--no-project` skips any project pyproject.toml). */
-export const uvRun = (script: string, args = ""): string => (args ? `uv run --no-project --quiet "${script}" ${args}` : `uv run --no-project --quiet "${script}"`);
-
 /** Runnable `node "<script>" [args]` command string for hook text shown to an agent on any platform. */
 export const nodeRun = (script: string, args = ""): string => (args ? `node "${script}" ${args}` : `node "${script}"`);
 

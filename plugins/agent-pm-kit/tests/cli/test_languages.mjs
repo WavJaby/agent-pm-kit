@@ -554,7 +554,7 @@ cases("languages", {
     const state = () => [".notes-index.json", ".notes-hashes.json"].map((n) => read(`proj/${NOTES}/${n}`));
     const before = state();
     copyPlugin(at("plugin"));
-    const [cmd, ...pre] = tool("notes", { root: at("plugin") });
+    const [cmd, ...pre] = tool("notes", at("plugin"));
     assert.ok((await exec(cmd, [...pre, "stale"], { cwd: "proj" })).out.includes("0 stale, 0 lost, 0 stranded")); // the whole copy works
     for (const [grammar, args] of [["java", ["stale"]], ["java", ["extract", "--write"]], ["typescript", ["stale"]]]) {
       const wasm = `plugin/vendor/tree-sitter/tree-sitter-${grammar}.wasm`, whole = fs.readFileSync(at(wasm));

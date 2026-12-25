@@ -121,7 +121,7 @@ test("nothing to read: exit 1; the missing log and the setup step on stderr; an 
   assert.equal(status(h, "--platform", "other").rc, 2);
 }));
 
-test("a T3 database this Node cannot read is named on stderr, only where Antigravity is asked for", { skip: process.env.AGENT_PM_KIT_TEST_IMPL === "py" && "Node's own limit" }, () => withHome((h) => {
+test("a T3 database this Node cannot read is named on stderr, only where Antigravity is asked for", () => withHome((h) => {
   h.write(".t3/userdata/statev2.sqlite", "");
   const without = { NODE_OPTIONS: `--import ${JSON.stringify(`data:text/javascript,${encodeURIComponent("process.getBuiltinModule = () => undefined;")}`)}` };
   assert.match(call(h, "quota_status", ["--platform", "antigravity"], without).err, /^antigravity: T3 usage not read: needs Node 22\.13 or newer/);

@@ -82,7 +82,7 @@ test("runChecks: races, limits concurrency, keeps registry order, and bounds det
     counted("self-b", undefined, "selftests"),
     counted("self-c", undefined, "selftests"),
   ];
-  const ctx = { root: ".", state: ".", cfg: ".", cwd: ".", uv: null, probePoll: false, since: null, signal: new AbortController().signal };
+  const ctx = { root: ".", state: ".", cfg: ".", cwd: ".", probePoll: false, since: null, signal: new AbortController().signal };
   const started = Date.now();
   const rows = await runChecks(checks, ctx);
   assert.ok(Date.now() - started < 2000);
@@ -116,7 +116,7 @@ test("doctor CLI: prereq fail in empty PATH, unknown check, and list checks", ()
   assert.equal(missing.rc, 1, missing.err);
   const result = JSON.parse(missing.out);
   assert.equal(result.checks[0].status, "fail");
-  for (const name of ["uv", "claude", "git", "node"]) assert.match(result.checks[0].reason, new RegExp(name));
+  for (const name of ["claude", "git", "node"]) assert.match(result.checks[0].reason, new RegExp(name));
 
   const unknown = run(ENTRY, ["--check", "no-such"]);
   assert.equal(unknown.rc, 2);
@@ -799,7 +799,7 @@ test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
   assert.equal(fail.fix.kind, "report");
 });
 
-test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () => withHome(({ run }) => {
+test("doctor CLI: setup checks under empty fixture home (real tools)", () => withHome(({ run }) => {
   const ids = ["migrations", "rules-claude", "rules-codex", "rules-antigravity", "hooks-antigravity", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
   const result = run(ENTRY, ["--check", ids.join(",")]);
   assert.equal(result.rc, 0, result.err);
@@ -819,20 +819,15 @@ test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () =
   assert.equal(byId.get("routing-offer").reason, "no offered models cached");
 }));
 
-test("doctor CLI: uv-dependent checks return not tested when uv is missing", () => withHome(({ home, run }) => {
+test("doctor CLI: the setup, link and routing checks need no program on PATH", () => withHome(({ home, run }) => {
   const emptyPath = path.join(home, "empty-path");
   fs.mkdirSync(emptyPath);
-  const result = run(ENTRY, ["--check", "rules-claude,config-links"], { extraEnv: { PATH: emptyPath } });
+  const result = run(ENTRY, ["--check", "rules-claude,config-links,routing-offer"], { extraEnv: { PATH: emptyPath } });
   assert.equal(result.rc, 0, result.err);
-  for (const row of JSON.parse(result.out).checks) {
-    assert.equal(row.status, "not tested", JSON.stringify(row));
-    assert.equal(row.reason, "uv not found", JSON.stringify(row));
-  }
-  const node = run(ENTRY, ["--check", "routing-offer"], { extraEnv: { PATH: emptyPath } });
-  assert.equal(JSON.parse(node.out).checks[0].status, "warn", node.out); // runs on Node: no uv needed
+  assert.deepEqual(JSON.parse(result.out).checks.map((row) => [row.id, row.status]).sort(), [["config-links", "pass"], ["routing-offer", "warn"], ["rules-claude", "warn"]]);
 }));
 
-test("doctor CLI: personal-store runs without uv: valid entries pass, a malformed one is named", () => withHome(({ home, run, write }) => {
+test("doctor CLI: personal-store: valid entries pass, a malformed one is named", () => withHome(({ home, run, write }) => {
   const emptyPath = path.join(home, "empty-path"), entry = (slug, name) => write(`.agent-pm-kit/personal/entries/${slug}.md`, `---\nname: ${name}\ndescription: d\ntype: user\n---\n\nfact\n`);
   fs.mkdirSync(emptyPath);
   const check = () => JSON.parse(run(ENTRY, ["--check", "personal-store"], { extraEnv: { PATH: emptyPath } }).out).checks[0];

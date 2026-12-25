@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { acquire, release } from "../lib/lockfile.ts";
 import { HARNESS_TABLE } from "../lib/worker-harness.ts";
-import { killProcessTree } from "../lib/run-tool.mjs";
+import { killProcessTree } from "../lib/run-tool-core.ts";
 import { PLUGIN, loadedMs, rows, withHome } from "./harness.mjs";
 
 const ENTRY = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "worker_run.mjs");
@@ -215,7 +215,7 @@ async function fixture(body) {
     ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "no-gitconfig"),
     CLAUDE_CODE_SESSION_ID: DISPATCH_SESSION, WORKER_RUN_CODEX: JSON.stringify([process.execPath, stub]),
     WORKER_RUN_AGY: JSON.stringify([process.execPath, agyStub]), WORKER_RUN_CLAUDE: JSON.stringify([process.execPath, claudeStub]),
-    WORKER_STUB_OUT: stubOut, PYTHONDONTWRITEBYTECODE: "1",
+    WORKER_STUB_OUT: stubOut,
     WORKER_STUB_HOLD: `setInterval(() => require("node:fs").existsSync(${JSON.stringify(keep)}) || process.exit(), ${POLL}); setTimeout(() => process.exit(), ${LIMIT * 2});`,
   };
   delete env.CLAUDE_CONFIG_DIR;

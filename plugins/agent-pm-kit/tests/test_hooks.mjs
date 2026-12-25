@@ -512,7 +512,7 @@ test("bootstrap: recorded Antigravity hooks nudge for a T3 instance lacking the 
 function fakeRoot(home) {
   const r = path.join(home, "fake-root");
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(r, rel)), { recursive: true }); fs.writeFileSync(path.join(r, rel), text); };
-  for (const f of ["run-tool.mjs", "run-tool-core.ts", "plugin-root.ts", "paths.ts"]) put(`lib/${f}`, fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", f)));
+  for (const f of ["run-tool-core.ts", "plugin-root.ts", "paths.ts"]) put(`lib/${f}`, fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", f)));
   put(".claude-plugin/plugin.json", "{}");
   put("lib/statusline.mjs", 'import fs from "node:fs";\nprocess.stdout.write("SL " + process.argv.slice(2).join(",") + " " + fs.readFileSync(0, "utf8"));\nprocess.exit(3);\n');
   put("skills/delegation-orchestrator/scripts/quota_sample.mjs", 'console.log("SM " + process.argv.slice(2).join(","));\n');
@@ -540,12 +540,12 @@ test("launch: runs table entries from the pointed root, exit code passed through
 test("launch: a weekly job installed before an update runs the new version's route", () => withHome(({ home, state, run, write }) => {
   const old = path.join(home, "old-root"), launch = write(`.${NAME}/launch.mjs`, 'console.log("old launcher " + process.argv.slice(2).join(" "));\n');
   write(`.${NAME}/root`, old);
-  write(`.${NAME}/tools.json`, { node: process.execPath, uv: path.join(home, "uv") });
+  write(`.${NAME}/tools.json`, { node: process.execPath });
   const job = [launch, JOBS.weekly.args]; // what each rendered job file runs
   assert.equal(run(...job).out, "old launcher route refresh\n");
   run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
   assert.equal(fs.readFileSync(path.join(state, "root"), "utf8"), PLUGIN);
-  const r = run(...job, { extraEnv: { PATH: home, LOCALAPPDATA: home } }); // no agy, no uv, no Python
+  const r = run(...job, { extraEnv: { PATH: home, LOCALAPPDATA: home } }); // no agy
   assert.deepEqual([r.rc, r.out, r.err], [0, "offer refresh skipped: agy not found\nbenchmark refresh skipped: no benchmark download\n", ""]);
 }));
 
@@ -573,17 +573,6 @@ test("launch: pointer missing or stale -> one-line fix; statusline still prints 
     const sl = run(launch, ["statusline"], { input: { model: { display_name: "Opus" } } });
     assert.deepEqual([sl.rc, sl.out], [0, "Opus\n"]);
   }
-}));
-
-test("run-tool: uv recorded in tools.json wins while that file exists; a stale record falls back to PATH, as _paths.tool does", () => withHome(({ home, write }) => {
-  const argvOut = () => JSON.parse(spawnSync(process.execPath, ["--input-type=module", "-e", `import { toolArgv } from ${JSON.stringify(new URL("../lib/run-tool.mjs", import.meta.url).href)}; console.log(JSON.stringify(toolArgv("s.py", ["a"])));`],
-    { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8" }).stdout);
-  assert.deepEqual(argvOut(), ["uv", "run", "--no-project", "--quiet", "s.py", "a"]); // no record: PATH
-  const real = write("bin/uv", "stand-in for uv\n"); // the recorded file exists
-  write(`.${NAME}/tools.json`, { claude: "c", node: "n", uv: real });
-  assert.equal(argvOut()[0], real);
-  fs.rmSync(real); // reinstalled or moved: the record is stale
-  assert.deepEqual(argvOut(), ["uv", "run", "--no-project", "--quiet", "s.py", "a"]);
 }));
 
 /** Keys that occur twice in one JSON object: JSON.parse keeps the last one silently. -> repeated key names. */

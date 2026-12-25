@@ -10,7 +10,7 @@ import { generate } from "./project-rules.ts";
 import { replyLanguageOf } from "./options.ts";
 import { isDeepStrictEqual } from "node:util";
 import { cmdArgv, findExecutable } from "./which.ts";
-import { runBounded, toolArgv } from "./run-tool-core.ts";
+import { runBounded } from "./run-tool-core.ts";
 import { configCommand, harnessStatus, type HarnessName } from "./worker-harness.ts";
 import { inventory } from "./worktree-set.ts";
 
@@ -20,7 +20,7 @@ export type Status = "pass" | "warn" | "fail" | "not tested";
 export type Group = "base" | "rules" | "links" | "jobs" | "quota" | "routing" | "store" | "conflicts" | "selftests";
 export type Fix = { kind: "offer" | "report"; action: string; owner: string };
 export type Outcome = { status: Status; reason?: string; detail?: unknown; fix?: Fix; reportLines?: readonly string[] };
-export type Ctx = { root: string; state: string; cfg: string; cwd: string; uv: string | null; probePoll: boolean; since: string | null; signal: AbortSignal };
+export type Ctx = { root: string; state: string; cfg: string; cwd: string; probePoll: boolean; since: string | null; signal: AbortSignal };
 export type Check = { id: string; group: Group; cost: "ro" | "poll" | "slow"; timeoutMs: number; symptoms: readonly Tag[]; fix: Fix; run(ctx: Ctx): Promise<Outcome> };
 
 const VERSION_TIMEOUT_MS = 30_000;
@@ -45,7 +45,7 @@ export type Result = { version: string; started: string; seconds: number; host: 
 
 const prereqFix: Fix = {
   kind: "report",
-  action: "Install missing prerequisites: uv https://docs.astral.sh/uv/, Node 22+ https://nodejs.org, git https://git-scm.com, Claude Code https://code.claude.com/docs/en/setup",
+  action: "Install missing prerequisites: Node 22+ https://nodejs.org, git https://git-scm.com, Claude Code https://code.claude.com/docs/en/setup",
   owner: "user",
 };
 const validateFix: Fix = { kind: "report", action: "/plugin -> agent-pm-kit -> update, then restart Claude Code", owner: "agent-pm-kit" };
@@ -90,10 +90,6 @@ function nodeCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []
   return ["node", q(script), ...args].join(" ");
 }
 
-function needsUv(run: (ctx: Ctx) => Promise<Outcome>): (ctx: Ctx) => Promise<Outcome> {
-  return (ctx) => ctx.uv ? run(ctx) : Promise.resolve({ status: "not tested", reason: "uv not found" });
-}
-
 function parseJson(stdout: string): { ok: true; value: unknown } | { ok: false; outcome: Outcome } {
   try {
     return { ok: true, value: JSON.parse(stdout) };
@@ -118,7 +114,7 @@ function readJsonFile(file: string): Record<string, unknown> | null {
   }
 }
 
-const VERSIONED_TOOLS = ["uv", "claude", "git", "node"] as const;
+const VERSIONED_TOOLS = ["claude", "git", "node"] as const;
 type VersionedTool = (typeof VERSIONED_TOOLS)[number];
 type ToolVersion = { version: string; warning: string | null; found: boolean; shim: boolean };
 
@@ -143,18 +139,16 @@ async function commandVersion(exe: string | null, shim: string | null, args: str
 
 async function runPrereq(ctx: Ctx): Promise<Outcome> {
   const tools: Record<VersionedTool, { exe: string | null; shim: string | null }> = {
-    uv: { exe: ctx.uv, shim: null },
     claude: findExecutable("claude"),
     git: findExecutable("git"),
     node: findExecutable("node"),
   };
-  const [uv, claude, git, node] = await Promise.all([
-    commandVersion(tools.uv.exe, tools.uv.shim, ["--version"], ctx),
+  const [claude, git, node] = await Promise.all([
     commandVersion(tools.claude.exe, tools.claude.shim, ["--version"], ctx),
     commandVersion(tools.git.exe, tools.git.shim, ["--version"], ctx),
     commandVersion(tools.node.exe, tools.node.shim, ["--version"], ctx),
   ]);
-  const versions: Record<VersionedTool, ToolVersion> = { uv, claude, git, node };
+  const versions: Record<VersionedTool, ToolVersion> = { claude, git, node };
   const missing = VERSIONED_TOOLS.filter((name) => !versions[name].found);
   const warnings = VERSIONED_TOOLS.filter((name) => versions[name].warning).map((name) => `${name}: ${versions[name].warning}`);
   if (claude.shim) warnings.push("claude.cmd shim");
@@ -165,18 +159,6 @@ async function runPrereq(ctx: Ctx): Promise<Outcome> {
   if (node.found && nodeMajor === null) warnings.push("node: version unavailable");
   if (nodeMajor !== null && nodeMajor < NODE_MIN) missing.push("node");
 
-  let python = "missing";
-  if (ctx.uv) {
-    const found = await runBounded([ctx.uv, "python", "find"], { timeoutMs: VERSION_TIMEOUT_MS, signal: ctx.signal });
-    const executable = found.status === 0 && !found.timedOut ? lines(found.stdout)[0] ?? "" : "";
-    if (executable) {
-      const py = await runBounded([executable, "--version"], { timeoutMs: VERSION_TIMEOUT_MS, signal: ctx.signal });
-      python = lastLine(`${py.stdout}\n${py.stderr}`) || "missing";
-      if (py.timedOut || py.status !== 0 || python === "missing") warnings.push("python: version unavailable");
-    }
-  }
-  if (python === "missing") warnings.push("python not found");
-
   const osName = `${os.type()} ${os.release()} (${os.machine()})`;
   const versionText = (value: ToolVersion) => value.version === "missing" ? "missing" : value.version;
   const detail = {
@@ -184,10 +166,8 @@ async function runPrereq(ctx: Ctx): Promise<Outcome> {
     node: `v${process.versions.node}`,
     nodeProcess: { executable: process.execPath, version: process.versions.node },
     pathNode: versionText(node),
-    uv: versionText(uv),
     claude: `${versionText(claude)}${claude.shim ? " (claude.cmd)" : ""}`,
     git: versionText(git),
-    python: python === "missing" ? "missing" : python.replace(/^Python\s+/i, ""),
     warnings,
   };
   if (missing.length) return { status: "fail", reason: `missing: ${[...new Set(missing)].join(", ")}${warnings.length ? `; ${warnings.join("; ")}` : ""}`, detail };
@@ -318,7 +298,6 @@ type SelftestSpec = { label: string; id: string; script?: string; args?: string[
 
 const SHIPPED_SELFTESTS: SelftestSpec[] = [
   { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.mjs", args: ["--selftest"] },
-  { label: "test_parity", id: "test-parity", script: "tests/test_parity.py" },
   { label: "node tests", id: "node-tests", nodeTests: true },
 ];
 
@@ -331,7 +310,6 @@ function selftestCheck(spec: SelftestSpec): Check {
     symptoms: [],
     fix: SELFTEST_FIX,
     run: async (ctx) => {
-      if (!ctx.uv && !spec.script?.endsWith(".mjs")) return { status: "not tested", reason: "uv not found" };
       let argv: string[];
       if (spec.fakePath) argv = [process.execPath, spec.fakePath];
       else if (spec.nodeTests) {
@@ -340,10 +318,7 @@ function selftestCheck(spec: SelftestSpec): Check {
         try { tests = fs.readdirSync(testDir).filter((file) => file.endsWith(".mjs") && file !== "harness.mjs").sort().map((file) => path.join(testDir, file)); } catch { }
         if (!tests.length) return { status: "not tested", reason: "no shipped tests" };
         argv = [process.execPath, "--test", ...tests];
-      } else {
-        const script = path.join(ctx.root, spec.script!);
-        argv = script.endsWith(".mjs") ? [process.execPath, script, ...(spec.args ?? [])] : toolArgv(script, spec.args ?? []);
-      }
+      } else argv = [process.execPath, path.join(ctx.root, spec.script!), ...(spec.args ?? [])];
       const result = await runBounded(argv, { cwd: os.tmpdir(), timeoutMs: SELFTEST_TIMEOUT_MS, signal: ctx.signal });
       const rc: number | "timeout" | "error" = result.timedOut ? "timeout" : result.status ?? "error";
       const outLines = lines(result.stdout);
@@ -418,11 +393,11 @@ export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, 
   return { status: "pass", reason: "all core rules imported", detail: { coreRows: rows.filter((row) => !row?.module).length } };
 }
 
-const runRulesClaude = needsUv(async (ctx) => {
+async function runRulesClaude(ctx: Ctx): Promise<Outcome> {
   const setupRecord = readJsonFile(path.join(ctx.state, "setup.json"));
   const result = await runBounded(setupArgv(ctx.root, ["compare", "--config-dir", ctx.cfg]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesClaude(result, setupRecord, ctx);
-});
+}
 
 export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
   if (out.status !== 0 || out.timedOut) return failOutput(out);
@@ -464,10 +439,10 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
   return { status: "pass", reason: "Codex rules up to date", detail: { homes: homes.length } };
 }
 
-const runRulesCodex = needsUv(async (ctx) => {
+async function runRulesCodex(ctx: Ctx): Promise<Outcome> {
   const result = await runBounded(setupArgv(ctx.root, ["compare", "--platform", "codex"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesCodex(result, ctx);
-});
+}
 
 // Codex hook key labels (codex-rs hooks/src/lib.rs hook_event_key_label) for the events setup installs.
 const CODEX_EVENT_SNAKE: Record<string, string> = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PreCompact: "pre_compact", Stop: "stop" };
@@ -611,10 +586,10 @@ export function classifyRulesAntigravity(out: RunOutput, ctx?: FixCtx): Outcome 
   return { status: "pass", reason: "Antigravity rules up to date", detail: { files: files.filter((row) => row?.status === "ours").length } };
 }
 
-const runRulesAntigravity = needsUv(async (ctx) => {
+async function runRulesAntigravity(ctx: Ctx): Promise<Outcome> {
   const result = await runBounded(setupArgv(ctx.root, ["compare", "--platform", "antigravity"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesAntigravity(result, ctx);
-});
+}
 
 export type AntigravityHome = { home: string; hooks: Record<string, unknown> | null };
 
@@ -696,7 +671,7 @@ export function classifyConfigLinks(out: RunOutput, hasManifest: boolean, ctx?: 
   return { status: "warn", reason: parts.join("; "), detail: { unlinked: unlinked.slice(0, 10), excluded: excluded.slice(0, 5) }, fix };
 }
 
-const runConfigLinks = needsUv(async (ctx) => {
+async function runConfigLinks(ctx: Ctx): Promise<Outcome> {
   const manifest = readJsonFile(path.join(ctx.state, "config-links.json"));
   const hasManifest = typeof manifest?.primary === "string" && manifest.primary.length > 0;
   const args = ["links", "plan"];
@@ -709,7 +684,7 @@ const runConfigLinks = needsUv(async (ctx) => {
   }
   const result = await runBounded(setupArgv(ctx.root, args), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyConfigLinks(result, hasManifest, ctx);
-});
+}
 
 /** keepalive is offered only with T3 Code: without setup.json `t3: true` its absence is the user's choice, not a fault. */
 export function classifyScheduledJobs(out: RunOutput, setupRecord: Record<string, unknown> | null, ctx?: FixCtx): Outcome {

@@ -52,13 +52,13 @@ export function at(home) {
     },
     record: () => h.json(`${STATE}/setup.json`),
     /** Runs setup; asserts the exit code. -> its JSON, else its text (a refusal speaks on stderr). */
-    async run(args, { rc = 0, env = {}, root, impl } = {}) {
-      const r = await h.spawn(args, { env, root, impl });
+    async run(args, { rc = 0, env = {}, root } = {}) {
+      const r = await h.spawn(args, { env, root });
       assert.equal(r.rc, rc, `setup ${args.join(" ")}: ${r.err.slice(-600)}${r.out.slice(-300)}`);
       try { return JSON.parse(r.out); } catch { return r.out || r.err; }
     },
-    spawn(args, { env = {}, root, impl } = {}) {
-      const [cmd, ...pre] = tool("setup", { ...(root ? { root } : {}), impl });
+    spawn(args, { env = {}, root } = {}) {
+      const [cmd, ...pre] = tool("setup", root);
       const full = { ...process.env };
       for (const k of AMBIENT) delete full[k];
       Object.assign(full, { HOME: home, USERPROFILE: home }, env);

@@ -62,7 +62,7 @@ async function withFakes(body) {
       child.stderr.setEncoding("utf8").on("data", (d) => { err += d; });
       child.on("error", reject).on("close", (rc) => resolve({ rc, out, err, lines: out.split(/\r?\n/).filter(Boolean), errors: err.split(/\r?\n/).filter(Boolean) }));
     });
-    const call = (name, args, fake, impl) => start([...tool(name, { impl: impl ?? process.env.AGENT_PM_KIT_TEST_IMPL }), ...args], fake);
+    const call = (name, args, fake) => start([...tool(name), ...args], fake);
     /** run() of a sampler with a short bound: the only way to its timeout without waiting the real one out. */
     const bounded = (platform, boundS, fake) => start([process.execPath, "--input-type=module", "-e", `import { run } from ${JSON.stringify(pathToFileURL(lib(`quota/sample-${platform}.ts`)).href)}; process.exitCode = await run(["--write"], { boundS: ${boundS} });`], fake);
     const rows = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : null);
@@ -168,7 +168,7 @@ cases("codex sampler", {
 
   "the reported plan: a change shows in quota_status, accounts.json wins": async (h) => {
     const plan = async (planType) => {
-      assert.equal((await h.call("quota_codex_sample", ["--write"], { reply: reply({ ...SNAP, planType }) }, "mjs")).rc, 0);
+      assert.equal((await h.call("quota_codex_sample", ["--write"], { reply: reply({ ...SNAP, planType }) })).rc, 0);
       const r = await h.call("quota_status", ["--platform", "codex", "--json"]);
       assert.equal(r.rc, 0, r.err);
       return JSON.parse(r.out).map((a) => [a.acct, a.plan]);
@@ -181,7 +181,7 @@ cases("codex sampler", {
 
   "--help and a wrong option": async (h) => {
     for (const [name, purpose] of [["quota_codex_sample", "Appends one Codex quota reading to the usage log as a codex row."], ["quota_antigravity_sample", "Appends Antigravity quota readings to the usage log, one row per bucket."]]) {
-      const help = await h.call(name, ["--help"], {}, "mjs"), wrong = await h.call(name, ["--nope"], {}, "mjs");
+      const help = await h.call(name, ["--help"], {}), wrong = await h.call(name, ["--nope"], {});
       assert.ok(help.rc === 0 && help.lines.includes(purpose) && help.lines.includes("Default: dry-run"), help.out);
       assert.deepEqual([wrong.rc, wrong.out], [2, ""]);
     }

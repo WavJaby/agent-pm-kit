@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The one way node starts a tool. Python: `uv run`, so PEP 723 headers carry each tool's dependencies. No fallback runner: setup checks uv. TypeScript: runInWorker, a bounded call in this process.
-// uv = <state>/tools.json "uv" while that file exists (scheduled jobs start with a minimal PATH), else PATH lookup: same rule as scripts/_paths.tool().
+// Bounded runs: a program with its process tree (runBounded, runToFiles), a plugin module in a worker thread of this process (runInWorker).
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -8,25 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { stateRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 export type BoundedOptions = { cwd?: string | undefined; timeoutMs?: number | undefined; env?: NodeJS.ProcessEnv | undefined; signal?: AbortSignal | undefined; windowsVerbatimArguments?: boolean | undefined };
 export type BoundedResult = { status: number | null; stdout: string; stderr: string; timedOut: boolean; error: string | null };
 /** throw = the function threw or rejected, is not exported, or returned what cannot be cloned; crash = the thread did not start or ended without an answer; timeout = past the bound. */
 export type WorkerResult<T> = { ok: true; value: T } | { ok: false; failure: "timeout" | "crash" | "throw"; error: string };
-
-/** Stored path while it is a file (a reinstall or a moved uv leaves a stale record), else "uv" for PATH. */
-export function uv(): string {
-  try {
-    const u = JSON.parse(fs.readFileSync(path.join(stateRoot(), "tools.json"), "utf8")).uv;
-    if (typeof u === "string" && u && fs.statSync(u).isFile()) return u;
-  } catch { }
-  return "uv";
-}
-
-/** argv for one tool run; callers that need several tools at once spawn these themselves (async). */
-export const toolArgv = (script: string, args: readonly string[] = []): [string, ...string[]] => [uv(), "run", "--no-project", "--quiet", script, ...args];
 
 /** POSIX: process groups of root and its live descendants, this process's own left out. A descendant that is itself a bounded runner starts its children in groups of their own. */
 function groupsUnder(root: number): number[] {

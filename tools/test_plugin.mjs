@@ -1,8 +1,7 @@
 // Run the source suite or, with --built, the hook and CLI suites against .build/plugin.
-// usage: node tools/test_plugin.mjs [--built | --source-only] [--impl py|mjs] [test files]
+// usage: node tools/test_plugin.mjs [--built | --source-only] [test files]
 // --source-only: the source suite without the files the built suite also runs (ci_local.ts, beside a --built run).
 // Whole suites run one at a time per OS user (run_limits.ts); named files start at once.
-// --impl forces the implementation tests/tool.mjs picks; name the ported tools' test files with it, since a tool that lacks the forced one fails.
 // Default: mutating
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,7 +15,7 @@ import { joinTurn, limitLoad, takeTurn } from "./run_limits.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TESTS = "plugins/agent-pm-kit/tests";
-// Hook fixtures launch uv and Git under real hook deadlines. Parent suites can also run concurrently in local CI.
+// Hook fixtures launch Node and Git under real hook deadlines. Parent suites can also run concurrently in local CI.
 const CONCURRENT_FILES = "2";
 // Hook and CLI subprocesses use the artifact. Module imports and fixtures come from the checkout.
 const builtSuites = [
@@ -39,18 +38,13 @@ function artifactFiles() {
 }
 
 async function main() {
-  const { values: { built, impl, "source-only": sourceOnly }, positionals } = parseArgs({ options: { built: { type: "boolean", default: false }, "source-only": { type: "boolean", default: false }, impl: { type: "string" } }, allowPositionals: true });
-  if (impl !== undefined && !["py", "mjs"].includes(impl)) throw new Error(`--impl ${impl}: py or mjs`);
+  const { values: { built, "source-only": sourceOnly }, positionals } = parseArgs({ options: { built: { type: "boolean", default: false }, "source-only": { type: "boolean", default: false } }, allowPositionals: true });
   if (sourceOnly && (built || positionals.length)) throw new Error("--source-only takes neither --built nor test files");
   limitLoad();
   if (!positionals.length) takeTurn(ROOT);
   const before = built ? artifactFiles() : null;
   const env = { ...process.env }; // after limitLoad and takeTurn: both add to it
-  if (built) {
-    env.AGENT_PM_KIT_TEST_ROOT = ARTIFACT;
-    env.PYTHONDONTWRITEBYTECODE = "1";
-  }
-  if (impl) env.AGENT_PM_KIT_TEST_IMPL = impl;
+  if (built) env.AGENT_PM_KIT_TEST_ROOT = ARTIFACT;
   const files = positionals.length ? positionals : suites()[built ? "built" : sourceOnly ? "sourceOnly" : "source"];
   const runner = spawn(process.execPath, ["--test", "--test-concurrency", CONCURRENT_FILES, ...files], {
     cwd: ROOT,
