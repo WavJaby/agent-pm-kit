@@ -6,11 +6,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { acctKey } from "../../lib/account-core.ts";
 import { withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
 const ST = ".agent-pm-kit", T = Date.UTC(2026, 0, 10, 20) / 1000, STEP = 1800, N = 24;
-const A = "aaaa00000001", B = "bbbb00000002", U = "eeee00000005"; // A and B one plan, U unknown
+const A = "aaaa00000001", B = "bbbb00000002", U = "eeee00000005", IDS = [A, B, U]; // A and B one plan, U unknown
 const jsonl = (rows) => rows.map((r) => `${JSON.stringify(r)}\n`).join("");
 const near = (got, want, what) => assert.ok(Math.abs(got - want) <= 1e-9 * Math.max(1, Math.abs(want)), `${what}: ${got} vs ${want}`);
 
@@ -26,7 +27,7 @@ const spent = (i) => 5 * (1 + (i % 4)); // 5, 10, 15, 20
 const opus = (t, id, usd) => ({ type: "assistant", timestamp: new Date(t * 1000).toISOString(), requestId: `r${id}`, message: { id, model: "claude-opus-5-5", usage: { output_tokens: usd * 50_000 } } });
 const TASKS = ["small", "middle", null, "large"]; // tasks of A's first intervals: $5, $10, (the manager's $15), $20
 
-function fixture(h) {
+function fixture(h, [A, B, U] = IDS) {
   const rows = [], acct = [];
   for (const [ac, w5, w7] of [[A, 0.5, 0.05], [B, 0.5, 0.05], [U, 2, 0.2]]) {
     const main = [];
@@ -63,6 +64,24 @@ test("plain: a fit per account, one per plan, an unknown plan alone; --until and
   ]);
   const early = call(h, "--until", String(T + 12 * STEP), "--week"); // 12 intervals: under fit.min_intervals, so no account of its own
   assert.deepEqual(fits(early.lines), [[`== pooled plan max5x (${A}, ${B}): 24 intervals`, line("0.050", "20.00", 2000)], [`== unknown plan, not pooled: acct ${U}: 12 intervals`, line("0.200", "5.00", 500)]]);
+}));
+
+test("plain: without a recorded plan the tier the CLI stored decides: the same tier shares a fit, another tier does not", () => withHome((h) => {
+  const [one, two, three] = [["one", 5], ["two", 5], ["three", 20]].map(([name, x]) =>
+    acctKey(h.write(`.claude-${name}/.claude.json`, JSON.stringify({ oauthAccount: { accountUuid: `uuid-${name}`, organizationType: "claude_max", organizationRateLimitTier: `default_claude_max_${x}x` } }))));
+  fixture(h, [one, two, three]);
+  h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: {} }));
+  const r = call(h);
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(r.lines.filter((l) => /^== (pooled|unknown)/.test(l)), [`== pooled plan max20x (${three}): 24 intervals`, `== pooled plan max5x (${one}, ${two}): 48 intervals`]);
+}));
+
+test("plain: one reading makes no interval, and its plan's line says no fit", () => withHome((h) => {
+  fixture(h);
+  h.write(`${ST}/usage-log.jsonl`, jsonl([{ t: T, acct: A, used5: 1, reset5: T + 90 * STEP, used7: 1, reset: T + 300 * STEP }]));
+  const r = call(h);
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(r.lines.slice(-2), [`== pooled plan max5x (${A}): 0 intervals`, "no fit: 0 usable intervals"]);
 }));
 
 test("--by-task: $ and estimates per plan, kind, plan share; the rest is untagged", () => withHome((h) => {
