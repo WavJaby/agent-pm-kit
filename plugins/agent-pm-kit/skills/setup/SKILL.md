@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # agent-pm-kit setup
 
-Every file change goes through the tool below (backs up first, changes only its own `rules/agent-pm-kit` link or the listed settings keys, never writes CLAUDE.md, idempotent). Talk to the user in the reply language the language hook names; none named: the language the user writes in. Ask with AskUserQuestion, one question per decision; never decide a choice the steps give to the user.
+Every file change goes through the tool below (backs up first, changes only its own `rules/agent-pm-kit` link or the listed settings keys, writes CLAUDE.md and the other platforms' instruction files only to cut sections the user chose in step 4b or as older pm-kit text, idempotent). Talk to the user in the reply language the language hook names; none named: the language the user writes in. Ask with AskUserQuestion, one question per decision; never decide a choice the steps give to the user.
 
 **Every step follows [references/update-protocol.md](references/update-protocol.md)**: existing content is the user's, reported with a proposed action; only the user's choice is written.
 
@@ -63,9 +63,7 @@ Then run `T apply --choice import|skip --modules a,b --keep c,d` (`--modules ""`
 
 ### Antigravity and Codex
 
-`T own-rules scan` (read-only) lists every section of the Manager's own global instruction files on all platforms, with duplicates, same-title differences and platform / model signals.
-
-Then the same for each other platform, `P` = `antigravity` (`~/.gemini`) or `codex` (every Codex home: `CODEX_HOME`, `~/.codex`, `~/.codex-*` with `config.toml` or `auth.json`). `T compare --platform P` -> `{"present": false}`: skip it silently. Otherwise:
+The same for each other platform, `P` = `antigravity` (`~/.gemini`) or `codex` (every Codex home: `CODEX_HOME`, `~/.codex`, `~/.codex-*` with `config.toml` or `auth.json`). `T compare --platform P` -> `{"present": false}`: skip it silently. Otherwise:
 
 1. `older_pm_kit` rows: sections of the user's own files the platform loads (Antigravity `GEMINI.md`/`AGENTS.md`, Codex `AGENTS.md`, e.g. written by a personal rule-sync) under a pm-kit heading. `match: same` = pm-kit text (origin `older pm-kit`); `match: differs` carries `user_text` + `rule_text`: classify origin and relation as in step 3. Show them; propose `drop` for `older pm-kit`. `apply` refuses while a `same` row is present (rules would load twice).
 2. On a yes: `T backup --platform P` (tell the dir and `T restore <dir>`), then `T drop-old --platform P [--sections <title>,..]` (`same` rows always, `differs` rows only when named). No: answer skip for P.
@@ -87,11 +85,31 @@ Every `apply ... --choice import` (any platform) creates the personal store `~/.
 
 Codex only, after its import: Codex's sandbox writes only inside the workspace and `[sandbox_workspace_write] writable_roots` of each home's `config.toml`. Ask: "Let Codex write your personal store (`~/.agent-pm-kit/personal`)? No: a Codex session reads it but cannot save a fact." Run `T apply --platform codex --choice import --writable-root personal=yes|no` (no removes only what setup added; any retired state-notes entry setup added earlier is removed automatically). `writable_roots.conflicts` (rc 1): `writable_roots` is not a one-line list; show the path and the `detail`, the user edits it by hand. `T remove --platform codex` removes setup's entries; `T remove` removes the Claude junctions. Neither deletes the store.
 
+## 4b. Own rules
+
+The user's own global instruction files on every account and platform, not only this session's: a rule that holds everywhere gets one source, `~/.agent-pm-kit/rules/`, which setup delivers to all of them. The session-start nudge "Own rules: ..." points here.
+
+1. Run `T own-rules scan` (read-only): one row per section, `state` `new` | `changed` | `answered`. No `new` or `changed` row: say nothing. `answered` rows are not shown again.
+2. Propose one answer per row, with one reason. `signals` are facts, not verdicts; read the text:
+   - `shared` (PM and workers), `pm`, `worker`: holds on every platform, a coding style included -> moves to that dir. A move changes who loads it: a section of a global file loads for PM and workers today, so `shared` unless the user wants one role only.
+   - `platform`: names a tool, skill or path only that platform has, or sits in a `<config>/rules/` file with `paths:` frontmatter (it loads for those files only).
+   - `model`: names a model or corrects one model's habit.
+   - `contradicts`: a `rivals` row says otherwise.
+   - `stays`: doubtful, or it holds a relative `@import` (the path would break).
+3. Show one table: section, files (a row and its `twins` are one line), proposed answer, reason; for `rivals` both texts in full. A heading without text of its own is no row: name the sections under it together. Ask per line (AskUserQuestion, 4 per call), the proposal first; for `rivals` ask which text wins, or both stay.
+4. Write the answers to a temporary JSON file: `{"<key>": {"sha": "<the row's sha>", "answer": "<answer>", "slug": "<file name, a-z 0-9 ->"}}`. `slug` goes with a move only; sections with one slug become one file. Name every key the user answered for, each twin too: a section not named is never cut, and a twin left behind loads twice. The text that lost to a rival: same answer, `"from": "<the winner's key>"` instead of `slug`.
+5. Run `T own-rules apply --answers FILE` (dry run) and show `moves`: `to`, `cut`, and `also_in` = sections that repeat or contradict a moved one and stay. On the user's yes add `--write`: it backs up every file it edits, moves the sections, updates Codex and Antigravity, records every answer. A refusal (rc 1) wrote nothing and names the cause, e.g. rules not imported where the section loads now: such a section can only stay. `agy_bytes` = what Antigravity loads from the shared rules in total; report it, no limit is enforced.
+6. Tell the user `backup`, and the undo: `T restore <backup>`, then `T sync`. A file left empty stays.
+
 ## 5. Settings snippets
 
 Run `T settings --keys permissions,attribution`. Arrays get missing items appended, absent keys set; the JSON lists `added` and `conflicts`. A key a rule module owns (`attribution` <- module `commits`) is merged only while that module is on: off -> listed in `skipped`, and a value setup wrote there earlier is reverted where unchanged (`off_reverted`); say so in one line. Per conflict show `current` and `snippet`, with the origin of `current` (`older pm-kit` when setup.json `settings` records that setup wrote it, else `user's own`); for each the user wants replaced run `T settings --keys permissions,attribution --take <path>[,<path>]`. The snippets: deny rules for git commands that skip hooks or signing; empty commit/PR attribution (with module `commits`); allow rule `Bash(node *agent-pm-kit*/tools/config.mjs*)` so the PM's config tool runs are not stopped by auto mode's classifier (it matches only that tool).
 
 Codex present: ask whether to add the same git deny list there; on a yes `T settings --platform codex` writes `<codex home>/rules/agent-pm-kit.rules` (`prefix_rule(..., decision="forbidden")` per deny entry; `execpolicy` shows `codex execpolicy check`'s verdict, `forbidden` = verified). Antigravity has no counterpart.
+
+### Auto-compact window
+
+Run `T auto-compact` (read-only): per Claude config dir the auto-compact windows its settings.json sets, in thousand tokens, beside the PM's context bands `bands_k` `[scope, land, stop]`. `model: null` = `autoCompactWindow`, for every model without its own entry in `modelSettings`; `auto` = none set, Claude Code picks. Show dir, model, window, stop band. Every `below` empty: change nothing, ask nothing. A family in `below` compacts before the PM reaches its stop band, so the land and stop reminders never come: ask whether to raise it. On a yes the user types, in a session of that config dir on that model, `/autocompact auto` (400K on current 1M models), or `/autocompact <window_k>k` when `window_k` is above 400; setup does not write the key.
 
 ## 6. Config dirs of several accounts
 

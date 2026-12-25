@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { candidates } from "./account-core.ts";
 import { readJson } from "./config.ts";
 import { counted, manifestOf, type ModuleManifest } from "./modules.ts";
 import { NAME, stateRoot } from "./paths.ts";
@@ -146,6 +147,8 @@ export function pickKeep(names: readonly string[] | null, mods: readonly string[
 }
 export const saveKeep = (keep: string[]): void => updateRecord(({ keep: _, ...rec }) => ({ ...rec, ...(keep.length ? { keep } : {}) }));
 
+/** Stem of every rule the kit has, module chosen or not, in any audience. */
+export const kitStems = (): string[] => installedNames(Object.keys(manifest())).map((n) => n.split("/").at(-1)!);
 const stems = (rules: readonly string[]): string[] => rules.filter((n) => n.startsWith("shared/")).map((n) => n.slice("shared/".length));
 /** Stems of the person's own files in <state>/rules/shared: under no kit name, chosen or not. */
 export function ownShared(): string[] {
@@ -198,7 +201,7 @@ export function compare(cfg: string): Json[] {
     rec = record(),
     installed = list(rec.installed),
     keep = list(rec.keep);
-  const linked = linkStatus(cfg, "rules").status === "ours"; // pm/ and worker/ come from the role-rules hook while the shared/ link is ours
+  const linked = rulesLinked(cfg); // pm/ and worker/ come from the role-rules hook while the shared/ link is ours
   const imported = new Set([...linkedRules(cfg, "rules").map((n) => `shared/${n}`), ...(linked ? names.filter((n) => !n.startsWith("shared/")) : [])]);
   const rows: Json[] = allSources().flatMap(({ rule, file, module }) =>
     sections(readText(file)).flatMap(({ title, body }) => {
@@ -264,8 +267,16 @@ function linkStatus(cfg: string, kind: Kind): { status: LinkStatus; target: stri
   if (!present(p)) return { status: "absent", target };
   return { status: target === null ? "real" : reaches(p, linkDir(kind)) ? "ours" : "foreign", target };
 }
+/** Every shared rule file loads in this config dir. */
+export const rulesLinked = (cfg: string): boolean => linkStatus(cfg, "rules").status === "ours";
 const linkedRules = (cfg: string, kind: Kind): string[] => (linkStatus(cfg, kind).status === "ours" ? mdFiles(linkPath(cfg, kind)).map((f) => path.basename(f, ".md")) : []);
 
+/** Every Claude config dir: the discovered ones, then the config-links group's. */
+export function configDirs(): string[] {
+  const links = readJson(path.join(stateRoot(), "config-links.json"));
+  const dirs = [...candidates().map((c) => c.dir), links.primary, ...list(links.mirrors)].filter((d) => typeof d === "string");
+  return [...new Map(dirs.toReversed().map((d) => [canon(d), d])).values()].toReversed();
+}
 /** cfg, then the other dirs of its config-links group: they share CLAUDE.md by hard link but not rules/, so each gets the link. */
 export function linkGroup(cfg: string): string[] {
   const m = readJson(path.join(stateRoot(), "config-links.json")),
@@ -331,7 +342,7 @@ export function unlink(cfg: string, kind: Kind): { removed: string[]; kept: Json
 
 // ---- apply (Claude) and sync
 
-const OTHER_STEPS = ["installed", "settings", "t3", "antigravity", "platforms"]; // records that outlive a rules choice
+const OTHER_STEPS = ["installed", "own_rules", "settings", "t3", "antigravity", "platforms"]; // records that outlive a rules choice
 /** Installs and records the set, then links it (import) or takes our links away (skip). modules, keep null = as recorded. */
 export function applyClaude(cfg: string, choice: "import" | "skip", modules: readonly string[] | null, keepNames: readonly string[] | null): Json {
   const mods = modules === null ? recordedModules() : pickModules(modules),

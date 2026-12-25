@@ -4,12 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 import { dumps } from "./config-tool.ts";
-import { isDict } from "./config.ts";
+import { effective, forFamily, isDict } from "./config.ts";
 import { moduleOn } from "./modules.ts";
 import { stateRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { Refusal, canon, readBytes, readText, record, updateRecord, writeIfChanged, type Json } from "./setup-files.ts";
-import { manifest } from "./setup-rules.ts";
+import { family } from "./quota/parse.ts";
+import { configDirs, manifest } from "./setup-rules.ts";
 
 type Op = { path: string[] } & ({ op: "set"; value: unknown } | { op: "append"; item: unknown } | { op: "take"; was: unknown; now: unknown });
 type Report = { added: string[]; taken: Json[]; conflicts: Json[]; ops: Op[] };
@@ -110,4 +111,29 @@ export function revertSettings(cfg: string, only?: readonly string[]): { reverte
     return Object.keys(settings).length ? { ...bare, settings } : bare;
   });
   return out;
+}
+
+// ---- auto-compact window against the PM's context bands
+
+// Claude Code compacts this many tokens before the window: 400K -> about 367K, 1M -> about 967K (code.claude.com/docs/en/model-config, "Compaction near 400K on a 1M model", read 2026-12-25).
+const COMPACTS_BEFORE_K = 33;
+/** Per config dir the windows its settings.json sets, thousand tokens: model null = the top-level autoCompactWindow, which counts for each model without its own. below = the families that compact before their stop band {family: {stop_k, window_k: the smallest window that reaches it}}; empty = nothing to change. No window or "auto" = Claude Code's own choice, never below here. Read-only. */
+export function autoCompact(): Json {
+  const bands: Json = effective("delegation-orchestrator")["context.bands_k"];
+  const below = (window: unknown, families: readonly string[]): Json =>
+    Object.fromEntries(
+      families.flatMap((f) => {
+        const stop: unknown = forFamily(bands, f)?.[2];
+        return typeof window === "number" && typeof stop === "number" && window / 1000 - COMPACTS_BEFORE_K < stop ? [[f, { stop_k: stop, window_k: stop + COMPACTS_BEFORE_K }]] : [];
+      }),
+    );
+  const row = (model: string | null, window: unknown, families: readonly string[]): Json => ({ model, window_k: typeof window === "number" ? window / 1000 : "auto", below: below(window, families) });
+  return {
+    bands_k: bands,
+    dirs: configDirs().map((dir) => {
+      const s = read(dir),
+        own = Object.entries<any>(isDict(s.modelSettings) ? s.modelSettings : {}).filter(([, m]) => m?.autoCompactWindow !== undefined);
+      return { dir, windows: [row(null, s.autoCompactWindow, Object.keys(bands)), ...own.map(([model, m]) => row(model, m.autoCompactWindow, [family(model) ?? "default"]))] };
+    }),
+  };
 }

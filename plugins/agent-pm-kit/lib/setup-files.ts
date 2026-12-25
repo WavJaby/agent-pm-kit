@@ -136,24 +136,13 @@ export const failWrite = (p: string): void => {
 };
 
 export type Plan = readonly (readonly [file: string, data: Buffer | string | null])[];
-/** Writes the plan (null = delete), then verifies it; a failure puts every file back, removes the directories made, and throws. -> files changed. */
-export function writeSet(plan: Plan): string[] {
-  const prev = plan.map(([p]) => [p, readBytes(p)] as const),
-    made: string[] = [],
-    changed: string[] = [];
-  for (const [p] of plan) for (let d = path.dirname(p); !isDir(d) && !made.includes(d); d = path.dirname(d)) made.push(d);
+/** Runs body; when it throws, every named file is as before, the directories made for them are gone, and the error goes on. For a step of several write sets: the inner ones undo only themselves. */
+export function allOrNothing<T>(files: readonly string[], body: () => T): T {
+  const prev = files.map((p) => [p, readBytes(p)] as const),
+    made: string[] = [];
+  for (const p of files) for (let d = path.dirname(p); !isDir(d) && !made.includes(d); d = path.dirname(d)) made.push(d);
   try {
-    for (const [p, data] of plan) {
-      if (failing.has(canon(p))) throw new Error(`${p}: --fail-write`);
-      if (data !== null) {
-        if (writeIfChanged(p, data)) changed.push(p);
-      } else if (present(p)) {
-        fs.unlinkSync(p);
-        changed.push(p);
-      }
-    }
-    const bad = plan.filter(([p, data]) => !same(readBytes(p), data === null ? null : Buffer.from(data as string))).map(([p]) => p);
-    if (bad.length) throw new Error(`verify failed: ${bad.join(", ")}`);
+    return body();
   } catch (e) {
     const back = (p: string, was: Buffer | null) => () => {
       if (was !== null) writeIfChanged(p, was);
@@ -179,7 +168,27 @@ export function writeSet(plan: Plan): string[] {
     }
     throw e;
   }
-  return changed;
+}
+/** Writes the plan (null = delete), then verifies it; a failure puts every file back and throws. -> files changed. */
+export function writeSet(plan: Plan): string[] {
+  return allOrNothing(
+    plan.map(([p]) => p),
+    () => {
+      const changed: string[] = [];
+      for (const [p, data] of plan) {
+        if (failing.has(canon(p))) throw new Error(`${p}: --fail-write`);
+        if (data !== null) {
+          if (writeIfChanged(p, data)) changed.push(p);
+        } else if (present(p)) {
+          fs.unlinkSync(p);
+          changed.push(p);
+        }
+      }
+      const bad = plan.filter(([p, data]) => !same(readBytes(p), data === null ? null : Buffer.from(data as string))).map(([p]) => p);
+      if (bad.length) throw new Error(`verify failed: ${bad.join(", ")}`);
+      return changed;
+    },
+  );
 }
 
 // ---- backup / restore
@@ -251,7 +260,9 @@ export function restore(dir: string, m: Json): Record<string, string> {
                 fs.unlinkSync(to);
                 return "removed";
               }
-              putBack(from, to);
+              if (m.kind === "files" && (stat(to)?.nlink ?? 0) > 1)
+                writeIfChanged(to, fs.readFileSync(from)); // its other names keep the file
+              else putBack(from, to);
               return "restored";
             },
           ] as const,
@@ -261,7 +272,7 @@ export function restore(dir: string, m: Json): Record<string, string> {
 
 // ---- JSON files of <state>
 
-const recordFile = (): string => path.join(stateRoot(), "setup.json");
+export const recordFile = (): string => path.join(stateRoot(), "setup.json");
 export const record = (): Json => readJson(recordFile());
 const save = (file: string, doc: Json): void => {
   writeSet([[file, `${JSON.stringify(doc, null, 1)}\n`]]);
@@ -290,9 +301,11 @@ export function spans(lines: readonly string[]): Span[] {
   let title = "",
     head: number | null = null,
     start = 0,
-    fence = false;
+    fence = "";
   lines.forEach((line, i) => {
-    if (line.trimStart().startsWith("```")) fence = !fence;
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (mark && !fence) fence = mark[1]!;
+    else if (mark && mark[1]!.startsWith(fence) && !mark[2]!.trim()) fence = ""; // closes: same character, at least as long, nothing after
     const m = fence ? null : /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
     if (!m) return;
     out.push({ title, head, start, end: i });
@@ -305,6 +318,15 @@ export function sections(text: string): { title: string; body: string[] }[] {
   return spans(lines)
     .map(({ title, start, end }) => ({ title, body: lines.slice(start, end) }))
     .filter(({ title, body }) => title || body.some((l) => l.trim()));
+}
+/** The file without the named line ranges; every other byte stays (BOM, line ends), but the blank line before a cut that reaches the end goes with it. */
+export function cutLines(file: string, cuts: readonly { start: number; end: number }[]): Buffer {
+  const raw = readBytes(file)!.toString("utf8"),
+    bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const lines = raw.slice(bom.length).split(/(?<=\n)/),
+    kept = lines.filter((_, i) => !cuts.some((c) => i >= c.start && i < c.end));
+  if (cuts.some((c) => c.end >= lines.length) && !kept.at(-1)?.trim()) kept.pop();
+  return Buffer.from(bom + kept.join(""));
 }
 /** A line as compared: spacing, list marker and case do not count. */
 export const norm = (line: string): string =>

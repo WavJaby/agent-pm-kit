@@ -10,6 +10,30 @@ import { cases, dirLink, exists, normal, samePlace, STATE } from "../setup_home.
 
 const CFG = ".claude/settings.json";
 
+// Shipped stop bands: opus and default 333, fable 365. Claude Code compacts 33K before the window.
+cases("auto-compact", {
+  "unset, above and below the stop band, per config dir and model; nothing written": async (h) => {
+    h.write(CFG, "{}");
+    for (const d of ["above", "below"]) h.write(`.claude-${d}/.claude.json`, "{}");
+    h.write(".claude-above/settings.json", { autoCompactWindow: 398_000, modelSettings: { "claude-opus-5-5": { autoCompactWindow: "auto" }, "claude-sonnet-5-5": { effortLevel: "high" } } });
+    h.write(".claude-below/settings.json", { autoCompactWindow: 380_000, modelSettings: { "claude-opus-5-5": { autoCompactWindow: 200_000 } } });
+    const before = h.tree(),
+      { dirs } = await h.run(["auto-compact"]);
+    assert.deepEqual(h.tree(), before);
+    assert.deepEqual(Object.fromEntries(dirs.map((d) => [path.basename(d.dir), d.windows])), {
+      ".claude": [{ model: null, window_k: "auto", below: {} }],
+      ".claude-above": [
+        { model: null, window_k: 398, below: {} },
+        { model: "claude-opus-5-5", window_k: "auto", below: {} },
+      ],
+      ".claude-below": [
+        { model: null, window_k: 380, below: { fable: { stop_k: 365, window_k: 398 } } },
+        { model: "claude-opus-5-5", window_k: 200, below: { opus: { stop_k: 333, window_k: 366 } } },
+      ],
+    });
+  },
+});
+
 cases("settings", {
   // attribution belongs to the module commits: the key follows it, every other key stays
   "a module's key: skipped while off, merged while on, setup's own value reverted when switched off": async (h) => {
