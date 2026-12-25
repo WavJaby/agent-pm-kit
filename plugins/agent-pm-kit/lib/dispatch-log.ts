@@ -133,7 +133,7 @@ export function modelReminder(p: HookEvent): string {
   const toolInput = p.tool?.input as { model?: unknown; target?: { model?: unknown } } | undefined;
   if (!input || (p.tool?.kind === "dispatch-native" ? toolInput?.model : toolInput?.target?.model)) return "";
   const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`; // Agent: the response's resolvedModel
-  return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`${uvRun(TOOLS.routePy, `rank ${input.kind}`)}\`).${ran}`;
+  return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`${nodeRun(TOOLS.routeMjs, `rank ${input.kind}`)}\`).${ran}`;
 }
 
 /** PM note for a routed brief whose explicit Role: does not fit its Kind:. */

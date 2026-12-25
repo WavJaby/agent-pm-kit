@@ -12,6 +12,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap), the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
 
 ### Changed
+- Routing runs on Node: `route.py` is replaced by `route.mjs`, and the launcher, hooks, doctor and skills call it. The weekly refresh job no longer needs `uv`, and an installed job keeps working after the update. The option `--state` is gone.
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
 - The released `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command). The other machine needs node 22 or newer and no Python.
 - `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.

@@ -104,7 +104,7 @@ const onWindows = {
   },
 };
 
-/** Routing log of the home and the row shapes route.py writes. */
+/** Routing log of the home and the row shapes route.mjs writes. */
 const LOG = ".agent-pm-kit/routing/log.jsonl";
 const HAIKU = { model: "haiku", effort: "max", harness: "claude-code", budget: "aaa" };
 const OPUS = { model: "opus", effort: "low", harness: "claude-code", budget: "aaa" };
@@ -492,8 +492,8 @@ cases("docs_state", {
       ...["alpha", "beta", "gamma", "delta"].map((task, i) => attempt(i + 1, task, four)), attempt(1, "alpha", closed), outcome(5, "alpha", HAIKU, "done", closed)]));
     for (const task of ["alpha", "stray"]) r.put(`.agent-pm-kit/state-notes/${path.resolve(four.project).replace(/[^A-Za-z0-9]/g, "-")}/${task}.md`, "x");
     const out = await Promise.all(names.map(async (n) => starting(await show(r, n), "routing")));
-    assert.deepEqual(out, [["routing 2 open attempt(s), this project; oldest: alpha, beta (route.py audit)"],
-      ["routing 4 open attempt(s), this project; oldest: alpha, beta, gamma (route.py audit)", "routing 1 leftover state note(s): stray (no outcome); remove those no continuation will read: route.py note --remove stray"], []]);
+    assert.deepEqual(out, [["routing 2 open attempt(s), this project; oldest: alpha, beta (route.mjs audit)"],
+      ["routing 4 open attempt(s), this project; oldest: alpha, beta, gamma (route.mjs audit)", "routing 1 leftover state note(s): stray (no outcome); remove those no continuation will read: route.mjs note --remove stray"], []]);
   },
 
   "--clean --session: this session's ended attempts and commit-less hand-backs block until resolved, or while a later-started dispatch of the same task runs": async (r) => {
@@ -502,7 +502,7 @@ cases("docs_state", {
     const key = { project: await projectKey(r, "proj") };
     const at = (hour) => `2026-12-10T${hour}:00.000Z`;
     const [route, ledger, want] = [[], [OPTIN], {}];
-    const ATTEMPT = "open routing attempts: 1 (route.py audit)";
+    const ATTEMPT = "open routing attempts: 1 (route.mjs audit)";
     const handBack = (id) => `implementer hand-back ${id} has no commit row for ${NODE}`;
     const worker = (id, session, task, hour, more) => ledger.push({ t: "dispatch", id, ts: at(hour), role: "implementer", nodes: [NODE], session, ...(task && { task }), ...more });
     /** One session: its worker `<name>-1` of task <name> with an open attempt ended at 01:00; other = what else runs. */
@@ -560,7 +560,7 @@ cases("docs_state", {
     const outcomes = [["land-a", "done", key.project]];
     assert.deepEqual(await land("S1", feat), [[], []]);
     assert.deepEqual(await land("S1", base), [["x land-a routing closed: done"], outcomes]);
-    assert.deepEqual(starting(await show(r, "proj"), "routing"), ["routing 3 open attempt(s), this project; oldest: land-run, land-b, land-c (route.py audit)"]);
+    assert.deepEqual(starting(await show(r, "proj"), "routing"), ["routing 3 open attempt(s), this project; oldest: land-run, land-b, land-c (route.mjs audit)"]);
     assert.deepEqual(await land("S1", base), [[], outcomes]);
     assert.deepEqual(await land("S2", second), [["land-b", "land-c"].map((t) => `! ${t} routing: several open tasks: record done or fail --cause`), outcomes]);
   },
