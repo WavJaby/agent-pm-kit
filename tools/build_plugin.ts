@@ -247,10 +247,10 @@ async function main(): Promise<number> {
   const pathOuts = PATH_LOADED.map((e) => rel(path.join(out, e)));
   const chunkOuts = outputs.filter((k) => /\/chunks\/[^/]+\.mjs$/.test(k));
 
-  // B1.3 / B1.10: every hooks.json, launcher, CLI and path-loaded entry produced; the bundle's code names no node_modules path (source maps name their sources and are never loaded).
+  // B1.3 / B1.10: every hooks.json, launcher, CLI and path-loaded entry produced; the bundle's code names no node_modules path (the bare directory name is a word: the tool inventory skips it; source maps name their sources and are never loaded).
   const missing = [...entries, ...PATH_LOADED, ...modules.map((m) => m.replace(/\.ts$/, ".mjs"))].filter((e) => !exists(path.join(out, e)));
   verdict(`entries produced (${entries.length} + ${PATH_LOADED.length} path-loaded)`, missing.length === 0, listed(missing));
-  const nm = [...outputs, ...pathOuts].filter((k) => k.endsWith(".mjs") && withoutPackageHeaders(fs.readFileSync(path.join(ROOT, k), "utf8")).includes("node_modules"));
+  const nm = [...outputs, ...pathOuts].filter((k) => k.endsWith(".mjs") && /node_modules[\\/]/.test(withoutPackageHeaders(fs.readFileSync(path.join(ROOT, k), "utf8"))));
   verdict("no node_modules path in bundle code", nm.length === 0, listed(nm));
 
   // B1.11: no module imports a command-line entry; metafile = every bundled input of the graph.

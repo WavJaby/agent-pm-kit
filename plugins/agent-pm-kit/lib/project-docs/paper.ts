@@ -174,6 +174,8 @@ function writeSource(source: string, members: readonly Member[]): void {
     }
     fs.rmSync(source, { recursive: true, force: true });
     fs.renameSync(part, source);
+  } catch (e) {
+    throw new Refusal(`the e-print cannot be stored: ${(e as Error).message}`);
   } finally {
     fs.rmSync(part, { recursive: true, force: true });
   }

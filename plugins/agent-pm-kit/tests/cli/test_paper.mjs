@@ -91,6 +91,7 @@ cases("paper", {
       assert.match(c.err, pattern, name);
       refused(c, pattern);
     }
+    refused(await get(r, gzipSync(tar(member("a", "x"), member("a/b.tex", "x"))), ["2606.22417", "--force"]), /cannot be stored/); // fails half-way through the writes
     refused(await get(r, "%PDF-1.7 ...", ["2606.22417", "--force"]), /published no LaTeX source/);
     refused(await get(r, "<html>", ["2606.22417", "--force"]), /neither a tar archive nor/);
     refused(await get(r, gzipSync(Buffer.from([1, 0, 2])), ["2606.22417", "--force"]), /neither a tar archive nor/);
