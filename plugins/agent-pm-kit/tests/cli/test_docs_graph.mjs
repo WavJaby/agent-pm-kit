@@ -147,6 +147,14 @@ cases("docs_graph", {
     assert.deepEqual(stale, ["`pkg/intake.py#helpe`: symbol not found; did you mean helper", "outline pkg/intake.py:", "L1-3 helper", "L6-8 main", "L11-19 Box", "L14-16 Box.run", "L18-19 Box.size", "L22-24 Other", "L23-24 Other.run"]);
   },
 
+  "outline: overloads with varargs and members of a type with arguments stand under their type": async (r) => {
+    await seed(r, { "src/K.java": "class K {\n    void run() {}\n    void run(int a, String... rest) {}\n    class In { void g() {} }\n}\n",
+      "src/f.rs": "pub struct Foo<T>(T);\nimpl Foo<u32> {\n    pub fn new() {}\n}\nimpl Foo<u64> {\n    pub fn new() {}\n}\nimpl Default for Foo<u8> {\n    fn default() -> Self { todo!() }\n}\n" });
+    const names = async (file) => (await around(r, `${file}#nope`)).filter((l) => /^L\d/.test(l)).map((l) => l.replace(/^\S+ /, ""));
+    assert.deepEqual(await names("src/K.java"), ["K", "K.run()", "K.run(int,String...)", "K.In", "K.In.g"]);
+    assert.deepEqual(await names("src/f.rs"), ["Foo", "Foo<u32>.new", "Foo<u64>.new", "Foo<Default>.default"]);
+  },
+
   "symbol intake over the cap: a class reads per member, a function in parts, callees that do not fit are named": async (r) => {
     const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
     await seed(r, {

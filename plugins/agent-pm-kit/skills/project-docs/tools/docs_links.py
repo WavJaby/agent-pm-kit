@@ -157,6 +157,22 @@ def removed(code: Path, names: set[str]) -> dict[str, dict]:
     return found
 
 
+GROUP = re.compile(r"<[^<>]*>|\([^()]*\)|\[[^\[\]]*\]")  # generic arguments, parameters, a cfg or redeclaration tag
+
+
+def owner(key: str) -> str:
+    """What a symbol key's member name sits in: the part before its last dot outside brackets (`K.run(int,String...)` -> `K`, `Foo<u32>.new` -> `Foo<u32>`); "" at top level."""
+    depth, cut = 0, 0
+    for i, c in enumerate(key):
+        if c in "(<[":
+            depth += 1
+        elif c in ")]" or (c == ">" and key[i - 1] != "-"):  # `->` closes nothing
+            depth -= 1
+        elif c == "." and depth == 0:
+            cut = i
+    return key[:cut]
+
+
 class Symbols:
     """Symbols per cited file, parsed once, through the hidden-notes language backends (`_lang`): the one parse that citation states and docs_graph's intake share."""
 
@@ -208,8 +224,12 @@ class Symbols:
             return []
 
         def shown(name: str) -> bool:
-            parent = name.rpartition(".")[0]
-            return parent == "" or (parent in known and known[parent].kind == "class")
+            parent = owner(name)
+            if parent == "":
+                return True
+            while parent not in known and (bare := GROUP.sub("", parent)) != parent:  # `Foo<u32>`, `Foo<Display>`: the type itself is keyed bare
+                parent = bare
+            return parent in known and known[parent].kind == "class"
 
         return sorted((s for k, s in known.items() if shown(k)), key=lambda s: s.lineno)
 

@@ -126,6 +126,27 @@ cases("docs tools", {
     refused(await r.run("docs_readme", "proj", "no/such/dir"), "is not a directory under docs/");
   },
 
+  "docs_readme: a directory with nothing to list gets an empty block, and drift reports a row left there; a README without markers is reported": async (r) => {
+    const row = "| Document | Kind | What it is for |\n| --- | --- | --- |\n| [`gone.md`](gone.md) | plan | left |\n";
+    const stale = doc("kind: index\none_line: t", `Before.\n<!-- index:begin -->\n${row}<!-- index:end -->\nAfter.\n`);
+    await corpus(r, { "plan/t/README.md": stale, "plan/u/README.md": doc("kind: index\none_line: u", MARKER), "plan/v/README.md": doc("kind: index\none_line: v") });
+    has((await r.run("docs_drift", "proj", "--only", "generated-stale")).all, "=== generated-stale: 1 ===", "plan/t/README.md: index block stale");
+    const dry = await r.ok("docs_readme", "proj");
+    has(dry, "0 row(s)", "1 README(s) to regenerate.", ".agent/plan/v/README.md: no index markers");
+    assert.equal(r.read(`${A}/plan/t/README.md`), stale);
+    await r.ok("docs_readme", "proj", "--write");
+    assert.equal(r.read(`${A}/plan/t/README.md`), stale.replace(row, ""));
+    has((await r.run("docs_drift", "proj", "--only", "generated-stale")).all, "=== generated-stale: 0 ===");
+  },
+
+  "docs_readme: ids sort by number; a child without frontmatter shows its gap; under `migration: incremental` an older layout is marked legacy": async (r) => {
+    const old = doc("kind: plan\none_line: old layout");
+    await corpus(r, { ".project-docs": "migration: incremental\n", "report/README.md": doc("one_line: r", MARKER), "report/R10.md": doc("one_line: ten"), "report/R2.md": doc("one_line: two"), "report/bare.md": "# bare\n", "report/R3.md": old });
+    await r.ok("docs_readme", "proj", "--write");
+    has(r.read(`${A}/report/README.md`), "| [`R2.md`](R2.md) | unscheduled-finding | two |\n| [`R3.md`](R3.md) legacy | unscheduled-finding | old layout |\n| [`R10.md`](R10.md) | unscheduled-finding | ten |\n"
+      + "| [`bare.md`](bare.md) legacy | unscheduled-finding | **no frontmatter** |\n<!-- index:end -->");
+  },
+
   "docs_frontmatter: fields merge, null deletes, a bad entry is refused alone; line endings stay": async (r) => {
     const m3 = doc("kind: plan\none_line: three", "# m3\n");
     await corpus(r, {
@@ -335,6 +356,25 @@ cases("docs tools", {
     refused(await r.run("docs_move", "proj", ".agent/plan/v/other.md;.agent/plan/x.md"), "two arguments");
   },
 
+  "docs_move: a failed rename undoes the whole move; a rename whose old name several files share is refused until its bare mentions were read; the last document out leaves an empty listing": async (r) => {
+    const files = { "plan/t/README.md": doc("kind: index\none_line: t", MARKER), "plan/t/a.md": doc("kind: plan\none_line: a"), "plan/u/a.md": doc("kind: plan\none_line: other a"), "plan/top.md": "See [a](t/a.md), [b](w/b.md), `a.md`.\n", "plan/w/b.md": "# b\n",
+      ".ledger.jsonl": jsonl([{ t: "commit", node: ".agent/plan/t/a.md#S1" }]), ".project-docs": "./docs/.agent/plan/t/ me # mine\nmigration-drain: off\n" };
+    await corpus(r, files);
+    const same = () => { for (const [rel, text] of Object.entries(files)) assert.equal(r.read(`${A}/${rel}`), text, rel); };
+    // The second pair moves a directory into itself, which every system refuses once the first is done.
+    refused(await r.run("docs_move", "proj", "--write", ".agent/plan/t/a.md:.agent/plan/new/deep/a.md", ".agent/plan/w:.agent/plan/w/in/w"), "moving docs/.agent/plan/w -> docs/.agent/plan/w/in/w failed", "nothing changed");
+    same();
+    assert.ok(!r.exists(`${A}/plan/new`) && !r.exists(`${A}/plan/w/in`));
+    refused(await r.run("docs_move", "proj", "--write", ".agent/plan/t/a.md", ".agent/plan/t/z.md"), "`a.md` names 2 files here", "plan/top.md");
+    same();
+    await r.ok("docs_readme", "proj", "--write");
+    has(await r.ok("docs_move", "proj", "--write", "--allow-basename-change", ".agent/plan/t/a.md", ".agent/plan/v/z.md"), "docs/.agent/plan/t/README.md: index regenerated");
+    assert.equal(r.read(`${A}/plan/t/README.md`), files["plan/t/README.md"]);
+    has(r.read(`${A}/plan/top.md`), "[a](v/z.md)");
+    await r.ok("docs_move", "proj", "--write", ".agent/plan/t", ".agent/plan/x");
+    assert.equal(r.read(`${A}/.project-docs`), "./docs/.agent/plan/x/ me # mine\nmigration-drain: off\n");
+  },
+
   "docs_move: --copied-from respells the paths of a copied row for its new document; its own, docs-relative and unknown ones stay": async (r) => {
     const row = (other, t) => `- follow-up: see \`${other}\` and [t](${t}); \`.agent/plan/t/README.md\` stays; \`nowhere/x.md\` names nothing\n`;
     const r1 = (copied) => doc("one_line: copied row", `## R1 copied\n\nOwn link [up](../plan/v/README.md).\n${copied}`);
@@ -418,6 +458,21 @@ cases("docs tools", {
     assert.deepEqual([r.read(`${A}/plan/t/win.md`), r.read(`${A}/plan/t/unix.md`)], [crlf(renamed), renamed]);
     await renumber("unix.md", "S3", "--prefix");
     has(r.read(`${A}/plan/t/unix.md`), "\n## S3 -- S2 b\n");
+  },
+
+  "docs_renumber: an unclassified mention in the owning file refuses the write; --ref follows the heading, --keep stays; a used id, a line without an id and other files' tokens": async (r) => {
+    const text = "## S1 a\n\n## S1 b\n\nS1 first, S1-2 and S10 are others.\nS1 second.\n";
+    await corpus(r, { "plan/t/x.md": text, "plan/t/near.md": "x.md S1 here.\n", "plan/far.md": "S1 elsewhere.\n" });
+    const run = (...args) => r.run("docs_renumber", "proj", ".agent/plan/t/x.md:3:S2", ...args);
+    const open = await run("--write", "--ref", ".agent/plan/t/x.md:5");
+    assert.equal(open.rc, 1, open.all);
+    has(open.out, "docs/.agent/plan/t/near.md:1", "names the owning document", "another namespace, untouched", "2 mention(s) in an owning file are unclassified");
+    assert.equal(r.read(`${A}/plan/t/x.md`), text);
+    passed(await run("--write", "--ref", ".agent/plan/t/x.md:5", "--ref", ".agent/plan/t/near.md:1", "--keep", ".agent/plan/t/x.md:*"));
+    assert.equal(r.read(`${A}/plan/t/x.md`), "## S1 a\n\n## S2 b\n\nS2 first, S1-2 and S10 are others.\nS1 second.\n");
+    assert.deepEqual([r.read(`${A}/plan/t/near.md`), r.read(`${A}/plan/far.md`)], ["x.md S2 here.\n", "S1 elsewhere.\n"]);
+    refused(await r.run("docs_renumber", "proj", ".agent/plan/t/x.md:1:S2"), "already uses `S2`");
+    refused(await r.run("docs_renumber", "proj", ".agent/plan/t/x.md:5:S9"), "is not a heading carrying a section id");
   },
 
   "docs_state: resolve clears one dispatch's line by id or unique suffix, once; an ambiguous suffix writes nothing; close takes a suffix; after opt-in a resolve must name a manager request": async (r) => {
