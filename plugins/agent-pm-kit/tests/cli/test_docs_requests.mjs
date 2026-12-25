@@ -32,7 +32,7 @@ const seed = async (r, ...rows) => {
 const rec = (r, payload, own) => {
   for (const k of Object.keys(payload.msgs ?? {})) if (/^[\w-]{8}\.00000001$/.test(k)) r.say(k.slice(0, 8));
   const [cmd, ...pre] = tool("docs_state");
-  return r.exec(cmd, [...pre, "rec"], { cwd: "proj", input: JSON.stringify(payload), extraEnv: own ? { CLAUDE_CODE_SESSION_ID: own } : {} });
+  return r.exec(cmd, [...pre, "rec"], { cwd: "proj", input: JSON.stringify(payload), extraEnv: { PYTHONIOENCODING: "cp1252:replace", ...(own && { CLAUDE_CODE_SESSION_ID: own }) } }); // piped stdin of a Windows host whose code page is not UTF-8
 };
 /** As rec, exit 0 required -> its output lines. */
 const recorded = async (r, payload, own) => {

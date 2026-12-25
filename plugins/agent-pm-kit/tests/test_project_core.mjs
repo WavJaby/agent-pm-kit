@@ -286,10 +286,15 @@ describe("git transport", () => {
     assert.match(gone.fallback, /did not start/);
   });
 
-  test("an idle shell does not keep the process alive", () => {
-    const code = `import { openGit } from ${JSON.stringify(pathToFileURL(path.join(SOURCE_PLUGIN, "lib", "project-docs", "project.ts")).href)};
-      const t = openGit(() => ["sh", "-c", 'exec "$@"', "x"]); console.log((await t.runner("//wsl.localhost/D/r")).name);`;
-    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: loadedMs(10) });
-    assert.deepEqual([r.status, r.stdout], [0, "wsl:D\n"], r.stderr);
-  });
+  for (const [what, shell, name] of [
+    ["an idle shell does not keep the process alive", 'exec "$@"', "wsl:D"],
+    ["a shell that ended while its output is still open keeps the process until the reason is read", "(sleep 1; echo no such distro; sleep 1) & exit 3", "host"],
+  ]) {
+    test(what, () => {
+      const code = `import { openGit } from ${JSON.stringify(pathToFileURL(path.join(SOURCE_PLUGIN, "lib", "project-docs", "project.ts")).href)};
+        const t = openGit(() => ["sh", "-c", ${JSON.stringify(shell)}, "x"]); console.log((await t.runner("//wsl.localhost/D/r")).name);`;
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: loadedMs(10) });
+      assert.deepEqual([r.status, r.stdout], [0, `${name}\n`], r.stderr);
+    });
+  }
 });

@@ -338,7 +338,7 @@ export class Coprocess {
   /** Ends the loop; -> its exit code. */
   close(): Promise<number> {
     this.#child.stdin.end();
-    this.#child.ref();
+    for (const h of [this.#child, this.#child.stdin as Socket, this.#child.stdout as Socket]) h.ref(); // the pipes too: `close` follows them, and the child can be gone first
     return this.#exit;
   }
 
