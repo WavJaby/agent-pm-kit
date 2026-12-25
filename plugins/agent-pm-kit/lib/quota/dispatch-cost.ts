@@ -6,11 +6,11 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { NODES_SEP, NODES_LINE, parseBrief } from "../brief.ts";
 import { effective } from "../config.ts";
-import { transcriptOf } from "../context-usage.ts";
 import { docsPaths, projectRoot } from "../paths.ts";
 import { dispatchCalls, readResponses, type Response, type ToolUse } from "../platform/claude-responses.ts";
 import { firstPrompt } from "../platform/claude-transcript.ts";
 import { rolloutParser, rolloutSpend } from "../platform/codex-usage.ts";
+import { contextReaders } from "../platform/context.ts";
 import { PLATFORM_NAMES, type PlatformName } from "../platform/types.ts";
 import { readLedger, type LedgerRow } from "../project-docs/project.ts";
 import { attempts, dispatchCandidate, projectOf, readRows, type Attempt } from "../routing/log.ts";
@@ -156,7 +156,7 @@ export function analyze(file: string, brief: string, cfg: CostConfig = costConfi
 /** The PM's cost block of one worker, 1-4 lines. */
 export function costBlock(name: string, c: Cost): string {
   const t = c.total, share = (s: Stage): string => { const a = c.stages![s]; return a && t?.tok ? `${s} ${a.n}r ${ktok(a.tok)} ${((100 * a.tok) / t.tok).toFixed(0)}%` : `${s} -`; };
-  const head = `cost ${name} (${c.role}, ${c.model ?? "?"}, ${t?.n ?? "?"} resp, D ${ktok(t?.tok)}, ${t?.usd == null ? "$?" : `$${t.usd.toFixed(2)}`}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform})`}`;
+  const head = `cost ${name} (${c.role}, ${c.model ?? "?"}, ${t?.n ?? "?"} resp, D ${ktok(t?.tok)}, ${t?.usd == null ? "$?" : `$${t.usd.toFixed(2)}`}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform}${c.platform === "claude" ? ", no transcript here" : ""})`}`;
   return [head, c.top.length && `top: ${c.top.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`].filter(Boolean).join("\n");
 }
 
@@ -165,11 +165,11 @@ export function costBlock(name: string, c: Cost): string {
 /** Transcripts of a dispatch's worker. pm = the dispatching session's transcript: a native agent's lies beside it. A T3 or headless worker is found by the thread its session-acct row carries. */
 async function transcriptOfWorker(row: LedgerRow, pm: string | null): Promise<{ platform: PlatformName; file: string } | null> {
   if (row.tool === "Agent") {
-    const file = pm && path.join(pm.replace(/\.jsonl$/, ""), "subagents", `agent-${row.id}.jsonl`);
+    const file = pm && contextReaders.claude.agents!.file(pm, row.id);
     return file && fs.existsSync(file) ? { platform: "claude", file } : null;
   }
   const thread = row.thread || `thread:delegated-task:worker-run:${row.id}`, session = [...sessionThreads()].find(([, th]) => th === thread)?.[0];
-  if (session) for (const platform of PLATFORM_NAMES) { const file = await transcriptOf(platform, session); if (file) return { platform, file }; }
+  if (session) for (const platform of PLATFORM_NAMES) { const file = await contextReaders[platform].find(session); if (file) return { platform, file }; }
   return null;
 }
 
