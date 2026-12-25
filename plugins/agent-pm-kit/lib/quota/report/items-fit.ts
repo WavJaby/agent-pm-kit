@@ -35,7 +35,7 @@ export function fitTableItem(view: View, { texts }: Env): Item {
   if (e) return e;
   const row = (kind: string, m: string, w: Weight, { n, rms }: Fit, samples: Record<string, number>): Cell[] => {
     const [d, lo, hi] = perPct(w), fault = faultText(texts, w);
-    return [kind, modelLabel(p, m), d.toFixed(2), lo.toFixed(2), bound(hi), (100 * d).toFixed(0), w[0].toFixed(3), band(w[1], w[2]), n, (rms ?? 0).toFixed(2) + (fault ? t("sep") + fault : ""), samples[m] ?? 0];
+    return [kind, modelLabel(p, m), bound(d), bound(lo), bound(hi), d === Infinity ? bound(d) : (100 * d).toFixed(0), w[0].toFixed(3), band(w[1], w[2]), n, (rms ?? 0).toFixed(2) + (fault ? t("sep") + fault : ""), samples[m] ?? 0];
   };
   const all = (kind: string, f: Fit, samples: Record<string, number>): Cell[][] => Object.entries(f.res).map(([m, w]) => row(kind, m, w, f, samples)), { fable } = fits;
   const rows = BOTH.flatMap((q) => {

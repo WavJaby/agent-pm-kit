@@ -290,14 +290,14 @@ export function freeCheck(rows: readonly Sample[], recs: readonly UsageRecord[],
   return { n: ivs.length, used: n, cond, rms, w, rule: w && w[1] <= 0 && w[2] >= 0 ? "keep" : "exclude" };
 }
 
-/** Could the unpriced MTok be a fitted unknown, so that no interval is left out? clean: each priced model's weight from the intervals without unpriced responses, and how many hold it. why: reasons it cannot; empty = it could. */
+/** Could the unpriced MTok be a fitted unknown, so that no interval is left out? clean: each priced model's weight from the intervals without unpriced responses, and how many hold it. n: every interval, as in FreeCheck. why: reasons it cannot; empty = it could. */
 export type UnpricedCheck = { n: number; cond: number | null; rms: number | null; fit: Record<string, Weight>; clean: Record<string, { row: Weight; n: number }>; why: Reason[] };
 /** Required together: the columns are separately identified (cond), the unpriced weight is usable (band), no priced weight reaches 0 (neg), and each priced weight agrees with its clean measurement (differs), with enough samples for at least one (few). null without unpriced or without priced records. */
 export function unpricedCheck(rows: readonly Sample[], recs: readonly UsageRecord[], quota: QuotaKey, window: number, min: number, levels: Levels = new Map()): UnpricedCheck | null {
   const paid = priced(recs);
   if (!paid.length || !recs.some((r) => r.usd === null)) return null;
   const cut = (spend: Buckets): Interval[] => pooledNow(intervalsByAcct(rows, spend, { quota, window }).by, levels);
-  const cleanIvs = splitPriced(cut(spendBuckets(paid)), recs).kept, all = fit(cut(withColumn(recs, "unpriced", UNPRICED_COL))), { [UNPRICED_COL]: unknown, ...models } = all.res;
+  const cleanIvs = splitPriced(cut(spendBuckets(paid)), recs).kept, ivs = cut(withColumn(recs, "unpriced", UNPRICED_COL)), all = fit(ivs), { [UNPRICED_COL]: unknown, ...models } = all.res;
   const clean = Object.fromEntries(Object.entries(fit(cleanIvs).res).map(([m, row]) => [m, { row, n: holding(cleanIvs, [m])[m]! }])), why: Reason[] = [];
   if (!unknown || all.cond === null) why.push(["none"]);
   else {
@@ -309,7 +309,7 @@ export function unpricedCheck(rows: readonly Sample[], recs: readonly UsageRecor
     for (const [m, { row }] of compared) if (row[1] > models[m]![2] || models[m]![1] > row[2]) why.push(["differs", m, row[1], row[2], models[m]![1], models[m]![2]]);
     if (!compared.length) why.push(["few", Math.max(0, ...Object.values(clean).map((c) => c.n))]);
   }
-  return { n: all.n, cond: all.cond, rms: all.rms, fit: all.res, clean, why };
+  return { n: ivs.length, cond: all.cond, rms: all.rms, fit: all.res, clean, why };
 }
 
 export type PairRate = { pairs: number; rise: number; mtok: number };

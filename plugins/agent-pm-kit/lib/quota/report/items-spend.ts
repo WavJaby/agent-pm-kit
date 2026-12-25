@@ -107,11 +107,10 @@ export function sessionTableItem({ pool: { recs, sessions } }: View, { texts, to
   return ok(pooled("sess-table", table(list.th_psess, rows, { cls: "psess", summary: t("tbl", { n: rows.length }) })));
 }
 
-const NO_TASK = ""; // a Task: line is never empty
-/** By the Task: line of the worker's brief. */
+/** By the Task: line of the worker's brief; the caption names the share that has one. */
 export function tasksItem({ pool: { recs, sessions } }: View, { texts }: Env): Item {
-  const { t, list } = texts, taskOf = (file: string): string => sessions.get(file)!.task ?? NO_TASK, by = spendGroups(recs, (r) => taskOf(r.path)), tok = tokensIn(by), files = [...new Set(recs.map((r) => r.path))].map(taskOf);
-  if (![...by.keys()].some((k) => k !== NO_TASK)) return few("u_tagged");
-  const rows = ranked(by).map(([k, g]): Cell[] => [k || NONE, files.filter((f) => f === k).length, ...groupCells(texts, g, tok)]);
-  return ok(pooled("task", table(list.th_ptask, rows, { cls: "ptask", summary: t("ptask_open", { n: rows.length }) }) + muted(t("pt_cap", { a: tok ? (tok - (by.get(NO_TASK)?.tok ?? 0)) / tok : 0 }))));
+  const { t, list } = texts, taskOf = (file: string): string | null => sessions.get(file)!.task, by = spendGroups(recs, (r) => taskOf(r.path)), tok = sum(recs.map((r) => sum(r.tokens))), files = [...new Set(recs.map((r) => r.path))].map(taskOf);
+  if (!by.size) return few("u_tagged");
+  const rows = ranked(by).map(([k, g]): Cell[] => [k!, files.filter((f) => f === k).length, ...groupCells(texts, g, tok)]);
+  return ok(pooled("task", table(list.th_ptask, rows, { cls: "ptask", summary: t("ptask_open", { n: rows.length }) }) + muted(t("pt_cap", { a: tok ? tokensIn(by) / tok : 0 }))));
 }
