@@ -10,15 +10,15 @@ Rule in [SKILL.md](SKILL.md); this is the derivation. No official Anthropic guid
 
 ### Paper readers and figure text layers (2026-09-09)
 
-Three papers: the two readers failed in opposite directions (papers.md). Two papers: 24 of 31 figure PDFs carried their values as text, including the one chart whose values appear nowhere in that paper's prose. `paper.py` text-share cutoff: 0.96-1.10 for figures with a text layer, 0.0 without; the ambiguous band has never fired.
+Three papers: the two readers failed in opposite directions (papers.md). Two papers: 24 of 31 figure PDFs carried their values as text, including the one chart whose values appear nowhere in that paper's prose. `paper.mjs` text-share cutoff: 0.96-1.10 for figures with a text layer, 0.0 without; the ambiguous band has never fired.
 
 ### Why `status` borrows STALE's vocabulary
 
 `status` was a prose cell in a hand-written table before 2026-09-09, recovered by substring-matching a hardcoded word list; that check saw **45%** of rows, and the row named as the next step ("**P0, the next step**") was invisible to it. The four-value vocabulary (`live`/`stale`/`superseded`/`unknown`) is **borrowed, not invented**: STALE's CUPMem adjudicates every write into `{KEEP, STALE, REPLACE, UNKNOWN}` and measured **8.7% -> 68.0%** doing so.
 
-### Why `paper.py figures --extract` uses PyMuPDF, not `pdftotext`
+### Why `paper.mjs figures` uses the machine's PDF tools
 
-Tried `pdftotext -layout` first. It returned one diagram as interleaved single characters that read as unusable, while PyMuPDF ordered the same file correctly. A second extractor is a second answer to "what does this figure say," so `figures --extract` uses PyMuPDF for both the text-layer path and the render-and-look fallback.
+No PDF library fits a Node plugin: `mupdf` is AGPL-3.0-or-later, `pdfjs-dist` weighs 37.6 MB. So `pdftotext` reads the text layer and `pdftoppm` renders; where one is missing, the tool prints an on-demand `uv` command with PyMuPDF. `pdftotext` runs without `-layout`: with it, one diagram came back as interleaved single characters that PyMuPDF ordered correctly. A layer it still shatters is caught by the text share and rendered.
 
 ### Why `Default:` has three values, not four
 
@@ -90,7 +90,7 @@ Specific to the hidden-notes mechanism (`notes.mjs`, code in `lib/project-docs/n
 
 ### Tests
 
-The tools have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes.mjs` (extraction, the store, STALE / LOST / STRANDED, code root, worktrees), `test_languages.mjs`, `test_docs_gate.mjs` (the commit gate, `tool_inventory`, `paper`), `test_docs_tools.mjs` and `test_docs_drift.mjs` (the tools that write or check documents), `test_docs_graph.mjs`, `test_docs_state.mjs`, `test_docs_requests.mjs`. They drive the real entry points in temp homes and touch nothing else. Run them all before shipping a change to a tool or the hooks.
+The tools have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes.mjs` (extraction, the store, STALE / LOST / STRANDED, code root, worktrees), `test_languages.mjs`, `test_docs_gate.mjs` (the commit gate), `test_tool_inventory.mjs`, `test_paper.mjs`, `test_docs_tools.mjs` and `test_docs_drift.mjs` (the tools that write or check documents), `test_docs_graph.mjs`, `test_docs_state.mjs`, `test_docs_requests.mjs`. They drive the real entry points in temp homes and touch nothing else. Run them all before shipping a change to a tool or the hooks.
 
 ## Tool docstring: measurements
 

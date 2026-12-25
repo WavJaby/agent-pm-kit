@@ -6,6 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
+- A worker that fails because the subscription ended, a payment is due or credit ran out now puts its account on policy `stop` and tells the PM once, with the command that undoes it (Claude and Codex). `worker_run` prints it as a `notice:` line.
 - The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes use them now; the docs tools move to them in later 0.2 changes and keep the Python parsers until then.
 
 ### Changed
@@ -25,12 +26,19 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Moving the notes of a whole file (`notes.mjs move OLD NEW`, `@@move`, `renames --accept`) keeps a note whose symbol the new file lacks under its old key and reports it; it used to be deleted.
 - The Stop hook checks hidden notes inside its own process instead of starting uv.
 - The pre-commit gate is installed and removed by `git_hooks.mjs`, run with `node`: same options and output, no uv. `git_hooks.py` stays in this version for `docs_state.py init --gate` only. The gate block in the hook names the tool without a suffix.
+- `tool_inventory.py` is replaced by `tool_inventory.mjs`, run with `node`. It also lists JavaScript and TypeScript tools: a file that parses its arguments and is run directly. `--check`, and so the pre-commit gate for staged files, asks them for a purpose line and `Default:` in their first comment (project-docs `references/tools.md`).
+- `paper.py` is replaced by `paper.mjs`, run with `node`. `figures` uses `pdftotext` and `pdftoppm` from PATH in place of PyMuPDF, and prints a `uv` command where one is missing.
+- `paper.mjs fetch` refuses an archive with links, devices, absolute paths or `..` before it writes anything, and a failed `--force` keeps the existing source. An old-style arXiv id (`hep-th/9901001`) is stored as `hep-th_9901001`.
 - `docs_drift.py` no longer runs `git status` in every linked worktree, so it starts fewer processes.
 - `docs_move.py`, `docs_split.py`, `docs_renumber.py` and `docs_frontmatter.py` are replaced by `docs_move.mjs`, `docs_split.mjs`, `docs_renumber.mjs` and `docs_frontmatter.mjs`, run with `node`. `docs_data.mjs`, `docs_links.mjs` and `docs_readme.mjs` take the place of the `.py` commands; those three files stay only as modules of `docs_graph.py`, `docs_drift.py` and `docs_state.py`. Options need their full names.
 - `docs_data` and `docs_links affirm` treat the project's own docs (an own-docs root in `.external-roots`) as read-only, as `docs_move` and `docs_frontmatter` do.
 - `docs_split` points a link to a section's anchor (`](big.md#S1)`) at that section's file and keeps the anchor; before, it broke the link.
 - `docs_readme` writes an empty listing for a directory with nothing left to list, and `docs_drift.py` reports a row left there. The outline of an unknown symbol in `docs_graph.py` lists overloads with varargs and members of generic types.
 - `docs_links affirm` no longer refuses over uncommitted changes in files the document does not cite.
+- `context_usage.py` is replaced by `context_usage.mjs`, run with `node`. The pace hook and the session start read the context themselves instead of starting it: about 0.3 s per check instead of 1.0-1.3 s. When a reading fails, the last band is kept and the failure is logged.
+- The quota lines of the session start show each account's state, policy, room and early reset, and the Antigravity groups.
+- Recording a routed dispatch no longer starts Python. Setup downloads the benchmark values with `bench_fetch.mjs`.
+- `personal.mjs`, run with `node`, takes the place of `personal.py` for `check`, `sync`, `bound` and `import`: same limits, no uv. `check` and `sync` name an entry they cannot read, and accept a file with a byte order mark.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
@@ -46,6 +54,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `git_hooks --init` in a project that is no git checkout, or one git cannot read, made a `.git/hooks` directory and then refused; it now refuses first and writes nothing.
 - `notes stale` no longer stops with an error at a note that has no text.
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
+- A worker that T3 reported as finished could stay listed as running and block a new dispatch of its task; workers that end together are now all recorded.
+- Two tools writing the routing log at the same moment could lose a row.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - `setup.py own-rules scan` names the right rule when two kit rules share a heading.
 - `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
@@ -54,11 +64,24 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date.
 - Replace `git_hooks.py` with `git_hooks.mjs` in your own scripts and project instructions, and call it with `node` instead of `uv run`.
 - Replace `notes.py` with `notes.mjs` in your own scripts, project instructions and permission rules, and call it with `node` instead of `uv run`.
+- Replace `context_usage.py`, `personal.py`, `tool_inventory.py` and `paper.py` with the `.mjs` names in your own scripts, project instructions and permission rules, and call them with `node`.
+- In a project with the pre-commit gate, a commit that adds or changes a JavaScript or TypeScript command-line tool is refused until the tool's first comment has a purpose line and `Default:`, as for Python tools. `tool_inventory.mjs --check` lists what is missing.
 - Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
 - If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
 - Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+
+## [0.1.38] - 2026-12-25
+
+### Added
+- When the last scheduled quota fit failed, the `fits.json` line of `route.py rank` names the time and the reason. `quota_status.py` prints the same line, and the pace note shows it to the PM until a fit succeeds. Without the `sample` job nothing new appears.
+
+### Fixed
+- The quota fit that the `sample` job starts every `fit.refresh_h` hours failed with `No module named 'numpy'` when the job's Python lacked numpy, so `fits.json` stopped updating and routing priced work on old weights. The fit now starts through uv, which supplies numpy. Its time limit is 480 s (was 300 s), because the first run may download numpy.
+
+### Action needed
+None.
 
 ## [0.1.37] - 2026-12-25
 

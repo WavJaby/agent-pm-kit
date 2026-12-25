@@ -757,7 +757,7 @@ test("classifyPersonalStore: pass, warn with problems, unparseable", () => {
   assert.equal(warn.status, "warn");
   assert.match(warn.reason, /^4 problems: a\.md: empty body; b\.md: missing type; c\.md: bad name$/);
   assert.equal(warn.fix.kind, "report");
-  assert.match(warn.fix.action, /personal\.py" sync/);
+  assert.match(warn.fix.action, /^Edit or delete the named entry, then run node "[^"]*personal\.mjs" sync$/);
 
   const bad = classifyPersonalStore({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
   assert.equal(bad.status, "fail");
@@ -823,12 +823,24 @@ test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () =
 test("doctor CLI: uv-dependent checks return not tested when uv is missing", () => withHome(({ home, run }) => {
   const emptyPath = path.join(home, "empty-path");
   fs.mkdirSync(emptyPath);
-  const result = run(ENTRY, ["--check", "rules-claude,config-links,personal-store,routing-offer"], { extraEnv: { PATH: emptyPath } });
+  const result = run(ENTRY, ["--check", "rules-claude,config-links,routing-offer"], { extraEnv: { PATH: emptyPath } });
   assert.equal(result.rc, 0, result.err);
   for (const row of JSON.parse(result.out).checks) {
     assert.equal(row.status, "not tested", JSON.stringify(row));
     assert.equal(row.reason, "uv not found", JSON.stringify(row));
   }
+}));
+
+test("doctor CLI: personal-store runs without uv: valid entries pass, a malformed one is named", () => withHome(({ home, run, write }) => {
+  const emptyPath = path.join(home, "empty-path"), entry = (slug, name) => write(`.agent-pm-kit/personal/entries/${slug}.md`, `---\nname: ${name}\ndescription: d\ntype: user\n---\n\nfact\n`);
+  fs.mkdirSync(emptyPath);
+  const check = () => JSON.parse(run(ENTRY, ["--check", "personal-store"], { extraEnv: { PATH: emptyPath } }).out).checks[0];
+  entry("who", "who");
+  assert.deepEqual([check().status, check().reason], ["pass", "1 entries valid"]);
+  entry("bad", "other");
+  const row = check();
+  assert.equal(row.status, "warn");
+  assert.match(row.reason, /^1 problems: .*bad\.md: name 'other' != file name 'bad'$/);
 }));
 
 test("reply-language: truth table via options.json under withHome", () => withHome(({ write, run }) => {

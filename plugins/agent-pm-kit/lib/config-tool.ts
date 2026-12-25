@@ -74,13 +74,13 @@ export function dumps(v: unknown): string {
 }
 
 /** body's change of a JSON file under its lock: body gets the file's object and changes it in place; the result is written whole. */
-function update<T>(file: string, body: (o: Record<string, any>) => T): T {
+function update<T>(file: string, body: (o: Record<string, any>) => T, waitMs?: number): T {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   return locked(`${file}.lock`, () => {
     const o = readJson(file), out = body(o);
     writeFileAtomic(file, `${JSON.stringify(o, null, 2)}\n`);
     return out;
-  });
+  }, waitMs);
 }
 
 // ---- skill config
@@ -304,6 +304,16 @@ export function updateEntry(entries: Policies, budget: string, fields: Fields, e
     }
   }
   if (!Object.keys(e).length) delete entries[budget];
+}
+
+/** `accounts NAME --policy stop --until ""` for a budget key, unless a stop is in force: that one stays as it is, its end included. -> whether it changed; decided under the lock, so of two callers one gets true. */
+export function stopBudget(budget: string, waitMs?: number, now = nowS()): boolean {
+  return update(accountsFile(), (pol) => {
+    const entries: Policies = (pol.accounts ??= {});
+    if (policyOf(entries[budget], now).policy === "stop") return false;
+    updateEntry(entries, budget, { policy: "stop", plan: null, provider: null, ends: null }, "", null, null, now);
+    return true;
+  }, waitMs);
 }
 
 function setAccount(name: string, fields: Fields, expiry: Expiry, resetAt: Expiry, now: number): void {

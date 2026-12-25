@@ -280,6 +280,12 @@ export function hookRow(d: Record<string, any>, state = stateRoot()): Dispatch {
   return dispatchRow(d.t, brief.task, d.kind, cand, { session: d.session, src: "hook", project: typeof d.cwd === "string" ? projectOf(d.cwd) : null, id: d.id, reason: d.reason, model_id: /\d/.test(model) ? model : null });
 }
 
+/** candidate.budget of the dispatch with this id; null = no routing row, or an account the row does not know. */
+export function dispatchBudget(id: string, state = stateRoot()): string | null {
+  const budget = readRows(logFile(state)).findLast((r) => r.type === "dispatch" && r.id === id && r.candidate.budget !== LEGACY) as Dispatch | undefined;
+  return budget?.candidate.budget ?? null;
+}
+
 // ---- state notes
 
 /** Tasks of the project with an open attempt or a running ledger dispatch: their note is in use. Without a ledger no completion is recorded: open attempts alone decide. */

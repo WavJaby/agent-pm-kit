@@ -27,7 +27,7 @@ test("indexStale: no store / no entries -> false; entry newer than INDEX.md or n
   assert.equal(indexStale(state), true);
 }));
 
-test("bootstrap: a PM start with a stale index runs personal.py sync (detached), which writes the entry's line", () => withHome(({ home, state, run, write }) => {
+test("bootstrap: a PM start with a stale index runs personal.mjs sync (detached), which writes the entry's line", () => withHome(({ home, state, run, write }) => {
   const e = write(`.${NAME}/personal/entries/who.md`, ENTRY);
   const i = write(`.${NAME}/personal/index/INDEX.md`, INDEX_HEAD);
   fs.utimesSync(e, T1, T1);
@@ -39,4 +39,17 @@ test("bootstrap: a PM start with a stale index runs personal.py sync (detached),
   assert.equal(fs.readFileSync(i, "utf8"), want);
   assert.match(fs.readFileSync(i, "utf8"), /read `entries\/<slug>\.md` beside this index first; each entry is what was true when written, so check it against its source\./);
   assert.equal(indexStale(state), false);
+}));
+
+test("bootstrap: a detached sync that refuses leaves the index and logs one hook-errors row that names the tool", () => withHome(({ home, state, run, write }) => {
+  const e = write(`.${NAME}/personal/entries/who.md`, ENTRY.replace("type: user", "type: project"));
+  const i = write(`.${NAME}/personal/index/INDEX.md`, INDEX_HEAD);
+  fs.utimesSync(e, T1, T1);
+  fs.utimesSync(i, T0, T0);
+  assert.equal(run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup") }).rc, 0);
+  const log = path.join(state, "hook-errors.log"), rows = () => { try { return fs.readFileSync(log, "utf8"); } catch { return ""; } };
+  const end = Date.now() + CHILD_WAIT_MS;
+  while (!rows() && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  assert.match(rows(), /personal\.mjs exit 1: /);
+  assert.equal(fs.readFileSync(i, "utf8"), INDEX_HEAD);
 }));

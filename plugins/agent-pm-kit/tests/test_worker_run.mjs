@@ -159,6 +159,10 @@ if (mode === "is-error") {
   console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "rate limit reached", permission_denials: [], session_id: "claude-sess-1" }));
   return;
 }
+if (mode === "plan-ended") {
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 403, result: "Claude Code isn't included in your plan · Upgrade to Pro to keep going: https://claude.ai/upgrade (if you just paid, try again shortly)", permission_denials: [], session_id: "claude-sess-1" }));
+  return;
+}
 if (mode === "is-error-subtype") {
   console.log(JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true, result: "", permission_denials: [], session_id: "claude-sess-1" }));
   return;
@@ -1247,6 +1251,19 @@ test("claude-code: argv, child env, unchanged brief, account lookup, resume, rou
   await f.join(rErr);
   assert.equal(f.result(rErr.id).status, "failed");
   assert.equal(f.result(rErr.id).error, "rate limit reached");
+  assert.equal(f.result(rErr.id).notice, null);
+  const workPolicy = () => JSON.parse(fs.existsSync(path.join(f.state, "accounts.json")) ? fs.readFileSync(path.join(f.state, "accounts.json"), "utf8") : "{}").accounts?.[workAcct]?.policy;
+  assert.equal(workPolicy(), undefined);
+
+  // A billing error stops the account the worker ran on; the PM reads it where it reads the result
+  f.putBrief("cc-plan");
+  const rPlan = await f.start(["--account", "work"], { mode: "plan-ended" }, "claude-code");
+  const wPlan = await f.wait(rPlan.id);
+  assert.equal(wPlan.code, 1);
+  assert.match(wPlan.out, new RegExp(`^notice: Worker cc-plan failed on a billing error: .* Account work \\(${workAcct}\\) is now on policy stop`, "m"));
+  await f.join(rPlan);
+  assert.equal(workPolicy(), "stop");
+  assert.match(rows(f.ledger).find((r) => r.t === "report" && r.id === rPlan.id).reason, /isn't included in your plan/);
 
   f.putBrief("cc-err-sub");
   const rErrSub = await f.start(["--account", "work"], { mode: "is-error-subtype" }, "claude-code");

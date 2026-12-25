@@ -78,7 +78,7 @@ class Backend:
     """What one language owes the core. Subclass per language; register in `_LANGUAGES`."""
 
     name: str
-    # A trailing `Key: value` block at the end of a doc that belongs to *another* tool and a note must not swallow (Python: the `Reads:`/`Default:` lines `tool_inventory.py` reads). None when the language has no such convention.
+    # A trailing `Key: value` block at the end of a doc that belongs to *another* tool and a note must not swallow (Python: the `Reads:`/`Default:` lines `tool_inventory.mjs` reads). None when the language has no such convention.
     declared: re.Pattern[str] | None = None
 
     def skip(self, path: Path) -> bool:

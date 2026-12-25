@@ -3,6 +3,7 @@
 // --source-only: the source suite without the files the built suite also runs (ci_local.ts, beside a --built run).
 // Whole suites run one at a time per OS user (run_limits.ts); named files start at once.
 // --impl forces the implementation tests/tool.mjs picks; name the ported tools' test files with it, since a tool that lacks the forced one fails.
+// Default: mutating
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";

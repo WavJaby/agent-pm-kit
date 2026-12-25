@@ -200,9 +200,9 @@ export function hook(platform: PlatformName): void {
 }
 
 /** project_rules.mjs CLI entry. */
-export function main(): void {
+export function main(argv: string[]): void {
   try {
-    const { values, positionals } = parseArgs({ allowPositionals: true, options: { check: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { check: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
     if (values.help) { console.log(USAGE); return; }
     if (positionals.length > 1) { console.error(USAGE); process.exitCode = 2; return; }
     const root = positionals[0] === undefined ? checkoutRoot(process.cwd()) : path.resolve(positionals[0]);

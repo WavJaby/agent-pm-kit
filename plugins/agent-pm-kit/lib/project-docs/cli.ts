@@ -22,6 +22,10 @@ function parse(argv: readonly string[], options: Options): Args {
   }
 }
 
+function checkCount(name: string, args: readonly string[], { usage, args: [least, most] = [0, 0] }: Command): void {
+  if (args.length < least || args.length > most) throw new UsageError(`${name}${args.length} arguments\nusage: ${usage}`);
+}
+
 /** A tool of commands. argv = a command name, its arguments and options in any order; common: options every command takes. null = help was asked for. */
 export function parseCommand(argv: readonly string[], commands: Readonly<Record<string, Command>>, common: Options = {}): Parsed | null {
   const parsed = parse(argv, Object.assign({}, common, ...Object.values(commands).map((c) => c.options ?? {})));
@@ -30,11 +34,19 @@ export function parseCommand(argv: readonly string[], commands: Readonly<Record<
   const names = Object.keys(commands).join(", ");
   if (command === undefined) throw new UsageError(`a command is required: ${names}`);
   if (!Object.hasOwn(commands, command)) throw new UsageError(`unknown command '${command}': one of ${names}`);
-  const spec = commands[command]!, [least, most] = spec.args ?? [0, 0];
+  const spec = commands[command]!;
   const foreign = Object.keys(values).find((v) => !Object.hasOwn(common, v) && !Object.hasOwn(spec.options ?? {}, v));
   if (foreign !== undefined) throw new UsageError(`${command} takes no --${foreign}\nusage: ${spec.usage}`);
-  if (args.length < least || args.length > most) throw new UsageError(`${command}: ${args.length} arguments\nusage: ${spec.usage}`);
+  checkCount(`${command}: `, args, spec);
   return { command, args, values };
+}
+
+/** parseCommand for a tool without commands. */
+export function parseOptions(argv: readonly string[], spec: Command): Omit<Parsed, "command"> | null {
+  const { values, positionals: args } = parse(argv, spec.options ?? {});
+  if (values.help) return null;
+  checkCount("", args, spec);
+  return { args, values: values as Parsed["values"] };
 }
 
 /** Runs a tool's body -> its exit code; a Refusal or a usage error (after `usage`, when given) ends as its message on stderr, any other error keeps its stack. */

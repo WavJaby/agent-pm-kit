@@ -2,6 +2,7 @@
 // lib/dispatch-log.ts (ledger dispatch / report rows) and the lib/platform/claude-transcript.ts readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
 // The fixtures cut long text ("...[N chars cut]"): where a field the parser needs sits in the cut part (status, title), the test restores it with a literal tail.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -9,6 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/platform/claude-transcript.ts";
 import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
+import { isBillingError } from "../lib/platform/index.ts";
 import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -29,6 +31,7 @@ test("headless record shares dispatch rows and enforces the event lifecycle", ()
   const p = project(h);
   const script = h.write("record-test.mjs", `
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { record, postToolRows } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import fs from "node:fs";
@@ -1057,3 +1060,145 @@ test("dispatch-log stop: an outcome recorded before the worker's report reaches 
   stop(h, p, h.write("t.jsonl", jsonl(completionRelay(taskId, thread, "report body"))));
   assert.equal(fs.existsSync(note), false);
 }));
+
+// ---- billing errors: a dispatched worker's failure -> its account on stop
+
+const ACCOUNT_UUID = "uuid-default";
+const LOGIN = createHash("sha256").update(ACCOUNT_UUID).digest("hex").slice(0, 12); // the account key of a login (account-core.ts header)
+const PLAN_ENDED = "Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly), or use an Anthropic API key instead"; // as recorded 2026-12-17
+const NOT_INCLUDED = "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.";
+const LAST = "\n\nLast assistant message before the run failed:\n\n";
+const relayOf = (thread, body, status = "failed") => ({ type: "user", message: { role: "user", content: `Delegated task "billing x" [${status}] in child thread ${thread} (…9dee):\n${body}` } });
+const accountsJson = (h) => JSON.parse(fs.readFileSync(path.join(h.state, "accounts.json"), "utf8")).accounts;
+
+/** A project with one running delegate_task dispatch on `provider`, whose Claude account is logged in on this host. policy: the account's entry before. */
+function billed(h, { provider = "claudeAgent", model = "claude-haiku-5-5", brief = CONSULT_BRIEF, policy = {} } = {}) {
+  const p = project(h);
+  assert.equal(spawnSync("git", ["init", "-q", p.proj]).status, 0);
+  h.write(".claude/settings.json", "{}");
+  h.write(".claude.json", { oauthAccount: { accountUuid: ACCOUNT_UUID } });
+  h.write(".agent-pm-kit/accounts.json", { accounts: { [LOGIN]: { t3_provider: "claudeAgent", ...policy } } });
+  const d = delegatePayload(brief);
+  d.tool_input = { ...d.tool_input, target: { providerInstanceId: provider, model } };
+  assert.equal(postTool(h, p, d).rc, 0);
+  const { taskId, childThreadId } = JSON.parse(d.tool_response[0].text);
+  const end = (body, status) => stop(h, p, h.write("t.jsonl", jsonl(relayOf(childThreadId, body, status))));
+  return { p, taskId, thread: childThreadId, end, reports: () => p.ledger().filter((r) => r.t === "report") };
+}
+
+for (const [name, target, error, acct, account] of [
+  ["Claude", {}, PLAN_ENDED, LOGIN, "default"],
+  ["Codex", { provider: "codex", model: "gpt-6.2-sol" }, NOT_INCLUDED, "codex", "codex"],
+]) test(`dispatch-log stop: a ${name} worker that fails on a billing error -> one report row, its account on a permanent stop, one notice; read again -> nothing`, () => withHome((h) => {
+  const w = billed(h, target);
+  const body = `${error}${LAST}${error}`;
+  const first = w.end(body);
+  assert.equal(first.rc, 0, first.err);
+  const out = JSON.parse(first.out);
+  assert.equal(out.decision, "block");
+  for (const part of [error, `Account ${account} (${acct})`, `accounts "${account}" --policy pace`]) assert.ok(out.reason.includes(part), `${part}\n${out.reason}`);
+  assert.deepEqual(w.reports().map(noTs), [{ t: "report", session: "s1", id: w.taskId, status: "failed", reason: error }]);
+  assert.deepEqual(accountsJson(h)[acct], { ...(acct === LOGIN ? { t3_provider: "claudeAgent" } : {}), policy: "stop" });
+  const file = fs.readFileSync(path.join(h.state, "accounts.json"), "utf8");
+  assert.equal(w.end(body).out, "");
+  assert.equal(w.reports().length, 1);
+  assert.equal(fs.readFileSync(path.join(h.state, "accounts.json"), "utf8"), file);
+  assert.deepEqual(w.p.errors(), []);
+}));
+
+test("dispatch-log stop: limits, overload, login failures and texts that mention billing change no policy and give no notice", () => withHome((h) => {
+  for (const [body, status] of [
+    [`Claude API rate limit reached. Try again later.${LAST}You've hit your 5-hour limit · resets 3am (Asia/Taipei) · out of usage credits`],
+    ["You've hit your weekly limit · resets Dec 4, 3am (Asia/Taipei)"],
+    ["You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 5:24 AM."],
+    ["Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h2m1s."],
+    ["Claude API is overloaded (529). Try again shortly."],
+    ["Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"],
+    ["Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access"],
+    [`The detector now matches this text:\n${PLAN_ENDED}`], // a failed run without an error item: the relay holds the worker's own text
+    [`${PLAN_ENDED}\nThat is the message the detector matches.`],
+    [`Claude Code process exited with code 1.${LAST}${PLAN_ENDED}`], // the worker's last words, not the failure
+    [PLAN_ENDED, "completed"],
+  ]) {
+    fs.rmSync(path.join(h.home, "proj"), { recursive: true, force: true });
+    const w = billed(h), before = accountsJson(h), r = w.end(body, status);
+    assert.equal(r.out, "", body);
+    assert.deepEqual(accountsJson(h), before, body);
+    assert.deepEqual(w.reports().map(noTs), [{ t: "report", session: "s1", id: w.taskId, status: status ?? "failed" }], body);
+  }
+}));
+
+test("dispatch-log stop: a billing failure on an account already on stop keeps its entry, end included, and gives no notice; an expired stop is set again", () => withHome((h) => {
+  const until = Math.trunc(Date.now() / 1000) + 3600;
+  const live = { policy: "stop", policy_until: until, policy_end: "even" };
+  let w = billed(h, { policy: live });
+  assert.equal(w.end(PLAN_ENDED).out, "");
+  assert.deepEqual(accountsJson(h)[LOGIN], { t3_provider: "claudeAgent", ...live });
+  assert.equal(w.reports().length, 1);
+  fs.rmSync(path.join(h.home, "proj"), { recursive: true, force: true });
+  w = billed(h, { policy: { ...live, policy_until: until - 7200 } });
+  assert.match(w.end(PLAN_ENDED).out, /now on policy stop/);
+  assert.deepEqual(accountsJson(h)[LOGIN], { t3_provider: "claudeAgent", policy: "stop" });
+}));
+
+test("dispatch-log stop: a billing failure of a dispatch with no known account -> the notice only", () => withHome((h) => {
+  for (const o of [{ brief: "Role: implementer\nTask: no-kind\n\nbody" }, { provider: "claudeAgent_other" }]) {
+    fs.rmSync(path.join(h.home, "proj"), { recursive: true, force: true });
+    const w = billed(h, o), before = accountsJson(h);
+    assert.match(JSON.parse(w.end(PLAN_ENDED).out).reason, /Its account is not known, so no policy was changed/);
+    assert.deepEqual(accountsJson(h), before);
+    assert.equal(w.end(PLAN_ENDED).out, "");
+  }
+}));
+
+test("dispatch-log stop: accounts.json locked -> the report row stays, the notice says the account was not stopped", () => withHome((h) => {
+  const w = billed(h);
+  fs.writeFileSync(path.join(h.state, "accounts.json.lock"), String(process.pid));
+  assert.match(JSON.parse(w.end(PLAN_ENDED).out).reason, /could not be stopped \(lock busy/);
+  assert.equal(accountsJson(h)[LOGIN].policy, undefined);
+  assert.equal(w.reports().length, 1);
+  assert.equal(w.p.errors()[0].hook, "dispatch-log billing");
+}));
+
+test("dispatch-log post-tool: a waited delegate_task that fails on a billing error stops the account in the same call", () => withHome((h) => {
+  const w = billed(h);
+  const waited = (id, status, summary) => postTool(h, w.p, waitedPayload((x) => ({ ...x, taskId: id, status, summary }), { task: `Task: ${id}\nKind: bounded\nNodes: plan/x.md#S1\n\nbody`, target: { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5" } }));
+  waited("task-done", "completed", PLAN_ENDED); // a finished worker's report
+  assert.equal(accountsJson(h)[LOGIN].policy, undefined);
+  assert.equal(w.reports().find((x) => x.id === "task-done").reason, undefined);
+  const r = waited("task-waited", "failed", `${PLAN_ENDED}${LAST}x`);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /Account default .* is now on policy stop/);
+  assert.equal(accountsJson(h)[LOGIN].policy, "stop");
+  assert.equal(w.reports().find((x) => x.id === "task-waited").reason, PLAN_ENDED);
+}));
+
+test("completions: the failure message of a failed native Agent and of a failed T3 run", () => withHome((h) => {
+  const [note] = records("task-notification.jsonl");
+  const native = { ...note, message: { ...note.message, content: `<task-notification>\n<task-id>a1</task-id>\n<status>failed</status>\n<summary>Agent "say "x" failed" failed: Agent terminated early due to an API error: ${PLAN_ENDED}</summary>\n<note>n</note>\n</task-notification>` } };
+  const plain = { ...native, message: { ...native.message, content: native.message.content.replace('say "x" failed', "probe").replace("a1", "a2") } };
+  const noted = relayOf("thread:b", `Requested model haiku; the provider reported running claude-haiku-5-5.\n\n${PLAN_ENDED}${LAST}bye`);
+  const got = completions(h.write("t.jsonl", jsonl(native, plain, noted)));
+  assert.deepEqual(got.slice(1), [{ id: "a2", status: "failed", error: PLAN_ENDED }, { id: "thread:b", status: "failed", error: PLAN_ENDED }]);
+  assert.equal(got[0].status, "failed");
+}));
+
+test("isBillingError: the messages each platform has for an ended plan, a payment due or no credit", () => {
+  for (const m of [
+    PLAN_ENDED,
+    "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)",
+    "Claude Code can't use your Claude subscription, usually because your organization's payment is past due, its plan has ended, or you don't have a seat that includes Claude Code · Ask an owner of your organization to check the plan at https://claude.ai/admin-settings/billing and your seat at https://claude.ai/admin-settings/members",
+    "Claude Code isn't included in your plan · Upgrade to Pro to keep going: https://claude.ai/upgrade (if you just paid, try again shortly)",
+    "Credit balance is too low",
+    "Credit balance too low · Add funds: https://platform.claude.com/settings/billing",
+    NOT_INCLUDED,
+    "unexpected status 402 Payment Required: body, url: https://chatgpt.com/backend-api/codex/responses",
+  ]) assert.equal(isBillingError(m), true, m);
+  for (const m of [
+    null, "",
+    "Quota exceeded. Check your plan and billing details.",
+    "Your workspace is out of credits. Add credits to continue.",
+    "You’ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again later.",
+    "unexpected status 429 Too Many Requests: 402 Payment Required",
+    "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted",
+  ]) assert.equal(isBillingError(m), false, String(m));
+});

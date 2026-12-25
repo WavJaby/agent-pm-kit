@@ -19,6 +19,7 @@ test("hook stdin is read by platform adapters", () => {
     "lib/statusline-core.ts", // statusLine command
     "lib/worker-run.ts", // "-" argument
     "lib/project-docs/notes.ts", // move --stdin
+    "lib/routing/log.ts", // hook: the row as JSON
   ]);
   const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
     .filter((file) => !file.startsWith("lib/platform/") && !stdinClis.has(file) && readsHookStdin.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
@@ -145,6 +146,7 @@ const COMPUTED_IMPORTS = new Map([
   ["tests/test_run_tool.mjs", "lib/run-tool.mjs"],
   ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.ts"],
   ["tests/test_lang.mjs", "lib/project-docs/lang/index.ts"],
+  ["tests/cli/test_route_log.mjs", "lib/routing/log.ts"],
 ]);
 
 test("thin entries: the entry set is non-empty and every entry exists", () => {

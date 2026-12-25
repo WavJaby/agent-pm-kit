@@ -270,7 +270,7 @@ def check_paper_source(paths: list[Path]) -> list[str]:
     cannot be traced back to its table, and the document is exactly the state the papers rule
     exists to prevent -- a claim resting on someone's recollection of an abstract.
 
-    `paper.py fetch` puts it in `source/`; a paper with no e-print (not on arXiv, or paywalled)
+    `paper.mjs fetch` puts it in `source/`; a paper with no e-print (not on arXiv, or paywalled)
     has no local source to check, and says so in a `no-source:` line in its own README rather
     than being silently exempt -- an exemption nobody can see is one nobody re-examines.
     """
@@ -293,7 +293,7 @@ def check_paper_source(paths: list[Path]) -> list[str]:
         if readme.is_file() and "no-source:" in _text(readme):
             continue
         rel = path.relative_to(DOCS).as_posix()
-        out.append(f"{rel}: paper-study with no source/*.tex and no PDF -- run `paper.py fetch`, "
+        out.append(f"{rel}: paper-study with no source/*.tex and no PDF -- run `paper.mjs fetch`, "
                    "or record why in a `no-source:` line in the directory README")
     return out
 

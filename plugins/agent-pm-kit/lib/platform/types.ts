@@ -54,7 +54,8 @@ export interface Notice {
 export interface Completion {
   readonly id: string; // agent id, T3 task id, or child thread id: what the notification names
   readonly status: string;
-  readonly consult?: true;
+  readonly consult?: boolean; // absent = no question
+  readonly error?: string; // failed only: the run's terminal failure message
 }
 
 export interface CompactState {
@@ -109,6 +110,9 @@ export interface Platform {
   configDir(env?: NodeJS.ProcessEnv): string;
   ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };
   transcriptAt(ref: string): Transcript;
+  // True when `error`, a worker's whole terminal failure message, says the account's plan ended, its payment is due or its credit is gone. Never for a limit, an overload or a login failure: those recover or need another fix.
+  // Absent = the platform has no message that says so.
+  billingError?(error: string): boolean;
   // session-acct row of a SessionStart: acct = the budget key quota readers use, cfg = config dir's basename. Absent = Claude's CLAUDE_CONFIG_DIR login (lib/session-acct.ts).
   sessionAccount?(ev: HookEvent): { acct: string; cfg: string };
 }

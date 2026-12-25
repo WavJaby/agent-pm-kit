@@ -57,13 +57,29 @@ const RELAY_BY_TASK = /^Delegated task (\S+) \(.*\) in child thread \S+ \[([^\]]
 // A worker's CONSULT: turn end (rules Worker, Consult / raise): the report's first non-empty line; a question, not a finished report.
 const CONSULT_BODY = /^\s*CONSULT:/;
 
-/** Every T3 completion a message relays, in order; [] when it does not open with a relay. id = the child thread, or the task id where the line holds it; consult = the report is a CONSULT:. Shared with the Codex and Antigravity readers. */
+// Native failure: `<summary>Agent "<description>" failed: Agent terminated early due to an API error: <message></summary>`.
+const NOTIFICATION_ERROR = /<summary>Agent ".*?" failed: (?:Agent terminated early due to an API error: )?([\s\S]*?)<\/summary>/;
+// T3 composes a failed run's result as `[<model note>\n\n]<failure message>[\n\nLast assistant message before the run failed:\n\n<text>]` (T3 server, resultOfRun + withExecutedModelNote).
+const T3_MODEL_NOTE = /^Requested model \S+; the provider reported running \S+\.\n\n/;
+const T3_LAST_MESSAGE = "\n\nLast assistant message before the run failed:\n\n";
+
+/** The failure message of a failed T3 run's result text, without the worker's last message. A run that failed with no error item holds the worker's own text here: judge it whole (Platform.billingError), never by words in it. */
+export const t3Failure = (result: string): string => (result.trim().replace(T3_MODEL_NOTE, "").split(T3_LAST_MESSAGE, 1)[0] as string).trim();
+
+type ParsedCompletion = { id?: string; status?: string; consult?: boolean; error?: string };
+
+/** Completion of parsed fields, optional ones only when set; [] without id or status. */
+const completionOf = ({ id, status, consult, error }: ParsedCompletion): Completion[] =>
+  id && status ? [{ id, status, ...(consult ? { consult } : {}), ...(error && !consult ? { error } : {}) }] : [];
+
+/** Every T3 completion a message relays, in order; [] when it does not open with a relay. id = the child thread, or the task id where the line holds it; consult = the report is a CONSULT:; error = t3Failure of a failed one, its report up to the next relay. Shared with the Codex and Antigravity readers. */
 export function relayCompletions(text: string): Completion[] {
   if (!text.startsWith("Delegated task ")) return [];
-  return [...text.matchAll(RELAY_LINE)].flatMap((m) => {
+  const relays = [...text.matchAll(RELAY_LINE)];
+  return relays.flatMap((m, i) => {
     const head = m[0].trimEnd(), named = RELAY.exec(head), byTask = named ? null : RELAY_BY_TASK.exec(head);
-    const id = named?.[2] ?? byTask?.[1], status = named?.[1] ?? byTask?.[2];
-    return id && status ? [{ id, status, ...(CONSULT_BODY.test(text.slice(m.index + m[0].length)) ? { consult: true as const } : {}) }] : [];
+    const status = named?.[1] ?? byTask?.[2], body = text.slice(m.index + m[0].length, relays[i + 1]?.index);
+    return completionOf({ id: named?.[2] ?? byTask?.[1], status, consult: CONSULT_BODY.test(body), error: status === "failed" ? t3Failure(body) : undefined });
   });
 }
 
@@ -73,13 +89,13 @@ export function distinctCompletions(all: readonly Completion[]): Completion[] {
   return all.filter((c) => { const key = `${c.id} ${c.status} ${c.consult}`; return !seen.has(key) && seen.add(key); });
 }
 
-/** Worker completions the session received: [{id, status[, consult: true]}] in transcript order, distinct; consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
+/** Worker completions the session received: [{id, status[, consult: true][, error]}] in transcript order, distinct; consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
 export function completions(path: string | null | undefined): Completion[] {
   return distinctCompletions([...inputRecords(path)].flatMap((o) => {
     const text = recordText(o);
     if ((o.origin ?? o.attachment?.origin)?.kind !== "task-notification") return relayCompletions(text);
-    const id = NOTIFICATION_ID.exec(text)?.[1], status = NOTIFICATION_STATUS.exec(text)?.[1];
-    return id && status ? [{ id, status }] : [];
+    const status = NOTIFICATION_STATUS.exec(text)?.[1];
+    return completionOf({ id: NOTIFICATION_ID.exec(text)?.[1], status, error: status === "failed" ? NOTIFICATION_ERROR.exec(text)?.[1]?.trim() : undefined });
   }));
 }
 
