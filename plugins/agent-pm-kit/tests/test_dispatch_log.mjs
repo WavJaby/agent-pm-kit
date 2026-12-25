@@ -106,7 +106,7 @@ function legacyRunner(h, p, legacy) {
 }
 const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });
 const stop = (h, p, transcript, extra = {}) => h.run(hook("dispatch-log.mjs"), ["stop"], { input: { session_id: "s1", transcript_path: transcript, cwd: p.proj, hook_event_name: "Stop", stop_hook_active: false, ...extra } });
-const noTs = (r) => { assert.match(r.ts, ISO); const { ts, ...rest } = r; return rest; };
+const noTs = (r) => { assert.match(r.ts, ISO); const { ts, cost, ...rest } = r; return rest; }; // cost: section "worker cost"
 
 // delegate_task PostToolUse payload recorded live under T3 (P0b item 1b): mode "wait", tool_response a JSON string, workState result_available, summary "ok". result(): the parsed result, to build variants.
 const WAITED = "node:delegated-task:command%3Amcp%3A<uuid:f802e5f2>%3Adelegate-task%3A<uuid:6ca55ac5>";
@@ -573,7 +573,7 @@ test("dispatch-log post-tool: routing row carries the project; task_cancel of it
   fs.appendFileSync(ROUTING(h), `${JSON.stringify({ ...disp, t: disp.t + 1, project: "C:/elsewhere" })}\n`); // another project, same task and cell
   const r = postTool(h, p, cancelPayload());
   assert.equal(r.rc, 0, r.err);
-  assert.equal(r.out, "");
+  assert.equal(JSON.parse(r.out).hookSpecificOutput.additionalContext.split("\n").slice(1).join(), "cost cxl (implementer, claude-haiku-5-5): stages: not derivable (claude, no transcript here)");
   assert.equal(p.errors().length, 0);
   const logRows = rows(ROUTING(h));
   const report = logRows.find((x) => x.type === "report");
@@ -1202,3 +1202,134 @@ test("isBillingError: the messages each platform has for an ended plan, a paymen
     "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai/restricted",
   ]) assert.equal(isBillingError(m), false, String(m));
 });
+
+// ---- worker cost: `cost` on the report row, one block per report
+
+const workerRows = (brief, tok) => [
+  { type: "user", timestamp: "2026-12-25T10:00:00.000Z", message: { role: "user", content: brief } },
+  ...[["Read", tok], ["Edit", 3 * tok]].map(([name, n], i) => ({ type: "assistant", timestamp: `2026-12-25T10:00:${i + 1}0.000Z`, requestId: `r${i}`, cwd: "/wt", message: { id: `m${i}`, model: "claude-haiku-5-5", usage: { input_tokens: n }, content: [{ type: "tool_use", id: `u${i}`, name, input: { file_path: "a.py" } }] } })),
+];
+const threadOf = (id) => `thread:delegated-task:${id}`;
+const dispatched = (id, more = {}) => ({ t: "dispatch", ts: "2026-12-25T09:59:00.000Z", session: "s1", tool: "delegate_task", id, thread: threadOf(id), task: `task-${id}`, role: "implementer", nodes: [], model: "m", ...more });
+const relays = (...ids) => ids.map((id) => `Delegated task "x" [completed] in child thread ${threadOf(id)} (…9dee):\nreport`).join("\n\n");
+/** A PM project with the dispatch rows given; workers {id: input tokens of the first response, three times that in the second}: Claude T3 workers with a transcript here. */
+function costed(h, dispatches, workers = {}) {
+  const p = project(h), pm = h.write(".claude/projects/p/s1.jsonl", jsonl({ type: "user", message: { role: "user", content: "hello" } }));
+  fs.writeFileSync(p.file, jsonl(...dispatches));
+  for (const [id, tok] of Object.entries(workers)) h.write(`.claude/projects/w/sess-${id}.jsonl`, jsonl(...workerRows(`Role: implementer\nTask: task-${id}\n`, tok)));
+  h.write(".agent-pm-kit/session-acct.jsonl", jsonl(...Object.keys(workers).map((id) => ({ t: 1, session_id: `sess-${id}`, thread: threadOf(id) }))));
+  const submit = (prompt) => { const r = h.run(hook("dispatch-log.mjs"), ["prompt"], { input: { session_id: "s1", transcript_path: pm, cwd: p.proj, hook_event_name: "UserPromptSubmit", prompt, prompt_id: "q" } }); assert.equal(r.rc, 0, r.err); return r.out && JSON.parse(r.out).hookSpecificOutput; };
+  const end = (text) => stop(h, p, h.write("t.jsonl", jsonl({ type: "user", message: { role: "user", content: text } }))).out;
+  return { p, submit, end, reports: () => p.ledger().filter((r) => r.t === "report") };
+}
+
+test("dispatch-log prompt: two workers ending in one message -> a report row with cost and a block each, once; Stop adds nothing", () => withHome((h) => {
+  const w = costed(h, [dispatched("a"), dispatched("b")], { a: 1000, b: 2000 }), out = w.submit(relays("a", "b"));
+  assert.equal(out.hookEventName, "UserPromptSubmit");
+  assert.deepEqual(out.additionalContext.split("\n").filter((l) => l.startsWith("cost ")), [
+    "cost task-a (implementer, claude-haiku-5-5, 2 resp, D 4K, $0.00): I 1r 1K 25% | E 1r 3K 75% | T - | G - | W -",
+    "cost task-b (implementer, claude-haiku-5-5, 2 resp, D 8K, $0.00): I 1r 2K 25% | E 1r 6K 75% | T - | G - | W -",
+  ]);
+  assert.deepEqual(w.reports().map((r) => [r.id, r.status, r.cost.total.tok, r.cost.stages.I.tok, r.cost.stages.E.tok]), [["a", "completed", 4000, 1000, 3000], ["b", "completed", 8000, 2000, 6000]]);
+  const before = fs.readFileSync(w.p.file, "utf8");
+  assert.deepEqual([w.submit(relays("a", "b")), w.end(relays("a", "b"))], ["", ""]);
+  assert.equal(fs.readFileSync(w.p.file, "utf8"), before);
+  assert.deepEqual(w.p.errors(), []);
+}));
+
+test("dispatch-log prompt: a native agent's notification -> its transcript beside the PM's", () => withHome((h) => {
+  const w = costed(h, [dispatched("n1", { tool: "Agent", thread: undefined })]);
+  h.write(".claude/projects/p/s1/subagents/agent-n1.jsonl", jsonl(...workerRows("Role: implementer\n", 1000)));
+  assert.match(w.submit('<task-notification>\n<task-id>n1</task-id>\n<status>completed</status>\n<summary>Agent "x" completed</summary>\n</task-notification>').additionalContext, /cost task-n1 .*D 4K/);
+  assert.equal(w.reports()[0].cost.stages.I.tok, 1000);
+}));
+
+test("dispatch-log prompt: text that is no completion, a question, or an undispatched id writes and says nothing", () => withHome((h) => {
+  const w = costed(h, [dispatched("a")], { a: 1000 });
+  for (const text of ["hello", `see: ${relays("a")}`, relays("a").replace(/report$/, "CONSULT: which?"), relays("other")]) assert.equal(w.submit(text), "", text);
+  assert.equal(w.p.ledger().length, 1);
+}));
+
+test("dispatch-log prompt: a worker without stages names its platform; one nothing is known of gets its row alone", () => withHome((h) => {
+  const w = costed(h, [dispatched("c"), dispatched("u")]), candidate = { model: "m", effort: "high", harness: "codex", budget: "codex" };
+  h.write(".agent-pm-kit/routing/log.jsonl", jsonl({ v: 1, type: "dispatch", t: 1, task: "task-c", kind: "bounded", candidate, chain: [], session: "s1", src: "hook", id: "c" }));
+  const { additionalContext } = w.submit(relays("c", "u"));
+  assert.match(additionalContext, /cost task-c .*: stages: not derivable \(codex\)/);
+  assert.doesNotMatch(additionalContext, /task-u/);
+  assert.deepEqual(w.reports().map(({ id, cost }) => [id, cost?.platform, cost?.stages]), [["c", "codex", null], ["u", undefined, undefined]]);
+}));
+
+test("dispatch-log: an unreadable worker transcript costs the figures, not the report row", () => withHome((h) => {
+  const w = costed(h, [dispatched("a")], { a: 1000 }), file = path.join(h.home, ".claude/projects/w/sess-a.jsonl");
+  fs.rmSync(file);
+  fs.mkdirSync(file); // reading it fails
+  assert.equal(w.submit(relays("a")), "");
+  assert.deepEqual(w.reports().map(({ id, status, cost }) => [id, status, cost]), [["a", "completed", undefined]]);
+  assert.equal(w.p.errors()[0].hook, "dispatch-log cost");
+}));
+
+test("dispatch-log stop: a completion no prompt event carried -> the row with its cost, no block; other lines stay byte for byte", () => withHome((h) => {
+  const w = costed(h, [dispatched("a")], { a: 1000 }), other = '{"t":"msg",  "key":"k"}';
+  fs.appendFileSync(w.p.file, `${other}\n`);
+  assert.equal(w.end(relays("a")), "");
+  assert.equal(w.reports()[0].cost.total.tok, 4000);
+  assert.equal(fs.readFileSync(w.p.file, "utf8").split("\n")[1], other);
+}));
+
+test("dispatch-log post-tool: a cancelled worker's tokens were spent -> cost on its row and the block", () => withHome((h) => {
+  const w = costed(h, [dispatched(CANCELLED)]);
+  h.write(".agent-pm-kit/session-acct.jsonl", jsonl({ t: 1, session_id: "sess-x", thread: threadOf(CANCELLED) }));
+  h.write(".claude/projects/w/sess-x.jsonl", jsonl(...workerRows("Role: implementer\n", 1000)));
+  const r = postTool(h, w.p, cancelPayload());
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /cost task-\S+ .*D 4K/);
+  assert.deepEqual(w.reports().map((x) => [x.status, x.cost.total.tok]), [["cancelled", 4000]]);
+}));
+
+/** One billing failure of a dispatched Claude worker whose transcript is here, not yet reported. */
+function failing(h) {
+  const w = billed(h), relay = relayOf(w.thread, PLAN_ENDED).message.content;
+  h.write(".agent-pm-kit/session-acct.jsonl", jsonl({ t: 1, session_id: "sess-f", thread: w.thread }));
+  h.write(".claude/projects/w/sess-f.jsonl", jsonl(...workerRows("Role: implementer\n", 1000)));
+  const transcript = h.write("t.jsonl", jsonl({ type: "user", message: { role: "user", content: relay } }));
+  const input = (mode) => ({ session_id: "s1", transcript_path: transcript, cwd: w.p.proj, ...(mode === "prompt" ? { hook_event_name: "UserPromptSubmit", prompt: relay, prompt_id: "q" } : { hook_event_name: "Stop", stop_hook_active: false }) });
+  return { ...w, input };
+}
+const count = (text, part) => text.split(part).length - 1;
+
+test("dispatch-log: a failed completion read at the prompt and again at Stop -> one row, one billing stop, one block", () => withHome((h) => {
+  const w = failing(h), run = (mode) => h.run(hook("dispatch-log.mjs"), [mode], { input: w.input(mode) }).out;
+  const said = run("prompt");
+  assert.deepEqual([count(said, "is now on policy stop"), count(said, "\\ncost ")], [1, 1], said);
+  assert.equal(accountsJson(h)[LOGIN].policy, "stop");
+  h.write(".agent-pm-kit/accounts.json", { accounts: { [LOGIN]: { t3_provider: "claudeAgent" } } }); // the plan is paid: a second stop would show
+  assert.equal(run("stop"), "");
+  assert.equal(accountsJson(h)[LOGIN].policy, undefined);
+  assert.equal(w.reports().length, 1);
+}));
+
+test("dispatch-log: the prompt and Stop hooks at the same moment on one completion -> one row, one notice, one block", () => withHome((h) => {
+  const w = failing(h), lock = lockOf(w.p);
+  fs.writeFileSync(lock, ""); // both hooks read the ledger, then wait here
+  const script = h.write("both.mjs", `
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+for (const [mode, input] of ${JSON.stringify(["prompt", "stop"].map((m) => [m, w.input(m)]))}) {
+  const c = spawn(process.execPath, [${JSON.stringify(hook("dispatch-log.mjs"))}, mode, "--platform", "claude"], { stdio: ["pipe", "inherit", "inherit"] });
+  c.stdin.end(JSON.stringify(input));
+}
+setTimeout(() => fs.rmSync(${JSON.stringify(lock)}, { force: true }), 1200); // inside a hook's 2 s wait for the lock
+`);
+  const { out: said, err } = h.exec(process.execPath, [script]);
+  assert.deepEqual([w.reports().length, count(said, "is now on policy stop"), count(said, "\\ncost ")], [1, 1, 1], said + err);
+  assert.equal(w.reports()[0].cost.total.tok, 4000);
+  assert.deepEqual(w.p.errors(), []);
+}));
+
+for (const [platform, event, payloadOf] of [
+  ["codex", "UserPromptSubmit", (h, p, prompt) => ({ session_id: "s1", turn_id: "t2", cwd: p.proj, prompt, transcript_path: h.write("rollout-x.jsonl", jsonl({ timestamp: "2026-12-25T09:00:00.000Z", type: "event_msg", payload: { type: "item_completed", turn_id: "t1", item: { type: "UserMessage", id: "i", content: [{ type: "text", text: "hello" }] } } })) })],
+  ["antigravity", "PreInvocation", (h, p, prompt) => ({ conversationId: "s1", rootConversationId: "s1", invocationNum: 0, cwd: p.proj, modelName: "gemini-4-neon-medium", workspacePaths: [p.proj], lastUserInput: `<user_request>\n${prompt}\n</user_request>`, transcriptPath: h.write("brain/s1/.system_generated/logs/transcript_full.jsonl", jsonl({ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\nhello\n</USER_REQUEST>", created_at: "2026-12-25T09:00:00.000Z" })) })],
+]) test(`dispatch-log prompt on ${platform}: its hook definition carries the mode -> row and block`, () => withHome((h) => {
+  const w = costed(h, [dispatched("a")], { a: 1000 }), r = h.run(hook("run.mjs"), [event], { platform, input: payloadOf(h, w.p, relays("a")) });
+  assert.match(r.out, /cost task-a .*D 4K/, r.err);
+  assert.equal(w.reports()[0].cost.total.tok, 4000);
+}));

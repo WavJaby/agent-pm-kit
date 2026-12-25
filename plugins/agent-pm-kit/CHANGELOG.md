@@ -9,6 +9,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
 - A worker that fails because the subscription ended, a payment is due or credit ran out now puts its account on policy `stop` and tells the PM once, with the command that undoes it (Claude and Codex). `worker_run` prints it as a `notice:` line.
 - The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes use them now; the docs tools move to them in later 0.2 changes and keep the Python parsers until then.
+- The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap), the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
 
 ### Changed
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
@@ -45,6 +46,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The Codex and Antigravity quota samplers exist as `quota_codex_sample.mjs` and `quota_antigravity_sample.mjs`, run with `node`. The Codex plan is read from Codex itself; a `plan` in `accounts.json` still wins. Codex cost weights are kept under `codex-<plan>`, apart from a Claude plan of the same name.
 - `docs_graph.py` is replaced by `docs_graph.mjs`, run with `node`. The worker intake reads the docs graph inside its own process, in about half the time.
 - The sample job, the Claude quota sampler and the accounts tool run on Node; `accounts.mjs` takes the place of `accounts.py`, and installed schedules keep working. The day after the recorded last day of a subscription, the sampler sets that account to policy `stop`, once.
+- `dispatch_cost.mjs`, run with `node`, takes the place of `dispatch_cost.py`. `--json` adds routing kind, candidate and outcome; `--id` still works from the stored cost once the transcript is gone.
+- Worker billing notices arrive with the completion message, no longer in a turn of their own at Stop.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.

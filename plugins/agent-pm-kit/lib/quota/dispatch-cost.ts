@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: MIT
+// What one dispatched worker cost, by stage, from its transcript; and per ledger dispatch the PM's share around it. The dispatch hook stores workerCost on the `report` row and shows costBlock; the CLI recomputes both. Grammar and rules: HELP.
+// Python twin dispatch_cost.py stays until quota_report.py is ported; tests/test_dispatch_cost.mjs holds the stage figures equal.
+import fs from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { NODES_SEP, NODES_LINE, parseBrief } from "../brief.ts";
+import { effective } from "../config.ts";
+import { docsPaths, projectRoot } from "../paths.ts";
+import { dispatchCalls, readResponses, type Response, type ToolUse } from "../platform/claude-responses.ts";
+import { firstPrompt } from "../platform/claude-transcript.ts";
+import { rolloutParser, rolloutSpend } from "../platform/codex-usage.ts";
+import { contextReaders } from "../platform/context.ts";
+import { PLATFORM_NAMES, type PlatformName } from "../platform/types.ts";
+import { readLedger, type LedgerRow } from "../project-docs/project.ts";
+import { attempts, dispatchCandidate, projectOf, readRows, type Attempt } from "../routing/log.ts";
+import { briefCore, loadUsage, sessionThreads, stamp, t3Usage, type Session, type Usage } from "./lib.ts";
+import { epoch, type Tokens } from "./parse.ts";
+import { parses } from "./store.ts";
+
+export const STAGES = ["I", "E", "T", "G", "W"] as const;
+export type Stage = (typeof STAGES)[number];
+/** ctx = prompt tokens of the first and the last response; wall = s between them. */
+export type Sum = { n: number; tok: number; usd: number | null };
+export type StageSum = Sum & { calls: number; ctx: [first: number, last: number]; wall: number };
+/** Cost of one worker run: the `cost` of its ledger report row, and what costBlock renders. stages null = the platform's record has none; total null = no usage found either. wall_I = s from the first record to the first work write, null = no write. */
+export type Cost = { role: string; model: string | null; platform: PlatformName; total: Sum | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; notes: string[] };
+export type CostConfig = { gate_responses_n: number; read_chars_n: number; repeat_n: number; reread_n: number; repeat_min_n: number; output_max_k: number; top_n: number; test_re: string };
+
+const COST_PREFIX = "cost.";
+export const costConfig = (): CostConfig => Object.fromEntries(Object.entries(effective("delegation-orchestrator")).filter(([k]) => k.startsWith(COST_PREFIX)).map(([k, v]) => [k.slice(COST_PREFIX.length), v])) as CostConfig;
+
+const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"]);
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+const WAIT_TOOLS = new Set(["t3_background_wait", "Monitor", "TaskOutput", "TaskStop", "ToolSearch"]);
+const READ_ONLY = ["cat", "ls", "grep", "sed", "tail", "head", "wc", "date", "rg", "find", "for", "while", "foreach", "Get-Content", "Get-ChildItem", "Select-String", "git status"].map((e) => e.split(" "));
+const COMMIT = /\bgit\b[^\n]*\bcommit\b/;
+const SCRATCH = /\.tmp[\\/]/;
+// `State note: <path>`: bookkeeping a worker writes first by rule, not its work. A path holds a separator or an extension dot; backticked it may hold spaces.
+const STATE_NOTE = /state note[\s:*=]*(?:`([^`\n]*[\\/.][^`\n]+)`|([^\s`(),;]*[\\/.][^\s`(),;]+))/gi;
+const GATE_LINE = /^Gate: (?!<)(.+?)[ \t\r]*$/m;
+const NOW_LINE = /^Now: (.+?)\s*$/gm;
+// Median 2.82 over 23 workers' turn-1 content (system, tool schemas, rules, brief / measured prompt tokens); no offline tokenizer.
+export const CHARS_PER_TOKEN = 2.8;
+
+const short = (name: string): string => name.split("__").at(-1)!;
+const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
+const segments = (cmd: string): string[] => cmd.split(/&&|;|\|/);
+const sum = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0);
+
+/** Path in the form two spellings of one file share. */
+export function normPath(p: string): string {
+  const n = path.normalize(p).replace(/(?<=[^\\/:])[\\/]+$/, "");
+  return process.platform === "win32" ? n.toLowerCase() : n;
+}
+/** target is one of the paths: an absolute one equal, a relative one its end. */
+const pathIn = (target: string, paths: ReadonlySet<string>): boolean => { const p = normPath(target); return [...paths].some((n) => p === n || p.endsWith(path.sep + n)); };
+export const stateNotes = (brief: string): Set<string> => new Set([...brief.matchAll(STATE_NOTE)].map((m) => normPath((m[1] ?? m[2])!.replace(/\.+$/, ""))));
+const relative = (p: string, cwd: string | null): string => (cwd && path.isAbsolute(p) ? path.relative(cwd, p) : path.normalize(p));
+
+const shells = (r: Response): string[] => r.tools.filter((x) => SHELL_TOOLS.has(x.name)).map((x) => String(x.input.command ?? ""));
+const targetOf = ({ input }: ToolUse): string | null => { const p = input.file_path || input.notebook_path; return typeof p === "string" ? p : null; };
+
+function workWrite(r: Response, notes: ReadonlySet<string>): boolean {
+  return shells(r).some((c) => COMMIT.test(c)) || r.tools.some((x) => {
+    const target = targetOf(x);
+    return WRITE_TOOLS.has(short(x.name)) && !(target !== null && (relative(target, r.cwd).split(path.sep)[0] === ".tmp" || pathIn(target, notes)));
+  });
+}
+const readOnly = (w: readonly string[]): boolean => READ_ONLY.some((e) => e.every((x, i) => w[i] === x));
+/** A read-only call on a path under .tmp/: the gate's log or verdict. */
+function readsScratch({ name, input }: ToolUse): boolean {
+  if (["Read", "Grep", "Glob"].includes(short(name))) return Object.values(input).some((v) => typeof v === "string" && SCRATCH.test(v));
+  const cmd = String(input.command ?? "");
+  return SHELL_TOOLS.has(name) && SCRATCH.test(cmd) && segments(cmd).map(words).every((w) => !w.length || readOnly(w) || w[0] === "cd");
+}
+const gateFollow = (r: Response): boolean => r.tools.length > 0 && r.tools.every((x) => WAIT_TOOLS.has(short(x.name)) || readsScratch(x));
+
+/** Stage of each response (HELP). */
+function stagesOf(rs: readonly Response[], notes: ReadonlySet<string>, gate: string | null, test: RegExp | null): Stage[] {
+  const writes = rs.map((r) => workWrite(r, notes)), firstWrite = writes.indexOf(true);
+  let inGate = false;
+  const known = rs.map((r, i): Stage | null => {
+    if (firstWrite < 0 || i < firstWrite) return "I";
+    if (writes[i]) { inGate = false; return "E"; }
+    inGate = (gate !== null && shells(r).some((c) => c.includes(gate))) || (inGate && gateFollow(r));
+    return inGate ? "G" : null;
+  });
+  const lastGate = known.lastIndexOf("G"), end = lastGate < 0 ? writes.lastIndexOf(true) : lastGate;
+  return known.map((s, i) => s ?? (i > end ? "W" : test && shells(rs[i]!).some((c) => test.test(c)) ? "T" : "E"));
+}
+
+const prompt = ([input, , read, w5m, w1h]: Tokens): number => input + read + w5m + w1h;
+function sumOf(rs: readonly Response[]): StageSum | null {
+  const a = rs[0], z = rs.at(-1);
+  return a && z ? { n: rs.length, tok: sum(rs.flatMap((r) => r.tokens)), usd: sum(rs.map((r) => r.usd)), calls: sum(rs.map((r) => r.tools.length)), ctx: [prompt(a.tokens), prompt(z.tokens)], wall: z.t - a.t } : null;
+}
+
+/** Repeat key of a shell command: program + first two non-option words of its first segment that is not cd, export or an assignment. */
+export function commandKey(cmd: string): string | null {
+  const [program, ...rest] = words(segments(cmd).find((s) => s.trim() && !/^(cd\s|export\s|\w+=)/.test(s.trim())) ?? "");
+  return program === undefined ? null : [program, ...rest.filter((w) => !w.startsWith("-")).slice(0, 2)].join(" ");
+}
+
+export const ktok = (v: number | null | undefined): string => (v == null ? "-" : v < 1e6 ? `${(v / 1e3).toFixed(0)}K` : `${(v / 1e6).toFixed(2)}M`);
+const label = ({ input }: ToolUse): string => (input.file_path ? path.basename(String(input.file_path)) : words(String(input.pattern || input.command || "")).join(" ").slice(0, 40));
+/** A path for an anomaly line: relative to the run's cwd when under it, else as logged. */
+function shown(p: string, cwd: string | null): string {
+  const rel = relative(p, cwd);
+  return cwd && path.isAbsolute(p) && !path.isAbsolute(rel) && !rel.startsWith("..") ? rel.split(path.sep).join("/") : p;
+}
+const tally = (names: readonly string[]): Map<string, number> => { const n = new Map<string, number>(); for (const x of names) n.set(x, (n.get(x) ?? 0) + 1); return n; };
+
+/** Shown path of each Read that repeats an earlier response's file and range with no write to the file between. Parallel calls of one response share one prompt: no repeat. */
+function rereads(rs: readonly Response[]): string[] {
+  const first = new Map<string, Map<string, number>>(), out: string[] = [];
+  for (const [k, r] of rs.entries()) for (const x of r.tools) {
+    const target = targetOf(x);
+    if (target === null) continue;
+    if (WRITE_TOOLS.has(short(x.name))) first.delete(normPath(target));
+    else if (short(x.name) === "Read") {
+      const seen = first.get(normPath(target)) ?? new Map<string, number>(), range = `${x.input.offset} ${x.input.limit}`;
+      first.set(normPath(target), seen);
+      if (!seen.has(range)) seen.set(range, k);
+      else if (seen.get(range)! < k) out.push(shown(target, r.cwd));
+    }
+  }
+  return out;
+}
+
+/** One Claude worker transcript -> its cost. brief: its Role:, Gate:, State note and Nodes: lines steer the stages and the anomalies. */
+export function analyze(file: string, brief: string, cfg: CostConfig = costConfig()): Cost {
+  const { first, responses: rs, chars } = readResponses(file), gate = GATE_LINE.exec(brief)?.[1] ?? null, { role } = parseBrief(brief);
+  const lab = stagesOf(rs, stateNotes(brief), gate, cfg.test_re ? new RegExp(cfg.test_re) : null);
+  const stages = Object.fromEntries(STAGES.map((s) => [s, sumOf(rs.filter((_, i) => lab[i] === s))])) as Record<Stage, StageSum | null>;
+  const write = rs[lab.indexOf("E")], gated = role === "implementer" || role === "tester", nGate = stages.G?.n ?? 0, anoms: string[] = [];
+  const uses = rs.flatMap((r, k) => r.tools.map((x) => ({ x, k, cwd: r.cwd, n: (x.id !== null && chars.get(x.id)) || 0 })));
+  if (gated && gate === null) anoms.push("no Gate: line");
+  else if (gated && write && !stages.G) anoms.push("no gate call");
+  if (nGate > cfg.gate_responses_n) anoms.push(`gate ${nGate} responses (> ${cfg.gate_responses_n})`);
+  const wholeReads = uses.filter(({ x }) => short(x.name) === "Read" && !("offset" in x.input) && !("limit" in x.input)), big = wholeReads.filter((u) => u.n > cfg.read_chars_n).length;
+  if (big) anoms.push(`whole read > ${cfg.read_chars_n} ch x${big}`);
+  for (const [p, n] of tally(rereads(rs))) if (n >= cfg.reread_n) anoms.push(`re-read ${p} x${n}`);
+  const spans = new Set((NODES_LINE.exec(brief)?.[1] ?? "").split(NODES_SEP).filter((n) => n.includes("#")).map((n) => normPath(n.split("#", 1)[0]!))); // intake printed the span of a `#` node
+  for (const [p, n] of tally(wholeReads.filter(({ x }) => typeof x.input.file_path === "string" && pathIn(x.input.file_path, spans)).map((u) => shown(u.x.input.file_path, u.cwd)))) anoms.push(`whole read where span given ${p} x${n}`);
+  const bySize = uses.filter((u) => u.n).sort((a, b) => b.n - a.n), over = bySize.filter((u) => u.n > cfg.output_max_k * 1000 * CHARS_PER_TOKEN);
+  if (over[0]) anoms.push(`output > ${cfg.output_max_k}K tok x${over.length} (largest ${ktok(over[0].n / CHARS_PER_TOKEN)} at response ${over[0].k + 1})`);
+  const runs = new Map<string, number[]>();
+  for (const c of rs.flatMap(shells)) { const k = commandKey(c); if (k && !readOnly(k.split(" "))) runs.set(k, [...(runs.get(k) ?? []), c.length]); }
+  for (const [k, v] of runs) if (v.length >= cfg.repeat_n && sum(v) / v.length >= cfg.repeat_min_n) anoms.push(`repeat ${k} x${v.length}`);
+  const top = bySize.slice(0, cfg.top_n).map(({ x, k, n }) => `${short(x.name)} ${label(x)} ${(n / 1000).toFixed(0)}K ch (${lab[k]}, ~${ktok((n / CHARS_PER_TOKEN) * (rs.length - 1 - k))} re-read)`);
+  const notes = rs.flatMap((r, k) => r.text.flatMap((t) => [...t.matchAll(NOW_LINE)].map((m) => `${lab[k]}@${k + 1} "${m[1]}"`)));
+  return { role, model: rs[0]?.model ?? null, platform: "claude", total: sumOf(rs), stages, wall_I: write && first !== null ? write.t - first : null, anoms, top, notes };
+}
+
+/** The PM's cost block of one worker, 1-4 lines. */
+export function costBlock(name: string, c: Cost): string {
+  const t = c.total, share = (s: Stage): string => { const a = c.stages![s]; return a && t?.tok ? `${s} ${a.n}r ${ktok(a.tok)} ${((100 * a.tok) / t.tok).toFixed(0)}%` : `${s} -`; };
+  const head = `cost ${name} (${[c.role, c.model ?? "?", ...(t ? [`${t.n} resp`, `D ${ktok(t.tok)}`, t.usd === null ? "unpriced" : `$${t.usd.toFixed(2)}`] : [])].join(", ")}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform}${c.platform === "claude" ? ", no transcript here" : ""})`}`;
+  return [head, c.top.length && `top: ${c.top.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`].filter(Boolean).join("\n");
+}
+
+// ---- the worker of a ledger row
+
+/** Transcripts of a dispatch's worker. pm = the dispatching session's transcript: a native agent's lies beside it. A T3 or headless worker is found by the thread its session-acct row carries. */
+async function transcriptOfWorker(row: LedgerRow, pm: string | null): Promise<{ platform: PlatformName; file: string } | null> {
+  if (row.tool === "Agent") {
+    const file = pm && contextReaders.claude.agents!.file(pm, row.id);
+    return file && fs.existsSync(file) ? { platform: "claude", file } : null;
+  }
+  const thread = row.thread || `thread:delegated-task:worker-run:${row.id}`, session = [...sessionThreads()].find(([, th]) => th === thread)?.[0];
+  if (session) for (const platform of PLATFORM_NAMES) { const file = await contextReaders[platform].find(session); if (file) return { platform, file }; }
+  return null;
+}
+
+async function usageTotal(platform: PlatformName, file: string | undefined, row: LedgerRow): Promise<Sum | null> {
+  let recs: { tokens: Tokens; usd: number | null }[] = [];
+  if (platform === "codex" && file) {
+    const s = fs.statSync(file, { bigint: true });
+    for await (const [, e] of parses([{ file, size: Number(s.size), mtime: Number(s.mtimeNs) / 1e9, mtime_ns: String(s.mtimeNs) }], rolloutParser)) recs = rolloutSpend(e);
+  } else if (platform === "antigravity" && row.thread) recs = t3Usage(epoch(row.ts) ?? 0).recs.filter((r) => r.path === row.thread);
+  return recs.length ? { n: recs.length, tok: sum(recs.flatMap((r) => r.tokens)), usd: recs.some((r) => r.usd === null) ? null : sum(recs.map((r) => r.usd!)) } : null;
+}
+
+const HARNESS_PLATFORM: Readonly<Record<string, PlatformName>> = { "claude-code": "claude", codex: "codex", antigravity: "antigravity" };
+/** Cost of a ledger dispatch row's worker. No Claude transcript here: stages null, total from the platform's own usage record when it has one. null = neither a transcript nor a routing row tells what ran. */
+export async function workerCost(row: LedgerRow, pm: string | null): Promise<Cost | null> {
+  const hit = await transcriptOfWorker(row, pm);
+  if (hit?.platform === "claude") return analyze(hit.file, briefCore(firstPrompt(hit.file) ?? null));
+  const harness = hit ? undefined : dispatchCandidate(row.id)?.harness, platform = hit?.platform ?? (harness && HARNESS_PLATFORM[harness]);
+  if (!platform) return null;
+  return { role: row.role ?? "?", model: row.model ?? null, platform, total: await usageTotal(platform, hit?.file, row), stages: null, wall_I: null, anoms: [], top: [], notes: [] };
+}
+
+// ---- per dispatch, from the ledger
+
+type Part = { tok: number; usd: number; n: number };
+/** One ledger dispatch: A PM lookup, B brief, C1 worker turn 1, I intake, D worker total (HELP); null = unknown. kind, candidate, outcome: its routing attempt. */
+export type Dispatched = {
+  id: string; task: string | null; role: string | null; model: string | null; tool: string | null; t: number | null; pm: string; worker: string | null; running: boolean; anchor: number | null; shared: number | null;
+  A: Part | null; B_chars: number | null; B_tok: number | null; C1: Part | null; I: Part | null; D: Part | null; calls: number | null; wall_s: number | null; share: number | null; cost: Cost | null;
+  kind: string | null; candidate: Attempt["candidate"] | null; outcome: string | null;
+};
+type Timed = { t: number; tokens: Tokens; usd: number | null };
+const partOf = (rs: readonly Timed[]): Part | null => (rs.length ? { n: rs.length, tok: sum(rs.flatMap((r) => r.tokens)), usd: sum(rs.map((r) => r.usd ?? 0)) } : null);
+
+/** The routing attempt a dispatch belongs to: its task's, open at the dispatch. */
+const attemptAt = (all: readonly Attempt[], task: unknown, t: number | null): Attempt | undefined => all.findLast((a) => a.task === task && t !== null && a.dispatch !== null && a.t_open <= t + 60 && (a.t_close === null || t <= a.t_close)); // 60 s: the hook writes the two rows of one call one after the other
+
+function workerFile(row: LedgerRow, sessions: Map<string, Session>, threads: Map<string, string>, brief: string): string | null {
+  const find = (keep: (s: Session) => boolean): string | null => [...sessions].find(([, s]) => keep(s))?.[0] ?? null;
+  if (row.tool === "Agent") return find((s) => s.child && s.parent === row.session && s.id === `agent-${row.id}`);
+  const sid = [...threads].find(([, th]) => th && th === row.thread)?.[0], core = brief.trim();
+  return (sid !== undefined ? find((s) => !s.child && s.id === sid) : null) ?? (core ? find((s) => !s.child && s.first !== null && briefCore(s.first) === core) : null);
+}
+
+/** Every dispatch row whose PM session is among the usage, oldest first. A stored `cost` stands in for a worker transcript that is gone. */
+export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usage, "recs" | "sessions">, { threads = sessionThreads(), cfg = costConfig(), routed = [] }: { threads?: Map<string, string>; cfg?: CostConfig; routed?: readonly Attempt[] } = {}): Dispatched[] {
+  const byPath = new Map<string, Timed[]>(), pmOf = new Map([...sessions].filter(([, s]) => !s.child).map(([p, s]) => [s.id, p])), reports = new Map(rows.filter((r) => r.t === "report").map((r) => [r.id, r]));
+  for (const r of recs) { const v = byPath.get(r.path); if (v) v.push(r); else byPath.set(r.path, [r]); }
+  for (const v of byPath.values()) v.sort((a, b) => a.t - b.t);
+  const since = recs.reduce((m, r) => Math.min(m, r.t), Infinity), mine = rows.filter((r) => r.t === "dispatch" && typeof r.id === "string" && pmOf.has(r.session));
+  const scans = new Map([...new Set(mine.map((r) => r.session as string))].map((sid) => {
+    const keys = rows.filter((r) => r.t === "msg" && typeof r.key === "string" && r.key.startsWith(`${sid.slice(0, 8)}.`)).map((r) => (r.key as string).split(".")[1]!.slice(0, 8));
+    return [sid, dispatchCalls(pmOf.get(sid)!, mine.filter((r) => r.session === sid).map((r) => r.id), new Set(keys))] as const;
+  }));
+  const out = mine.map((r): Dispatched => {
+    const pm = pmOf.get(r.session)!, { calls, stamps } = scans.get(r.session)!, use = calls.get(r.id), t = use?.t ?? epoch(r.ts), before = use ? [...stamps.values()].filter((v) => v <= use.t) : [], anchor = before.length ? Math.max(...before) : null;
+    const worker = workerFile(r, sessions, threads, use?.brief ?? ""), own = (worker && byPath.get(worker)) || [], running = !reports.has(r.id), attempt = attemptAt(routed, r.task, t);
+    const cost = worker ? analyze(worker, use?.brief ?? "", cfg) : (reports.get(r.id)?.cost ?? null), subs = worker ? [...sessions].filter(([, s]) => s.child && s.parent === sessions.get(worker)!.id).flatMap(([p]) => byPath.get(p) ?? []) : [];
+    const I = (cost?.stages?.I ?? null) as Part | null, D = worker ? partOf([...own, ...subs]) : (cost?.total ?? null) as Part | null;
+    return {
+      id: r.id, task: r.task ?? null, role: r.role ?? null, model: r.model ?? null, tool: r.tool ?? null, t, pm, worker, running, anchor, shared: null,
+      A: anchor !== null && anchor >= since ? partOf((byPath.get(pm) ?? []).filter((x) => x.t >= anchor && x.t <= use!.t)) : null, B_chars: use ? [...use.brief].length : null, B_tok: use ? Math.round([...use.brief].length / CHARS_PER_TOKEN) : null,
+      C1: partOf(own.slice(0, 1)), I, D, calls: cost?.stages ? (cost.stages.I?.calls ?? 0) : null, wall_s: cost?.wall_I ?? null, share: I && D && !running ? I.tok / D.tok : null, cost,
+      kind: attempt?.kind ?? null, candidate: attempt?.candidate ?? null, outcome: attempt?.outcome ?? null,
+    };
+  }).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+  for (const d of out) if (d.A) d.shared = out.filter((x) => x.A && x.pm === d.pm && x.anchor === d.anchor).length - 1;
+  return out;
+}
+
+const METRICS = ["A", "B_tok", "C1", "I", "D", "share"] as const;
+export type Median = { n: number; median: number; min: number; max: number } | { n: 0 };
+/** Of the known values; D from finished workers only. */
+export function medians(ds: readonly Dispatched[]): Record<(typeof METRICS)[number], Median> {
+  const of = (k: (typeof METRICS)[number]): number[] => ds.flatMap((d) => (k === "D" && d.running) || d[k] === null ? [] : typeof d[k] === "number" ? d[k] : d[k].tok).sort((a, b) => a - b);
+  return Object.fromEntries(METRICS.map((k) => { const v = of(k), n = v.length; return [k, n ? { n, median: (v[(n - 1) >> 1]! + v[n >> 1]!) / 2, min: v[0]!, max: v[n - 1]! } : { n: 0 }]; })) as Record<(typeof METRICS)[number], Median>;
+}
+
+// ---- CLI
+
+const HELP = `usage: dispatch_cost [--cwd DIR] [--days N] [--json]
+       dispatch_cost --id ID [--cwd DIR] [--days N] [--json]
+       dispatch_cost --transcript FILE [--brief-file FILE] [--json]
+
+Cost of dispatched workers by part and stage, from the project ledger and the transcripts (token sums of every type, list-price $).
+  plain         = one line per ledger dispatch, then medians
+  --id          = one worker: stages, largest tool results, anomalies, notes; the block the dispatch hook gives the PM. The transcript gone: the cost stored on its report row
+  --transcript  = the same for one Claude transcript; --brief-file = its brief (Gate:, Role:, Nodes:, state note lines)
+  --json        = the same as JSON; plain: with each dispatch's routing kind, candidate and outcome, joined by its Task: name
+Parts of a dispatch:
+  A   PM lookup: the PM's main-thread responses from the last recorded manager message to the dispatch call. Dispatches of one message share the span (shared): do not add them up
+  B   brief: characters, tokens at ${CHARS_PER_TOKEN} characters each (estimate)
+  C1  the worker's first response: fixed start-up load + brief
+  I   worker intake, the stage below; calls and wall time too
+  D   worker total with its sub-agents; partial while it runs: left out of the median
+Stages of a worker's responses. A work write = an edit tool outside the run's .tmp/ and not on the brief's state note, or a git commit:
+  I  before the first work write
+  E  the first work write and everything not below
+  G  a shell call holding the brief's Gate: command, and the responses right after it that only wait or read under .tmp/
+  W  no write, after the last G (none: after the last work write)
+  T  no write, before that point, a shell call matching cost.test_re
+Anomalies (thresholds: config keys cost.*): no Gate: line, no gate call, many gate responses, large whole-file reads, re-reads, whole reads where the brief gave a span, large outputs, repeated commands.
+Options:
+  --cwd DIR   a directory of the project whose ledger is read (default: the working directory)
+  --days N    dispatches and transcripts of the last N days (default 7)
+Reads: <project>/docs/.agent/.ledger.jsonl, <config dir>/projects/**/*.jsonl, <state>/{session-acct.jsonl,routing/log.jsonl}
+Writes: the parses in the store <state>/cache/quota-report/v3
+Default: read-only
+`;
+const OPTIONS = { cwd: { type: "string" }, days: { type: "string" }, json: { type: "boolean" }, id: { type: "string" }, transcript: { type: "string" }, "brief-file": { type: "string" }, help: { type: "boolean", short: "h" } } as const;
+
+const pct = (v: number): string => `${(100 * v).toFixed(0)}%`;
+const lineOf = (d: Dispatched): string =>
+  `${d.t === null ? "?" : stamp(d.t)} ${d.task ?? "?"} ${d.role ?? "?"}: A ${ktok(d.A?.tok)}${d.shared ? ` (shared+${d.shared})` : ""} B ${d.B_chars ?? "-"} ch ~${d.B_tok ?? "-"} tok C1 ${ktok(d.C1?.tok)} I ${ktok(d.I?.tok)} (${d.calls ?? "-"} calls) D ${ktok(d.D?.tok)}${d.running ? " running" : ""} share ${d.share === null ? "-" : pct(d.share)}`;
+
+/** CLI body: argv after the script -> exit code. */
+export async function main(argv: readonly string[]): Promise<number> {
+  const fail = (message: string, rc = 1): number => { process.stderr.write(`dispatch_cost: ${message}\n`); return rc; };
+  let v, days: number;
+  try {
+    v = parseArgs({ args: [...argv], options: OPTIONS }).values;
+    days = Number(v.days ?? 7);
+    if (!(days > 0)) throw new Error(`--days ${v.days}: want a number above 0`);
+    if (v.id !== undefined && v.transcript !== undefined) throw new Error("--id and --transcript exclude each other");
+    if (v["brief-file"] !== undefined && v.transcript === undefined) throw new Error("--brief-file needs --transcript");
+  } catch (e) { return fail((e as Error).message, 2); }
+  const say = (s: string): void => { process.stdout.write(`${s}\n`); }, json = (x: unknown): void => say(JSON.stringify(x, null, 1));
+  if (v.help) { process.stdout.write(HELP); return 0; }
+  if (v.transcript !== undefined) {
+    if (!fs.existsSync(v.transcript)) return fail(`no file ${v.transcript}`);
+    const c = analyze(v.transcript, v["brief-file"] === undefined ? "" : fs.readFileSync(v["brief-file"], "utf8"));
+    if (v.json) json(c); else say(costBlock(path.basename(v.transcript, ".jsonl"), c));
+    return 0;
+  }
+  const cwd = path.resolve(v.cwd ?? "."), root = projectRoot(cwd), project = projectOf(cwd);
+  if (root === null) return fail(`no project above ${cwd}`);
+  const { ledger } = docsPaths(root), since = Date.now() / 1000 - days * 86400, rows = readLedger(ledger);
+  const ds = measure(rows, await loadUsage(since), { routed: attempts(readRows()).filter((a) => a.project === project) }).filter((d) => d.t === null || d.t >= since);
+  if (v.id !== undefined) {
+    const d = ds.find((x) => x.id === v.id), c: Cost | null = d?.cost ?? rows.findLast((r) => r.t === "report" && r.id === v.id)?.cost ?? null;
+    if (!c) return fail(d ? `${v.id}: no Claude transcript for this worker and no cost on its report row` : `no dispatch ${v.id} with a PM transcript in the last ${days} days (ledger ${ledger})`);
+    if (v.json) json(c); else say(costBlock(d?.task ?? v.id, c));
+    return 0;
+  }
+  if (v.json) { json(ds); return 0; }
+  say(`ledger ${ledger}: ${ds.length} dispatches since ${stamp(since)}`);
+  for (const d of ds) say(lineOf(d));
+  for (const [k, m] of Object.entries(medians(ds))) { const f = k === "share" ? pct : k === "B_tok" ? (x: number) => x.toFixed(0) : ktok; say(`median ${k}: n ${m.n}${"median" in m ? ` ${f(m.median)} (${f(m.min)}-${f(m.max)})` : ""}`); }
+  return 0;
+}

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+// Claude transcript -> its responses with their tool calls and text, and a PM transcript's dispatch calls: what lib/quota/dispatch-cost.ts measures. The usage-only parse the store keeps (claude-usage.ts) holds no tool call.
+import fs from "node:fs";
+import { cost, epoch, family, isObj, parseJson, type Tokens } from "../quota/parse.ts";
+
+export type ToolUse = { id: string | null; name: string; input: Record<string, any> };
+/** One request: the records sharing (message id, requestId); usage from the first, content blocks from all. */
+export type Response = { t: number; cwd: string | null; model: string; tokens: Tokens; usd: number; tools: ToolUse[]; text: string[] };
+/** first = epoch s of the first record; chars = tool_use id -> characters of its result. */
+export type Responses = { first: number | null; responses: Response[]; chars: Map<string, number> };
+
+/** Records of the lines keep accepts: a PM transcript of ~70 MB is parsed only where it matters. A missing file holds none. */
+function* records(file: string, keep: (line: string) => boolean): Generator<[record: Record<string, any>, line: string]> {
+  let text: string;
+  try { text = fs.readFileSync(file, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; }
+  for (const line of text.split("\n")) if (keep(line)) { const o = parseJson(line); if (isObj(o)) yield [o, line]; }
+}
+const blocks = (o: Record<string, any>): Record<string, any>[] => (Array.isArray(o.message?.content) ? o.message.content.filter(isObj) : []);
+const size = (s: string): number => { let n = s.length; for (const _ of s.matchAll(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)) n--; return n; }; // code points
+const charsOf = (c: unknown): number => (typeof c === "string" ? size(c) : Array.isArray(c) ? c.reduce((n, x) => n + (typeof x?.text === "string" ? size(x.text) : 0), 0) : 0);
+
+function tokensOf(u: Record<string, any>): Tokens {
+  const w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  return [u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, (u.cache_creation_input_tokens ?? 0) - w1h, w1h];
+}
+
+/** A tool_use block logged in several records (same id) counts once, in the response of its first record. */
+export function readResponses(file: string): Responses {
+  const out: Responses = { first: null, responses: [], chars: new Map() }, byKey = new Map<string, Response>(), seen = new Set<string>();
+  for (const [o] of records(file, (l) => l !== "")) {
+    const t = epoch(o.timestamp), msg = isObj(o.message) ? o.message : {};
+    out.first ??= t;
+    for (const b of blocks(o)) if (b.type === "tool_result" && typeof b.tool_use_id === "string") out.chars.set(b.tool_use_id, charsOf(b.content));
+    if (o.type !== "assistant" || t === null) continue;
+    const key = `${msg.id} ${o.requestId}`;
+    let r = byKey.get(key);
+    if (!r) {
+      const fam = family(msg.model);
+      if (!isObj(msg.usage) || !Object.keys(msg.usage).length || fam === null) continue;
+      const tokens = tokensOf(msg.usage);
+      r = { t, cwd: o.cwd ?? null, model: msg.model, tokens, usd: cost(fam, tokens), tools: [], text: [] };
+      byKey.set(key, r);
+      out.responses.push(r);
+    }
+    for (const b of blocks(o)) {
+      if (b.type === "text") r.text.push(b.text ?? "");
+      if (b.type !== "tool_use" || seen.has(b.id)) continue;
+      if (typeof b.id === "string") seen.add(b.id);
+      r.tools.push({ id: b.id ?? null, name: b.name ?? "", input: isObj(b.input) ? b.input : {} });
+    }
+  }
+  return out;
+}
+
+const BRIEF_KEY: Readonly<Record<string, string>> = { Agent: "prompt", "mcp__t3-code__delegate_task": "task" }; // the dispatch tools and where each holds the brief
+const RECORD_IDS = /"(?:uuid|promptId)":"([0-9a-f]{8})/g;
+
+export type DispatchCall = { t: number; brief: string };
+/** One pass over a PM transcript. calls: dispatch id -> its tool call (a tool_result naming the id joins it); stamps: first 8 characters of a manager message's record id (keys) -> epoch s. */
+export function dispatchCalls(file: string, ids: readonly string[], keys: ReadonlySet<string>): { calls: Map<string, DispatchCall>; stamps: Map<string, number> } {
+  const uses = new Map<string, DispatchCall>(), calls = new Map<string, DispatchCall>(), stamps = new Map<string, number>(), names = Object.keys(BRIEF_KEY).map((n) => `"name":"${n}"`);
+  const keep = (l: string): boolean => l.includes('"source_uuid"') || names.some((n) => l.includes(n)) || ids.some((i) => l.includes(i)) || [...l.matchAll(RECORD_IDS)].some((m) => keys.has(m[1]!));
+  for (const [o, line] of records(file, keep)) {
+    const t = epoch(o.timestamp);
+    if (o.isSidechain || t === null) continue;
+    for (const u of [o.uuid, o.promptId, o.attachment?.source_uuid]) if (typeof u === "string" && keys.has(u.slice(0, 8)) && !stamps.has(u.slice(0, 8))) stamps.set(u.slice(0, 8), t);
+    for (const b of blocks(o)) {
+      const key = b.type === "tool_use" ? BRIEF_KEY[b.name] : undefined;
+      if (key) uses.set(b.id, { t, brief: String(b.input?.[key] ?? "") });
+      const use = b.type === "tool_result" ? uses.get(b.tool_use_id) : undefined;
+      if (use) for (const i of ids) if (line.includes(i) && !calls.has(i)) calls.set(i, use); // in the result text (taskId) or in toolUseResult (agentId)
+    }
+  }
+  return { calls, stamps };
+}
