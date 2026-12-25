@@ -105,14 +105,14 @@ Code keeps the derivation; each entry names its site.
 - quota_parse.py cache-write pricing (1-hour TTL share): 2026-11-14, 12:08 interval, 1h writes = 44 % of its $.
 - quota_parse_codex.py cache (cold parse cost): 2026-11-24, 1.7 s for 318 files, 468 MB.
 
-### Quota report cache timings (2026-11-24, maintainer's host)
+### Quota report cache timings (2026-11-24, maintainer's host, Python report)
 
 Live data: ~4,300 transcripts, 6.9 GB. Warm = all entries and memo hits.
 
 | Run | Time |
 |---|---|
 | warm | 2.0-3.1 s |
-| comment-only edit to `quota_report.py` or `quota_lib.py` | 2.0 s, warm |
+| comment-only edit to the report script or `quota_lib.py` | 2.0 s, warm |
 | edit inside `quota_parse.py` | 12.5 s: parse misses, numerics hit |
 | edit inside `quota_numeric.py` | 15-31 s: numerics miss, parse hits (31 s with the hourly kernel-ratio band) |
 | cold, `--no-cache` (all misses) | 25-40 s |

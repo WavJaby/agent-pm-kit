@@ -32,7 +32,7 @@ CODEX_PRICE = {
 # Source: OpenAI Help Center 11369540 "Auto-review" (read 2026-11-24): with a ChatGPT sign-in, checks are free and do not count toward
 # plan usage limits; announced 2026-10-06 (X post; secondary articles). The developer docs still say "can add to Codex usage": not the rule used.
 # API-key sign-in: the same responses are charged at API rates, not known here -> unpriced (quota_lib.codex_usage).
-# The quota cost is measured (quota_report.free_check); the measured band picks the fit rule, not this table.
+# The quota cost is measured (quota_pool.free_check); the measured band picks the fit rule, not this table.
 CODEX_FREE = {"codex-auto-review": {"since": datetime(2026, 10, 6).timestamp(), "auth": "chatgpt"}}  # since: local midnight; auth: auth_mode in ~/.codex/auth.json
 
 

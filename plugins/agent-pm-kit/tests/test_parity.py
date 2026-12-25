@@ -2,12 +2,12 @@
 # requires-python = ">=3.11"
 # dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*", "tree-sitter-c==0.24.*", "tree-sitter-javascript>=0.23", "tree-sitter-typescript>=0.23"]
 # ///
-"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
+"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval.
 
-Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/config.py, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
+Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/config.py, tools/schedule.py, scripts/_paths.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
 Default: read-only
 """
-import contextlib, glob, importlib, io, json, os, re, shutil, string, subprocess, sys, tempfile, time, unittest
+import contextlib, glob, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from datetime import datetime
 from unittest import mock
 
@@ -669,44 +669,6 @@ class GateBlock(unittest.TestCase):
         self.assertEqual(m.group(1), git_hooks.BLOCK)
 
 
-def shape(v):
-    """String-table value -> its structure: dict keys, list lengths, the str.format field names of each text."""
-    if isinstance(v, dict):
-        return {k: shape(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [shape(x) for x in v]
-    return sorted({f for _, f, _, _ in string.Formatter().parse(v) if f is not None})
-
-
-class Strings(unittest.TestCase):
-    """quota_report page strings: every language module has the same keys, list lengths and format fields as English."""
-
-    @classmethod
-    def setUpClass(cls):
-        sys.path.insert(0, SCRIPTS)
-        import strings
-        cls.strings = strings
-
-    def test_key_and_field_parity(self):
-        en = self.strings.load("en")
-        for name in self.strings.LANGS:
-            mod = importlib.import_module(f"strings.{name}")
-            with self.subTest(lang=name):
-                self.assertEqual(shape(mod.T), shape(en.T))
-                self.assertEqual(sorted(mod.T["reasons"]), sorted(en.T["reasons"]))  # keys = quota_lib's English skip reasons
-
-    def test_lang_codes(self):
-        for code, mod in (("", "en"), ("en", "en"), ("en-GB", "en"), ("fr", "en"), ("zh", "zh_hant"), ("zh-TW", "zh_hant"), ("zh-Hant-TW", "zh_hant"), (" ZH-hk", "zh_hant")):
-            with self.subTest(code=code):
-                self.assertEqual(self.strings.load(code).__name__, f"strings.{mod}")
-        self.assertEqual({self.strings.load(c).LANG for c in ("en", "zh-TW")}, {"en", "zh-Hant-TW"})
-
-    def test_lang_fallback_named(self):
-        for code, fb in (("", False), (" ", False), ("en", False), ("EN-gb", False), ("zh-TW", False), ("fr", True), ("ja-JP", True)):
-            with self.subTest(code=code):
-                self.assertIs(self.strings.fallback(code), fb)
-
-
 class SkillText(unittest.TestCase):
     """delegation-orchestrator ships generic: every file it names exists (its own, or a project-docs tool it tells the PM to run); no host history, account hash or CJK outside the zh string table."""
     SKILL = os.path.join(ROOT, "skills", "delegation-orchestrator")
@@ -747,9 +709,8 @@ class SkillText(unittest.TestCase):
                     self.assertIsNone(rx.search(text))
             with self.subTest(file=rel, check="account hash"):
                 self.assertEqual(set(re.findall(r"\b[0-9a-f]{12}\b", text)) - self.SYNTHETIC_ACCTS, set())
-            if rel != os.path.join("scripts", "strings", "zh_hant.py"):  # localized page strings
-                with self.subTest(file=rel, check="CJK"):
-                    self.assertIsNone(re.search(r"[　-鿿＀-￯]", text))
+            with self.subTest(file=rel, check="CJK"):
+                self.assertIsNone(re.search(r"[　-鿿＀-￯]", text))
 
     def test_bindings_cover_concepts(self):
         """Every SKILL.md §11 concept (### heading) has a section (## heading) in each binding, and no binding section names an unknown concept."""

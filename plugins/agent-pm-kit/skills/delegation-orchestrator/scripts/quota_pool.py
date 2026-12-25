@@ -1,4 +1,4 @@
-"""Quota report data model: owner / pool / run, each pool computed once; no HTML, no page strings (quota_report renders).
+"""Quota report data model: owner / pool / run, each pool computed once; behind route.py and quota_fit.py.
 
 Owner = one quota holder (a Claude account, the Codex account, an Antigravity quota group). Pool = the owners of one (platform, plan): plan_key; a platform with no plan source is one pool, a Claude account of unknown plan its own pool.
 Run = every pool of one report: load_run reads each source once (Claude transcripts once at the earliest plan start, not per plan page; each other platform once, not per plan page).
@@ -723,7 +723,7 @@ def pool_ctx(pool):
 
 
 def resolve(ctx, win, ac, m):
-    """-> (row or None, basis, why). why = tuple of reasons (key, *values), rendered by quota_report.
+    """-> (row or None, basis, why). why = tuple of reasons (key, *values), worded by the caller.
     Basis: own (the owner's usable row) | pooled | fallback (the owner's row is unusable, pooled used) | derived (7d only: pooled 5h / the ref ratio) | free | none. Unpriced -> none ("unp")."""
     kd = ctx["kinds"].get(m, "priced")
     if kd == "unpriced":

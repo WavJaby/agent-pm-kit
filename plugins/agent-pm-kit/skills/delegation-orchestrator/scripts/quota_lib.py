@@ -1,6 +1,6 @@
 """Shared loaders + fit for the quota tools: quota samples, per-minute API-dollar spend per model family, interval regression.
 
-Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.py, antigravity window rows from quota_antigravity_sample.py (opt-in); written by usage_refresh.mjs --all-accounts: one series per acct, interleaved),
+Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.mjs, antigravity window rows from quota_antigravity_sample.py (opt-in); written by usage_refresh.mjs --all-accounts: one series per acct, interleaved),
 <config dir>/projects/**/*.jsonl for every _paths.config_dirs() (assistant message usage; a projects dir shared by junction is read once, so the path names no account),
 $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl (codex spend, plain files only; parsed by quota_parse_codex; read only for platform codex),
 ~/.t3/userdata/statev2.sqlite (antigravity tokens: the turns T3 ran; parsed by quota_parse_t3, opened mode=ro),
@@ -1076,7 +1076,7 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
         if meta["machine"] == LOCAL and is_probe_project(meta["project"]):
             meta["child"], meta["delegated"], meta["scope"] = False, False, "probe"
         else:
-            if not meta["child"]:  # subagent transcripts keep their own kind (quota_report.kind checks child first)
+            if not meta["child"]:  # subagent transcripts keep their own kind (quota_pool.kind checks child first)
                 if meta["machine"] == LOCAL and meta["id"] in threads:  # the session-acct row: a recorded fact
                     meta["delegated"] = threads[meta["id"]].startswith(T3_DELEGATED_PREFIX)
                 else:  # history: an exact delegate_task brief (T3 composed the first prompt from it); no prompt-shape regex: an owner prompt that looks like a brief is misread (do not add it back)
@@ -1117,7 +1117,7 @@ def _rollout_parsed(path, st):
 
 
 def _session(sid, first, title="", project="", child=False, parent=None, delegated=False, scope=None):
-    """Session entry of a non-claude platform, load_usage's shape (what quota_report's kind, session label and task readers use)."""
+    """Session entry of a non-claude platform, load_usage's shape (what quota_pool's kind and the task readers use)."""
     if scope is None:
         scope = "subagent" if child else "delegated" if delegated else "main"
     elif scope not in WORKER_SCOPES:
@@ -1221,7 +1221,7 @@ def load_codex(since=0, root=None, unpriced=None, auth=None):
 
 
 def fit_left_out(r, rule="exclude"):
-    """Response r leaves its interval out of the $/% fits: unpriced; or free while rule is "exclude" (the measured free band excludes 0, quota_report.free_rule)."""
+    """Response r leaves its interval out of the $/% fits: unpriced; or free while rule is "exclude" (the measured free band excludes 0, quota_pool.free_check)."""
     return r[4] is None or (rule == "exclude" and r[1] in quota_parse_codex.CODEX_FREE)
 
 
@@ -1362,7 +1362,7 @@ def _intervals(rows, spend, quota, window, skipped, clock):
     return out
 
 
-# fit, fit_by_hour, boot_band, ratio_band: numerics in quota_numeric.py; their memo key is that file's sha256 and nothing else (not this module, not quota_report)
+# fit, fit_by_hour, boot_band, ratio_band: numerics in quota_numeric.py; their memo key is that file's sha256 and nothing else (not this module)
 fit = memo(quota_numeric.fit, code=(quota_numeric.__file__,))
 fit_by_hour = memo(quota_numeric.fit_by_hour, code=(quota_numeric.__file__,))
 boot_band = memo(quota_numeric.boot_band, code=(quota_numeric.__file__,))

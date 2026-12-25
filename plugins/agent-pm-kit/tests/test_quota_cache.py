@@ -16,7 +16,6 @@ sys.path.insert(0, SCRIPTS)
 import quota_lib as q  # noqa: E402
 import quota_numeric as qn  # noqa: E402
 import quota_parse_codex as qc  # noqa: E402
-import quota_report as qr  # noqa: E402
 
 
 class Cache(unittest.TestCase):
@@ -69,11 +68,11 @@ class Cache(unittest.TestCase):
             ivs = [(i * 1800.0, i * 1800.0 + 1800.0, {"opus": 1.0 + (i % 5) * 0.3, "sonnet": 0.5 + (i % 3) * 0.2}, int(2 + i % 7)) for i in range(40)]
             tt, yy, ss, grid = [0.5 * i for i in range(30)], [1.0 + 0.1 * ((i * 7) % 5) for i in range(30)], [1.0 + (i % 4) for i in range(30)], [0.25 * i for i in range(20)]
             q.configure(enabled=False)
-            ref_fit, ref_band, ref_ratio = q.fit(ivs, with_flags=True), qr.boot_band(tt, yy, ss, grid, span=3.0, period=24), qn.ratio_band(tt, ss, yy, grid, span=3.0)
+            ref_fit, ref_band, ref_ratio = q.fit(ivs, with_flags=True), q.boot_band(tt, yy, ss, grid, span=3.0, period=24), qn.ratio_band(tt, ss, yy, grid, span=3.0)
             q.configure(enabled=True, path=cache)
             fits = [q.fit(ivs, with_flags=True), q.fit(ivs, with_flags=True)]  # second call is served from the memo
-            bands = [qr.boot_band(tt, yy, ss, grid, span=3.0, period=24), qr.boot_band(tt, yy, ss, grid, span=3.0, period=24)]
-            ratios = [qr.kernel_ratio_band(tt, ss, yy, grid, span=3.0), qr.kernel_ratio_band(tt, ss, yy, grid, span=3.0)]
+            bands = [q.boot_band(tt, yy, ss, grid, span=3.0, period=24), q.boot_band(tt, yy, ss, grid, span=3.0, period=24)]
+            ratios = [q.ratio_band(tt, ss, yy, grid, span=3.0), q.ratio_band(tt, ss, yy, grid, span=3.0)]
             ok = all(f == ref_fit for f in fits) and all(b == ref_band for b in bands) and all(r == ref_ratio for r in ratios)
             self.assertTrue(ok, f"cache memo: fit, boot_band and ratio_band equal cache-free results, second call from the memo")
             q.configure(enabled=False)

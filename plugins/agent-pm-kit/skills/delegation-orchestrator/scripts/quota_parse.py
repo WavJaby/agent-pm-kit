@@ -2,7 +2,7 @@
 
 Cache key = sha256 of this file (quota_lib.PARSE_VER). One file, not a list of functions, because a list can miss a definition (a constant read
 at call time, a helper, a method on the store): every definition that can change an entry is here (line parse, token layout, pricing, the
-reuse / append / re-parse rule, the entry layout). Imports are stdlib only (quota_report_check --selftest checks it), so nothing this module
+reuse / append / re-parse rule, the entry layout). Imports are stdlib only (tests/test_quota_cache.py checks it), so nothing this module
 reads lives elsewhere and an edit outside it cannot change an entry. The Python version is in the cache file header (quota_lib._base_ver).
 """
 import hashlib
