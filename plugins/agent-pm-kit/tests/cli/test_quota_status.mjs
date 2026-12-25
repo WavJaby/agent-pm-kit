@@ -149,6 +149,16 @@ test("quota_series: %/$ per interval above $3 with local and Pacific time, quart
   assert.match(none.err, /SINCE is required/);
 }));
 
+test("a plan whose limits changed: one line with factor and start, for the shown plans only, not in --json", () => withHome((h) => {
+  const t = nowS(), at = Math.floor(t) - 9 * H;
+  h.write(LOG, jsonl([reading("aaaa00000001", t)]));
+  h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: { aaaa00000001: { plan: "max5x" } } }));
+  h.write(`${ST}/routing/fits.json`, JSON.stringify({ written: t, level: { max5x: { factor: 0.533, since: at, n: 102 }, pro: { factor: 2, since: at, n: 20 } } }));
+  const r = status(h);
+  assert.deepEqual([r.rc, r.lines.slice(1)], [0, [`max5x: %/$ at 0.53 x its usual level since ${when(at)} (102 intervals): the limits changed, the weights follow`]]);
+  assert.equal(Object.keys(json(h)).length, 1);
+}));
+
 test("a failed scheduled fit is the last line, not in --json; none once fits.json is newer", () => withHome((h) => {
   const t = nowS();
   h.write(LOG, jsonl([reading("aaaa00000001", t)]));
