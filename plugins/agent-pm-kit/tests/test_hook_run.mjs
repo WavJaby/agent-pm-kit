@@ -390,7 +390,7 @@ test("Antigravity selectEntries and platformEntries map PreInvocation and reloca
   const pi0 = { ...base, hookEventName: "PreInvocation", invocationNum: 0 };
   assert.deepEqual(
     selectEntries(config, "PreInvocation", pi0, JSON.stringify(pi0), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label),
-    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs", "intake.mjs"],
+    ["language-note.mjs", "pace.mjs", "project-state.mjs", "dispatch-log.mjs", "notes-stop.mjs", "intake.mjs"],
   );
   const pi1 = { ...base, hookEventName: "PreInvocation", invocationNum: 1 };
   assert.deepEqual(selectEntries(config, "PreInvocation", pi1, JSON.stringify(pi1), antigravityAdapter, "antigravity", PLUGIN), []);
