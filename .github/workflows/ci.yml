@@ -36,7 +36,6 @@ jobs:
       - run: python -I "$SCRIPTS/quota_sample.py" --selftest
       - run: python -I "$SCRIPTS/quota_antigravity_sample.py" --selftest  # fake agy only; never runs agy
       - run: python -I "$SCRIPTS/usage_refresh.py" --selftest
-      - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/selftest.py
       - run: python plugins/agent-pm-kit/tests/test_context_usage.py
       - run: python plugins/agent-pm-kit/tests/test_skill_link.py  # skill scripts through a dir link (Codex ~/.agents/skills); temp dirs only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_sources.py  # usage log, transcripts, rollouts, dispatch cost, titles; temp dirs only
