@@ -460,7 +460,7 @@ test("success passes the exact brief and argv, commits the change and records di
   assert.equal(f.git("-C", run.worktree, "show", "HEAD:worker.txt"), "change");
   assert.equal(f.git("-C", run.worktree, "status", "--porcelain"), "");
   assert.match(fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"), /^malformed event preserved$/m);
-  assert.equal(finish.out.trimEnd(), `${run.id} completed commit=${result.commit.slice(0, 7)} escalations=unknown\nStatus: stub hand-back`);
+  assert.equal(finish.out.trimEnd(), `${run.id} completed commit=${result.commit.slice(0, 7)} escalations=unknown\nnotice: cost changed (implementer, gpt-6.2-sol): stages: not derivable (codex)\nStatus: stub hand-back`);
   const [dispatch, report] = rows(f.ledger);
   assert.equal(dispatch.tool, "headless");
   assert.equal(dispatch.role, "implementer");
@@ -819,7 +819,7 @@ test("antigravity start checks config hint, refuses --network, passes argv/stdin
   assert.equal(result.session, AGY_SESSION);
   assert.deepEqual(result.escalations, []);
   assert.deepEqual(result.denials, []);
-  assert.equal(finish.out.trimEnd(), `${run.id} completed commit=${result.commit.slice(0, 7)} escalations=none\nStatus: agy hand-back`);
+  assert.equal(finish.out.trimEnd(), `${run.id} completed commit=${result.commit.slice(0, 7)} escalations=none\nnotice: cost agy-ok (implementer, gemini-4-neon): stages: not derivable (antigravity)\nStatus: agy hand-back`);
   assert.deepEqual(rows(f.routing).map((r) => [r.type, r.id, r.candidate.harness]), [["dispatch", run.id, "antigravity"], ["report", run.id, "antigravity"]]);
 
   f.putBrief("agy-err");
@@ -1251,7 +1251,7 @@ test("claude-code: argv, child env, unchanged brief, account lookup, resume, rou
   await f.join(rErr);
   assert.equal(f.result(rErr.id).status, "failed");
   assert.equal(f.result(rErr.id).error, "rate limit reached");
-  assert.equal(f.result(rErr.id).notice, null);
+  assert.equal(f.result(rErr.id).notice, "cost cc-err (implementer, claude-sonnet-5-5): stages: not derivable (claude, no transcript here)"); // no billing notice
   const workPolicy = () => JSON.parse(fs.existsSync(path.join(f.state, "accounts.json")) ? fs.readFileSync(path.join(f.state, "accounts.json"), "utf8") : "{}").accounts?.[workAcct]?.policy;
   assert.equal(workPolicy(), undefined);
 

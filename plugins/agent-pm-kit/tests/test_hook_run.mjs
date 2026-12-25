@@ -139,6 +139,7 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
       ["intake.mjs", "--platform"],
       ["pace.mjs", "prompt"],
       ["project-state.mjs", "prompt"],
+      ["dispatch-log.mjs", "prompt"],
       ["notes-stop.mjs", "prompt"],
     ],
   );
@@ -163,7 +164,7 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
   const secondEntries = selectEntries(config, "UserPromptSubmit", row2, JSON.stringify(row2), codexAdapter, "codex", PLUGIN);
   assert.deepEqual(
     secondEntries.map((e) => e.label),
-    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs", "intake.mjs"],
+    ["language-note.mjs", "pace.mjs", "project-state.mjs", "dispatch-log.mjs", "notes-stop.mjs", "intake.mjs"],
   );
 
   // Tool event matching after translation: PreToolUse(apply_patch) matches notes-context; PreToolUse(delegate_task) matches dispatch-log; PreToolUse(Bash) matches nothing.

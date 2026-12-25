@@ -629,6 +629,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["UserPromptSubmit", null, "language-note.mjs", []],
     ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "project-state.mjs", ["prompt"]],
+    ["UserPromptSubmit", null, "dispatch-log.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "notes-stop.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "intake.mjs", []],
     ["PostToolUse", null, "pace.mjs", ["tool"]],

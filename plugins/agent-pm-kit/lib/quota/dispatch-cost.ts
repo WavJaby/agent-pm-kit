@@ -156,7 +156,7 @@ export function analyze(file: string, brief: string, cfg: CostConfig = costConfi
 /** The PM's cost block of one worker, 1-4 lines. */
 export function costBlock(name: string, c: Cost): string {
   const t = c.total, share = (s: Stage): string => { const a = c.stages![s]; return a && t?.tok ? `${s} ${a.n}r ${ktok(a.tok)} ${((100 * a.tok) / t.tok).toFixed(0)}%` : `${s} -`; };
-  const head = `cost ${name} (${c.role}, ${c.model ?? "?"}, ${t?.n ?? "?"} resp, D ${ktok(t?.tok)}, ${t?.usd == null ? "$?" : `$${t.usd.toFixed(2)}`}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform}${c.platform === "claude" ? ", no transcript here" : ""})`}`;
+  const head = `cost ${name} (${[c.role, c.model ?? "?", ...(t ? [`${t.n} resp`, `D ${ktok(t.tok)}`, t.usd === null ? "unpriced" : `$${t.usd.toFixed(2)}`] : [])].join(", ")}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform}${c.platform === "claude" ? ", no transcript here" : ""})`}`;
   return [head, c.top.length && `top: ${c.top.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`].filter(Boolean).join("\n");
 }
 

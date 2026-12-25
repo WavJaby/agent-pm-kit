@@ -573,7 +573,7 @@ test("dispatch-log post-tool: routing row carries the project; task_cancel of it
   fs.appendFileSync(ROUTING(h), `${JSON.stringify({ ...disp, t: disp.t + 1, project: "C:/elsewhere" })}\n`); // another project, same task and cell
   const r = postTool(h, p, cancelPayload());
   assert.equal(r.rc, 0, r.err);
-  assert.equal(JSON.parse(r.out).hookSpecificOutput.additionalContext.split("\n").slice(1).join(), "cost cxl (implementer, claude-haiku-5-5, ? resp, D -, $?): stages: not derivable (claude, no transcript here)");
+  assert.equal(JSON.parse(r.out).hookSpecificOutput.additionalContext.split("\n").slice(1).join(), "cost cxl (implementer, claude-haiku-5-5): stages: not derivable (claude, no transcript here)");
   assert.equal(p.errors().length, 0);
   const logRows = rows(ROUTING(h));
   const report = logRows.find((x) => x.type === "report");
