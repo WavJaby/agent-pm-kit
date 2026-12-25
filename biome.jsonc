@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true }, // .build/, node_modules/, docs/.agent/, .agents/, .claude/ + the local info/exclude
+  "files": {
+    "includes": [
+      "**/*.{ts,mjs,js,json,jsonc}", // code + data only: Markdown is instruction text agents read; page.css keeps one rule group per line, Biome prints one declaration per line (927 changed lines)
+      "!**/vendor",
+      "!**/fixtures", // recorded bytes
+      "!plugins/agent-pm-kit/rules", // instruction modules, installed as written
+      "!package-lock.json" // npm writes it
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 320, // Biome's maximum: a break marks a change of subject, not a length
+    "lineEnding": "auto" // CRLF checkout on Windows (core.autocrlf), LF elsewhere
+  },
+  "javascript": { "formatter": { "quoteProperties": "preserve" } },
+  "linter": { "enabled": false },
+  "assist": { "enabled": false } // import sorting: an entry's Node guard must stay its first import
+}

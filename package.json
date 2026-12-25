@@ -7,11 +7,14 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "lint": "biome ci",
+    "format": "biome check --write",
     "build": "node tools/build_plugin.ts",
     "build:test": "node tools/build_plugin.ts --test",
-    "check": "npm run typecheck && npm run build:test"
+    "check": "npm run typecheck && npm run lint && npm run build:test"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@types/node": "22.20.8",
     "esbuild": "0.28.2",
     "tree-sitter-c": "0.24.1",
