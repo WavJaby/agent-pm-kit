@@ -397,7 +397,10 @@ export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, 
   if (missingCore.length) {
     const rules = [...new Set(missingCore.map((row) => String(row.rule ?? "unknown")))];
     const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--config-dir", q(cfg)])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--choice", "import", "--config-dir", q(cfg)])}`;
-    return { status: "warn", reason: "rules link lost", detail: { missing: rules.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
+    const known = Array.isArray(setupRecord.rules) ? setupRecord.rules : rules,
+      added = rules.filter((r) => !known.includes(r)); // shipped after the last setup
+    const reason = added.length === rules.length ? `core rule(s) new since the last setup, not installed: ${added.join(", ")}` : "rules link lost";
+    return { status: "warn", reason, detail: { missing: rules.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   if (foreign.length) {
     const paths = foreign.map((row) => String(row.path ?? row.rule ?? "unknown"));

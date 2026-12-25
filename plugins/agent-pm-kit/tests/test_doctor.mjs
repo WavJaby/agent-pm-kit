@@ -421,6 +421,9 @@ test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, unparse
   const lost = classifyRulesClaude({ status: 0, stdout: JSON.stringify([{ rule: "shared/git", section: "Git", status: "new" }]), stderr: "" }, { choice: "import" }, FAKE_CTX);
   assert.equal(lost.status, "warn");
   assert.equal(lost.reason, "rules link lost");
+  const missing = (rules, record) => classifyRulesClaude({ status: 0, stdout: JSON.stringify(rules.map((rule) => ({ rule, status: "new" }))), stderr: "" }, { choice: "import", rules: record }, FAKE_CTX).reason;
+  assert.equal(missing(["shared/added"], ["shared/git"]), "core rule(s) new since the last setup, not installed: shared/added");
+  assert.equal(missing(["shared/git", "shared/added"], ["shared/git"]), "rules link lost");
   assert.equal(lost.fix.kind, "offer");
   assert.ok(lost.fix.action.startsWith('node "'));
   assert.match(lost.fix.action, /setup\.mjs" backup --config-dir "\/fake\/cfg"/);

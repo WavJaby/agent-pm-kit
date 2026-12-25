@@ -60,6 +60,7 @@ The whole plugin now runs on Node.js: no Python and no `uv`. Read "Action needed
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - `own-rules scan` of the setup tool names the right rule when two kit rules share a heading.
 - `docs_state show` no longer crashes when a WSL share does not answer (WinError 64).
+- The doctor said `rules link lost` when a release had added a core rule; it now names the rule that setup has yet to install.
 - Setup replaced a symlinked `settings.json` (kept in a dotfiles repository, for example) with a plain file; it now writes through the link.
 - `setup.mjs restore` of a files backup keeps hard links, and `~~~` code fences are recognised when an instruction file is split into sections.
 
