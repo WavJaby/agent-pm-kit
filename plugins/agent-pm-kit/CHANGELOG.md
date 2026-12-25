@@ -34,6 +34,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
+- `setup.py own-rules scan` names the right rule when two kit rules share a heading.
 
 ### Action needed
 - Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
