@@ -21,6 +21,7 @@ import { findExecutable } from "../plugins/agent-pm-kit/lib/which.ts";
 import { loadedMs } from "../plugins/agent-pm-kit/tests/harness.mjs";
 import { isMain, runGit, usageError } from "./repo_cli.ts";
 import { limitLoad, takeTurn } from "./run_limits.ts";
+import { suites } from "./test_plugin.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const WORKFLOW = path.join(ROOT, ".github", "workflows", "ci.yml");
@@ -153,7 +154,19 @@ export function plan(text: string, haveClaude: boolean): { steps: Step[]; notes:
 const chosenBy = (steps: Step[], only: string | undefined): Step[] => steps.filter((st) => !only || st.cmd.includes(only));
 
 /** Whether this run waits for its turn (run_limits.ts): the whole CI, and an --only that names a whole suite, whose wait would otherwise run against its step's timeout. */
-export const needsTurn = (steps: Step[], only?: string): boolean => !only || chosenBy(steps, only).some((st) => st.cmd === SOURCE_SUITE || st.cmd === BUILT_SUITE);
+export const needsTurn = (steps: Step[], only?: string): boolean => !only || chosenBy(steps, only).some((st) => st.cmd.startsWith(SOURCE_SUITE) || st.cmd === BUILT_SUITE);
+
+/** The plan with the test files both suites run left to the built one, when both are chosen; one note names them. GitHub runs ci.yml as written, every file on both trees.
+ *  Built, not source: the bundle is made from the source, so a defect in shipped code shows in both, one of bundling (missing file, path, chunk) only there. Files of one tree stay on it. */
+export function oneTree(steps: Step[], only?: string): { steps: Step[]; notes: string[] } {
+  const both = [SOURCE_SUITE, BUILT_SUITE].every((cmd) => chosenBy(steps, only).some((st) => st.cmd === cmd));
+  if (!both) return { steps, notes: [] };
+  const names = suites().shared.map((f) => f.replace(/^.*\/tests\//, "").replace(/test_|\.mjs$/g, ""));
+  return {
+    steps: steps.map((st) => (st.cmd === SOURCE_SUITE ? { ...st, cmd: `${SOURCE_SUITE} --source-only` } : st)),
+    notes: [`left to GitHub ci (--both-trees runs them here): the source-tree run of ${names.length} test files, run here on the built tree only: ${names.join(", ")}`],
+  };
+}
 
 function which(name: string): string | null {
   const { exe, shim } = findExecutable(name);
@@ -305,7 +318,7 @@ function ownTests(): string | null {
   return r.status === 0 && passed > 0 ? null : `${r.stdout ?? ""}${r.stderr ?? ""}${r.error?.message ?? ""}`;
 }
 
-const USAGE = "usage: ci_local.ts [-h] [--task TASK] [--only SUBSTR] [-j JOBS] [--list]";
+const USAGE = "usage: ci_local.ts [-h] [--task TASK] [--only SUBSTR] [-j JOBS] [--both-trees] [--list]";
 const HELP = `${USAGE}
 
 Run the repo's CI steps (from .github/workflows/ci.yml) locally; verdict lines only.
@@ -314,6 +327,7 @@ options:
   --task TASK      scratch name: logs go to .tmp/<task>/ci/<run>/ (default ci)
   --only SUBSTR    run only steps whose command contains SUBSTR
   -j, --jobs JOBS  steps run in parallel (default cpu count: measured 2026-12-08, 20 cpus, whole CI: -j 5 11m33s, -j 10 8m36s, -j 20 7m21s; throughput-bound, more workers still won); per-step times go to <logdir>/times.txt
+  --both-trees     also run the test files shared by the source and the built suite on the source tree; without it they run on the built tree only
   --list           print the steps (\`<nn> <cmd>\`) and exit
 `;
 
@@ -322,7 +336,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     ({ values } = parseArgs({
       args: argv,
-      options: { task: { type: "string", default: "ci" }, only: { type: "string" }, jobs: { type: "string", short: "j", default: String(os.cpus().length || 1) }, list: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+      options: { task: { type: "string", default: "ci" }, only: { type: "string" }, jobs: { type: "string", short: "j", default: String(os.cpus().length || 1) }, "both-trees": { type: "boolean" }, list: { type: "boolean" }, help: { type: "boolean", short: "h" } },
     }));
   } catch (e) {
     return usageError(USAGE, (e as Error).message);
@@ -347,7 +361,8 @@ async function main(argv: string[]): Promise<number> {
     console.log(`ci: unreadable workflow: ${e.message}`);
     return 2;
   }
-  const { steps, notes } = planned;
+  const local = values["both-trees"] ? { steps: planned.steps, notes: [] } : oneTree(planned.steps, values.only);
+  const steps = local.steps, notes = [...planned.notes, ...local.notes];
   if (values.list) {
     for (const line of [...steps.map((st) => `${two(st.nn)} [${st.job}] ${st.cmd}`), ...notes]) console.log(line);
     return 0;

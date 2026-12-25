@@ -10,8 +10,9 @@ import { after, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadedMs } from "../plugins/agent-pm-kit/tests/harness.mjs";
-import { BUILT_SUITE, CiError, needsTurn, NODE_SETUP, parse, plan, runSteps, SOURCE_SUITE, WORKFLOW } from "./ci_local.ts";
+import { BUILT_SUITE, CiError, needsTurn, NODE_SETUP, oneTree, parse, plan, runSteps, SOURCE_SUITE, WORKFLOW } from "./ci_local.ts";
 import { ARTIFACT, checkDrift, driftTag, isLatest, PLUGIN_PREFIX, publish, RELEASE_REF, ReleaseError, snapshot } from "./release_branch.ts";
+import { suites } from "./test_plugin.mjs";
 import { CHANGELOG, changelog, check, forwardPorted, MANIFEST, notes, PLUGIN } from "./version_check.ts";
 
 const TOOLS = path.dirname(fileURLToPath(import.meta.url));
@@ -423,13 +424,27 @@ test("test_plugin turn: a whole suite waits for the holder, named files run at o
     assert.equal(named.status, 0, named.stdout + named.stderr);
     assert.match(named.stdout, /^\S+ pass 1$/m);
     assert.doesNotMatch(named.stdout, /waiting/);
-    for (const args of [[run], [run, "--built"]]) {
+    for (const args of [[run], [run, "--source-only"], [run, "--built"]]) {
       whole.push(started(args, homeEnv(home)));
       assert.match(await whole.at(-1).until(/\n/), /^waiting for the test run of pid /, args.join(" "));
     }
   } finally {
     for (const p of [...whole, first]) await p.stop(); // the waiting ones first: a freed turn would start a suite
   }
+});
+
+test("test_plugin suites: a file only one suite has is never left out of the split run", () => {
+  const T = "plugins/agent-pm-kit/tests";
+  const root = write(tempDir(), Object.fromEntries([`${T}/test_new.mjs`, `${T}/test_hooks.mjs`, `${T}/harness.mjs`, `${T}/cli/test_tool_new.mjs`].map((f) => [f, ""])));
+  const planted = suites(root);
+  assert.deepEqual(planted.sourceOnly, [`${T}/test_new.mjs`, "tools/test_repo_tools.mjs"]);
+  assert.deepEqual(planted.shared, [`${T}/test_hooks.mjs`, `${T}/cli/test_tool_new.mjs`]);
+  const { source, built, shared, sourceOnly } = suites();
+  assert.deepEqual(new Set([...sourceOnly, ...built]), new Set([...source, ...built]), "every file runs");
+  assert.deepEqual(sourceOnly.filter((f) => built.includes(f)), []);
+  assert.ok(built.includes("tools/test_built_plugin.mjs") && !shared.includes("tools/test_built_plugin.mjs"));
+  // A case that runs on the source tree only would run nowhere in ci_local: it belongs in a source-only file.
+  for (const f of shared) assert.doesNotMatch(fs.readFileSync(path.join(TOOLS, "..", f), "utf8"), /skip: *(PLUGIN !== SOURCE_PLUGIN|BUILT\b)/, f);
 });
 
 // ci_local
@@ -514,8 +529,19 @@ test("ci_local plan: agrees with this repository's ci.yml", () => {
   assert.deepEqual([SOURCE_SUITE, BUILT_SUITE].map((cmd) => steps.filter((s) => s.cmd === cmd).length), [1, 1]);
 });
 
+test("ci_local plan: the files both suites run stay on the built tree, only when that suite runs too", () => {
+  const steps = [step(1, "test", "true"), step(2, "node-test", SOURCE_SUITE), step(3, "built-tree", BUILT_SUITE)];
+  const { steps: local, notes: [note, ...more] } = oneTree(steps);
+  assert.deepEqual(local.map((s) => s.cmd), ["true", `${SOURCE_SUITE} --source-only`, BUILT_SUITE]);
+  assert.deepEqual(more, []);
+  assert.match(note, /^left to GitHub ci .*\bhooks\b.*\bcli\/config\b/);
+  assert.doesNotMatch(note, /built_plugin|repo_tools|entries/);
+  for (const only of ["test_plugin", "build:test"]) assert.deepEqual(oneTree(steps, only), { steps, notes: [] }, only);
+  assert.deepEqual(oneTree(steps.slice(0, 2)), { steps: steps.slice(0, 2), notes: [] });
+});
+
 test("ci_local turn: the whole CI and a chosen whole suite wait, other --only runs do not", () => {
-  const steps = [step(1, "test", "true"), step(2, "node-test", `${SOURCE_SUITE}`), step(3, "built-tree", BUILT_SUITE)];
+  const steps = [step(1, "test", "true"), step(2, "node-test", `${SOURCE_SUITE} --source-only`), step(3, "built-tree", BUILT_SUITE)];
   assert.deepEqual([undefined, "true", "test_plugin", "build:test", "no such"].map((only) => needsTurn(steps, only)), [true, false, true, true, false]);
 });
 

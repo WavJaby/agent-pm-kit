@@ -241,3 +241,16 @@ test("thin entries: every computed import() (non-literal specifier) is allowlist
   assert.deepEqual([...COMPUTED_IMPORTS.keys()].filter((f) => !found.has(f)), []);
   assert.deepEqual([...COMPUTED_IMPORTS.values()].filter((t) => t !== null).filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))), []);
 });
+
+test("no hook spawns uv directly: Python tools start through lib/run-tool-core.ts (tools.json path, --quiet, --no-project)", () => {
+  for (const d of [path.join(PLUGIN, "hooks"), path.join(PLUGIN, "skills", "project-docs", "hooks")]) for (const f of fs.readdirSync(d).filter((n) => n.endsWith(".mjs"))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(d, f), "utf8"), /spawn(Sync)?\(\s*"uv"/, f);
+  }
+});
+
+test("hook errors: only config-links writes stderr from hook code (its manual relink); every other hook error goes through hookError (lib/hook-errors.ts)", () => {
+  // hook code = hooks/ entries + the lib modules their entries run (entry split: lib/<name>.ts)
+  const bodies = [...fs.readdirSync(path.join(PLUGIN, "hooks")).filter((n) => n.endsWith(".mjs")).map((n) => path.join(PLUGIN, "hooks", n)), ...["config-links", "dispatch-log", "lang-check", "pace"].map((n) => path.join(PLUGIN, "lib", `${n}.ts`))];
+  const direct = [...new Set(bodies.filter((f) => /process\.stderr\.write/.test(fs.readFileSync(f, "utf8"))).map((f) => path.basename(f)))];
+  assert.deepEqual(direct, ["config-links.ts"]);
+});

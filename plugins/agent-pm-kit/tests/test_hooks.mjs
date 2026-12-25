@@ -587,19 +587,6 @@ function duplicateKeys(text) {
   return dups;
 }
 
-test("no hook spawns uv directly: Python tools start through lib/run-tool-core.ts (tools.json path, --quiet, --no-project)", { skip: PLUGIN !== SOURCE_PLUGIN }, () => {
-  for (const d of [path.join(SOURCE_PLUGIN, "hooks"), path.join(SOURCE_PLUGIN, "skills", "project-docs", "hooks")]) for (const f of fs.readdirSync(d).filter((n) => n.endsWith(".mjs"))) {
-    assert.doesNotMatch(fs.readFileSync(path.join(d, f), "utf8"), /spawn(Sync)?\(\s*"uv"/, f);
-  }
-});
-
-test("hook errors: only config-links writes stderr from hook code (its manual relink); every other hook error goes through hookError (lib/hook-errors.ts)", { skip: PLUGIN !== SOURCE_PLUGIN }, () => {
-  // hook code = hooks/ entries + the lib modules their entries run (entry split: lib/<name>.ts)
-  const bodies = [...fs.readdirSync(path.join(PLUGIN, "hooks")).filter((n) => n.endsWith(".mjs")).map((n) => path.join(PLUGIN, "hooks", n)), ...["config-links", "dispatch-log", "lang-check", "pace"].map((n) => path.join(PLUGIN, "lib", `${n}.ts`))];
-  const direct = [...new Set(bodies.filter((f) => /process\.stderr\.write/.test(fs.readFileSync(f, "utf8"))).map((f) => path.basename(f)))];
-  assert.deepEqual(direct, ["config-links.ts"]);
-});
-
 test("duplicateKeys: a repeated key in one object is found; the same key in sibling objects or array items is not", () => {
   assert.deepEqual(duplicateKeys('{"a":1,"a":2}'), ["a"]);
   assert.deepEqual(duplicateKeys('{"a":{"x":1},"b":{"x":2}}'), []);
