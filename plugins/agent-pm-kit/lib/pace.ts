@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // PM pace hook. `prompt` (UserPromptSubmit) suppresses digit-only repeats per context; state/band/policy changes and `startup|clear|compact` re-arm.
-// `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
+// `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading, a failed scheduled %/$ fit.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.ts storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
 // Numbers and rules have one home each: context band = lib/context-usage.ts, account state and room = lib/routing/accounts.ts, both read in this process.
 // Accounts come from the meter readings alone (meterRows): no spend, since this session's own transcript has always changed since the last read, so every call would parse it again, and a cold store all of them. A used % is then up to half a meter step off quota_status's estimate.
@@ -20,7 +20,7 @@ import { Stop, contextReport, pmContext, type Where } from "./context-usage.ts";
 import { parseBrief } from "./brief.ts";
 import { family } from "./quota/parse.ts";
 import { capSub } from "./worker-caps.ts";
-import { labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts.ts";
+import { fitNote, labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 
@@ -63,7 +63,7 @@ export async function pace(p: HookEvent, mode: string, readContext: typeof pmCon
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, readContext)), accts: accountsAt(now, old, readAccounts), ...safeConfigState(now), overrun: lastOverrun() };
+  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, readContext)), accts: accountsAt(now, old, readAccounts), fit: fitAt(now, old), ...safeConfigState(now), overrun: lastOverrun() };
   const changes = old.t === undefined ? [] : diff(old, cur);
   let text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
   if (mode === "prompt" && text) {
@@ -175,12 +175,17 @@ function accountsAt(now: number, old: any, read: RowReader): Record<string, any>
   try { return accountsOf(read(now)); } catch (e) { hookError("pace", e); return old.accts ?? {}; }
 }
 
+/** The failed scheduled fit's line (routing/accounts.ts fitNote), null without one; a failed read is logged and keeps the last: neither cleared nor announced again. */
+function fitAt(now: number, old: any): string | null {
+  try { return fitNote(now); } catch (e) { hookError("pace", e); return old.fit ?? null; }
+}
+
 /** Account as routing names it: hash + its [name, t3_provider] label when it has one. */
 function who(id: string, x: any): string {
   return x?.label ? `${id} [${x.label}]` : id;
 }
 
-/** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account closed or below s.roomMin, with its action). */
+/** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account closed or below s.roomMin, with its action, then a failed %/$ fit). */
 export function line(s: any): string {
   const items = quietBand(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
   for (const [id, x] of Object.entries(s.accts) as [string, any][]) {
@@ -190,6 +195,7 @@ export function line(s: any): string {
     if (x.stale) act.push("quota reading STALE: check the usage-sample task before pacing on it" + overrunNote(s, x));
     if (act.length) items.push(`${who(id, x)} ${x.state}${x.room === null ? "" : ` room ${x.room.toFixed(2)}`}: ${act.join("; ")}`);
   }
+  if (s.fit) items.push(s.fit);
   return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
 }
 
@@ -244,6 +250,7 @@ export function diff(old: any, cur: any): string[] {
     }
     if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it${overrunNote(cur, x)}`);
   }
+  if (!old.fit && cur.fit) out.push("CHANGE the scheduled %/$ fit failed: see the fits.json line"); // line() goes with every change and carries the reason
   return out;
 }
 

@@ -595,7 +595,7 @@ class TestRouteCli(unittest.TestCase):
             r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "rank", "bounded"], env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("PICK", r.stdout)
-            self.assertIn("quota_fit.py --write-fits", r.stdout)  # no fits.json
+            self.assertIn("quota_fit.mjs\" --write-fits", r.stdout)  # no fits.json
             self.assertIn("bench_fetch.py refresh", r.stdout)     # no benchmark download
             self.assertIn("route.py offer --refresh", r.stdout)   # no offered list
 

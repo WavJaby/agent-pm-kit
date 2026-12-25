@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Account state for routing: one row per account with its room and closing reason, the quota_status CLI, and the rows of the pace hook.
-// Reads: <state>/usage-log.jsonl, accounts.json, routing/{log.jsonl,fits.json,benchmarks.local.json}; with spend also the transcripts and rollouts of the last 24 h, through the store (quota/store.ts), which it updates.
+// Reads: <state>/usage-log.jsonl, accounts.json, routing/{log.jsonl,fits.json,benchmarks.local.json}, cache/quota-sample/fit.log; with spend also the transcripts and rollouts of the last 24 h, through the store (quota/store.ts), which it updates.
 // Python twin route.py#build_accounts + route_pick.py#account_row stays until route.py is ported; tests/test_quota_parity.mjs holds both equal.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { policyOf } from "../config.ts";
-import { home, stateRoot, usageLog } from "../paths.ts";
+import { effective, policyOf } from "../config.ts";
+import { home, nodeRun, stateRoot, usageLog } from "../paths.ts";
+import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan, loadMeters, loadUsage, nameOf, planKey, policies, resetPlan, sameWindow, stamp, type BankPlan, type Platform, type Sample, type UsageRecord } from "../quota/lib.ts";
 import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUsed, projection, windowsAt, type Projection, type Ratio, type Weights5 } from "../quota/meter.ts";
 import { isObj, parseJson } from "../quota/parse.ts";
@@ -24,18 +25,28 @@ const DEFAULT_SPREAD = 1.53; // p80 / median task size while fits.json has none
 const N0_COST = 3; // a benchmark cost weighs as three own tasks, in log space
 const FABLE = "fable";
 
-// ---- fits.json (scripts/quota_fit.py --write-fits)
+// ---- fits.json (quota/fit.ts)
 
 type PlanFit = Record<string, { w5?: number | null; w7?: number | null; w7_band?: [number, number] | null }>;
-export type Fits = { plans: Record<string, PlanFit>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; usd?: Record<string, number> }[]; ratio: number | null; spread: number };
+export type Fits = { written: number | null; plans: Record<string, PlanFit>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; usd?: Record<string, number> }[]; ratio: number | null; spread: number };
 /** The fitted weights; every part empty without a file. */
 export function readFits(file = path.join(stateRoot(), "routing", "fits.json")): Fits {
   let doc: any;
   try { doc = parseJson(fs.readFileSync(file, "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
   const value = (v: any): number | null => (isObj(v) ? v.value : v) ?? null;
-  return { plans: doc?.plans ?? {}, k75: doc?.k75 ?? {}, tasks: doc?.tasks ?? [], ratio: value(doc?.ratio), spread: value(doc?.spread) || DEFAULT_SPREAD };
+  return { written: typeof doc?.written === "number" ? doc.written : null, plans: doc?.plans ?? {}, k75: doc?.k75 ?? {}, tasks: doc?.tasks ?? [], ratio: value(doc?.ratio), spread: value(doc?.spread) || DEFAULT_SPREAD };
 }
 const weights5 = (fits: Fits, plan: string): Weights5 => Object.fromEntries(Object.entries(fits.plans[plan] ?? {}).flatMap(([fam, e]) => (e?.w5 == null ? [] : [[fam, e.w5]])));
+
+const FIT_SCRIPT = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts", "quota_fit.mjs");
+/** The line on a failed scheduled fit: its reason, the age of fits.json, the repair. null while the last run was good, a newer fits.json exists, or the sample job never ran a fit (no fit.log). = route.py fits_note. */
+export function fitNote(now: number, written = readFits().written): string | null {
+  let run: any;
+  try { run = parseJson(fs.readFileSync(path.join(stateRoot(), "cache", "quota-sample", "fit.log"), "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  if (typeof run?.t !== "number" || !run.rc || (written !== null && written >= run.t)) return null;
+  const age = written === null ? null : (now - written) / 3600, old = age !== null && age > effective("delegation-orchestrator")["fit.refresh_h"];
+  return `fits.json ${age === null ? "missing (no cost fit)" : `written ${age.toFixed(0)} h ago${old ? " (older than fit.refresh_h)" : ""}`}; the last scheduled fit failed ${stamp(run.t)}: ${run.msg ?? ""}: repair: ${nodeRun(FIT_SCRIPT, "--write-fits")}`;
+}
 
 // ---- accounts
 
@@ -211,9 +222,10 @@ Per-account quota state, room, live used5/used7, burn rates, 7 d target and rese
   bank <n> redeem <when> (expires <when>) = n banked resets count in this window: redeem the earliest-expiring at <when>, "redeem now" once 7 d use is full; none counted or a manual reset -> absent
   stop without an end: closed stop until the sampler ends it at the even rate
 Accounts are rows of the usage log: Claude and Codex accounts (key = hash), Antigravity quota groups (key = group name).
+  last line = "fits.json ... the last scheduled fit failed <when>: <why>: repair: <command>" while the sample job's newest %/$ fit failed (text output only)
   --json    = one object per account and quota group (--platform's only, else every platform), numbers unrounded; + platform, state, meter5/7 (shown reading), err5/7 (bound of the estimate), k, k_n, cap7, reset7_provider, bank
 Exit 1 when no account has a reading.
-Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks); once fits.json holds a plan fit also the transcripts (<config dir>/projects/**/*.jsonl, Codex rollouts) of the last 24 h
+Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks), <state>/cache/quota-sample/fit.log; once fits.json holds a plan fit also the transcripts (<config dir>/projects/**/*.jsonl, Codex rollouts) of the last 24 h
 Writes: their parses in the store <state>/cache/quota-report/v3
 Default: mutating
 `;
@@ -230,7 +242,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (v.help) { process.stdout.write(HELP); return 0; }
   const platforms = v.platform ? [v.platform as Platform] : v.json ? PLATFORMS : [DEFAULT_PLATFORM], rows = await accountRows(platforms, Date.now() / 1000);
-  process.stdout.write(v.json ? `${JSON.stringify(rows.map((r) => ({ ...r, state: stateOf(r) })), null, 1)}\n` : rows.map((r) => `${line(r)}\n`).join(""));
+  const now = Date.now() / 1000, note = v.json ? null : fitNote(now);
+  process.stdout.write(v.json ? `${JSON.stringify(rows.map((r) => ({ ...r, state: stateOf(r) })), null, 1)}\n` : [...rows.map(line), ...(note ? [note] : [])].map((l) => `${l}\n`).join(""));
   const unread = platforms.includes("antigravity") ? unreadReason(path.join(home(), ".t3", "userdata", "statev2.sqlite")) : null;
   if (unread) process.stderr.write(`antigravity: ${unread}\n`);
   if (!rows.length && !fs.existsSync(usageLog())) process.stderr.write(`no usage log at ${usageLog()}: the usage-sample job has not written one; set it up (setup SKILL step 7)\n`);

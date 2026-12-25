@@ -148,3 +148,15 @@ test("quota_series: %/$ per interval above $3 with local and Pacific time, quart
   assert.equal(none.rc, 2);
   assert.match(none.err, /SINCE is required/);
 }));
+
+test("a failed scheduled fit is the last line, not in --json; none once fits.json is newer", () => withHome((h) => {
+  const t = nowS();
+  h.write(LOG, jsonl([reading("aaaa00000001", t)]));
+  h.write(`${ST}/cache/quota-sample/fit.log`, JSON.stringify({ t: t - 60, rc: 1, msg: "timeout after 9 s" }));
+  const r = status(h);
+  assert.deepEqual([r.rc, r.lines.length], [0, 2]);
+  assert.match(r.lines[1], /^fits\.json missing \(no cost fit\); the last scheduled fit failed \d\d-\d\d \d\d:\d\d: timeout after 9 s: repair: node ".*quota_fit\.mjs" --write-fits$/);
+  assert.equal(Object.keys(json(h)).length, 1);
+  h.write(`${ST}/routing/fits.json`, JSON.stringify({ written: t }));
+  assert.equal(status(h).lines.length, 1);
+}));
