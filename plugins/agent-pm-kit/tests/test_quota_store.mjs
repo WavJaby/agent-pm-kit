@@ -91,7 +91,7 @@ test("a parser, numeric or transcript analysis change moves its version", () => 
   // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here. Comments or layout only: the hash alone.
   assert.deepEqual(
     { parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))], transcript: [TRANSCRIPT_VERSION, sha(transcripts.map(code).join(""))] },
-    { parser: [2, "b14e32a313745678"], numeric: [2, "129a98f9fed79333"], transcript: [1, "29d4884a65e1964b"] },
+    { parser: [2, "b14e32a313745678"], numeric: [2, "129a98f9fed79333"], transcript: [1, "fca8e111ed9bf689"] },
   );
 });
 
