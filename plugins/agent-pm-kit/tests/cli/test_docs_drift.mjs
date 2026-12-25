@@ -2,7 +2,6 @@
 // docs_drift: which name dangles, external roots and own docs, archive exemption, orphans, leaks, visibility, layout, stale generated blocks. Black-box through tests/tool.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { tool } from "../tool.mjs";
 import { cases, has, lacks, PRIVATE } from "../repo.mjs";
 
 const A = `proj/${PRIVATE}`;

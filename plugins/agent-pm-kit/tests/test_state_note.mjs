@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { HOOKS } from "../lib/hook-handlers.ts";
 import { stateNotePath } from "../lib/paths.ts";
 import { isValidTask, mirrorStateNote, stateNoteTarget } from "../lib/state-note.ts";
-import { PLUGIN, SID, hook, rows, withHome } from "./harness.mjs";
+import { SID, hook, rows, withHome } from "./harness.mjs";
 
 const SID_A = SID.replace(/.{8}$/, "aaaa1111");
 const AGY_CONV = SID.replace(/^.{8}/, "22222222");

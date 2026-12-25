@@ -16,6 +16,36 @@
     "lineEnding": "auto" // CRLF checkout on Windows (core.autocrlf), LF elsewhere
   },
   "javascript": { "formatter": { "quoteProperties": "preserve" } },
-  "linter": { "enabled": false },
+  "linter": {
+    "rules": {
+      "complexity": {
+        "noAdjacentSpacesInRegex": "off", // tests spell the expected output as it is printed
+        "noCommaOperator": "off", // `(undo(), r)`: effect, then value
+        "useLiteralKeys": "off", // o["key"] marks a key of parsed JSON
+        "useMathMinMax": "off" // proposes Math.max for strings too (NaN)
+      },
+      "correctness": {
+        "noEmptyCharacterClassInRegex": "off", // [^] = any character, newline included
+        "noVoidTypeReturn": "off" // `return say(...)`: print and leave
+      },
+      "performance": {
+        "noDynamicNamespaceImportAccess": "off" // a table test calls exports by name
+      },
+      "style": {
+        "noNonNullAssertion": "off", // the answer to noUncheckedIndexedAccess where the index is known good
+        "useTemplate": "off" // + and templates both read well
+      },
+      "suspicious": {
+        "noAssignInExpressions": "off", // `(o[k] ??= {})`, `while ((m = next()))`
+        "noConfusingVoidType": "off", // a handler may return nothing or an exit code
+        "noControlCharactersInRegex": "off", // name checks refuse control characters on purpose
+        "noExplicitAny": "off", // parsed JSON of other programs
+        "noImplicitAnyLet": "off", // tsc infers the type and reports a real implicit any
+        "noNonNullAssertedOptionalChain": "off", // `re.exec(s)?.[1]!`: a group present in every match
+        "noTemplateCurlyInString": "off", // tests hold ${...} as text
+        "useIterableCallbackReturn": { "level": "error", "options": { "checkForEach": false } } // forEach with an expression body
+      }
+    }
+  },
   "assist": { "enabled": false } // import sorting: an entry's Node guard must stay its first import
 }

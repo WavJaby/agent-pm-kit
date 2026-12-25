@@ -7,14 +7,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../../lib/paths.ts";
-import { PLUGIN, PLUGIN_VERSION } from "../harness.mjs";
+import { PLUGIN_VERSION } from "../harness.mjs";
 import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, omitKeys, readRule, RULES, rulesSha, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
 
 const IMPORT = ["apply", "--choice", "import"],
   SKIP = ["apply", "--choice", "skip"];
 const on = (platform, [mode, ...rest]) => [mode, "--platform", platform, ...rest];
-const LINK = `.claude/rules/${NAME}`,
-  PERSONAL_LINK = `${LINK}-personal`;
+const LINK = `.claude/rules/${NAME}`;
 const SHARED = `${STATE}/rules/shared`;
 const md = (names) => names.map((n) => `${n}.md`).sort();
 /** Installed rule files under <state>/rules, "shared/git.md". */
@@ -38,7 +37,7 @@ const HOMES = {
       const at = (rule, section) => rows.find((r) => r.rule === rule && r.section === section).status;
       assert.deepEqual([at("shared/git", "Git"), at("shared/roles", "Roles")], ["same", "new"]);
     },
-    merged(s, now) {
+    merged(_, now) {
       assert.equal(now.model, "x");
       assert.ok(now.permissions.deny.includes("Bash(rm -rf /)"));
     },

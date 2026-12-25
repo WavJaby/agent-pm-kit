@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { tomlFlat } from "../lib/memory.ts";
-import { NAME, projectKey } from "../lib/paths.ts";
+import { projectKey } from "../lib/paths.ts";
 import { hook, startPayload, withHome } from "./harness.mjs";
 
 test("projectKey: every char but [A-Za-z0-9] -> '-'", () => {
@@ -21,7 +21,7 @@ test("tomlFlat: flat keys per table, comments dropped", () => {
 });
 
 test("codexMemoryOn: a key true in a home's global config.toml -> on; the project layer is not read", () =>
-  withHome(({ home, exec, write }) => {
+  withHome(({ exec, write }) => {
     const url = JSON.stringify(new URL("../lib/memory.ts", import.meta.url).href);
     const on = () => JSON.parse(exec(process.execPath, ["--input-type=module", "-e", `import { codexMemoryOn } from ${url}; console.log(codexMemoryOn().length)`]).out);
     write(".codex/config.toml", "[features]\nmemories = true\n");
@@ -73,7 +73,7 @@ test("bootstrap: memory notice once per docs/.agent project; off + empty store -
 
 // S1 (dispatch-only I1, Q2 a): the memory notice follows layoutOn: no marker, or `layout: off`, -> no notice (dispatch-only has no fact home in docs/.agent).
 test("bootstrap: memory notice off for docs/.agent without the marker and for `layout: off`", () =>
-  withHome(({ home, state, run, write }) => {
+  withHome(({ home, run, write }) => {
     const ctx = (cwd) => {
       const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup", { cwd }) });
       assert.equal(r.rc, 0);

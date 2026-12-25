@@ -256,7 +256,7 @@ test("status lists, disarm removes", () =>
   }));
 
 test("launcher: tools use the home its state root belongs to, whatever HOME the job has", () =>
-  withHome(({ home, state, run, t3, reg }) => {
+  withHome(({ home, state, t3, reg }) => {
     fs.mkdirSync(state, { recursive: true });
     fs.copyFileSync(fileURLToPath(new URL("../lib/launch.mjs", import.meta.url)), path.join(state, "launch.mjs"));
     fs.writeFileSync(path.join(state, "root"), fileURLToPath(new URL("..", import.meta.url)));

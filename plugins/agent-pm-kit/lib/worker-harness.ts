@@ -440,7 +440,7 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
 };
 
 export function isHarnessName(name: string): name is HarnessName {
-  return Object.prototype.hasOwnProperty.call(HARNESS_TABLE, name);
+  return Object.hasOwn(HARNESS_TABLE, name);
 }
 
 /** The line that sets worker.headless_harnesses to this list. */

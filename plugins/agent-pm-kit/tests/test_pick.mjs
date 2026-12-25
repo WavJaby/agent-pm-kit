@@ -295,7 +295,7 @@ function mine(c) {
   const accounts = c.accounts.map((a) => account({ ...a, left_h: (a.reset7 - NOW) / H, platform: "claude" })).map((a, i) => ({ ...a, week: { ...a.week, fable: c.accounts[i].scoped7 } }));
   return [table.rows, [...table.by_cell.values()].filter((r) => !r.visible), p.pick({ ...input, table, spread: 1.5, accounts, running: new Map(Object.entries(c.running).map(([k, [run7, run5, fable]]) => [k, { run7, run5, fable }])) })];
 }
-const at = (c) => c && c.join(" "),
+const at = (c) => c?.join(" ") ?? null,
   num = (v) => v ?? null;
 /** A result in the fixture's shape; the first 20 cases also hold their table. */
 const summary = ([rows, hidden, r], i) => ({
@@ -303,7 +303,7 @@ const summary = ([rows, hidden, r], i) => ({
   replaces: Boolean(r.pick?.replaces),
   fallback_used: r.fallback_used,
   quota_unknown: r.quota_unknown,
-  surplus: r.surplus && r.surplus.basis,
+  surplus: r.surplus?.basis ?? null,
   try: r.try && [at(r.try.cell), num(r.try.saving)],
   accounts: r.accounts.map((a) => [at(a.cell), a.acct, num(a.room), num(a.usd), num(a.c7), num(a.closed)]),
   ...(i < 20 && { rows: [...rows, ...hidden].map((x) => [at(x.cell), num(x.P), num(x.usd), x.state]) }),

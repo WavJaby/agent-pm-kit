@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { NAME } from "../lib/paths.ts";
 import { isBrief } from "../lib/sticky.ts";
 import { JOBS } from "../lib/schedule.ts";
-import { OVR_HEAD, codexStale, rulesSha, staleCopies } from "../lib/rules.ts";
+import { OVR_HEAD, codexStale, rulesSha } from "../lib/rules.ts";
 import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
@@ -210,7 +210,7 @@ const removeDirectoryLink = (link) => {
   if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
   else fs.rmdirSync(link);
 };
-const roleNote = ({ home, run }, payload, extraEnv) => {
+const roleNote = ({ run }, payload, extraEnv) => {
   const x = run(hook("role-rules.mjs"), [], { input: payload, extraEnv });
   assert.equal(x.rc, 0, x.err);
   return x.out ? JSON.parse(x.out).hookSpecificOutput.additionalContext : "";
@@ -540,7 +540,7 @@ test("bootstrap: shipped texts changed in an unchanged rule set -> setup.mjs syn
   }));
 
 test("bootstrap: recorded Antigravity hooks nudge for a T3 instance lacking the agent-pm-kit hook key", () =>
-  withHome(({ home, state, run, write }) => {
+  withHome(({ home, run, write }) => {
     const ctx = () => {
       const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
       assert.equal(r.rc, 0, r.err);

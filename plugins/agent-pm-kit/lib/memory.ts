@@ -57,7 +57,7 @@ export function tomlFlat(toml: string): Record<string, string> {
       .replace(/\s+#[^'"]*$/, "")
       .replace(/^#.*/, "")
       .trim();
-    const t = line.match(/^\[([^\[\]]+)\]$/);
+    const t = line.match(/^\[([^[\]]+)\]$/);
     if (t) {
       table = t[1]!.trim();
       continue;

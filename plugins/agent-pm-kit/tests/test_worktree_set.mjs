@@ -2,7 +2,6 @@
 // worktree_set: the git facts the set rests on (nested repo = private, member removal refusal, outer-first loss, integrate + ff-only, common dirs), the outer lock,
 // commit / land / remove / prune over temp repos, the PM state guard, and the ledger writes refused from a member.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -96,7 +95,7 @@ test("private repos = ignored dirs with their own .git and no remote, also under
 test(
   "create: locked outer at <main>/.worktrees/<id>, a member per private repo on the set's branch; rerun adds only what is missing",
   { timeout: LIMIT },
-  fixture(({ home, project, main, git, tryGit, ok, create, head, trees }) => {
+  fixture(({ project, main, git, tryGit, ok, create, head, trees }) => {
     const wt = create("task-1");
     assert.equal(real(wt), real(path.join(project, ".worktrees", "task-1")));
     for (const p of [".", ...PRIVATE]) assert.equal(git(path.join(wt, p), "symbolic-ref", "--short", "HEAD"), "task-1", p);
@@ -125,7 +124,7 @@ test(
 test(
   "create: a failure removes what it made and nothing it did not",
   { timeout: LIMIT },
-  fixture(({ home, project, main, put, git, fails, head }) => {
+  fixture(({ project, main, put, git, fails, head }) => {
     const stale = head(main(".agents"));
     git(main(".agents"), "branch", "task-1");
     fails(["create", "task-1"], /already exists/);
@@ -551,7 +550,7 @@ test(
 test(
   "bootstrap gives a T3 PM the main private paths to compare with trackedFolders",
   { timeout: LIMIT },
-  fixture(({ project, main, put, env, run, create }) => {
+  fixture(({ project, main, env, run, create }) => {
     const cwd = create("pm-checkout");
     const input = startPayload(project, "startup", { cwd });
     const start = (extraEnv) => {

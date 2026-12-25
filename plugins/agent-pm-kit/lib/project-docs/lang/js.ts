@@ -27,7 +27,7 @@ const isDoc = (n: Node | null | undefined): n is Node => n?.type === "comment" &
 const damaged = (n: Node): boolean => n.hasError || n.isError || n.isMissing;
 
 /** A node's text as a key part: no whitespace, no backtick. */
-export const keyText = (n: Node | null): string | null => n && n.text.replace(/[\s`]+/g, "");
+export const keyText = (n: Node | null): string | null => n?.text.replace(/[\s`]+/g, "") ?? null;
 export const tags = (n: Node): string[] => ["static", "get", "set"].filter((t) => n.children.some((c) => !c.isNamed && c.type === t));
 
 /**

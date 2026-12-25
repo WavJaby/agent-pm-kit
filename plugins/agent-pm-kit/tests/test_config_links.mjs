@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { hook, startPayload, stopPayload, withHome, SID } from "./harness.mjs";
+import { hook, startPayload, stopPayload, withHome } from "./harness.mjs";
 import { check } from "../lib/config-links.ts";
 
 const sameFile = (a, b) => {

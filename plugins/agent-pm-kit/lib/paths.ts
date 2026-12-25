@@ -215,7 +215,7 @@ export function mainCheckout(checkout: string): string {
   const dotgit = path.join(checkout, ".git");
   if (!existsSync(dotgit) || isDir(dotgit)) return checkout;
   const common = commonDir(canonPath(checkout));
-  return common !== null && common.endsWith("/.git") ? path.resolve(parentDir(common)!) : checkout;
+  return common?.endsWith("/.git") ? path.resolve(parentDir(common)!) : checkout;
 }
 
 // docs/.agent/.project-docs lines, `#` comments stripped: a keyed line `<key>: <value>` is a setting (owner, migration), every other line an area `<prefix> <owner>`.

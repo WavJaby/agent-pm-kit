@@ -1,20 +1,20 @@
-(function () {
+(() => {
   const D = JSON.parse(document.getElementById("qdata").textContent),
     G = D.geom,
     R = D.rules,
     T = D.T;
   const SRC = (b) => (b.dataset.pool === "*all" ? D.all : D.pools[b.dataset.pool]); // a slot's pool block (line, fc, ranges, hourly, icons, stacks); "*all" = the All tab's stacks
-  const ics = (S, a) => ((S.icons || {})[a] || []).map((n) => `<svg class="ic" aria-hidden="true"><use href="#ic-${n}"></use></svg>`).join(""); // platform marks of one account or group (icon() of icons.ts)
+  const ics = (S, a) => (S.icons?.[a] || []).map((n) => `<svg class="ic" aria-hidden="true"><use href="#ic-${n}"></use></svg>`).join(""); // platform marks of one account or group (icon() of icons.ts)
   const ZONE = { local: undefined, utc: "UTC", pt: "America/Los_Angeles" },
     FC = {},
     st = {};
   const H = new URLSearchParams(location.hash.slice(1));
   let tz = R.TZ_DEFAULT;
   if (H.get("theme")) document.documentElement.dataset.theme = H.get("theme");
-  if (ZONE.hasOwnProperty(H.get("tz"))) tz = H.get("tz");
+  if (Object.hasOwn(ZONE, H.get("tz"))) tz = H.get("tz");
   for (const g in D.all.ranges) {
     const v = H.get("r" + g[0]),
-      m = v && v.match(/^(\d+)-(\d+)$/);
+      m = v?.match(/^(\d+)-(\d+)$/);
     st[g] = m ? { k: "custom", a: +m[1], b: +m[2] } : { k: D.presets.some((p) => p[0] === v) ? v : D.all.ranges[g].def };
   }
   const CD_PRESETS = ["today", "yesterday", "7d", "30d", "all"];
@@ -29,7 +29,7 @@
   let cdSt = { k: "all" };
   {
     const v = H.get("cd"),
-      m = v && v.match(/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
+      m = v?.match(/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
     if (m && m[1] <= m[2]) cdSt = { k: "custom", a: m[1], b: m[2] };
     else if (CD_PRESETS.includes(v)) cdSt = { k: v };
   }
@@ -196,14 +196,14 @@
     const m = css("--mu"),
       g = css("--grid");
     return [
-      { stroke: m, grid: { stroke: g, width: 1 }, ticks: { show: false }, space: 80, font: "11px system-ui", values: (u, sp, ax, space, incr) => sp.map((t) => (t == null ? "" : incr >= 86400 || hm(t) === "00:00" ? md(t) : hm(t))) },
+      { stroke: m, grid: { stroke: g, width: 1 }, ticks: { show: false }, space: 80, font: "11px system-ui", values: (_u, sp, _ax, _space, incr) => sp.map((t) => (t == null ? "" : incr >= 86400 || hm(t) === "00:00" ? md(t) : hm(t))) },
       {
         stroke: m,
         grid: { stroke: g, width: 1 },
         ticks: { show: false },
         size: 46,
         font: "11px system-ui",
-        values: (u, sp) => {
+        values: (_u, sp) => {
           yt.v = sp;
           return sp.map(yfmt);
         },
@@ -227,7 +227,7 @@
         focus: {
           prox: SER ? 1e6 : -1,
           dist: SER
-            ? (u, si, di, vp, cp) => {
+            ? (u, si, _di, _vp, cp) => {
                 const S = SER[si - 1];
                 if (!S) return Infinity;
                 const v = S.at(u.posToVal(u.cursor.left, "x"));
@@ -240,8 +240,8 @@
       hooks: {
         draw: [draw],
         setSeries: [
-          (u, i, op) => {
-            if (op && op.focus && i != null) pick = i;
+          (_u, i, op) => {
+            if (op?.focus && i != null) pick = i;
           },
         ],
         setCursor: [
@@ -251,7 +251,7 @@
               tip.style.display = "none";
               return;
             }
-            if (hit && hit(u, e)) return; // a flag mark shows its own tooltip (hit: true = handled)
+            if (hit?.(u, e)) return; // a flag mark shows its own tooltip (hit: true = handled)
             if (customTip) {
               if (!customTip(u, e)) tip.style.display = "none";
               return;
@@ -616,7 +616,7 @@
           hi = r[4],
           segs = [];
         let cur = []; // band drawn per run of consecutive values: a null (no value) breaks it
-        gr.forEach((x, j) => {
+        gr.forEach((_, j) => {
           if (lo[j] != null && r[2][j] != null) cur.push(j);
           else {
             if (cur.length) segs.push(cur);
@@ -700,7 +700,7 @@
     }
     const ok = hs.filter((h) => !h[1].includes(null)),
       X = hs.map((h) => h[0] + 1800),
-      cum = fams.map((f, i) => hs.map((h) => h[1].slice(0, i + 1).reduce((s, v) => s + (v || 0), 0)));
+      cum = fams.map((_, i) => hs.map((h) => h[1].slice(0, i + 1).reduce((s, v) => s + (v || 0), 0)));
     const ymax = niceMax(Math.max(1e-9, ...ok.map((h) => h[1].reduce((s, v) => s + (v || 0), 0)))),
       unit = key === "mtok" ? " MTok" : " %",
       fmt = key === "usd" ? (v) => "$" + g6(v) : key === "mtok" ? (v) => g6(v) : (v) => g6(v) + unit,
@@ -781,7 +781,7 @@
       return true;
     };
     const draw = (u) => {
-      ms.forEach((m, i) => {
+      ms.forEach((_, i) => {
         if (vals[i] != null) pointLabel(u, i, vals[i], f2(vals[i]) + " %", css("--t1"), false);
       });
     };
@@ -789,7 +789,7 @@
       op = chartOpts(box, (v) => +v.toPrecision(3) + " %", ser, [0, ymax], [-0.5, n - 0.5], null, draw, tipFn, 170, yt);
     op.scales.x.time = false;
     op.axes[0].splits = () => X;
-    op.axes[0].values = (u, sp) => sp.map((i) => (ms[i] ? ms[i].fam : ""));
+    op.axes[0].values = (_u, sp) => sp.map((i) => (ms[i] ? ms[i].fam : ""));
     op.cursor.sync = { key: "mbars", setSeries: false };
     const u = new uPlot(op, data, box);
     charts.push(u);
@@ -908,7 +908,7 @@
         tr[1],
         tr[2],
         tr[3],
-        tr[0].map((g, j) => j),
+        tr[0].map((_, j) => j),
         sx,
         sy,
         ymax,
@@ -978,7 +978,7 @@
     else h.set("cd", cdSt.k === "custom" ? cdSt.a + ".." + cdSt.b : cdSt.k);
     try {
       history.replaceState(null, "", h.toString() ? "#" + h.toString() : location.pathname + location.search);
-    } catch (e) {}
+    } catch {}
   }
   function convPctAgg(bins, wi, multi, seg) {
     const ord = [],
@@ -1247,7 +1247,7 @@
     const rd = () => {
         try {
           return localStorage.getItem(K);
-        } catch (e) {
+        } catch {
           return null;
         }
       },
@@ -1259,12 +1259,12 @@
     r.addEventListener("change", () => {
       try {
         localStorage.setItem(K, r.value);
-      } catch (e) {}
+      } catch {}
       const h = new URLSearchParams(location.hash.slice(1));
       h.set("tab", r.value);
       try {
         history.replaceState(null, "", "#" + h.toString());
-      } catch (e) {}
+      } catch {}
       if (done[r.value] !== gen) renderTab(r.value);
       else {
         document.documentElement.dataset.tab = r.value;
@@ -1280,7 +1280,7 @@
     r.querySelector(".r-from").value = dl(a);
     r.querySelector(".r-to").value = dl(b);
     r.addEventListener("click", (e) => {
-      const k = e.target.dataset && e.target.dataset.r;
+      const k = e.target.dataset?.r;
       if (!k) return;
       if (k === "custom") {
         const A = Date.parse(r.querySelector(".r-from").value) / 1000,
@@ -1293,7 +1293,7 @@
   }
   for (const cf of document.querySelectorAll(".cdpick"))
     cf.addEventListener("click", (e) => {
-      const k = e.target.dataset && e.target.dataset.cd;
+      const k = e.target.dataset?.cd;
       if (!k) return;
       if (k === "custom") {
         const A = cf.querySelector(".cd-from").value,
@@ -1324,8 +1324,8 @@
   );
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderAll);
   document.addEventListener("mousemove", (e) => {
-    if (e.target.closest && e.target.closest(".uplot")) return;
-    const h = e.target.closest && e.target.closest("[data-tip]");
+    if (e.target.closest?.(".uplot")) return;
+    const h = e.target.closest?.("[data-tip]");
     if (!h) {
       tip.style.display = "none";
       return;
@@ -1350,7 +1350,7 @@
         L = S.line.used7,
         s = L.ser.find((z) => z.a === a),
         fab = L.fable.find((z) => z.a === a),
-        [x0, x1] = rng("7d", S),
+        [x0] = rng("7d", S),
         cases = [];
       let tf = null;
       if (fab)
@@ -1372,7 +1372,7 @@
         cases.push([box, t, f.u + ((f.eu - f.u) * (t - f.t)) / (f.et - f.t), T.key_fc]);
       }
       const hb = [...P.querySelectorAll('figure.slot[data-slot="over-5h"]')].find((x) => x.dataset.acct === a && x.dataset.pool === box.dataset.pool),
-        hu = hb && hb.uplot;
+        hu = hb?.uplot;
       if (hu) {
         const [X, pv, tv] = hu.data;
         let bi = -1,

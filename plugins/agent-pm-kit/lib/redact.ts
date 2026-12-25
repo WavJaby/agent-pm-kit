@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\\/-]/g, (c) => (c === "-" ? "\\x2d" : "\\" + c));
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, (c) => (c === "-" ? "\\x2d" : "\\" + c));
 const word = "[\\p{L}\\p{N}_]";
 
 export function nameRe(n: string): RegExp {

@@ -15,7 +15,7 @@ const NOTE_A = "NOTE-A-7731: hop below window/4 misses transients.";
 const NOTE_B = "NOTE-B-4417: 3 chosen because 4 overflowed the buffer.";
 const NOTE_C = "NOTE-C-2290: spaced name.";
 import { platformAdapter } from "../lib/platform/index.ts";
-import { configDir, editHooksAtPostToolUse, eventOf, merge, projectRulesByHook, readEvent, render, replyIsRead, ruleFiles, tools as agyTools, transcriptAt } from "../lib/platform/antigravity.ts";
+import { configDir, editHooksAtPostToolUse, eventOf, merge, projectRulesByHook, readEvent, render, replyIsRead, tools as agyTools, transcriptAt } from "../lib/platform/antigravity.ts";
 import { antigravityContext } from "../lib/platform/antigravity-context.ts";
 import { antigravitySessionKey, cliTranscriptPath, escalationsSince, stripT3Wrapper } from "../lib/platform/antigravity-transcript.ts";
 import { MESSAGE_KEY, PM, WORKER, role } from "../lib/sticky.ts";
@@ -499,7 +499,7 @@ function agyNotes(h, row) {
   return out.overwriteResult;
 }
 
-function installAgyLauncher(home, state) {
+function installAgyLauncher(state) {
   fs.mkdirSync(state, { recursive: true });
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
@@ -586,7 +586,7 @@ test("notes-context on Antigravity: read_file, edit_file, write_file, and run_co
 
 test("end-to-end launch.mjs hook PostToolUse --platform antigravity: Read note after read_file and edit note after first edit_file via overwriteResult (original + note)", () =>
   withHome((h) => {
-    const launcher = installAgyLauncher(h.home, h.state);
+    const launcher = installAgyLauncher(h.state);
     const cwd = notesProject(h);
     const tp = h.write(brainRel(CONV_A), jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${WORKER_BRIEF_T3}\n</USER_REQUEST>` }));
     const fileA = path.join(cwd, "src", "a.py");

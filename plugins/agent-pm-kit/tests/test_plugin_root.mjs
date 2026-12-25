@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Language, Parser } from "web-tree-sitter";
-import { PLUGIN_ROOT, WASM_PACKAGES, pluginRoot, wasmPath } from "../lib/plugin-root.ts";
+import { WASM_PACKAGES, pluginRoot, wasmPath } from "../lib/plugin-root.ts";
 import { PLUGIN, SOURCE_PLUGIN } from "./harness.mjs";
 
 const BUILT = PLUGIN !== SOURCE_PLUGIN;

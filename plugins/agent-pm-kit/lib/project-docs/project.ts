@@ -846,7 +846,7 @@ export function resolveRef(citingDir: string, name: string, exists: (target: str
 /** The doc among known that name, written in the doc at rel, names; null = none. */
 export function resolveDoc(rel: string, name: string, known: ReadonlySet<string>): string | null {
   const hit = resolveRef(path.posix.dirname(`docs/${rel}`), name, (t) => t.startsWith("docs/") && known.has(t.slice(5)));
-  return hit && hit.target.slice(5);
+  return hit?.target.slice(5) ?? null;
 }
 
 /** The block at the top of a \n text, 1 = its lines. */
@@ -928,7 +928,7 @@ const CODE_SPAN = /(`+)(?!`)[^]+?(?<!`)\1/g;
 const CITE_LINK = /(?<!!)\[([^\]\n]+)\]\(/g; // up to the destination: destinationEnd reads that
 const LINE_FRAGMENT = /^[1-9]\d*(?:-[1-9]\d*)?$/;
 // A symbol in any language's spelling: `K.g`, `run(int,String)`, `Type<Trait>.name`, `f[cfg(unix)]`, a Rust self type `&T`, `*constT`, `(A,B)`, `[T;4]`. Never a digit first (`#12` is a line) or `<` (`#<name>` is a placeholder).
-const CITE_MENTION = /`(?:\.\/)?([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)(?:#((?:[\p{L}\p{Nl}\p{No}_]|[$&*(\[])[^\s`]*)|:[^`]*)?`/gu;
+const CITE_MENTION = /`(?:\.\/)?([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)(?:#((?:[\p{L}\p{Nl}\p{No}_]|[$&*([])[^\s`]*)|:[^`]*)?`/gu;
 const SIBLINGS = /^(.+?)(\.[A-Za-z0-9]+)((?:\/\.[A-Za-z0-9]+)+)$/;
 
 export type Citation = { path: string; symbol: string | null; form: "link" | "mention"; line: number; refused: boolean }; // symbol null = the whole file; line 1-based; refused: a line fragment

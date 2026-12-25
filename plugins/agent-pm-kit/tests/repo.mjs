@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Temp home + git repositories for black-box tests of the docs tools. Async where harness.mjs withHome is sync: the cases of one file run at the same time.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

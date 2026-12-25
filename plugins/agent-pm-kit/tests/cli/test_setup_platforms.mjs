@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { NAME } from "../../lib/paths.ts";
-import { PLUGIN } from "../harness.mjs";
 import { at, cases, CORE, exists, FRESH_RULES, normal, NT, omitKeys, PERSONAL_HEAD, readRule, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
 import { HOOKS as HANDLER_TABLE } from "../../lib/hook-handlers.ts";
 

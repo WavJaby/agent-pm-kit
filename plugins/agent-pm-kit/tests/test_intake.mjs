@@ -203,7 +203,7 @@ test("intakeBlock appends trailing More nodes command line and counts it within 
   }));
 
 test("intake hook: PM sessions and non-brief prompts exit fast without reading the graph", () =>
-  withHome(({ home, state, run, write }) => {
+  withHome(({ home, state, run }) => {
     const cases = [
       { platform: "claude", input: startPayload(home) },
       { platform: "claude", input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: "UserPromptSubmit", prompt: "Plan the next slice." } },

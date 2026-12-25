@@ -201,7 +201,7 @@ cases("paper", {
     assert.equal((await runOn(r, "empty", "figures", "demo", "--dpi", "x")).rc, 2);
   },
 
-  "paper in a sparse corpus member: outline checks out the one paper it names, by partial name, absolute or relative path": async ({ repo, put, exec, run, ok, exists, at }) => {
+  "paper in a sparse corpus member: outline checks out the one paper it names, by partial name, absolute or relative path": async ({ repo, exec, run, ok, exists, at }) => {
     const [one, two, gone, studied] = ["trap_2508.21433", "trap_2508.30000", "gone_2603.3", "studied_2601.1"]; // source/ only, but studied: in the member their dir does not exist
     await repo("proj", { ".gitignore": `/${PRIVATE}/\n` }, { commit: true });
     await repo(

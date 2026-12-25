@@ -166,7 +166,7 @@ test("--extend: normal below K, the stop rule from K, off clears; refused at or 
   }));
 
 test("a native subagent: its own size and its own extension, by agent id", () =>
-  scene(({ session, put, raw, ctx }) => {
+  scene(({ session, raw, ctx }) => {
     const f = session(A, talk(90_000)),
       rel = path.join(path.dirname(f), A, "subagents", "agent-w1.jsonl");
     fs.mkdirSync(path.dirname(rel), { recursive: true });

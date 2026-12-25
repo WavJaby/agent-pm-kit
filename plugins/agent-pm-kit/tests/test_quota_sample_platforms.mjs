@@ -14,7 +14,6 @@ import { AMBIENT, lib } from "./harness.mjs";
 import { tool } from "./tool.mjs";
 
 const ST = ".agent-pm-kit",
-  H = 3600,
   NT = process.platform === "win32";
 
 // One script, both CLIs. FAKE = {mode, reply, record}: record gets the arguments, pid, CODEX_HOME, update switch and every message received.

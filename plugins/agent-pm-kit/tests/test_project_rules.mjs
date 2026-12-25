@@ -119,7 +119,7 @@ test(
 
 test(
   "a rule that cannot be mapped is reported and named in both outputs",
-  fixture(({ put, get, gen, run }) => {
+  fixture(({ put, get, gen }) => {
     put(".agents/rules/bare.md", "no frontmatter\n");
     put(".agents/rules/nodesc.md", "---\ntrigger: model_decision\n---\nx\n");
     put(".agents/rules/noglob.md", "---\ntrigger: glob\n---\nx\n");

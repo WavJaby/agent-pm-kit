@@ -228,7 +228,7 @@ test("old layout on the host: the refusal alone, no setup nudge, and no start of
   }));
 
 test("setup nudge: rules that change without a version bump nudge again (F1)", () =>
-  withHome(({ home, state, run, write }) => {
+  withHome(({ home, state, run }) => {
     const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
     const ctx = () => context(run(hookFile, [], { input: startPayload(home) }).out);
     assert.ok(ctx().includes("setup has not run"));

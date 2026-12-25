@@ -120,7 +120,7 @@ test("overrun: a row newer than the STALE reading extends the STALE text in line
 
 // The shipped route.room_min (0.9) is the pace hook's line when the user config does not set it; the hook reads the config per run.
 test("pace: a user config without route.room_min reads the shipped 0.9 (0.85 speaks); with route.room_min 0.8 the same 0.85 is silent; nothing to say -> empty", () =>
-  withHome(({ home, state, run, write }) => {
+  withHome(({ home, run, write }) => {
     write(".agent-pm-kit/usage-log.jsonl", "");
     write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "pace.check_s": 30 }));
     const drive = (name, quota, sid = SID, ctx = QUIET_CTX) => `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};

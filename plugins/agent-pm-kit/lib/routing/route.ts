@@ -143,7 +143,7 @@ export function rankText(r: Rank): string[] {
 }
 /** What rank --json prints: cells as text. */
 function rankJson(r: Rank): object {
-  const row = <T extends { cell: readonly string[] | null }>(x: T | null) => x && { ...x, cell: x.cell && x.cell.join(" ") };
+  const row = <T extends { cell: readonly string[] | null }>(x: T | null) => x && { ...x, cell: x.cell?.join(" ") ?? null };
   return {
     kind: r.kind,
     bar: r.bar,

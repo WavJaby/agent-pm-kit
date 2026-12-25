@@ -135,7 +135,7 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
   }));
 
 // Launcher + root pointer in the temp state dir; Codex imported (setup.json platforms.codex) and a worker rule file, so role-rules emits the worker's rules.
-function installCodexLauncher(home, state) {
+function installCodexLauncher(state) {
   fs.mkdirSync(state, { recursive: true });
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
@@ -149,7 +149,7 @@ function installCodexLauncher(home, state) {
 
 test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: worker rules and the default cap row on row 1, absent on row 2", () =>
   withHome(({ home, state, run, write }) => {
-    const launcher = installCodexLauncher(home, state);
+    const launcher = installCodexLauncher(state);
     // Row 1: first prompt (no UserMessage in rollout yet).
     const rollout = write(ROLLOUT_NAME, jsonl({ timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } }, { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } }));
 
@@ -196,7 +196,7 @@ test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: worker rules
 
 test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: a PM's first prompt gets the plugin root for CLAUDE_PLUGIN_ROOT text, no worker note; no import -> no role-rules", () =>
   withHome(({ home, state, run, write }) => {
-    const launcher = installCodexLauncher(home, state);
+    const launcher = installCodexLauncher(state);
     const rollout = write(ROLLOUT_NAME, jsonl({ timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } }, { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } }));
     const pm = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], { input: upsPayload(home, rollout, `${SENDER}Plan the release.`, TURN_1), cwd: home, platform: null });
     assert.equal(pm.rc, 0, pm.err);
@@ -230,7 +230,7 @@ function installAllRules(state) {
 
 test("end-to-end launch.mjs hook --platform codex: the largest PM start note (every rule module, a CJK ledger past docs_state's cap) stays under the additionalContextLimit setup writes", () =>
   withHome(({ home, state, run, exec, write }) => {
-    const launcher = installCodexLauncher(home, state);
+    const launcher = installCodexLauncher(state);
     installAllRules(state);
     const proj = path.join(home, "proj");
     const reqs = Array.from({ length: 150 }, (_, i) => ({ t: "req", id: `req:${i + 1}`, ts: "2026-12-13T11:00:00.000Z", session: "aaaaaaaa", text: "合成的未完成需求說明文字".repeat(8) }));
@@ -363,7 +363,7 @@ test("one node process per event: hooks.json starts run.mjs once, with a second 
         event,
       );
     }
-    const launcher = installCodexLauncher(home, state);
+    const launcher = installCodexLauncher(state);
     assert.equal(
       started(() => run(launcher, ["hook", "Stop", "--platform", "codex"], { input: payload("Stop"), cwd: home, platform: null, extraEnv })),
       1,
@@ -421,7 +421,7 @@ const AGY_CONV = "44444444-4444-4444-8444-444444444444";
 const agyT3Wrap = (inner) => `<t3_code_instructions>\nSynthetic instructions.\n</t3_code_instructions>\n\n<user_request>\n${inner}\n</user_request><runtime_info>Synthetic runtime.</runtime_info><workspace_folders>\n- /synthetic\n</workspace_folders>`;
 const AGY_WORKER_BRIEF = agyT3Wrap(WORKER_BRIEF);
 
-function installAgyLauncher(home, state, pluginDir = PLUGIN) {
+function installAgyLauncher(state, pluginDir = PLUGIN) {
   fs.mkdirSync(state, { recursive: true });
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
@@ -464,7 +464,7 @@ test("Antigravity selectEntries maps PreInvocation and relocates the edit group 
 
 test("end-to-end launch.mjs hook --platform antigravity: SessionStart worker rules, PreInvocation(1) empty", () =>
   withHome(({ home, state, run, write }) => {
-    const launcher = installAgyLauncher(home, state);
+    const launcher = installAgyLauncher(state);
     const tp = write(`brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`, jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${AGY_WORKER_BRIEF}\n</USER_REQUEST>` }));
     const base = { conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, transcriptPath: tp, lastUserInput: AGY_WORKER_BRIEF, modelName: "gemini-4-neon-low" };
 

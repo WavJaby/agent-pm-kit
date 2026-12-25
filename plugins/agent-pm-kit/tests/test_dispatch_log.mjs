@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/platform/claude-transcript.ts";
-import { answerOf, cancelRows, consultBy, consultRows, legacyNodes, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
+import { answerOf, cancelRows, consultBy, consultRows, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
 import { isBillingError } from "../lib/platform/index.ts";
 import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 import { tool } from "./tool.mjs";
@@ -936,7 +936,7 @@ test("completions: a native notification and a T3 relay absorbed mid-turn (queue
   }));
 
 // Ledger lock (lib/lockfile.ts): the hook waits <= 2 s for docs/.agent/.ledger.lock, then appends anyway.
-const dispatchInput = (h, p) => {
+const dispatchInput = (p) => {
   const base = payload("payload-post-tool-agent-background-1.json");
   return { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: locked\nNodes: plan/x.md#A1\n\nbody" }, cwd: p.proj };
 };
@@ -968,7 +968,7 @@ test("dispatch-log: a held ledger lock -> the hook waits and its row lands after
     const p = project(h);
     fs.writeFileSync(lockOf(p), "");
     const marker = path.join(h.home, "released");
-    const r = h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(h, p), extraEnv: { NODE_OPTIONS: `--import=${pathToFileURL(releaseOnRetry(h, marker)).href}` } });
+    const r = h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(p), extraEnv: { NODE_OPTIONS: `--import=${pathToFileURL(releaseOnRetry(h, marker)).href}` } });
     assert.equal(r.rc, 0, r.err);
     assert.ok(fs.existsSync(marker), "the hook never retried the held lock");
     assert.deepEqual(
@@ -982,7 +982,7 @@ test("dispatch-log: a ledger lock held past 2 s -> the row is appended anyway af
   withHome((h) => {
     const p = project(h);
     fs.writeFileSync(lockOf(p), "");
-    const r = timed(() => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(h, p) }));
+    const r = timed(() => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(p) }));
     assert.equal(r.rc, 0);
     assert.ok(r.ms >= 1900, `hook gave up after ${r.ms} ms`);
     assert.deepEqual(
@@ -998,7 +998,7 @@ test("dispatch-log: a stale ledger lock (older than LOCK_STALE_MS) is reclaimed 
     fs.writeFileSync(lockOf(p), "");
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(lockOf(p), old, old);
-    const r = h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(h, p) });
+    const r = h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(p) });
     assert.equal(r.rc, 0);
     assert.deepEqual(
       p.ledger().map((x) => x.t),

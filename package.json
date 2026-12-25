@@ -7,7 +7,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "biome ci",
+    "lint": "biome ci --error-on-warnings",
     "format": "biome check --write",
     "build": "node tools/build_plugin.ts",
     "build:test": "node tools/build_plugin.ts --test",

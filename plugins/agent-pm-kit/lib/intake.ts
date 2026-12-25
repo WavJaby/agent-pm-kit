@@ -203,7 +203,7 @@ async function deliver(root: string, ev: HookEvent, cwd: string | null | undefin
 async function handleSubagentStart(root: string, ev: HookEvent): Promise<string> {
   if (ev.platform !== "claude") return "";
   const agentType = ev.subagent?.type;
-  if (!agentType || !agentType.startsWith(AGENT_PREFIX)) return "";
+  if (!agentType?.startsWith(AGENT_PREFIX)) return "";
   const batch = latestAgentDispatches(ev.transcript?.ref, agentType);
   const unclaimed = batch.filter((c) => safeToken(c.id) && !fs.existsSync(path.join(cacheDir(), `tool-${c.id}`)));
   if (unclaimed.length === 1) {
