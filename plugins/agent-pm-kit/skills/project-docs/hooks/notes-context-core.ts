@@ -3,7 +3,7 @@
 //
 // Reads only docs/.agent/hidden-note/.notes-index.json -- no uv, no Python, no parser. This runs on every
 // Read and every Edit, so anything slower than a small JSON read would cost more than the
-// notes are worth. Its names are note keys, `<key path>#<symbol>`. The index is rebuilt by notes.py on every write, so it cannot go stale
+// notes are worth. Its names are note keys, `<key path>#<symbol>`. The index is rebuilt by notes.mjs on every write, so it cannot go stale
 // relative to the .note files.
 //
 // Project = notesProject (lib/paths.ts): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.

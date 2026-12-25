@@ -5,14 +5,14 @@
 // A new language = one row in LANGUAGES and its file. A grammar (0.4-1.4 MB of WASM) is loaded when a file of its language is first asked for, never at import.
 import fs from "node:fs";
 import path from "node:path";
-import type { Parser } from "web-tree-sitter";
+import type { Node, Parser } from "web-tree-sitter";
 import { wasmPath } from "../../plugin-root.ts";
 import { C } from "./c.ts";
 import { JAVA } from "./java.ts";
 import { JS } from "./js.ts";
 import { PYTHON } from "./python.ts";
 import { RUST } from "./rust.ts";
-import type { Backend, Language } from "./symbol.ts";
+import { withTree, type Backend, type Language } from "./symbol.ts";
 import { TS, TSX } from "./ts.ts";
 
 export { MODULE, qualify, type Backend, type Cut, type Doc, type Language, type Sym } from "./symbol.ts";
@@ -39,7 +39,8 @@ export function defaultPackage(repo: string): string | null {
 }
 
 let runtime: Promise<typeof import("web-tree-sitter")> | undefined;
-const opened = new Map<Language, Promise<Backend>>();
+const parsers = new Map<Language, Promise<Parser>>();
+const opened = new Map<Language, Backend>();
 
 async function newParser(language: Language): Promise<Parser> {
   // locateFile: the runtime would otherwise look for its .wasm beside its own module, which is a chunk in the release.
@@ -51,11 +52,25 @@ async function newParser(language: Language): Promise<Parser> {
   return new Parser().setLanguage(await Grammar.load(await fs.promises.readFile(wasmPath(language.grammar))));
 }
 
-/** The backend of the language owning `file`, its grammar loaded once per process; null when no language owns it. Rejects when the grammar does not load: a caller must refuse, never read on without that language. */
+/** The parser of a language, its grammar loaded once per process. */
+function parserOf(language: Language): Promise<Parser> {
+  let parser = parsers.get(language);
+  if (!parser) parsers.set(language, parser = newParser(language));
+  return parser;
+}
+
+/** The backend of the language owning `file`; null when no language owns it. Rejects when the grammar does not load: a caller must refuse, never read on without that language. */
 export async function backendFor(file: string): Promise<Backend | null> {
   const language = languageFor(file);
   if (!language) return null;
+  const parser = await parserOf(language);
   let backend = opened.get(language);
-  if (!backend) opened.set(language, backend = newParser(language).then((parser) => language.open(parser)));
+  if (!backend) opened.set(language, backend = language.open(parser));
   return backend;
+}
+
+/** What `use` reads off the syntax tree of `text`, for a question no Backend answers; no node may leave `use`. Null and rejections as backendFor. */
+export async function readTree<T>(file: string, text: string, use: (root: Node) => T): Promise<T | null> {
+  const language = languageFor(file);
+  return language && withTree(await parserOf(language), text, use);
 }

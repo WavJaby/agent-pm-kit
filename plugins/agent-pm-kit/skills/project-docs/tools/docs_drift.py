@@ -270,7 +270,7 @@ def check_paper_source(paths: list[Path]) -> list[str]:
     cannot be traced back to its table, and the document is exactly the state the papers rule
     exists to prevent -- a claim resting on someone's recollection of an abstract.
 
-    `paper.py fetch` puts it in `source/`; a paper with no e-print (not on arXiv, or paywalled)
+    `paper.mjs fetch` puts it in `source/`; a paper with no e-print (not on arXiv, or paywalled)
     has no local source to check, and says so in a `no-source:` line in its own README rather
     than being silently exempt -- an exemption nobody can see is one nobody re-examines.
     """
@@ -293,7 +293,7 @@ def check_paper_source(paths: list[Path]) -> list[str]:
         if readme.is_file() and "no-source:" in _text(readme):
             continue
         rel = path.relative_to(DOCS).as_posix()
-        out.append(f"{rel}: paper-study with no source/*.tex and no PDF -- run `paper.py fetch`, "
+        out.append(f"{rel}: paper-study with no source/*.tex and no PDF -- run `paper.mjs fetch`, "
                    "or record why in a `no-source:` line in the directory README")
     return out
 
@@ -447,8 +447,8 @@ def check_kind(paths: list[Path]) -> list[str]:
 
 
 def check_one_line(paths: list[Path]) -> list[str]:
-    """A `one_line` over ONE_LINE_MAX_WORDS: the limit docs_frontmatter.py refuses on write, one constant. A doc carrying one was written by hand or
-    before the limit; the field no longer reads as one listing row. Fix: rewrite it (docs_frontmatter.py). Archive documents are exempt (history)."""
+    """A `one_line` over ONE_LINE_MAX_WORDS: the limit docs_frontmatter.mjs refuses on write, one constant. A doc carrying one was written by hand or
+    before the limit; the field no longer reads as one listing row. Fix: rewrite it (docs_frontmatter.mjs). Archive documents are exempt (history)."""
     out = []
     for path in paths:
         if _is_archive(path):
@@ -477,7 +477,7 @@ def legacy_docs(paths: list[Path], state: tuple | None = None, graph=None) -> di
     Layout = the `kind` findings (live docs only, see check_kind) and `archive-mirror` findings (an archive doc outside legacy/ that mirrors no live dir:
     it moves to legacy/), the module mirror's (layout v3, M4): `plan-path` (a plan outside the code mirror), `module-path` (a reference doc whose code
     is gone or never was: an older topic doc) and `plan-closed` (archive candidate: a live plan with nothing open, anchored or running on itself or its descendants), plus frontmatter: a live private doc with no `one_line`,
-    or no `kind` where its path states none (the fields docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full
+    or no `kind` where its path states none (the fields docs_frontmatter.mjs requires). Archive docs need no kind or frontmatter (history), so a full
     migration reaches 0; public and own-docs docs are not ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists,
     its wording is judged per task. `state`: check_plan_closed's (loaded there only for an unmarked plan doc); `graph`: a build the caller holds, reused for that load."""
     out: dict[str, str] = {}
@@ -549,7 +549,7 @@ tables: runs, timings, counts). 0.5 = "mostly" and sits in the one empty band, s
 
 def check_data_table(paths: list[Path]) -> list[str]:
     """A markdown table whose body cells are mostly numeric (>= DATA_TABLE_SHARE) and that is not between `data:` markers: a measurement copied by
-    hand. Fix: put the numbers in a data file with its command and generate the table (`docs_data.py`). Archive documents are exempt (history)."""
+    hand. Fix: put the numbers in a data file with its command and generate the table (`docs_data.mjs`). Archive documents are exempt (history)."""
     from docs_data import numeric_share, tables
 
     out = []
@@ -560,7 +560,7 @@ def check_data_table(paths: list[Path]) -> list[str]:
         for no, body in tables(lines):
             share = numeric_share(body)
             if share >= DATA_TABLE_SHARE:
-                out.append(f"{path.relative_to(DOCS).as_posix()}:{no}: table {share:.0%} numeric, no `data:` marker -- generate it from a data file (docs_data.py)")
+                out.append(f"{path.relative_to(DOCS).as_posix()}:{no}: table {share:.0%} numeric, no `data:` marker -- generate it from a data file (docs_data.mjs)")
     return out
 
 
@@ -579,12 +579,12 @@ def check_generated_stale(paths: list[Path]) -> list[str]:
         if path.name == "README.md" and INDEX_BEGIN in text:
             new, _why = docs_readme.regenerate(path, text)
             if new is not None and new != text:
-                out.append(f"{rel}: index block stale -- run docs_readme.py --write")
+                out.append(f"{rel}: index block stale -- run docs_readme.mjs --write")
         if "<!-- data:begin" in text:
             new, refused = docs_data.regenerate(rel, text)
-            out += [f"{line} -- data block refused (docs_data.py)" for line in refused]
+            out += [f"{line} -- data block refused (docs_data.mjs)" for line in refused]
             if not refused and new != text:
-                out.append(f"{rel}: data block stale -- run docs_data.py --write")
+                out.append(f"{rel}: data block stale -- run docs_data.mjs --write")
     return out
 
 
@@ -703,7 +703,7 @@ def module_fate(code: Path, m: Module) -> tuple[str, Module | None] | None:
 
 
 def check_module_path(paths: list[Path]) -> list[str]:
-    """A module doc whose code (dir or stem group) is not in the code root's HEAD tree. Moved in git -> the target and the `docs_move.py` pair that
+    """A module doc whose code (dir or stem group) is not in the code root's HEAD tree. Moved in git -> the target and the `docs_move.mjs` pair that
     follows it (module_fate); deleted -> the commit; never there -> said so (a stub for code not built yet is legal only until then)."""
     code = code_root(ROOT, None)
     head = _head_files(code)
@@ -717,9 +717,9 @@ def check_module_path(paths: list[Path]) -> list[str]:
         if fate is None:
             out.append(f"{rel}: no code `{m.label}` at HEAD, never deleted in its history")
         elif fate[1] is None:
-            out.append(f"{rel}: code `{m.label}` deleted in {fate[0]} -- archive the doc (docs_move.py --archive)")
+            out.append(f"{rel}: code `{m.label}` deleted in {fate[0]} -- archive the doc (docs_move.mjs --archive)")
         else:
-            out.append(f"{rel}: code `{m.label}` moved to `{fate[1].label}` in {fate[0]} -- docs_move.py {rel} {fate[1].doc}")
+            out.append(f"{rel}: code `{m.label}` moved to `{fate[1].label}` in {fate[0]} -- docs_move.mjs {rel} {fate[1].doc}")
     return out
 
 
@@ -736,7 +736,7 @@ def plan_module(rel: str, head_dirs: set[str], head: set[str]) -> str | None:
 
 def check_plan_path(paths: list[Path]) -> list[str]:
     """A live plan doc whose directory maps to no code path at HEAD (plan_module): a topic dir of an older layout. Fix: split its items into
-    `plan/<module path>/` (docs_split.py, docs_move.py); a cross-module plan lives at the lowest common ancestor."""
+    `plan/<module path>/` (docs_split.mjs, docs_move.mjs); a cross-module plan lives at the lowest common ancestor."""
     code = code_root(ROOT, None)
     head = _head_files(code)
     if head is None:
@@ -769,7 +769,7 @@ def plan_items(g, gs: dict, doc: str) -> dict[str, str]:
 
 def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None) -> list[str]:
     """An archive candidate among `paths`: a live plan doc with no open item, open anchored request, or running dispatch on itself or its descendants (`docs_state.plan_candidates`,
-    the one derivation `show` also prints). Not proof the work is done (an unstarted slice has no row): read it, then archive (docs_move.py --archive, after the module doc took its design:
+    the one derivation `show` also prints). Not proof the work is done (an unstarted slice has no row): read it, then archive (docs_move.mjs --archive, after the module doc took its design:
     decision line + archive link) or record its open work as a state row. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here, on `graph` when the caller holds one."""
     rels = {rel for p in paths if (rel := _live_private(p)) and rel.startswith(PLAN + "/")}
     if not rels:
@@ -779,7 +779,7 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None)
         state = load_state(code_root(ROOT, None), graph, nodes_only=True)  # plan_candidates reads commit states: no `git status` per worktree
     from docs_state import plan_candidates
 
-    return [f"{rel}: candidate -- read it, then archive it (docs_move.py --archive) or record its open work as a state row" for rel in plan_candidates(*state) if rel in rels]
+    return [f"{rel}: candidate -- read it, then archive it (docs_move.mjs --archive) or record its open work as a state row" for rel in plan_candidates(*state) if rel in rels]
 
 
 def main() -> int:

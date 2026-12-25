@@ -2,8 +2,22 @@
 // notes and docs_graph around per language: markers -> .note keys, strip, drift, symbol spans, every key shape as a citation. Black-box through tests/tool.mjs.
 // What a parser returns for a text is test_lang.mjs; here the same keys have to pass through the store, `around path#Symbol` and docs_links. Expected keys and spans are literals read off the sample.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { WASM_PACKAGES, wasmPath } from "../../lib/plugin-root.ts";
+import { PLUGIN } from "../harness.mjs";
 import { cases, NOTES, PRIVATE } from "../repo.mjs";
 import { tool } from "../tool.mjs";
+
+/** A copy of the plugin under test with its own grammars in vendor/, as a release has them; a checkout reads them from node_modules. */
+function copyPlugin(to) {
+  fs.cpSync(PLUGIN, to, { recursive: true, filter: (f) => !["tests", "node_modules", "__pycache__"].includes(path.basename(f)) });
+  const vendor = path.join(to, "vendor", "tree-sitter");
+  if (fs.existsSync(vendor)) return;
+  fs.mkdirSync(vendor, { recursive: true });
+  for (const name of Object.keys(WASM_PACKAGES)) fs.copyFileSync(wasmPath(name), path.join(vendor, name));
+  fs.cpSync(path.dirname(wasmPath("web-tree-sitter.wasm")), path.join(to, "node_modules", "web-tree-sitter"), { recursive: true }); // the runtime's JavaScript, bundled in a release
+}
 
 const crlf = (s) => s.replaceAll("\n", "\r\n");
 /** text without each of the marked pieces; a piece that is absent fails. */
@@ -531,7 +545,7 @@ cases("languages", {
     for (const [rel, names] of outlines) assert.deepEqual([names.length > 0, names.filter((n) => !CITED[rel][1].includes(n))], [true, []], rel);
   },
 
-  // Python implementation: a module of the grammar's name that raises, first on the import path, stands in for a grammar that does not import.
+  // A copy of the plugin whose vendor/ holds the grammars, one of them emptied.
   "a grammar that does not load refuses the run, naming it; index, digests and sources stay": async ({ repo, put, exec, ok, read, at }) => {
     await repo("proj", { "src/Thing.java": "class Thing {\n    /** @@ java note */\n    int run() { return 1; }\n}\n", "src/a.ts": "/** @@ ts note */\nexport const a = 1;\n" });
     await ok("notes", "proj", "extract", "--write");
@@ -539,12 +553,16 @@ cases("languages", {
     put("proj/src/m.py", marked);
     const state = () => [".notes-index.json", ".notes-hashes.json"].map((n) => read(`proj/${NOTES}/${n}`));
     const before = state();
-    for (const grammar of ["java", "typescript"]) put(`no-${grammar}/tree_sitter_${grammar}.py`, 'raise ImportError("removed by the test")\n');
-    const [cmd, ...pre] = tool("notes");
+    copyPlugin(at("plugin"));
+    const [cmd, ...pre] = tool("notes", { root: at("plugin") });
+    assert.ok((await exec(cmd, [...pre, "stale"], { cwd: "proj" })).out.includes("0 stale, 0 lost, 0 stranded")); // the whole copy works
     for (const [grammar, args] of [["java", ["stale"]], ["java", ["extract", "--write"]], ["typescript", ["stale"]]]) {
-      const r = await exec(cmd, [...pre, ...args], { cwd: "proj", extraEnv: { PYTHONPATH: at(`no-${grammar}`) } });
+      const wasm = `plugin/vendor/tree-sitter/tree-sitter-${grammar}.wasm`, whole = fs.readFileSync(at(wasm));
+      put(wasm, "");
+      const r = await exec(cmd, [...pre, ...args], { cwd: "proj" });
+      put(wasm, whole);
       assert.notEqual(r.rc, 0, r.all);
-      assert.match(r.err, /its grammar does not import/);
+      assert.match(r.err, new RegExp(`${grammar === "java" ? "Thing\\.java" : "a\\.ts"}: its grammar does not load`));
       assert.ok(!r.out.includes("STRANDED"), r.out);
     }
     assert.deepEqual(state(), before);

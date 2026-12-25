@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Old layouts this version has no code for, and the one refusal about them. Row = 0.1.x migration id, scope, layout check. Read-only; the conversion lives on branch 0.1.x only.
 // In the table: a migration whose absence leaves data where, or in a form, this version does not read. Not in it: one that only appends `close` / `msg` ledger rows, changes a value read the same without it,
-// homes content by judgement (guided), or whose old form this version still converts (the pre-commit shim: git_hooks.py --init).
+// homes content by judgement (guided), or whose old form this version still converts (the pre-commit shim: git_hooks.mjs --init).
 // Each check reads the layout, never <state>/migrations.json, and is true only where the 0.1.x probe of the same id is: the printed command always clears what is refused.
 // Callers: bootstrap (PM session start notice), setup and personal, docs_state.py through tools/migrate.mjs check.
 import fs from "node:fs";
@@ -179,7 +179,7 @@ export function refuseOld(list: readonly Owed[], project: string | null, { state
 
 const USAGE = "usage: migrate.mjs list|check [--project DIR] [--scope global|project]";
 /** list: JSON [{id, scope, what}], exit 0. check: nothing and exit 0, or the refusal text on stdout and exit 1. --project: any dir in the project, default the current one. Exit 2: usage. */
-export function main(argv: readonly string[] = process.argv.slice(2)): void {
+export function main(argv: readonly string[]): void {
   const [verb, ...rest] = argv;
   const opts: Record<string, string> = {};
   for (let i = 0; i < rest.length; i += 2) opts[rest[i]!] = rest[i + 1] ?? "";

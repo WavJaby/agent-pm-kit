@@ -11,11 +11,11 @@ import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan
 import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUsed, projection, windowsAt, type Projection, type Ratio, type Weights5 } from "../quota/meter.ts";
 import { isObj, parseJson } from "../quota/parse.ts";
 import { unreadReason } from "../quota/parse-t3.ts";
-import { cellKey, taskCosts } from "./bench.ts";
-import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Row } from "./log.ts";
+import { cellKey, taskCosts, type Listed } from "./bench.ts";
+import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Candidate, type Row } from "./log.ts";
 
 export const PLATFORMS = ["claude", "codex", "antigravity"] as const;
-const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
+export const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
 /** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, the others 5: quota_sample.py PLATFORMS) + 2, at least 5. */
 const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7 };
 const FREE_POLICIES = ["burn", "unlimited"]; // filled first
@@ -79,27 +79,38 @@ export function buildAccounts(meters: Meters, now: number, fits: Fits, spend: Sp
 
 /** % of the account's whole week and of its 5 h window that its open dispatches still need; fable = the Fable ones' part of run7. */
 export type Running = { run7: number; run5: number; fable: number };
-const NO_RUN: Running = { run7: 0, run5: 0, fable: 0 };
+export const NO_RUN: Running = { run7: 0, run5: 0, fable: 0 };
 
-/** $ of one task of kind on (model, effort): the benchmark's, scaled by fits.ratio, fused in log space with the own done tasks' costs; null when neither is known. */
-function costOf(fits: Fits, bench: Map<string, number>, rows: readonly Row[]): (kind: string, model: string, effort: string) => number | null {
-  const done = currentAttempts(rows).filter((a) => a.outcome === "done" && a.dispatch).map((a) => ({ task: a.task, kind: a.dispatch!.kind, model: modelKey(a.candidate.model), effort: a.candidate.effort }));
+export type Done = { task: string; kind: string; model: string; effort: string };
+/** Done attempts of the current versions, by the kind of their dispatch. */
+export const doneTasks = (rows: readonly Row[]): Done[] =>
+  currentAttempts(rows).filter((a) => a.outcome === "done" && a.dispatch).map((a) => ({ task: a.task, kind: a.dispatch!.kind, model: modelKey(a.candidate.model), effort: a.candidate.effort }));
+
+/** Geometric mean of a prior that weighs n0 own values, and the own values (natural logs); null when there is neither. */
+export function fuseLog(prior: number | null, n0: number, logs: readonly number[]): number | null {
+  const n = prior === null ? 0 : n0;
+  return !logs.length ? prior : Math.exp(((n && n * Math.log(prior!)) + logs.reduce((s, v) => s + v, 0)) / (n + logs.length));
+}
+
+export type Cost = { usd: number | null; usd_src: string | null; own_n: number; benchmark_usd: number | null };
+/** $ of one task of kind on (model, effort): the benchmark's, scaled by fits.ratio, fused with the own done tasks' costs; usd null when neither is known. benchmark_usd = the listed value, unscaled. */
+export function costOf(fits: Pick<Fits, "tasks" | "ratio">, bench: Map<string, Listed>, done: readonly Done[]): (kind: string, model: string, effort: string) => Cost {
   return (kind, model, effort) => {
-    const tasks = new Set(done.filter((d) => d.kind === kind && d.model === model && d.effort === effort).map((d) => d.task));
+    const tasks = new Set(done.filter((d) => d.kind === kind && d.model === model && d.effort === effort).map((d) => d.task)), listed = bench.get(cellKey(model, effort)) ?? null;
     const own = [...tasks].map((task) => fits.tasks.find((t) => t.task === task && t.kind === kind && t.usd?.[model] !== undefined)?.usd![model]).filter((v): v is number => v !== undefined && v > 0);
-    const listed = (bench.get(cellKey(model, effort)) ?? 0) * (fits.ratio ?? 0), n0 = listed > 0 ? N0_COST : 0;
-    return n0 + own.length ? Math.exp(((n0 && n0 * Math.log(listed)) + own.reduce((s, v) => s + Math.log(v), 0)) / (n0 + own.length)) : null;
+    const scaled = (listed?.usd ?? 0) * (fits.ratio ?? 0), known = scaled > 0, n = own.length;
+    return { usd: fuseLog(known ? scaled : null, N0_COST, own.map(Math.log)), usd_src: known ? (n ? `both ${n}` : listed!.basis === "arena" ? "arena" : "bench") : n ? `own ${n}` : null, own_n: n, benchmark_usd: listed?.usd ?? null };
   };
 }
 
 /** Per account with open dispatches (under RUN_MAX_H old, no report, no outcome): their expected cost less what the meter has risen since the oldest began. */
-export function running(accounts: readonly Account[], rows: readonly Row[], meters: Meters, fits: Fits, bench: Map<string, number>, now: number, spend: Spend = {}): Map<string, Running> {
-  const reported = new Set(rows.flatMap((r) => (r.type === "report" ? [r.id] : []))), pair = (r: { task: string; candidate: Row["candidate"] }): string => `${r.task} ${candStr(r.candidate)}`;
-  const closed = new Set(attempts(rows).filter((a) => a.outcome !== null).map(pair)), cost = costOf(fits, bench, rows), out = new Map<string, Running>();
+export function running(accounts: readonly Account[], rows: readonly Row[], meters: Meters, fits: Fits, bench: Map<string, Listed>, now: number, spend: Spend = {}): Map<string, Running> {
+  const reported = new Set(rows.flatMap((r) => (r.type === "report" ? [r.id] : []))), pair = (r: { task: string; candidate: Candidate }): string => `${r.task} ${candStr(r.candidate)}`;
+  const closed = new Set(attempts(rows).filter((a) => a.outcome !== null).map(pair)), cost = costOf(fits, bench, doneTasks(rows)), out = new Map<string, Running>();
   for (const a of accounts) {
     const open = rows.flatMap((r) => {
       if (r.type !== "dispatch" || r.candidate.budget !== a.budget || !(r.t < now && now < r.t + RUN_MAX_H * 3600) || (r.id && reported.has(r.id)) || closed.has(pair(r))) return [];
-      const model = modelKey(r.candidate.model), usd = cost(r.kind, model, r.candidate.effort), w = fits.plans[a.plan]?.[model];
+      const model = modelKey(r.candidate.model), { usd } = cost(r.kind, model, r.candidate.effort), w = fits.plans[a.plan]?.[model];
       return usd === null || w?.w5 == null || w.w7 == null ? [] : [{ t: r.t, fable: model === FABLE, c7: usd * w.w7, c5: usd * w.w5 * fits.spread }];
     });
     if (!open.length) continue;

@@ -106,7 +106,7 @@ function kitToolsBlock(root: string): string {
     ["docs_state.py", uvRun(t.docsStatePy)],
     ["docs_graph.py", uvRun(t.docsGraphPy)],
     ["docs_drift.py", uvRun(t.docsDriftPy)],
-    ["docs_move.py", uvRun(t.docsMovePy)],
+    ["docs_move", nodeRun(t.docsMoveMjs)],
     ["route.py", uvRun(t.routePy)],
     ["quota_status", nodeRun(t.quotaStatusMjs)],
     ["context_usage", nodeRun(t.contextUsageMjs)],

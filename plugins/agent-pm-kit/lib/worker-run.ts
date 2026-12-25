@@ -632,8 +632,8 @@ function harnesses(root: string, args: string[]): number {
 }
 
 /** worker_run.mjs CLI entry. The supervisor is an internal re-entry through the same executable. */
-export async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+export async function main(argv: string[]): Promise<void> {
+  const [command, ...args] = argv;
   try {
     switch (command) {
       case "start": process.exitCode = await start(PLUGIN_ROOT, process.argv[1]!, args); break;

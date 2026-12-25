@@ -2,6 +2,7 @@
 // Records statusline.ps1 output and its usage-now.json side effect into cases.json, one entry per case's `expected`.
 // Usage: node record.mjs <path to statusline.ps1>   (needs pwsh 7; the ps1 is read, never written)
 // The ps1 runs as a temp copy whose only change is its `$now = ...` line, pinned to the case's now. Config dir is a temp dir, so the live usage-now.json is untouched.
+// Default: read-only
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

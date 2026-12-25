@@ -10,6 +10,7 @@
 // stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then notes, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 // The YAML subset ci.yml uses is parsed by hand (no packages): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
 // Reads: .github/workflows/ci.yml. Writes: <repo>/.tmp/<task>/ci/<run>/*.log + times.txt; adds /.tmp/ to the git exclude when missing.
+// Default: mutating
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

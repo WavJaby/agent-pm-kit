@@ -1,5 +1,5 @@
 #!/bin/sh
-# project-docs pre-commit gate. Run by lib/launch.mjs (`pre-commit` entry) from the block that `git_hooks.py --init` writes into .git/hooks/pre-commit. Not a symlink target: the launcher finds the current plugin root. Skip once with `git commit --no-verify`.
+# project-docs pre-commit gate. Run by lib/launch.mjs (`pre-commit` entry) from the block that `git_hooks.mjs --init` writes into .git/hooks/pre-commit. Not a symlink target: the launcher finds the current plugin root. Skip once with `git commit --no-verify`.
 #
 # It **checks and fails; it never rewrites**. A hook that rewrites leaves the staged content
 # different from what was reviewed, and here it would be worse than usual: `extract --write`
@@ -27,10 +27,10 @@ status=0
 # 1. Notes written but not yet moved into the notes store. They are not lost -- they are readable in
 #    the source exactly as they stand -- but a commit is one of the boundaries where the write
 #    is worth paying, because the source is about to be published to everyone else.
-"$UV" run --no-project --quiet "$TOOLS/notes.py" pending --staged || status=1
+node "$TOOLS/notes.mjs" pending --staged || status=1
 
 # 2. A staged tool that does not say whether running it is safe.
-"$UV" run --no-project --quiet "$TOOLS/tool_inventory.py" --check --staged || status=1
+node "$TOOLS/tool_inventory.mjs" --check --staged || status=1
 
 # 3. The private half leaking: a staged public doc citing docs/.agent/, or docs/.agent itself reachable by git (not ignored, tracked, gitlink).
 "$UV" run --no-project --quiet "$TOOLS/docs_drift.py" --staged --only leak --only visibility || status=1

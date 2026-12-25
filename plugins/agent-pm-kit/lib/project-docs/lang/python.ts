@@ -236,7 +236,7 @@ const ESCAPE = /\\(\n|[\\'"abfnrtv]|[0-7]{1,3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U
 const SIMPLE: Record<string, string> = { "\n": "", a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
 const unescape = (s: string): string => s.replace(ESCAPE, (_, e: string) => (/^[0-7]/.test(e) ? String.fromCodePoint(parseInt(e, 8)) : /^[xuU]./.test(e) ? String.fromCodePoint(parseInt(e.slice(1), 16)) : SIMPLE[e] ?? e));
 
-function stringValue(literal: Node): string {
+export function stringValue(literal: Node): string {
   return (literal.type === "string" ? [literal] : parts(literal)).map((l) => {
     const text = l.text, [open, quote] = QUOTE.exec(text)! as unknown as [string, string];
     const body = text.slice(open.length, -quote.length);

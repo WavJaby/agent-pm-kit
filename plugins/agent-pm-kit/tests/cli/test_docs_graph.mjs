@@ -147,6 +147,14 @@ cases("docs_graph", {
     assert.deepEqual(stale, ["`pkg/intake.py#helpe`: symbol not found; did you mean helper", "outline pkg/intake.py:", "L1-3 helper", "L6-8 main", "L11-19 Box", "L14-16 Box.run", "L18-19 Box.size", "L22-24 Other", "L23-24 Other.run"]);
   },
 
+  "outline: overloads with varargs and members of a type with arguments stand under their type": async (r) => {
+    await seed(r, { "src/K.java": "class K {\n    void run() {}\n    void run(int a, String... rest) {}\n    class In { void g() {} }\n}\n",
+      "src/f.rs": "pub struct Foo<T>(T);\nimpl Foo<u32> {\n    pub fn new() {}\n}\nimpl Foo<u64> {\n    pub fn new() {}\n}\nimpl Default for Foo<u8> {\n    fn default() -> Self { todo!() }\n}\n" });
+    const names = async (file) => (await around(r, `${file}#nope`)).filter((l) => /^L\d/.test(l)).map((l) => l.replace(/^\S+ /, ""));
+    assert.deepEqual(await names("src/K.java"), ["K", "K.run()", "K.run(int,String...)", "K.In", "K.In.g"]);
+    assert.deepEqual(await names("src/f.rs"), ["Foo", "Foo<u32>.new", "Foo<u64>.new", "Foo<Default>.default"]);
+  },
+
   "symbol intake over the cap: a class reads per member, a function in parts, callees that do not fit are named": async (r) => {
     const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
     await seed(r, {
@@ -327,11 +335,11 @@ cases("docs_graph modules and project roots", {
     const checks = ["module-size", "module-data", "module-path", "plan-path", "plan-closed"];
     const [drift, owed, next, cited, uncited] = await Promise.all([r.run("docs_drift", "proj", ...checks.flatMap((c) => ["--only", c])).then((d) => d.out), r.ok("docs_state", "proj", "show", "--filter", "owed"),
       r.ok("docs_state", "proj", "show", "--filter", "next"), around(r, "pkg/route.py#run"), around(r, "newdir/thing.py#thing")]);
-    for (const d of ["pkg/landed.md", "pkg/empty.md", "topic/b.md", "pkg/c.md", "topic/no-state.md"]) has(owed, `archive? .agent/plan/${d}: docs_move.py --archive .agent/plan/${d}\n`);
+    for (const d of ["pkg/landed.md", "pkg/empty.md", "topic/b.md", "pkg/c.md", "topic/no-state.md"]) has(owed, `archive? .agent/plan/${d}: docs_move.mjs --archive .agent/plan/${d}\n`);
     lacks(owed, ".agent/plan/pkg/a.md");
     assert.ok(!lines(next).some((l) => l.startsWith("archive ")), next);
     has(drift, `${R}/pkg/other.md: `, "> 6 chars of its code `pkg/other*`", `${R}/pkg/other.md: \`measured:\` field`, `${R}/old/README.md: code \`old/\` moved to \`newdir/\``,
-      `docs_move.py ${R}/old/README.md ${R}/newdir/README.md`, ".agent/plan/topic/b.md: `topic/` is no code path", ".agent/plan/topic/b.md: candidate");
+      `docs_move.mjs ${R}/old/README.md ${R}/newdir/README.md`, ".agent/plan/topic/b.md: `topic/` is no code path", ".agent/plan/topic/b.md: candidate");
     lacks(drift, "runs.md", ".agent/plan/pkg/a.md: `", ".agent/plan/pkg/a.md: candidate");
     lacks(drift.split("=== module-data")[0], "route.md");
     assert.equal(cited[0], "node pkg/route.py#run code L1-2");

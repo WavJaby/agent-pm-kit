@@ -43,7 +43,6 @@ jobs:
       - run: uv run plugins/agent-pm-kit/tests/test_quota_report.py  # report page against hand-worked values, no browser; the drawn charts are in test-linux
       - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # shared facts, docs layout, code-root resolver, S1 suffix list; backend deps via its PEP 723 header
       - run: python plugins/agent-pm-kit/tests/test_quota_sample_fit.py  # fit clock, detached start, fit.lock, failure isolation; fake samplers and fit commands
-      - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
       - run: python plugins/agent-pm-kit/tests/test_docs_state.py  # archive candidates: busy descendants hold a plan; synthetic graphs only
   typecheck:
     runs-on: ubuntu-latest
@@ -54,6 +53,7 @@ jobs:
           node-version: "22.18"
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      - run: node tools/bench_refresh.ts check  # routing priors: schema, licence, forbidden sources; no download on a runner
   node-test:
     strategy:
       fail-fast: false
@@ -93,6 +93,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: npm ci --ignore-scripts
       - run: npm run build:test
+      - run: node plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.mjs --check
   test-linux:  # once, not per cell: the browser tests of the quota report and the Linux-only tests
     runs-on: ubuntu-latest
     defaults:
@@ -105,15 +106,11 @@ jobs:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@v6
       - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest  # one browser test per chart kind, English and zh-TW pages
-      - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.py --check
       - run: python plugins/agent-pm-kit/tests/test_quota_fit_cache.py  # fits.json shape, plan keys, task pricing on fixtures; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_dispatch_cost.py  # dispatch_cost stage rule + anomalies on synthetic transcripts; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects
       - run: uv run plugins/agent-pm-kit/tests/test_route.py  # routing model: prior, MAP + Laplace, chains, ties, gates, CLI; numpy via its PEP 723 header; temp state only
-      - run: python plugins/agent-pm-kit/tests/test_benchmarks.py  # routing priors: shipped-file rules, local merge, check CLI; temp state only
-      - run: python plugins/agent-pm-kit/tests/test_bench_fetch.py  # benchmark download: Arena / Epoch parsing, paging, cost ratios, atomic write, refusals; fixture replies, temp state only
-      - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
   version:

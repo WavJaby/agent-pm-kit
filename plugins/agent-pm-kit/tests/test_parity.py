@@ -452,7 +452,7 @@ class Parity(unittest.TestCase):
         # shell and JSON cannot import NAME: the git shim, the statusline snippet and the pre-commit message spell the state dir out
         name = python_paths(tempfile.gettempdir())[0]
         for rel, text in (
-            (os.path.join("skills", "project-docs", "tools", "git_hooks.py"), "$HOME/." + name + "/launch.mjs"),
+            (os.path.join("lib", "project-docs", "gate-block.ts"), "$HOME/." + name + "/launch.mjs"),
             (os.path.join("settings", "snippets.json"), "$HOME/." + name + "/launch.mjs"),
             (os.path.join("settings", "snippets.json"), "*" + name + "*/tools/config.mjs*)"),  # permissions.allow: the plugin root path holds the name
             (os.path.join("skills", "project-docs", "hooks", "pre-commit"), "~/." + name + "/root"),
@@ -660,11 +660,11 @@ class PyConfig(unittest.TestCase):
 
 class GateBlock(unittest.TestCase):
     def test_block_text_equal(self):
-        # --init writes git_hooks.BLOCK; the Stop check tests hooks/notes-stop-core.ts GATE_BLOCK. Two texts = the two checks disagree about the gate.
+        # docs_state.py init --gate writes git_hooks.BLOCK; git_hooks.mjs and the Stop check read GATE_BLOCK. Two texts = a gate one installs reads stale to the other.
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
         import git_hooks
-        with open(os.path.join(ROOT, "skills", "project-docs", "hooks", "notes-stop-core.ts"), encoding="utf-8") as f:
-            m = re.search(r"^const GATE_BLOCK = `([^`]*)`;", f.read(), re.M)
+        with open(os.path.join(ROOT, "lib", "project-docs", "gate-block.ts"), encoding="utf-8") as f:
+            m = re.search(r"^export const GATE_BLOCK = `([^`]*)`;", f.read(), re.M)
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), git_hooks.BLOCK)
 

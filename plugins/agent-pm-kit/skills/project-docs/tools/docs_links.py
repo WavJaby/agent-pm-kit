@@ -3,7 +3,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*", "tree-sitter-c==0.24.*", "tree-sitter-javascript>=0.23", "tree-sitter-typescript>=0.23"]
 # ///
-# Backend deps = notes.py's parse deps (same `_lang` backends); tree-sitter core cap: see notes.py header.
+# Backend deps = the `_lang` backends' parsers.
+# tree-sitter core capped at <0.26: under core 0.26.0 a node returned by child_by_field_name points at freed memory, so reading `.text` on it faults the interpreter (0xC0000005) instead of raising -- `parse` dies on any file holding a class body, and the caller sees a segfault with no traceback.
+# tree-sitter-java is built against the older ABI and 0.23.5 is its latest release, so the cap lifts only when a grammar built for 0.26 ships. 0.24.0 and 0.25.2 both parse this repo's Java clean.
+# tree-sitter-rust 0.24.x is the series measured against core 0.25.2 (841 files, 2 with ERROR ranges); re-run the corpus gate on a bump, a newer grammar may read `safe fn` or cxx `type X;`.
 """Resolve doc -> code citations against git: OK, CHANGED, GONE, MOVED, UNRESOLVED.
 
 One resolver for every question about a cited path's fate.
@@ -45,7 +48,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, instruction_files, is_archived, repo_root
+from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, instruction_files, is_archived, is_own, own_roots, repo_root
 from docs_drift import _docs
 
 if TYPE_CHECKING:
@@ -157,6 +160,22 @@ def removed(code: Path, names: set[str]) -> dict[str, dict]:
     return found
 
 
+GROUP = re.compile(r"<[^<>]*>|\([^()]*\)|\[[^\[\]]*\]")  # generic arguments, parameters, a cfg or redeclaration tag
+
+
+def owner(key: str) -> str:
+    """What a symbol key's member name sits in: the part before its last dot outside brackets (`K.run(int,String...)` -> `K`, `Foo<u32>.new` -> `Foo<u32>`); "" at top level."""
+    depth, cut = 0, 0
+    for i, c in enumerate(key):
+        if c in "(<[":
+            depth += 1
+        elif c in ")]" or (c == ">" and key[i - 1] != "-"):  # `->` closes nothing
+            depth -= 1
+        elif c == "." and depth == 0:
+            cut = i
+    return key[:cut]
+
+
 class Symbols:
     """Symbols per cited file, parsed once, through the hidden-notes language backends (`_lang`): the one parse that citation states and docs_graph's intake share."""
 
@@ -208,8 +227,12 @@ class Symbols:
             return []
 
         def shown(name: str) -> bool:
-            parent = name.rpartition(".")[0]
-            return parent == "" or (parent in known and known[parent].kind == "class")
+            parent = owner(name)
+            if parent == "":
+                return True
+            while parent not in known and (bare := GROUP.sub("", parent)) != parent:  # `Foo<u32>`, `Foo<Display>`: the type itself is keyed bare
+                parent = bare
+            return parent in known and known[parent].kind == "class"
 
         return sorted((s for k, s in known.items() if shown(k)), key=lambda s: s.lineno)
 
@@ -306,6 +329,8 @@ def set_code_at(path: Path, sha: str) -> None:
 
 
 def affirm(code: Path, doc: Path, rev: str) -> int:
+    if DOCS in doc.parents and is_own(label(doc), own_roots(DOCS)):
+        raise SystemExit(f"affirm: {label(doc)}: the project's own docs (an own-docs root in .external-roots) are read-only")
     sha = (git(code, "rev-parse", "--verify", f"{rev}^{{commit}}") or "").strip()
     if not sha:
         raise SystemExit(f"affirm: {rev} is not a commit in {code}")
@@ -313,7 +338,8 @@ def affirm(code: Path, doc: Path, rev: str) -> int:
         raise SystemExit(f"affirm: {rev} is not in HEAD's history -- a doc is never ahead of the code it describes")
     text = doc.read_text(encoding="utf-8", errors="ignore")
     cites = citations(doc, text)
-    dirty = (git(code, "status", "--porcelain", "--", *sorted({c.path for c in cites if (code / c.path).exists()})) or "").strip() if cites else ""
+    there = sorted({c.path for c in cites if (code / c.path).exists()})  # none: no pathspec, and status would answer for the whole tree
+    dirty = (git(code, "status", "--porcelain", "--", *there) or "").strip() if there else ""
     if dirty:
         raise SystemExit("affirm: cited paths have uncommitted changes -- commit the code first:\n" + dirty)
     rows = [r for r in resolve(code, {label(doc): (cites, sha)}) if r.state != "OK"]

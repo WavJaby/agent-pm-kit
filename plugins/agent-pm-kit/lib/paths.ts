@@ -38,7 +38,7 @@ export function pluginTools(root: string) {
     docsStatePy: at("skills", "project-docs", "tools", "docs_state.py"),
     docsGraphPy: at("skills", "project-docs", "tools", "docs_graph.py"),
     docsDriftPy: at("skills", "project-docs", "tools", "docs_drift.py"),
-    docsMovePy: at("skills", "project-docs", "tools", "docs_move.py"),
+    docsMoveMjs: at("skills", "project-docs", "tools", "docs_move.mjs"),
     contextUsageMjs: at("skills", "delegation-orchestrator", "scripts", "context_usage.mjs"),
     routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
     quotaStatusMjs: at("skills", "delegation-orchestrator", "scripts", "quota_status.mjs"),
@@ -420,7 +420,7 @@ export function indexKey(project: string | null | undefined, file: unknown): "no
 }
 
 // Inverse of indexKey: the path a notes key names (`@code/<rel>` under the code root, else under the project). null: a code key with no code root.
-// JS only: notes.py resolves keys through its registry, and the Stop hook cannot import it.
+// For the hooks: the notes tool resolves a key through its walks, which this must agree with.
 export function keyPath(project: string, key: string): string | null {
   const base = canonPath(project);
   if (!key.startsWith(CODE_KEY)) return path.join(base, key);

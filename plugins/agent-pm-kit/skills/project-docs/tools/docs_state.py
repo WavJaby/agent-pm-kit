@@ -18,7 +18,7 @@ init [--gate] [--layout off]: the one entry into project state, from no docs/ at
   join (no git repo, a non-shell hook), and with --layout off on a full project whose docs/.agent holds Markdown outside archive/ (the corpus would be orphaned);
   mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: full; `layout: off`: dispatch-only), on a fresh opt-in (marker created) the `optin` ledger row with the instant; in a git work tree `/docs/.agent/` in
   `$(git rev-parse --git-common-dir)/info/exclude` unless git already ignores it (never .gitignore: no tracked write), verified; docs/.agent's own repo
-  (`_project.init_private_repo`: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
+  (`_project.init_private_repo`: its .gitignore, init or commit); --gate: the install of `git_hooks.mjs --init`.
   Switching: plain init on a dispatch-only project removes `layout: off` and adds `docs` to .external-roots (the user's docs stay own docs); --layout off on a full one adds the line.
   Ledger, requests and item state carry over. Any failure restores what this run changed (a docs/ or docs/.agent it created is removed). Run again: changes nothing it finds done.
 
@@ -72,7 +72,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] | --clean --sessi
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
                 A second line lists this project's leftover state notes (route_log.leftover_notes: the note's task has no running dispatch and no open attempt), each with its last routing outcome (`fail`: a continuation still reads the note), and the command that removes them.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
-  owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.py --archive <doc>` for each live plan where neither the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an open / review item (`plan_items`), an open request anchored at it (`at`), or a running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
+  owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.mjs --archive <doc>` for each live plan where neither the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an open / review item (`plan_items`), an open request anchored at it (`at`), or a running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
   request       open manager requests with no item state (a request in review is listed there only): `req:<n>` citations (bare or parenthesized) add graph edges only and never close a request; only ledger rows (`close`, fold, split, or a landed commit) or an archived `at` doc close one. One with a decision on a message of it reads `request req:<n> decided <date> [@<at>] "<record>"` in place of `open ... "<text>"`: the latest by row ts; a `record` given with `at` lives in that section, not on a message, so it does not count
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          away markers: `<node> <date> <what -- why -- evidence>`
@@ -794,7 +794,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
         live = live_corpus(priv)
         if live:
             raise RecError(f"--layout off: docs/{PRIVATE} holds a live corpus ({', '.join(live[:5])}{' ...' if len(live) > 5 else ''}) the switch would orphan; "
-                           "archive it (docs_move.py --archive) or keep full mode")
+                           "archive it (docs_move.mjs --archive) or keep full mode")
     to_full = not layout_off and state_on(DOCS) and not layout_on(DOCS)
     repo = (git(ROOT, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
     if gate:
@@ -842,7 +842,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
         if gate:
             out += install_gate(ROOT)
         elif not layout_off:
-            out.append("pre-commit gate: not installed (`git_hooks.py --init` installs it)")
+            out.append("pre-commit gate: not installed (`git_hooks.mjs --init` installs it)")
     except BaseException as e:
         for p in reversed(created):
             if p.exists():
@@ -1182,7 +1182,7 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
         groups["next"] += [f"next {s(nid)} {_clip(_heading_rest(n, nid))}".rstrip() for nid, n in take]
     groups["next"] += [f"next {nid} {json.dumps(_clip(n.get('text') or ''), ensure_ascii=False)}" for nid, n in requests
                        if n.get("item_state") == QUEUED and nid not in busy and nid not in gs["nodes"]]  # ledger order (node insertion = row order)
-    groups["owed"] = [*owed_lines(g, gs, rows, doc=plan), *(f"archive? {d}: docs_move.py --archive {d}" for d in plan_candidates(g, gs, rows) if plan is None or d == plan)]
+    groups["owed"] = [*owed_lines(g, gs, rows, doc=plan), *(f"archive? {d}: docs_move.mjs --archive {d}" for d in plan_candidates(g, gs, rows) if plan is None or d == plan)]
 
     if plan is None:
         listed = sorted((d for d in reports if (st := _report_state(g, d) or "") != QUEUED and st.partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
@@ -1428,7 +1428,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("rec", help="MUTATES: record the turn's requests / item state / away markers / commits / closed dispatches: JSON on stdin; removes a finished `migration:` line (module description)")
     ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker and its optin ledger row); only after the manager's yes")
-    ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it; refused with --layout off")
+    ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.mjs --init); only on the manager's yes to it; refused with --layout off")
     ini.add_argument("--layout", choices=["off"], help="off = dispatch-only: request ledger, item state, Stop gate; no docs corpus, drift or hidden notes")
     ctx = sub.add_parser("context", help="read-only: judge --work ID (must be an id'd section or request) and context ids (`doc#Section`, `req:<n>`, `path#Symbol`) by kind, one `<id>: <why>` line per problem (`work <id>: <why>` for --work; did-you-mean candidates); no line = all resolve; the dispatch hook runs it on a brief's Nodes ids")
     ctx.add_argument("--work", metavar="ID", help="first Nodes item: must resolve to an id'd section or request")

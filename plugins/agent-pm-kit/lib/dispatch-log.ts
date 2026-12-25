@@ -9,7 +9,7 @@
 // stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status), only for ids the ledger holds a `dispatch` row of (earlier completions of the same transcript are not history to backfill); a row already in the ledger is not written again.
 // post-tool (matcher mcp__t3-code__t3_pending_request, mcp__t3-code__t3_thread_send; answerOf): a PM answer to a worker's question (respond, or a send whose message starts CONSULT-ANSWER:) -> `consult` row {t, ts, session, id, thread, answers, resumed?}.
 //   id = the dispatch row whose thread is the call's threadId; answers = the values (no question text); resumed = the taskId a send to a finished thread started (its completion or cancel reports the attempt: attemptOf).
-//   Plus the routing consult (route_log.py consult; by review when an answer starts with [by review]). No ledger, no such dispatch, no answer: nothing. stop: a CONSULT: relay (completions consult) is a question, no report.
+//   Plus the routing consult (routing/log.ts recordConsult; by review when an answer starts with [by review]). No ledger, no such dispatch, no answer: nothing. stop: a CONSULT: relay (completions consult) is a question, no report.
 // Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server, {content, structuredContent, isError} on Codex (C0 P2; mcpText reads its text); the result carries no worktree path / branch in any runtime.
 // Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
 // entry (<common dir>/worktrees/<name>/gitdir, written once by `git worktree add`) was created between the call's tool_use record (transcript timestamp) and now, minus those an
@@ -19,10 +19,10 @@
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // post-tool also reminds the PM (additionalContext) when a routed dispatch omits its model or its Role/Kind pair does not fit; `migration: incremental` adds the legacy-doc migration reminder.
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
-// written by route_log.py `hook` (uv run; its row shape, provider -> harness / effort option / budget table PROVIDERS, writer lock). No Kind line -> no routing row. Raw call fields: routingInput.
-// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_key).
+// written in-process by routing/log.ts recordDispatch (row grammar, provider -> harness / effort option / budget table PROVIDERS, writer lock). No Kind line -> no routing row. Raw call fields: routingInput.
+// It reads the task name from the brief's Task: line (no such line -> refused there, one hookError) and the project from cwd (projectOf).
 // A refused routing row is also told to the PM in the same PostToolUse (additionalContext "routing row refused: <reason>"): it can re-dispatch with a valid brief now.
-// A cancel the ledger row is written for also closes the routing attempt: route_log `outcome <task> --outcome abandoned --project <cwd>` (its one outcome writer; the
+// A cancel the ledger row is written for also closes the routing attempt: recordOutcome abandoned (the
 // candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -32,16 +32,15 @@ import { acquire, release } from "./lockfile.ts";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { readLedger, runningDispatches } from "./project-docs/project.ts";
-import { runTool, runToolBounded } from "./run-tool-core.ts";
+import { callerProject, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
+import { runToolBounded } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
 import { PM, addContext, deny, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
-const ROUTE_LOG = join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts", "route_log.py");
 const TOOLS = pluginTools(PLUGIN_ROOT);
-const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
 const ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
 const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; brief.ts TASK_LINE remains the route key grammar
 const isConsultTool = (kind: ToolKind | null | undefined): boolean => kind === "pending-t3" || kind === "send-t3"; // a PM answer to a worker's question (answerOf)
@@ -66,8 +65,8 @@ function briefText(p: Pick<HookEvent, "tool">): string {
   return String((p.tool?.kind === "dispatch-native" ? input?.prompt : input?.task) ?? "");
 }
 
-/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Route: text is included only when present. Raw fields: route_log maps provider ->
- *  harness, effort option id and budget (route_log.PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
+/** recordDispatch input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Route: text is included only when present. Raw fields: routing/log.ts maps provider ->
+ *  harness, effort option id and budget (PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
  *  resolved model), else '?'. Native Agent -> provider null, options {}. id = Agent agentId | delegate_task taskId. */
 export function routingInput(p: Pick<HookEvent, "tool" | "sessionId" | "cwd">, ts: number = Date.now()): any {
   const agent = p.tool?.kind === "dispatch-native";
@@ -137,32 +136,13 @@ export function roleKindReminder(p: HookEvent): string {
   return `Role/Kind mismatch: Role: ${role} does not fit Kind: ${input.kind}; use Role: ${expected}.`;
 }
 
-/** Appends the routing row of one input (routingInput) through route_log.py hook; throws when the run fails (stderr named). */
-export function routingRow(input: any): void {
-  const r: any = runTool(ROUTE_LOG, ["hook"], { input: JSON.stringify(input), encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
-  if (r.error || r.status !== 0) throw new Error(`route_log hook: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
-}
-
-/** route_log.py <args> (the one run of every routing write below); throws when the run fails (stderr named). */
-function routeLog(args: string[], label: string): void {
-  const r: any = runTool(ROUTE_LOG, args, { encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
-  if (r.error || r.status !== 0) throw new Error(`route_log ${label}: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
-}
-
-/** Appends the abandoned outcome of a cancelled dispatch's routing attempt through route_log.py outcome; throws when the run fails (stderr named). */
-export function routingAbandon(task: string, cwd: string): void {
-  routeLog(["outcome", task, "--outcome", "abandoned", "--if-open", "--project", cwd], "outcome");
-}
-
-/** Appends report rows for ledger reports by their dispatched ids; unmatched legacy or unrouted ids are ignored by route_log.py. */
-export function routingReports(ids: string[], cwd: string): void {
-  if (ids.length) routeLog(["report", ...ids, "--project", cwd], "report");
-}
-
-/** Appends the consult of a worker's open routing attempt through route_log.py consult (none open -> nothing); throws when the run fails (stderr named). */
-export function routingConsult(task: string, cwd: string, by: string): void {
-  routeLog(["consult", task, "--by", by, "--if-open", "--project", cwd], "consult");
-}
+// Routing writes wait for the log's lock no longer than the ledger's: the hook's whole budget is 10 s.
+const WAIT = { waitMs: LOCK_WAIT_MS };
+/** A cancelled dispatch's attempt -> abandoned; none open (no Kind: line, or already recorded) -> nothing. */
+const routingAbandon = (task: string, cwd: string): unknown => recordOutcome(task, "abandoned", callerProject(cwd), { ...WAIT, ifOpen: true });
+/** Report rows of dispatched ids; unrouted ones write nothing. */
+const routingReports = (ids: string[], cwd: string): void => { if (ids.length) recordReports(ids, callerProject(cwd), WAIT); };
+const routingConsult = (task: string, cwd: string, by: string): unknown => recordConsult(task, by, callerProject(cwd), { ...WAIT, ifOpen: true });
 
 /** Runs one routing write; a failure is one hookError row and returns the PM notice "routing row refused: <reason>" (never stops the ledger write); "" on success. */
 function routingSink(write: () => void): string {
@@ -402,7 +382,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
   const effortKey = obj.provider === "codex" ? "reasoningEffort" : obj.provider === "antigravity" ? "thought_level" : "effort";
   const target = { model: obj.model, providerInstanceId: obj.provider, options: { [effortKey]: obj.effort }, ...(obj.acct === undefined ? {} : { acct: obj.acct }) };
   const dispatchEvent = { sessionId: obj.session ?? null, cwd, tool: { name: "delegate_task", kind: "dispatch-t3" as const, input: { task: obj.brief, target }, response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }), useId: null } };
-  const routeDispatch = () => notice(() => { const input = routingInput(dispatchEvent, Date.parse(ts)); if (input) routingRow(input); });
+  const routeDispatch = () => notice(() => { const input = routingInput(dispatchEvent, Date.parse(ts)); if (input) recordDispatch(input, WAIT); });
   if (root === null || !stateOn(root)) { if (event === "dispatch") routeDispatch(); return notes.join("\n\n"); }
   const file = docsPaths(root).ledger;
   mkdirSync(dirname(file), { recursive: true });
@@ -454,7 +434,7 @@ async function runMode(mode: string, platform: PlatformName): Promise<void> {
   const notes: string[] = []; // PostToolUse additionalContext parts: one output object per run
   try {
     if (mode === "post-tool") {
-      notes.push(routingSink(() => { const input = routingInput(p); if (input?.id) routingRow(input); }));
+      notes.push(routingSink(() => { const input = routingInput(p); if (input?.id) recordDispatch(input, WAIT); }));
       notes.push(modelReminder(p));
       notes.push(roleKindReminder(p));
     }

@@ -28,7 +28,7 @@ const cut = (s: string, sep: string): [string, string | null] => { const i = s.i
 const escaped = (s: string): string => s.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 
 /** Path order of every listing: component by component, case ignored on Windows, so `a/b` stands before `a-b` on every host. */
-const sorted = (files: Iterable<string>): string[] =>
+export const sorted = (files: Iterable<string>): string[] =>
   [...files].map((f) => [(process.platform === "win32" ? f.toLowerCase() : f).replaceAll(path.sep, "\0"), f] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, f]) => f);
 
 export const relPosix = (file: string, dir: string): string => path.relative(dir, file).split(path.sep).join("/");

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// project-docs notes-stop: drift on docs change (baseline, opt-in, areas), generated blocks reported never written, `@@` notes. Runs uv (docs_drift.py, notes.py).
+// project-docs notes-stop: drift on docs change (baseline, opt-in, areas), generated blocks reported never written, `@@` notes. Runs uv (docs_drift.py); `stale` runs in a worker thread of the hook.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -212,8 +212,8 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
   assert.match(gateOf(), /no pre-commit hook is installed/);
   fs.writeFileSync(hookFile, "#!/bin/sh\necho other-tool\n");
   assert.match(gateOf(), /the pre-commit hook has no project-docs gate/);
-  const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.py");
-  const inst = spawnSync("uv", ["run", "--no-project", "--quiet", installer, "--init"], { cwd: wt, encoding: "utf8", env });
+  const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs");
+  const inst = spawnSync(process.execPath, [installer, "--init"], { cwd: wt, encoding: "utf8", env });
   assert.equal(inst.status, 0, inst.stderr);
   assert.match(fs.readFileSync(hookFile, "utf8"), /project-docs pre-commit/); // the installer wrote the same dir the status reads
   assert.doesNotMatch(gateOf(), /pre-commit/);
@@ -300,15 +300,18 @@ test("notes-stop: drift baseline keys = file + kind + targets (no line numbers, 
 // Fixtures laid out as git lays them out (checkout: .git dir; worktree: .git file, gitdir:), no git binary; T4b runs git init, for Python's view of the code root.
 const CONTEXT = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");
 const sha16 = (text) => createHash("sha1").update(text).digest("hex").slice(0, 16);
-// Test spy, preloaded with NODE_OPTIONS=--import: logs every fs read and spawn of the hook, and of the tools it starts, to $SPY_LOG.
+// Test spy, preloaded with NODE_OPTIONS=--import: logs every fs read, spawn and worker thread start of the hook, and of the tools it starts, to $SPY_LOG.
 const SPY = `import fs from "node:fs";
 import cp from "node:child_process";
+import wt from "node:worker_threads";
 import { syncBuiltinESMExports } from "node:module";
 const log = (line) => fs.appendFileSync(process.env.SPY_LOG, line + "\\n");
 const read = fs.readFileSync, spawnSync = cp.spawnSync, spawn = cp.spawn;
 fs.readFileSync = (p, ...a) => { log("read " + String(p)); return read(p, ...a); };
 cp.spawnSync = (cmd, args, ...a) => { log("spawn " + [cmd, ...(Array.isArray(args) ? args : [])].join(" ")); return spawnSync(cmd, args, ...a); };
 cp.spawn = (cmd, args, ...a) => { log("spawn " + [cmd, ...(Array.isArray(args) ? args : [])].join(" ")); return spawn(cmd, args, ...a); };
+const Worker = wt.Worker;
+wt.Worker = class extends Worker { constructor(body, o) { log("worker " + o.workerData.url + " " + o.workerData.fn); super(body, o); } };
 syncBuiltinESMExports();
 `;
 function projFixture(h, repo) {
@@ -329,7 +332,7 @@ function spied(h, file, input) {
   const spy = h.write("spy.mjs", SPY), log = path.join(h.home, "spy.log");
   const r = h.run(file, [], { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}`, SPY_LOG: log } });
   const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
-  return { ...r, reads: lines.filter((l) => l.startsWith("read ")).map((l) => l.slice(5)), spawns: lines.filter((l) => l.startsWith("spawn ")).map((l) => l.slice(6)) };
+  return { ...r, reads: lines.filter((l) => l.startsWith("read ")).map((l) => l.slice(5)), spawns: lines.filter((l) => l.startsWith("spawn ")).map((l) => l.slice(6)), staleRuns: lines.filter((l) => /^worker \S+\/notes\.(ts|mjs) staleReport$/.test(l)).length };
 }
 // The PreToolUse / PostToolUse notes-context run that logs one row, as Claude delivers it.
 const logRow = (h, file, cwd, tool = "Edit", event = "PreToolUse", session = SID) =>
@@ -366,7 +369,7 @@ test("notes-stop: a code-root file this session did not edit (never named, only 
   assert.doesNotMatch(r.out, /untouched|read\.py|elsewhere/);
 }));
 
-test("notes-stop: an annotated code-root file whose bytes are unchanged starts no notes.py stale run", () => withHome((h) => {
+test("notes-stop: an annotated code-root file whose bytes are unchanged starts no stale run", () => withHome((h) => {
   const repo = worktreeFixture(h);
   const proj = projFixture(h, repo);
   const text = "def run():\n    return 1\n";
@@ -375,10 +378,10 @@ test("notes-stop: an annotated code-root file whose bytes are unchanged starts n
   const r = stopSpied(h, proj);
   assert.equal(r.rc, 0, r.err);
   assert.equal(r.out, "");
-  assert.deepEqual(r.spawns.filter((s) => /notes\.py/.test(s)), []);
+  assert.equal(r.staleRuns, 0);
 }));
 
-test("notes-stop: an annotated code-root file that moved is STRANDED: notes.py reports its .note file and the stop is blocked", () => withHome((h) => {
+test("notes-stop: an annotated code-root file that moved is STRANDED: `stale` reports its .note file and the stop is blocked", () => withHome((h) => {
   const repo = path.join(h.home, "code", "repo");
   h.write("code/repo/src/y.py", "def run():\n    return 1\n"); // the file moved here; src/x.py is gone
   assert.equal(spawnSync("git", ["init", "-q", repo], { encoding: "utf8" }).status, 0);
@@ -560,25 +563,25 @@ test("notes-stop: a worker in a linked worktree is told of the markers in its ow
   assert.match(r.out, /1 file\(s\) carry unextracted `@@` notes \(src\/n\.py\).*In this worktree .*: run it from there\./);
 }));
 
-test("notes-stop: a failing `notes.py stale` blocks once with its error, logs one hook error, and is not rerun until an input changes", () => withHome((h) => {
+test("notes-stop: a failing `notes.mjs stale` blocks once with its error, logs one hook error, and is not rerun until an input changes", () => withHome((h) => {
   const { proj } = plainWorktree(h);
   h.write("proj/src/n.py", "x = 1\n");
   h.write("proj/docs/.agent/hidden-note/src/n.py.note", "stray text\n"); // no heading: the index rebuild refuses to read it
   h.write("proj/docs/.agent/hidden-note/src/m.py.note", "## f\nthe note\n"); // no index: the Stop runs stale
-  const staleRuns = (r) => r.spawns.filter((s) => /notes\.py stale/.test(s)).length;
   const errors = () => fs.readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8").trim().split("\n");
   const first = stopSpied(h, proj);
   const out = JSON.parse(first.out);
   assert.equal(out.decision, "block", first.out);
-  assert.match(out.reason, /`notes\.py stale` failed, so no note is being checked[\s\S]*text before the first/);
-  assert.equal(staleRuns(first), 1);
+  assert.match(out.reason, /`notes\.mjs stale` failed, so no note is being checked[\s\S]*text before the first/);
+  assert.equal(first.staleRuns, 1);
+  assert.ok(!first.spawns.some((s) => /notes\.(py|mjs)/.test(s)), "no process of its own");
   const again = stopSpied(h, proj);
-  assert.match(JSON.parse(again.out).systemMessage, /notes\.py stale failed .*still open/, again.out);
-  assert.equal(staleRuns(again) - staleRuns(first), 0, "the spy log accumulates: no further stale run");
+  assert.match(JSON.parse(again.out).systemMessage, /notes\.mjs stale failed .*still open/, again.out);
+  assert.equal(again.staleRuns - first.staleRuns, 0, "the spy log accumulates: no further stale run");
   assert.equal(errors().length, 1);
   fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", "src", "n.py.note"));
   const fixed = stopSpied(h, proj);
-  assert.equal(staleRuns(fixed) - staleRuns(first), 1);
+  assert.equal(fixed.staleRuns - first.staleRuns, 1);
   assert.doesNotMatch(fixed.out, /failed/);
   assert.ok(fs.existsSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-index.json")), "the missing index was rebuilt");
 }));

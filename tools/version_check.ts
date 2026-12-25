@@ -5,6 +5,7 @@
 // plugins/agent-pm-kit/CHANGELOG.md (the only changelog): plugin.json's version needs a section with the fixed subsections. --notes TAG prints that section (the release body) and fails when plugin.json says another version.
 // Every v0.1.* tag needs its section too, whatever branch it was tagged on: 0.1.x releases are cut on their own branch, and the update notice reads the installed file. Exempt: a tag HEAD is an ancestor of (HEAD is older on the same line).
 // Reads: git tags, git show of plugin.json; the changelog. Read-only. Tests: tools/test_repo_tools.mjs.
+// Default: read-only
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

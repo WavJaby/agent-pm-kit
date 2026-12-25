@@ -498,7 +498,7 @@ test("a member never writes main's ledger: a doc move that would rewrite it is r
     git(main("docs/.agent"), "add", "-A");
     git(main("docs/.agent"), "commit", "-q", "-m", "opted in");
     const wt = create("task-1");
-    const move = (...args) => exec("uv", ["run", "--quiet", path.join(PLUGIN, "skills", "project-docs", "tools", "docs_move.py"), ...args], { extraEnv: env, cwd: wt });
+    const move = (...args) => exec(process.execPath, [path.join(PLUGIN, "skills", "project-docs", "tools", "docs_move.mjs"), ...args], { extraEnv: env, cwd: wt });
     for (const args of [[".agent/plan/a.md:.agent/plan/z.md"], [".agent/plan/a.md:.agent/plan/z.md", "--write"]]) {
       const r = move(...args);
       assert.notEqual(r.rc, 0, r.out);

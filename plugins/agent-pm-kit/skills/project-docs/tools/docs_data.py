@@ -32,13 +32,12 @@ import argparse
 import csv
 import io
 import json
-import os
 import posixpath
 import re
 import sys
 from pathlib import Path
 
-from _project import git_batch, read_doc, repo_root, repo_top, write_doc
+from _project import corpus_docs, git_batch, is_own, own_roots, read_doc, repo_root, repo_top, write_doc
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -104,14 +103,14 @@ def rows(path: Path) -> tuple[list[str], list[dict[str, str]]]:
     """(columns, rows as text) of a data file. csv: the `# command` line skipped, the next line is the header. jsonl: one object per line."""
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".csv":
-        lines = text.splitlines()
+        lines = text.split("\n")  # not splitlines: U+2028 and its like stand inside a cell
         if lines and lines[0].startswith("#"):
             lines = lines[1:]
         reader = csv.DictReader(io.StringIO("\n".join(lines)))
         return list(reader.fieldnames or []), [{k: (v or "") for k, v in r.items() if k is not None} for r in reader]
     cols: dict[str, None] = {}
     out = []
-    for no, line in enumerate(text.splitlines(), 1):
+    for no, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
@@ -220,11 +219,7 @@ def numeric_share(body: list[list[str]]) -> float:
 
 
 def _docs_with_markers() -> list[Path]:
-    out = []
-    for here, dirs, names in os.walk(DOCS, onerror=lambda error: None):
-        dirs[:] = [d for d in dirs if d not in {".venv", ".uv-cache", ".git"}]
-        out += [Path(here, n) for n in names if n.endswith(".md")]
-    return sorted(p for p in out if "<!-- data:begin" in p.read_text(encoding="utf-8", errors="ignore"))
+    return [p for p in corpus_docs(DOCS) if "<!-- data:begin" in p.read_text(encoding="utf-8", errors="ignore")]
 
 
 PATHSPEC_BUDGET = 12000  # characters of pathspecs per git call; Windows caps a command line at 32,767
@@ -311,6 +306,9 @@ def main() -> int:
             refused.append(f"{path}: no such doc")
             continue
         doc = path.relative_to(DOCS).as_posix()
+        if is_own(doc, own_roots(DOCS)):
+            refused.append(f"{doc}: the project's own docs (an own-docs root in .external-roots) are read-only")
+            continue
         text, nl = read_doc(path)
         new, why = regenerate(doc, text)
         refused += why

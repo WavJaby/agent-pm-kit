@@ -1,4 +1,6 @@
-// Builds .build/plugin: entries, chunks, path-loaded files and assets. --test also runs the hook and CLI tests against these files.
+// Builds .build/plugin: entries, chunks, path-loaded files and assets.
+// --test also runs the hook and CLI tests against these files.
+// Default: mutating
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,14 +14,12 @@ const PLUGIN = path.join(ROOT, "plugins", "agent-pm-kit");
 const OUT_RELEASE = path.join(ROOT, ".build", "plugin");
 const GUARD = path.join(PLUGIN, "lib", "node-guard.ts");
 const TARGET = "node22";
-// Entries not named by hooks.json: the stable launcher (settings/snippets.json, copied to the state root), the CLIs Python or a detached child runs by path.
-const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "skills/delegation-orchestrator/scripts/lease.mjs", "skills/delegation-orchestrator/scripts/quota_status.mjs", "skills/delegation-orchestrator/scripts/quota_series.mjs", "skills/delegation-orchestrator/scripts/export_usage.mjs", "skills/doctor/scripts/doctor.mjs", "tools/config.mjs", "tools/schedule.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/personal.mjs", "tools/project_rules.mjs"];
 // Path-loaded: lib/launch.mjs starts lib/run-tool.mjs of the current plugin root by a computed path, so the file must exist as a standalone bundle.
 // A library (7 modules import it), so it is built alone with no splitting and never imported through the graph.
 const PATH_LOADED = ["lib/run-tool.mjs"];
 // Standalone entries: one file with no chunks: launch.mjs is copied alone to <state>/launch.mjs (bootstrap); export_usage.mjs is piped to a remote node on stdin (its help text).
 const STANDALONE = ["lib/launch.mjs", "skills/delegation-orchestrator/scripts/export_usage.mjs"];
-// Libraries built as files of their own: no entry imports them yet, so without this line the release would lack them and the built-tree tests could not reach them.
+// Libraries built as files of their own: the built-tree tests (test_lang.mjs) load them by path.
 const LIBRARIES = ["lib/project-docs/lang/index.ts"];
 // B1.10: the one non-entry module that may read import.meta.url (its marker walk holds from any location). Elsewhere the code sits in a chunk, so the URL is the chunk's.
 const ROOT_MODULE = "plugins/agent-pm-kit/lib/plugin-root.ts";
@@ -28,12 +28,14 @@ const WASM_DIR = "vendor/tree-sitter";
 const rel = (p: string): string => path.relative(ROOT, p).split(path.sep).join("/");
 const exists = (p: string): boolean => fs.existsSync(p);
 
+// Every .mjs of the source tree is an entry (libraries are .ts), so a new command cannot be left out of a release; hooks.json and the launcher add theirs, so a name without its file fails the build.
 function entryList(): string[] {
   type Hooks = { hooks: Record<string, { hooks: { args: string[] }[] }[]> };
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")) as Hooks;
   const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0]!.replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
   const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]!);
-  return [...new Set([...fromHooks, ...launch, ...CLI_ENTRIES])].sort();
+  const sources = walk(PLUGIN).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")).filter((f) => f.endsWith(".mjs") && !f.startsWith("tests/") && !PATH_LOADED.includes(f));
+  return [...new Set([...fromHooks, ...launch, ...sources])].sort();
 }
 
 // Copy filter: only bundles replace source .mjs and TypeScript. Tests and Python caches stay outside the artifact.
@@ -243,10 +245,10 @@ async function main(): Promise<number> {
   const pathOuts = PATH_LOADED.map((e) => rel(path.join(out, e)));
   const chunkOuts = outputs.filter((k) => /\/chunks\/[^/]+\.mjs$/.test(k));
 
-  // B1.3 / B1.10: every hooks.json, launcher, CLI and path-loaded entry produced; the bundle's code names no node_modules path (source maps name their sources and are never loaded).
+  // B1.3 / B1.10: every hooks.json, launcher, CLI and path-loaded entry produced; the bundle's code names no node_modules path (the bare directory name is a word: the tool inventory skips it; source maps name their sources and are never loaded).
   const missing = [...entries, ...PATH_LOADED, ...modules.map((m) => m.replace(/\.ts$/, ".mjs"))].filter((e) => !exists(path.join(out, e)));
   verdict(`entries produced (${entries.length} + ${PATH_LOADED.length} path-loaded)`, missing.length === 0, listed(missing));
-  const nm = [...outputs, ...pathOuts].filter((k) => k.endsWith(".mjs") && withoutPackageHeaders(fs.readFileSync(path.join(ROOT, k), "utf8")).includes("node_modules"));
+  const nm = [...outputs, ...pathOuts].filter((k) => k.endsWith(".mjs") && /node_modules[\\/]/.test(withoutPackageHeaders(fs.readFileSync(path.join(ROOT, k), "utf8"))));
   verdict("no node_modules path in bundle code", nm.length === 0, listed(nm));
 
   // B1.11: no module imports a command-line entry; metafile = every bundled input of the graph.

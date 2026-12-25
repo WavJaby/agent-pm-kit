@@ -62,7 +62,8 @@ def _lists(sub: Path, parent: str) -> bool:
     return sub.is_dir() and not sub.name.startswith(".") and not is_unmanaged(rel) and is_private(rel) == is_private(parent)
 
 
-def render(directory: Path) -> str | None:
+def render(directory: Path) -> str:
+    """The listing table; "" when the directory holds nothing to list."""
     from docs_drift import legacy_marks, legacy_tag  # deferred: drift imports this module too; computed once per process
 
     marks = legacy_marks()
@@ -80,7 +81,7 @@ def render(directory: Path) -> str | None:
         f = _fields(entry) if entry.exists() else {}
         rows.append((f"{sub.name}/", "", f.get("kind", "—"), f.get("one_line", "")))
     if not rows:
-        return None
+        return ""
     out = ["| Document | Kind | What it is for |", "| --- | --- | --- |"]
     out += [f"| [`{n}`]({n}){m} | {k} | {o} |" for n, m, k, o in rows]
     return "\n".join(out)
@@ -91,11 +92,10 @@ def regenerate(readme: Path, text: str) -> tuple[str | None, str | None]:
     if BEGIN not in text or END not in text:
         return None, "no index markers"
     table = render(readme.parent)
-    if table is None:
-        return None, "nothing to list"
+    table = f"{table}\n" if table else ""  # nothing to list: an empty block, so no row outlives its file
     head, rest = text.split(BEGIN, 1)
     _old, tail = rest.split(END, 1)
-    return f"{head}{BEGIN}\n{table}\n{END}{tail}", None
+    return f"{head}{BEGIN}\n{table}{END}{tail}", None
 
 
 def refresh(rels: list[str], *, write: bool, say=print) -> int:
@@ -158,7 +158,7 @@ def main() -> int:
         if new is None:
             skipped.append(f"{readme.relative_to(DOCS).as_posix()}: {why}")
         elif new != text:
-            planned.append((readme, new, new.split(BEGIN, 1)[1].split(END, 1)[0].count("\n") - 3, nl))
+            planned.append((readme, new, max(new.split(BEGIN, 1)[1].split(END, 1)[0].count("\n") - 3, 0), nl))
 
     for readme, _new, rows, _nl in planned:
         print(f"  {readme.relative_to(DOCS).as_posix():40} {rows} row(s)")

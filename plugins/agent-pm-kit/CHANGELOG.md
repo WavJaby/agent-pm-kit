@@ -6,7 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
-- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). The note and docs tools move to them in later 0.2 changes; until then they keep using the Python parsers.
+- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes use them now; the docs tools move to them in later 0.2 changes and keep the Python parsers until then.
 
 ### Changed
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
@@ -21,7 +21,19 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
 - `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
 - The project-docs tools share one section-id pattern and one link resolution; a link that leaves `docs/` and re-enters it (`../docs/x.md`) now resolves.
+- `notes.py` is replaced by `notes.mjs`, run with `node`: same commands, files and note keys, no uv. Options take full names only.
+- Moving the notes of a whole file (`notes.mjs move OLD NEW`, `@@move`, `renames --accept`) keeps a note whose symbol the new file lacks under its old key and reports it; it used to be deleted.
+- The Stop hook checks hidden notes inside its own process instead of starting uv.
+- The pre-commit gate is installed and removed by `git_hooks.mjs`, run with `node`: same options and output, no uv. `git_hooks.py` stays in this version for `docs_state.py init --gate` only. The gate block in the hook names the tool without a suffix.
+- `tool_inventory.py` is replaced by `tool_inventory.mjs`, run with `node`. It also lists JavaScript and TypeScript tools: a file that parses its arguments and is run directly. `--check`, and so the pre-commit gate for staged files, asks them for a purpose line and `Default:` in their first comment (project-docs `references/tools.md`).
+- `paper.py` is replaced by `paper.mjs`, run with `node`. `figures` uses `pdftotext` and `pdftoppm` from PATH in place of PyMuPDF, and prints a `uv` command where one is missing.
+- `paper.mjs fetch` refuses an archive with links, devices, absolute paths or `..` before it writes anything, and a failed `--force` keeps the existing source. An old-style arXiv id (`hep-th/9901001`) is stored as `hep-th_9901001`.
 - `docs_drift.py` no longer runs `git status` in every linked worktree, so it starts fewer processes.
+- `docs_move.py`, `docs_split.py`, `docs_renumber.py` and `docs_frontmatter.py` are replaced by `docs_move.mjs`, `docs_split.mjs`, `docs_renumber.mjs` and `docs_frontmatter.mjs`, run with `node`. `docs_data.mjs`, `docs_links.mjs` and `docs_readme.mjs` take the place of the `.py` commands; those three files stay only as modules of `docs_graph.py`, `docs_drift.py` and `docs_state.py`. Options need their full names.
+- `docs_data` and `docs_links affirm` treat the project's own docs (an own-docs root in `.external-roots`) as read-only, as `docs_move` and `docs_frontmatter` do.
+- `docs_split` points a link to a section's anchor (`](big.md#S1)`) at that section's file and keeps the anchor; before, it broke the link.
+- `docs_readme` writes an empty listing for a directory with nothing left to list, and `docs_drift.py` reports a row left there. The outline of an unknown symbol in `docs_graph.py` lists overloads with varargs and members of generic types.
+- `docs_links affirm` no longer refuses over uncommitted changes in files the document does not cite.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
@@ -33,19 +45,36 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
 ### Fixed
+- `git_hooks --uninstall` joined two lines of the pre-commit hook when another tool had appended text after a gate block that `--init` had put in a new file or below a last line without a newline; the hook then no longer ran.
+- `git_hooks --init` in a project that is no git checkout, or one git cannot read, made a `.git/hooks` directory and then refused; it now refuses first and writes nothing.
+- `notes stale` no longer stops with an error at a note that has no text.
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
-- Two sessions taking the same free or expired lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1. Releasing an expired lease no longer removes one that another session takes at that moment.
 - `setup.py own-rules scan` names the right rule when two kit rules share a heading.
 - `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
-- `docs_state.py rec` and `notes.py --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
 
 ### Action needed
+- In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date.
+- Replace `git_hooks.py` with `git_hooks.mjs` in your own scripts and project instructions, and call it with `node` instead of `uv run`.
+- Replace `notes.py` with `notes.mjs` in your own scripts, project instructions and permission rules, and call it with `node` instead of `uv run`.
 - Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
 - If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
 - Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+
+## [0.1.37] - 2026-12-25
+
+### Added
+None.
+
+### Fixed
+- Moving all notes of a renamed source file (`notes.py move`, `renames --accept`, or an `@@move` marker) deleted the notes of functions the new file no longer has, and overwrote a note already written there. Such notes now stay in the old `.note` file, and the command prints each as `kept` with the reason and the file it is in.
+- `docs_state.py rec` and `notes.py move --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
+- Two sessions taking the same free or expired lease at the same moment could both be told they hold it. One of them now gets the other's name and exit code 1. Releasing an expired lease no longer removes one that another session takes at that moment.
+
+### Action needed
+None.
 
 ## [0.1.36] - 2026-12-25
 

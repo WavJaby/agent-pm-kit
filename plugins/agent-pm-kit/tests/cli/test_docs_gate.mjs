@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// git_hooks (the pre-commit block beside other hooks, info/exclude), the installed gate on real commits, tool_inventory, the source walkers, paper in a sparse corpus member. Black-box through tests/tool.mjs.
+// git_hooks (the pre-commit block beside other hooks, info/exclude), the installed gate on real commits, the source walkers. Black-box through tests/tool.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +18,14 @@ const OLD_SHIM = `#!/bin/sh
 c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "$@" || exit $?; fi
 [ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: $HOME/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or delete .git/hooks/pre-commit' >&2; exit 1; }
 exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
+`;
+// The block up to 0.1.x and early 0.2, byte for byte: installed gates hold it until the next --init.
+const OLD_BLOCK = `${BEGIN}
+# do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
+pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status
+[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks.py --uninstall' >&2; exit 1; }
+node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
+${END}
 `;
 // Another tool's hook: one ends in `exit`, one's status is its last command's.
 const FOREIGN = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n";
@@ -172,6 +180,58 @@ cases("docs gate", {
     assert.equal(read(HOOK), FOREIGN);
   },
 
+  "the block of an earlier version: it still refuses and passes commits, reads stale, and --init swaps it with the text around it untouched": async (r) => {
+    const { repo, put, at, read, run, ok, bootstrap } = r;
+    const [above, below] = ["#!/bin/sh\necho ran > foreign.log\n\n", "echo after >> foreign.log\n"];
+    await repo("proj", { ".gitignore": `foreign.log\n/${PRIVATE}/\n`, "m.py": MARKED });
+    await bootstrap();
+    putHook(r, above + OLD_BLOCK + below);
+    await status(r, "stale");
+    refused(await commit(r), /unextracted note/);
+    await ok("notes", "proj", "extract", "--write");
+    lands(await commit(r));
+    assert.equal(read("proj/foreign.log"), "ran\nafter\n");
+    assert.equal(read(HOOK), above + OLD_BLOCK + below); // neither the state nor a commit writes
+    await ok("git_hooks", "proj", "--init");
+    const text = read(HOOK);
+    assert.ok(text.startsWith(above + BEGIN) && text.endsWith(`\n${END}\n${below}`) && !text.includes("git_hooks.py"), text);
+    await status(r, "ok");
+    put("proj/m.py", MARKED);
+    refused(await commit(r), /unextracted note/);
+    fs.rmSync(at(".agent-pm-kit/launch.mjs")); // a gate that cannot start refuses too, clean commit or not
+    put("proj/m.py", "x = 1\n");
+    refused(await commit(r), /launch\.mjs missing/);
+    assert.equal((await run("git_hooks", "proj", "--uninstall")).rc, 0);
+    assert.equal(read(HOOK), above.slice(0, -1) + below);
+  },
+
+  "another tool's bytes survive --init and --uninstall: no valid UTF-8, CRLF, text appended after the block, core.hooksPath": async (r) => {
+    const { repo, put, at, ok, read, git, exists } = r;
+    await repo("proj");
+    const bytes = (rel) => fs.readFileSync(at(rel)).toString("latin1");
+    const foreign = Buffer.from("#!/bin/sh\n# caf\xe9 \xff\xfe\x80\r\necho '\xc3\x28'\n\xa0\n\n# end \x85", "latin1"); // the last line has no newline
+    putHook(r, foreign);
+    await ok("git_hooks", "proj", "--init");
+    const grown = bytes(HOOK), old = foreign.toString("latin1");
+    assert.ok(grown.startsWith(`${old}\n${BEGIN}\n`) && grown.endsWith(`\n${END}\n`), grown);
+    await ok("git_hooks", "proj", "--uninstall");
+    assert.equal(bytes(HOOK), old);
+    // Appended by another tool while the gate was in: its first line must not join the one above the block.
+    for (const [before, after] of [[null, "#!/bin/sh\necho late\n"], ["#!/bin/sh\necho a", "#!/bin/sh\necho a\necho late\n"], ["#!/bin/sh\necho a\n", "#!/bin/sh\necho a\necho late\n"]]) {
+      if (before === null) fs.rmSync(at(HOOK)); else putHook(r, before);
+      await ok("git_hooks", "proj", "--init");
+      fs.appendFileSync(at(HOOK), "echo late\n");
+      await status(r, "ok");
+      await ok("git_hooks", "proj", "--uninstall");
+      assert.equal(read(HOOK), after);
+    }
+    fs.rmSync(at(HOOK));
+    await git("proj", "config", "core.hooksPath", ".husky");
+    put("proj/.husky/pre-commit", IMPLICIT);
+    await ok("git_hooks", "proj", "--init");
+    assert.ok(read("proj/.husky/pre-commit").includes(LAUNCH) && !exists(HOOK));
+  },
+
   "--init ignores the corpus through info/exclude, once, unless git already does; .gitignore is never written; a worktree writes the common file": async ({ repo, git, ok, read, exists, at, put }) => {
     const seeds = { fresh: null, "docs-ignored": "docs/\n", "old-line": `${NOTES}/\n` };
     await Promise.all(Object.entries(seeds).map(async ([name, seed]) => {
@@ -190,20 +250,6 @@ cases("docs gate", {
     await ok("git_hooks", "wt", "--init");
     assert.ok(read("proj/.git/info/exclude").endsWith(EXCLUDED));
     for (const dir of ["proj", "wt"]) await git(dir, "check-ignore", "-q", `${PRIVATE}/x`);
-  },
-
-  "tool_inventory --check: a flag the inventory section claims and no tool has is reported, nothing else": async ({ repo, put, run, ok }) => {
-    await repo("proj", { "src/cli.py": TOOL });
-    await ok("tool_inventory", "proj", "--check");
-    put("proj/CLAUDE.md", "# Demo\n\n## Script inventory\n\nSearch it first (`rg --hidden --files scripts`) before writing a command.\n\n"
-      + "- `cli.py` - demo tool. `--execute` runs it; `--imaginary` narrows it.\n\n`--gone` was deleted in stage 2 and must not come back.\n\n"
-      + "## Something else\n\n`--elsewhere` belongs to pytest, not to a tool.\n");
-    const drift = await run("tool_inventory", "proj", "--check");
-    assert.equal(drift.rc, 1, drift.all);
-    assert.deepEqual(["--imaginary", "--execute", "--files", "--gone", "--elsewhere"].filter((f) => drift.out.includes(f)), ["--imaginary"], drift.out);
-    assert.ok(!(await run("tool_inventory", "proj", "--check", "--staged")).out.includes("--imaginary"));
-    const docs = await run("docs_drift", "proj"); // the root CLAUDE.md is a path outside docs/: drift reads it too
-    assert.ok(!docs.err.includes("Traceback"), docs.err);
   },
 
   "what counts as source: notes, tool_inventory and the Stop hook walk one set; gitignored data only outside git; a broken checkout is an error": async ({ repo, put, exec, run, ok, at }) => {
@@ -226,30 +272,4 @@ cases("docs gate", {
     // A .git that git refuses: no walk stands in for it.
     for (const r of [await run("notes", "broken", "pending"), await run("notes", "broken", "pending", "--staged"), await run("tool_inventory", "broken", "--json"), await walker("broken")]) refused(r, /git cannot read/);
   },
-
-  "paper in a sparse corpus member: outline checks out the one paper it names, by partial name, absolute or relative path": async ({ repo, put, exec, run, ok, exists, at }) => {
-    const [one, two, gone, studied] = ["trap_2508.21433", "trap_2508.30000", "gone_2603.3", "studied_2601.1"]; // source/ only, but studied: in the member their dir does not exist
-    await repo("proj", { ".gitignore": `/${PRIVATE}/\n` }, { commit: true });
-    await repo(`proj/${PRIVATE}`, { [`papers/${one}/source/main.tex`]: "\\section{Sparse intro}\n", [`papers/${two}/source/main.tex`]: "\\section{Two}\n", [`papers/${gone}/source/a.tex`]: "\\section{Moved}\n",
-      [`papers/${studied}/README.md`]: "study\n", [`papers/${studied}/source/main.tex`]: "\\section{Studied}\n" }, { commit: true });
-    const made = await exec(process.execPath, [path.join(PLUGIN, "tools", "worktree_set.mjs"), "create", "s1", "--project", at("proj")]);
-    assert.equal(made.rc, 0, made.all);
-    const wt = path.relative(at("."), made.out.trim().split("\n").at(-1));
-    const member = `${wt}/${PRIVATE}`;
-    const out = (...names) => names.filter((n) => exists(`${member}/papers/${n}/source`));
-    assert.ok(exists(`${member}/papers/${studied}/README.md`));
-    assert.deepEqual(out(one, two, gone, studied), []);
-    const ambiguous = await run("paper", wt, "outline", "trap");
-    refused(ambiguous);
-    assert.ok(ambiguous.err.includes(one) && ambiguous.err.includes(two), ambiguous.err);
-    const unknown = await run("paper", wt, "outline", "nope");
-    refused(unknown);
-    for (const name of [one, two, gone, studied]) assert.ok(unknown.err.includes(name), unknown.err);
-    assert.deepEqual(out(one, two, gone, studied), []);
-    assert.match(await ok("paper", wt, "outline", "2508.21433"), /Sparse intro/);
-    assert.deepEqual(out(one, two, gone, studied), [one]);
-    await ok("paper", wt, "outline", at(`${member}/papers/${two}`));
-    await ok("paper", `${wt}/docs`, "outline", `.agent/papers/${studied}`);
-    assert.deepEqual(out(one, two, gone, studied), [one, two, studied]);
-  },
-});
+}, { forced: ["git_hooks"] }); // --impl means the gate here: the other tools have one implementation each
