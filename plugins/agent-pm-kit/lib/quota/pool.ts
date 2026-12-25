@@ -6,7 +6,7 @@
 // Python twin quota_pool.py stays while quota_fit.py does.
 import { effective, policyOf } from "../config.ts";
 import { CODEX_FREE, type QuotaKey } from "../platform/codex-usage.ts";
-import { DEFAULT_PLATFORM, LOCAL, QUOTAS, bucket, byPlan, fit, intervalsByAcct, loadMeters, loadSamples, loadUsage, planKey, policies, resetPlan, sameWindow, spendBuckets, splitPriced, tokenBuckets, type Buckets, type FreeRule, type Platform, type Policies, type Sample, type Scope, type Session, type UsageRecord } from "./lib.ts";
+import { DEFAULT_PLATFORM, LOCAL, QUOTAS, bucket, byPlan, fit, intervalsByAcct, loadMeters, logByPlatform, loadSamples, loadUsage, planKey, policies, resetPlan, sameWindow, spendBuckets, splitPriced, tokenBuckets, type Buckets, type FreeRule, type Platform, type Policies, type Sample, type Scope, type Session, type UsageRecord } from "./lib.ts";
 import { LEVEL_BOOTS, atNow, levelsOf, type Level } from "./level.ts";
 import { RATE_S, forecast, kValue, liveRows, projection, windowRatios, windowsAt, type Forecast, type LiveRow, type Ratio } from "./meter.ts";
 import { flag, type Fit, type FlagKind, type Flag, type Interval, type Weight } from "./numeric.ts";
@@ -72,13 +72,16 @@ export function spendGroups<K>(recs: Iterable<UsageRecord>, key: (r: UsageRecord
 export type Term = { acct: Acct; fam: string; amount: number };
 /** Records -> one term per (owner, model), in order of first appearance. */
 export function termsOf(recs: Iterable<UsageRecord>): Term[] {
-  const out = new Map<string, Term>();
+  const out: Term[] = [];
+  let term: Term | undefined;
   for (const r of recs) {
-    const key = `${r.acct} ${r.fam}`, term = out.get(key) ?? { acct: r.acct, fam: r.fam, amount: 0 };
+    if (term?.fam !== r.fam || term.acct !== r.acct) { // records come in runs of one model, and terms are few
+      term = out.find((x) => x.fam === r.fam && x.acct === r.acct);
+      if (!term) out.push(term = { acct: r.acct, fam: r.fam, amount: 0 });
+    }
     term.amount += termKind(r) === "priced" ? r.usd! : mtok(r);
-    out.set(key, term);
   }
-  return [...out.values()];
+  return out;
 }
 const termsBy = <K>(recs: readonly UsageRecord[], key: (r: UsageRecord) => K): Map<K, Term[]> => new Map([...group(recs, key)].map(([k, rs]) => [k, termsOf(rs)]));
 
@@ -389,14 +392,14 @@ export function poolOf(source: Source, { windows, rates, levels: byLevel }: Pool
 
 /** Every pool of one report: the Claude plans with a reading since their start, in order of appearance, then the other platforms. */
 export async function loadRun(opts: PoolOptions, now: number): Promise<Pool[]> {
-  const pol = policies(), startOf = (rows: readonly Sample[]): number => opts.since ?? (rows.find((r) => r.used5 != null) ?? rows[0]!).t;
-  const plans = [...byPlan(loadSamples(0), pol)].map(([plan, rows]) => ({ plan, since: startOf(rows), rows })).filter((p) => p.rows.at(-1)!.t >= p.since);
+  const pol = policies(), log = logByPlatform(), startOf = (rows: readonly Sample[]): number => opts.since ?? (rows.find((r) => r.used5 != null) ?? rows[0]!).t;
+  const plans = [...byPlan(loadSamples(0, DEFAULT_PLATFORM, log), pol)].map(([plan, rows]) => ({ plan, since: startOf(rows), rows })).filter((p) => p.rows.at(-1)!.t >= p.since);
   const usage = plans.length ? await loadUsage(Math.min(...plans.map((p) => p.since))) : null, pools: Pool[] = [];
   const recsOf = group(usage?.recs ?? [], (r) => planKey(pol, r.acct));
   for (const { plan, since, rows } of plans) pools.push(poolOf({ platform: DEFAULT_PLATFORM, plan, since, rows: rows.filter((r) => r.t >= since), recs: (recsOf.get(plan) ?? []).filter((r) => r.t >= since), sessions: usage!.sessions, left: usage!.left, unread: usage!.unread }, opts, pol, now));
   for (const platform of ["codex", "antigravity"] as const) {
     const since = opts.since ?? 0, { recs, sessions, left, unread } = await loadUsage(since, platform);
-    pools.push(poolOf({ platform, plan: platform, since, rows: loadMeters(since, platform), recs, sessions, left, unread }, opts, pol, now));
+    pools.push(poolOf({ platform, plan: platform, since, rows: loadMeters(since, platform, log), recs, sessions, left, unread }, opts, pol, now));
   }
   return pools;
 }

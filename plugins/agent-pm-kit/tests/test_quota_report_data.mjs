@@ -136,6 +136,13 @@ test("time of day: days newest first, a trend per zone", () => {
   assert.equal(todData([{ t: noon, usd: 8, du: 4 }]).trend.local, null);
 });
 
+test("time of day: a constant rate stays that rate, also beside a clock hour that holds all points near it", () => {
+  const day = (d, h) => new Date(2027, 0, d, h).getTime() / 1000, hours = [1, 2, 3, 4, 5, 6].flatMap((d) => [[d, 3], [d, 12], [d, 13]]).map(([d, h], i) => ({ t: day(d, h), usd: 2 * (1 + (i % 5)), du: 1 + (i % 5) }));
+  const [grid, ...curves] = todData(hours).trend.local, drawn = (from, to) => curves.map((v) => new Set(v.filter((_, i) => grid[i] >= from && grid[i] <= to)));
+  assert.deepEqual([drawn(0, 24)[0], drawn(12, 14)[0]], [new Set([null, 2]), new Set([2])]); // $2 per %
+  assert.deepEqual(drawn(1, 6), curves.map(() => new Set([null]))); // only 03:00 near: neither line nor band
+});
+
 test("forecast ends, inverted weights, tiers", () => {
   const f = (o) => forecastEnd({ quota: "5h", status: "short", reset: 9, at_reset: 40, out: null, ...o });
   assert.deepEqual([f({}), f({ status: "out", out: 5 }), f({ status: "lasts" }), f({ quota: "7d" }), f({ quota: "7d", at_reset: null })], [null, [5, 100], [9, 40], [9, 40], null]);

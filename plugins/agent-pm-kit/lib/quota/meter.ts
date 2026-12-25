@@ -59,13 +59,25 @@ function crossing(own: readonly Sample[], n: number, quota: QuotaKey): number | 
 }
 
 type LiveOptions = { quota?: QuotaKey; since?: number | null };
+/** crossing of one list, asked with rising n: a reading that repeats the one before it (value, reset time, no refill between) crossed when that one did. Scanning back at every reading of a long flat stretch is quadratic. */
+function crossings(own: readonly Sample[], quota: QuotaKey): (n: number) => number | null {
+  const { used, reset } = QUOTAS[quota];
+  let at = 0, known: number | null = null; // known = crossing(own, at)
+  return (n) => {
+    const r = own[n - 1]!, prev = own[n - 2];
+    if (!(at === n - 1 && prev && prev[used] === r[used] && (prev[reset] ?? null) === (r[reset] ?? null) && !refilled(prev, r, quota))) known = crossing(own, n, quota);
+    at = n;
+    return known;
+  };
+}
+
 /** Estimate at t from the first n readings of own (all with this quota's value): the step's base + the spend since the step was crossed, never past the step's upper edge. The bare reading with METER_ERR when the spend cannot be weighed: none loaded, no weight or no k, crossing not seen or before since (the spend's start). */
-function estimate(own: readonly Sample[], n: number, burn: Burn | null, k: number | null, err: number, t: number, quota: QuotaKey, since: number | null): Estimate {
+function estimate(own: readonly Sample[], n: number, crossed: (n: number) => number | null, burn: Burn | null, k: number | null, err: number, t: number, quota: QuotaKey, since: number | null): Estimate {
   const v = own[n - 1]![QUOTAS[quota].used]!;
   if (err === 0) return [v, 0];
   if (v >= 100) return [100, METER_ERR];
   if (!burn || !k || k <= 0) return [v, METER_ERR];
-  const from = crossing(own, n, quota);
+  const from = crossed(n);
   if (from === null || (since !== null && from < since)) return [v, METER_ERR];
   const a = upperBound(burn.ts, from), b = Math.max(a, upperBound(burn.ts, t));
   if (burn.bad[b]! > burn.bad[a]!) return [v, METER_ERR];
@@ -78,7 +90,7 @@ const weighed = (spend: readonly UsageRecord[] | null, w5: Weights5 | null, acct
 /** Live estimate at t of one account from its meter rows (oldest first) and spend; k = the 7d/5h ratio, read for "7d" only; err = EST_ERR of its platform. null without a reading at or before t. */
 export function liveUsed(rows: readonly Sample[], spend: readonly UsageRecord[] | null, w5: Weights5 | null, k: number | null, err: number, t: number, { quota = "5h", since = null }: LiveOptions = {}): Estimate | null {
   const own = rows.filter((r) => r.t <= t && r[QUOTAS[quota].used] != null);
-  return own.length ? estimate(own, own.length, weighed(spend, w5, own.at(-1)!.acct ?? null), quota === "7d" ? k : 1, err, t, quota, since) : null;
+  return own.length ? estimate(own, own.length, crossings(own, quota), weighed(spend, w5, own.at(-1)!.acct ?? null), quota === "7d" ? k : 1, err, t, quota, since) : null;
 }
 
 export const byAcct = <T extends { acct?: string | null }>(items: Iterable<T>): Map<string | null, T[]> => {
@@ -92,8 +104,8 @@ export function liveRows(rows: readonly Sample[], spend: readonly UsageRecord[] 
   const err = EST_ERR[platform], mine = byAcct(spend ?? []), out: LiveRow[] = [];
   for (const [acct, unsorted] of byAcct(rows)) {
     const own = [...unsorted].sort((a, b) => a.t - b.t), burn = weighed(spend && (mine.get(acct) ?? []), w5Of(acct), null), k = kOf(acct);
-    const read = { "5h": own.filter((r) => r.used5 != null), "7d": own.filter((r) => r.used7 != null) }, at = { "5h": 0, "7d": 0 };
-    const est = (quota: QuotaKey, n: number, t: number): Estimate => estimate(read[quota], n, burn, quota === "7d" ? k : 1, err, t, quota, since);
+    const read = { "5h": own.filter((r) => r.used5 != null), "7d": own.filter((r) => r.used7 != null) }, at = { "5h": 0, "7d": 0 }, crossed = { "5h": crossings(read["5h"], "5h"), "7d": crossings(read["7d"], "7d") };
+    const est = (quota: QuotaKey, n: number, t: number): Estimate => estimate(read[quota], n, crossed[quota], burn, quota === "7d" ? k : 1, err, t, quota, since);
     const fill = (r: LiveRow, t: number, n5: number, n7: number): void => {
       if (n5) { r.meter5 = read["5h"][n5 - 1]!.used5!; [r.used5, r.err5] = est("5h", n5, t); }
       if (n7) { r.meter7 = read["7d"][n7 - 1]!.used7!; [r.used7, r.err7] = est("7d", n7, t); }

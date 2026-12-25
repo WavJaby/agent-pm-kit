@@ -3,7 +3,7 @@
 // Input: the pools of ../pool.ts. No HTML; texts come from the Texts argument.
 import { effective } from "../../config.ts";
 import { CODEX_FREE, type QuotaKey } from "../../platform/codex-usage.ts";
-import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, QUOTAS, bootBand, planOf, ratioBand, sameWindow, type Platform, type Policies, type Sample, type UsageRecord } from "../lib.ts";
+import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, QUOTAS, bootBand, lowerBound, planOf, ratioBand, sameWindow, type Platform, type Policies, type Sample, type UsageRecord } from "../lib.ts";
 import type { Forecast } from "../meter.ts";
 import { OTHER_LOCAL_SHARE, OUTLIER_K, RATIO_MIN_DPCT, TREND_SPAN_S, type Flag, type FlagKind, type Weight } from "../numeric.ts";
 import { MIN_DOLLARS, estimate, group, modelSpend, ownerShares, termsOf, type Marked, type OwnerShare, type Pool, type PoolForecast, type Term } from "../pool.ts";
@@ -77,10 +77,11 @@ export function lineData(texts: Texts, rows: readonly Sample[], quota: QuotaKey,
   const { used, reset } = QUOTAS[quota], accts = [...new Set(rows.map((r) => r.acct ?? null))], own = new Map(accts.map((ac) => [ac, rows.filter((r) => (r.acct ?? null) === ac)]));
   const fable = quota === "7d" ? accts.map((a) => ({ a, win: steps(own.get(a)!, "fable7", reset) })).filter((f) => f.win.length) : [];
   const read = new Map(accts.filter((ac) => ac !== null).map((ac) => [ac as Acct, own.get(ac)!.filter((r) => r[used] != null).sort((a, b) => a.t - b.t)]));
+  const times = new Map([...read].map(([ac, rs]) => [ac, rs.map((r) => r.t)]));
   const flags = marked.flatMap(({ t0, t1, flag, acct }): Line["flags"] => {
     const mine = read.get(acct);
     if (!mine?.length) return [];
-    const near = mine.reduce((a, b) => (Math.abs(b.t - t1) < Math.abs(a.t - t1) ? b : a));
+    const next = lowerBound(times.get(acct)!, t1), before = mine[lowerBound(times.get(acct)!, mine[Math.max(next - 1, 0)]!.t)]!, near = next < mine.length && mine[next]!.t - t1 < Math.abs(before.t - t1) ? mine[next]! : before; // a tie goes to the earlier one
     return [[t1, near[used]!, flag.kind, acct, texts.t("flag_tip_k", { kind: flagName(texts, flag.kind), why: flagWhy(texts, flag) }), t0]];
   });
   return { ser: accts.map((a, i) => ({ a, cls: `s${i + 1}`, win: steps(own.get(a)!, used, reset) })), fable, caps: fable.length ? [[FABLE_ALLOWANCE_PCT, texts.t("fable_cap", { v: FABLE_ALLOWANCE_PCT })]] : [], flags };
@@ -134,14 +135,17 @@ export function hourlyData(hours: readonly Hour[], flagged: Flagged = {}, window
 }
 
 export type TodData = { pts: [...HourPoint, day: number][]; days: string[]; ndays: number; ntr: number; n_all: number; trend: Record<Zone, [grid: Curve, fit: Curve, lo: Curve, hi: Curve] | null> };
-/** $/% folded onto the time of day, over the whole period. The trend smooths %/$ (linear in the rounding noise, so unbiased) and is inverted; one per time zone, as the fold moves with it. day = index of the point's local date in days (newest first), -1 without a ratio. */
+/** $/% folded onto the time of day, over the whole period. The trend smooths %/$ (linear in the rounding noise, so unbiased) and is inverted; one per time zone, as the fold moves with it; null where fewer than two clock hours lie within the kernel. day = index of the point's local date in days (newest first), -1 without a ratio. */
 export function todData(hours: readonly Hour[], flagged: Flagged = {}): TodData {
   const fitted = hours.filter((h) => !flagged[h.t]), days = [...new Set(hours.filter((h) => h.du >= 1).map((h) => localDay(h.t)))].sort().reverse();
   const grid = Array.from({ length: TOD_GRID }, (_, i) => (DAY_H * i) / (TOD_GRID - 1)), inverted = (v: Curve): Curve => curve(v.map((x) => (x === null ? null : inverse(x))));
   const trend = (zone: Zone): TodData["trend"][Zone] => {
     if (fitted.length < TREND_MIN_PTS) return null;
-    const b = bootBand(fitted.map((h) => HOUR_IN[zone](h.t) + 0.5), fitted.map((h) => h.du / h.usd), fitted.map((h) => h.usd), grid, { span: TREND_SPAN_S / 3600, period: DAY_H });
-    return [curve(grid), inverted(b.fit), inverted(b.hi), inverted(b.lo)];
+    const at = fitted.map((h) => HOUR_IN[zone](h.t) + 0.5), clock = [...new Set(at)], span = TREND_SPAN_S / 3600;
+    // one clock hour inside the kernel gives no slope: the fit is then pulled towards 0 %/$ away from that hour, a false peak in $/% -> not drawn
+    const drawn = grid.map((g) => clock.filter((c) => { const d = Math.abs(c - g) % DAY_H; return Math.min(d, DAY_H - d) < span; }).length >= 2), shown = (v: Curve): Curve => inverted(v.map((x, i) => (drawn[i] ? x : null)));
+    const b = bootBand(at, fitted.map((h) => h.du / h.usd), fitted.map((h) => h.usd), grid, { span, period: DAY_H });
+    return [curve(grid), shown(b.fit), shown(b.hi), shown(b.lo)];
   };
   return { pts: hours.map((h) => [...hourPoint(h.t, h.usd, h.du), h.du >= 1 ? days.indexOf(localDay(h.t)) : -1]), days: days.map((d) => d.slice(5)), ndays: new Set(fitted.map((h) => localDay(h.t))).size, ntr: fitted.length, n_all: hours.length, trend: { local: trend("local"), utc: trend("utc"), pt: trend("pt") } };
 }

@@ -15,7 +15,7 @@ import { readLedger, type LedgerRow } from "../project-docs/project.ts";
 import { attempts, dispatchCandidate, projectOf, readRows, type Attempt } from "../routing/log.ts";
 import { briefCore, loadUsage, sessionThreads, stamp, t3Usage, type Session, type Usage } from "./lib.ts";
 import { epoch, type Tokens } from "./parse.ts";
-import { parses } from "./store.ts";
+import { TRANSCRIPT_VERSION, memoOfFile, parses } from "./store.ts";
 
 export const STAGES = ["I", "E", "T", "G", "W"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -206,12 +206,28 @@ const partOf = (rs: readonly Timed[]): Part | null => (rs.length ? { n: rs.lengt
 /** The routing attempt a dispatch belongs to: its task's, open at the dispatch. */
 const attemptAt = (all: readonly Attempt[], task: unknown, t: number | null): Attempt | undefined => all.findLast((a) => a.task === task && t !== null && a.dispatch !== null && a.t_open <= t + 60 && (a.t_close === null || t <= a.t_close)); // 60 s: the hook writes the two rows of one call one after the other
 
-function workerFile(row: LedgerRow, sessions: Map<string, Session>, threads: Map<string, string>, brief: string): string | null {
-  const find = (keep: (s: Session) => boolean): string | null => [...sessions].find(([, s]) => keep(s))?.[0] ?? null;
-  if (row.tool === "Agent") return find((s) => s.child && s.parent === row.session && s.id === `agent-${row.id}`);
-  const sid = [...threads].find(([, th]) => th && th === row.thread)?.[0], core = brief.trim();
-  return (sid !== undefined ? find((s) => !s.child && s.id === sid) : null) ?? (core ? find((s) => !s.child && s.first !== null && briefCore(s.first) === core) : null);
+/** Files of the sessions, each key's first one: agent by "parent id", main by session id, brief by first prompt; children by parent; thread -> its first session. */
+type Files = { agent: Map<string, string>; main: Map<string, string>; brief: Map<string, string>; children: Map<string | null, string[]>; ofThread: Map<string, string> };
+function filesOf(sessions: Map<string, Session>, threads: Map<string, string>): Files {
+  const out: Files = { agent: new Map(), main: new Map(), brief: new Map(), children: new Map(), ofThread: new Map() }, first = (m: Map<string, string>, k: string, v: string): void => { if (!m.has(k)) m.set(k, v); };
+  for (const [file, s] of sessions) {
+    if (s.child) { first(out.agent, `${s.parent} ${s.id}`, file); const mine = out.children.get(s.parent); if (mine) mine.push(file); else out.children.set(s.parent, [file]); continue; }
+    first(out.main, s.id, file);
+    if (s.first !== null) first(out.brief, briefCore(s.first), file);
+  }
+  for (const [sid, th] of threads) if (th) first(out.ofThread, th, sid);
+  return out;
 }
+
+function workerFile(row: LedgerRow, files: Files, brief: string): string | null {
+  if (row.tool === "Agent") return files.agent.get(`${row.session} agent-${row.id}`) ?? null;
+  const sid = files.ofThread.get(row.thread), core = brief.trim();
+  return (sid !== undefined ? files.main.get(sid) : null) ?? (core ? files.brief.get(core) : null) ?? null;
+}
+
+// A finished worker's transcript and most PM transcripts no longer change: read in full once, not at every report.
+const analyzed = memoOfFile("dispatch cost", TRANSCRIPT_VERSION, analyze);
+const callsOf = memoOfFile("dispatch calls", TRANSCRIPT_VERSION, (file, ids: string[], keys: string[]) => { const { calls, stamps } = dispatchCalls(file, ids, new Set(keys)); return { calls: [...calls], stamps: [...stamps] }; });
 
 /** Every dispatch row whose PM session is among the usage, oldest first. A stored `cost` stands in for a worker transcript that is gone. */
 export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usage, "recs" | "sessions">, { threads = sessionThreads(), cfg = costConfig(), routed = [] }: { threads?: Map<string, string>; cfg?: CostConfig; routed?: readonly Attempt[] } = {}): Dispatched[] {
@@ -221,12 +237,14 @@ export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usa
   const since = recs.reduce((m, r) => Math.min(m, r.t), Infinity), mine = rows.filter((r) => r.t === "dispatch" && typeof r.id === "string" && pmOf.has(r.session));
   const scans = new Map([...new Set(mine.map((r) => r.session as string))].map((sid) => {
     const keys = rows.filter((r) => r.t === "msg" && typeof r.key === "string" && r.key.startsWith(`${sid.slice(0, 8)}.`)).map((r) => (r.key as string).split(".")[1]!.slice(0, 8));
-    return [sid, dispatchCalls(pmOf.get(sid)!, mine.filter((r) => r.session === sid).map((r) => r.id), new Set(keys))] as const;
+    const { calls, stamps } = callsOf(pmOf.get(sid)!, mine.filter((r) => r.session === sid).map((r) => r.id), [...new Set(keys)]);
+    return [sid, { calls: new Map(calls), stamps: new Map(stamps) }] as const;
   }));
+  const files = filesOf(sessions, threads);
   const out = mine.map((r): Dispatched => {
     const pm = pmOf.get(r.session)!, { calls, stamps } = scans.get(r.session)!, use = calls.get(r.id), t = use?.t ?? epoch(r.ts), before = use ? [...stamps.values()].filter((v) => v <= use.t) : [], anchor = before.length ? Math.max(...before) : null;
-    const worker = workerFile(r, sessions, threads, use?.brief ?? ""), own = (worker && byPath.get(worker)) || [], running = !reports.has(r.id), attempt = attemptAt(routed, r.task, t);
-    const cost = worker ? analyze(worker, use?.brief ?? "", cfg) : (reports.get(r.id)?.cost ?? null), subs = worker ? [...sessions].filter(([, s]) => s.child && s.parent === sessions.get(worker)!.id).flatMap(([p]) => byPath.get(p) ?? []) : [];
+    const worker = workerFile(r, files, use?.brief ?? ""), own = (worker && byPath.get(worker)) || [], running = !reports.has(r.id), attempt = attemptAt(routed, r.task, t);
+    const cost = worker ? analyzed(worker, use?.brief ?? "", cfg) : (reports.get(r.id)?.cost ?? null), subs = worker ? (files.children.get(sessions.get(worker)!.id) ?? []).flatMap((p) => byPath.get(p) ?? []) : [];
     const I = (cost?.stages?.I ?? null) as Part | null, D = worker ? partOf([...own, ...subs]) : (cost?.total ?? null) as Part | null;
     return {
       id: r.id, task: r.task ?? null, role: r.role ?? null, model: r.model ?? null, tool: r.tool ?? null, t, pm, worker, running, anchor, shared: null,

@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { SENDER_LINE } from "../lib/brief.ts";
 import { claudeUsage, codexUsage } from "../lib/quota/lib.ts";
-import { MEMO_KEEP_S, NUMERIC_VERSION, PARSER_VERSION, SWEEP_EVERY_S, entryFile, memo, storeDir, sweep } from "../lib/quota/store.ts";
+import { MEMO_KEEP_S, NUMERIC_VERSION, PARSER_VERSION, SWEEP_EVERY_S, TRANSCRIPT_VERSION, entryFile, memo, memoOfFile, storeDir, sweep } from "../lib/quota/store.ts";
 import { lib } from "./harness.mjs";
 
 const SINCE = 1_800_000_000;
@@ -51,11 +51,11 @@ async function watched(body) {
 
 const outputs = async (since = 0) => (await claudeUsage(since)).recs.map((r) => r.tokens[1]);
 
-test("a parser or numeric change moves its version", () => {
+test("a parser, numeric or transcript analysis change moves its version", () => {
   const code = (f) => fs.readFileSync(lib(f), "utf8").replaceAll("\r\n", "\n"), sha = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
-  const parsers = ["platform/claude-usage.ts", "platform/codex-usage.ts", "quota/parse.ts"];
+  const parsers = ["platform/claude-usage.ts", "platform/codex-usage.ts", "quota/parse.ts"], transcripts = ["quota/dispatch-cost.ts", "platform/claude-responses.ts", "brief.ts", "quota/parse.ts"];
   // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here.
-  assert.deepEqual({ parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))] }, { parser: [2, "e04207b7551d5349"], numeric: [1, "4967a585a0c80daf"] });
+  assert.deepEqual({ parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))], transcript: [TRANSCRIPT_VERSION, sha(transcripts.map(code).join(""))] }, { parser: [2, "e04207b7551d5349"], numeric: [2, "9e710690b4056ab1"], transcript: [1, "902611cd046e3c7b"] });
 });
 
 test("since: only the entries of sources written since then are opened", () => withHome(async (_, projects) => {
@@ -162,4 +162,14 @@ test("sweep: parses of deleted sources, results past their time and the old one-
   assert.equal(sweep(now + 120), 2);
   assert.deepEqual([cache, lock, other].map((file) => fs.existsSync(file)), [false, false, true]);
   assert.equal((await claudeUsage(0)).recs.length, 1);
+}));
+
+test("memoOfFile: a file is read again only when it changed; a missing one is no result to keep", () => withHome(async (home) => {
+  const file = path.join(home, "a.txt"), read = [], size = memoOfFile("size", 1, (f, unit) => { read.push(unit); return fs.existsSync(f) ? fs.readFileSync(f, "utf8").length / unit : null; });
+  assert.deepEqual([size(file, 1), size(file, 1)], [null, null]);
+  put(file, "abcd", SINCE);
+  assert.deepEqual([size(file, 1), size(file, 1), size(file, 2)], [4, 4, 2]);
+  fs.appendFileSync(file, "ef");
+  assert.deepEqual([size(file, 2), size(file, 2)], [3, 3]);
+  assert.deepEqual(read, [1, 1, 1, 2, 2]);
 }));

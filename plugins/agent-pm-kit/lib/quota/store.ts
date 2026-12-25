@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Derived state of the quota tools, one file per key under <state>/cache/quota-report/v3/: deleting any of it costs time, never correctness.
 //   <sha256(source path)[:2]>/<sha256(source path)[:32]>.json   parse of one transcript or rollout with its validation stamps
-//   memo/<key>.json                                             result of a pure fit or band function
+//   memo/<key>.json                                             result of a pure fit or band function, or of the analysis of one transcript
 // No index and no lock. The caller's listing of the sources is the index, so nothing can disagree with it. An entry is derived from its source alone, so the last of two writers is as right as the first; a torn, missing or foreign entry is a miss.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -13,7 +13,8 @@ import { isObj, parseJson, update, type Parsed, type Parser } from "./parse.ts";
 
 // Constants, since a bundle has no source file to hash. tests/test_quota_store.mjs holds the hash of the code each one stands for: raise the number with the code.
 export const PARSER_VERSION = 2; // parse.ts, platform/{claude,codex}-usage.ts, brief.ts SENDER_LINE
-export const NUMERIC_VERSION = 1; // numeric.ts
+export const NUMERIC_VERSION = 2; // numeric.ts
+export const TRANSCRIPT_VERSION = 1; // dispatch-cost.ts, platform/claude-responses.ts, brief.ts, parse.ts
 
 export const storeDir = (): string => path.join(stateRoot(), "cache", "quota-report", "v3");
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -78,6 +79,15 @@ export function memo<A extends unknown[], R>(name: string, version: number, fn: 
     const result = fn(...args);
     if (exact(result) !== undefined) write(file, { result });
     return result;
+  };
+}
+
+/** memo of a function of one file's content and args. Size and mtime name the content, as for the parses; a file that is gone runs uncached. */
+export function memoOfFile<A extends unknown[], R>(name: string, version: number, fn: (file: string, ...args: A) => R): (file: string, ...args: A) => R {
+  const kept = memo(name, version, (file: string, _size: string, _mtime_ns: string, ...args: A) => fn(file, ...args));
+  return (file, ...args) => {
+    const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false }); // before the read: a line appended meanwhile leaves a result under a stamp no later run asks for
+    return s ? kept(file, String(s.size), String(s.mtimeNs), ...args) : fn(file, ...args);
   };
 }
 
