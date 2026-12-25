@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { build, headings, judge, judgeData, lfText, linesOf, lookup, short, splitId, type Edge, type Graph, type Node } from "./graph.ts";
-import { legacyDocs } from "./layout.ts";
+import { Layout } from "./layout.ts";
 import type { Sym } from "./lang/index.ts";
 import { Refusal, requireRoot } from "./project.ts";
 
@@ -164,16 +164,16 @@ const sizeOf = (n: Node): string =>
   n.end !== undefined ? `L${n.line}-${n.end}` : n.bytes !== undefined ? `${(n.bytes / 1024).toFixed(1)}KB ${n.lines}L` : n.lines !== undefined ? `${n.lines}L` : "";
 
 function stateTail({ state, detail: d = {} }: Edge): string {
-  const tail = state === "GONE" ? `deleted ${d.sha}` : state === "MOVED" ? `-> ${d.new} ${d.sha}` : state === "CHANGED" ? `since ${d.since!.slice(0, 10)}` : d.reason ?? "";
+  const tail = state === "GONE" ? (d.sha ? `deleted ${d.sha}` : "") : state === "MOVED" ? `-> ${d.new} ${d.sha}` : state === "CHANGED" ? `since ${d.since!.slice(0, 10)}` : d.reason ?? "";
   return tail && ` ${tail}`;
 }
 
-async function nodeLines(g: Graph, n: Node, depth: number): Promise<string[]> {
+async function nodeLines(g: Graph, layout: Layout, n: Node, depth: number): Promise<string[]> {
   const parentOf = (id: string): string | undefined => g.out(id).findLast((e) => e.type === "parent")?.to;
   const chain = [n.id];
   for (let up = parentOf(n.id); up !== undefined && !chain.includes(up); up = parentOf(up)) chain.push(up);
   const children = g.in(n.id).filter((e) => e.type === "parent").map((e) => e.from).sort();
-  const legacy = await legacyDocs(g, [...chain, ...children].map((id) => splitId(id)[0]));
+  const legacy = await layout.legacy([...chain, ...children].map((id) => splitId(id)[0]));
   const s = (id: string): string => short(g, id), mark = (id: string): string => { const why = legacy.get(splitId(id)[0]); return why === undefined ? "" : ` legacy (${why})`; };
   const out = [
     `${["node", s(n.id), n.kind ?? (n.type === "doc" ? "" : n.type), n.status, sizeOf(n)].filter(Boolean).join(" ")}${n.one_line ? ` -- ${n.one_line}` : ""}${mark(n.id)}`,
@@ -200,7 +200,7 @@ async function nodeLines(g: Graph, n: Node, depth: number): Promise<string[]> {
 export type AroundOptions = { depth?: number; bestEffort?: boolean; codeRoot?: string | undefined };
 
 /** The block of one NODE; a string: why there is none. */
-async function block(g: Graph, name: string, cwd: string, depth: number): Promise<string[] | string> {
+async function block(g: Graph, layout: Layout, name: string, cwd: string, depth: number): Promise<string[] | string> {
   const [file, symbol] = splitId(name);
   let id = lookup(g, name, cwd);
   const uncited = id === null && Boolean(fs.statSync(path.join(g.code, file), { throwIfNoEntry: false })?.isFile()); // a brief names code no doc cites yet
@@ -213,7 +213,7 @@ async function block(g: Graph, name: string, cwd: string, depth: number): Promis
   if (uncited) id = g.codeNode(name).id;
   const n = g.nodes.get(id!)!;
   if (n.type === "code") await g.measure(n);
-  return nodeLines(g, n, depth);
+  return nodeLines(g, layout, n, depth);
 }
 
 /** The blocks of names, a blank line between them. bestEffort: an id that resolves to nothing gives an `error` line in its place, else it is refused. */
@@ -224,9 +224,9 @@ export async function around(cwd: string, names: readonly string[], { depth = 1,
     judge(g, new Set(met.filter(({ edge }) => g.is(edge.to, "code")).map(({ edge }) => edge.from))),
     judgeData(g, met.filter(({ edge, status }) => status && g.is(edge.to, "data")).map(({ edge }) => edge)),
   ]);
-  const blocks: string[] = [];
+  const blocks: string[] = [], layout = new Layout(g);
   for (const name of names) {
-    const lines = await block(g, name, cwd, depth);
+    const lines = await block(g, layout, name, cwd, depth);
     if (typeof lines === "string" && !bestEffort) throw new Refusal(`\`${name}\`: ${lines}`);
     blocks.push(typeof lines === "string" ? `error ${name}: ${lines}` : lines.join("\n"));
   }

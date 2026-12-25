@@ -27,22 +27,25 @@ function mirrorProblem(doc: string): string | null {
   return (rest.length > 1 ? LIVE_TOPS.includes(rest[0]!) : rest[0] === "README.md") ? null : `mirrors no live dir (${LIVE_TOPS.join(", ")}) -- \`${LEGACY}/\` holds older layouts`;
 }
 
-/** The code root's HEAD, read once for all docs judged. */
+/** The code root's HEAD; its deletions are read when a module doc's code is missing. */
 class Head {
-  readonly #deletions: { sha: string; files: string[] }[];
+  #deletions: Promise<{ sha: string; files: string[] }[]> | null = null;
   readonly #dirs: ReadonlySet<string>;
   readonly code: string;
   readonly files: readonly string[];
-  private constructor(code: string, files: readonly string[], log: string) {
+  private constructor(code: string, files: readonly string[]) {
     [this.code, this.files] = [code, files];
     this.#dirs = new Set(files.flatMap((f) => f.split("/").slice(0, -1).map((_, i, dirs) => dirs.slice(0, i + 1).join("/"))));
-    this.#deletions = log.split("\x01").slice(1).map((c) => { const [sha, ...names] = c.split("\n").filter(Boolean); return { sha: sha!, files: names }; });
   }
-  /** null outside git: there is no HEAD to judge against. modules: the history of deletions is needed too. */
-  static async read(code: string, modules: boolean): Promise<Head | null> {
-    if (!fs.existsSync(path.join(code, ".git"))) return null;
-    const [files, log] = await Promise.all([git(code, ["ls-tree", "-r", "--name-only", "HEAD"]), modules ? git(code, ["log", "--relative", "--no-renames", "--diff-filter=D", "--format=%x01%h", "--name-only", "HEAD"]) : ""]);
-    return files === null ? null : new Head(code, files.split("\n").filter(Boolean), log ?? "");
+  /** null outside git: there is no HEAD to judge against. */
+  static async read(code: string): Promise<Head | null> {
+    const files = fs.existsSync(path.join(code, ".git")) ? await git(code, ["ls-tree", "-r", "--name-only", "HEAD"]) : null;
+    return files === null ? null : new Head(code, files.split("\n").filter(Boolean));
+  }
+  /** Every commit of HEAD that deleted files, newest first: one walk, not one per module. */
+  async #deleted(): Promise<{ sha: string; files: string[] }[]> {
+    const log = await git(this.code, ["log", "--relative", "--no-renames", "--diff-filter=D", "--format=%x01%h", "--name-only", "HEAD"]) ?? "";
+    return log.split("\x01").slice(1).map((c) => { const [sha, ...files] = c.split("\n").filter(Boolean); return { sha: sha!, files }; });
   }
 
   /** A plan's directory names a code dir, or `<dir>/<stem>` a stem group; its evidence/ parts are data, no path. */
@@ -56,7 +59,7 @@ class Head {
   async moduleProblem(doc: string, m: Module): Promise<string | null> {
     if (this.files.some((f) => covers(m, f))) return null;
     const at = m.dir && `${m.dir}/`, was = (f: string): boolean => (m.stem === null ? f === m.dir || f.startsWith(at) : f.startsWith(`${at}${m.stem}.`) || f.startsWith(`${at}${m.stem}_`));
-    const sha = this.#deletions.find((c) => c.files.some(was))?.sha, label = moduleLabel(m);
+    const sha = (await (this.#deletions ??= this.#deleted())).find((c) => c.files.some(was))?.sha, label = moduleLabel(m);
     if (sha === undefined) return `no code \`${label}\` at HEAD, never deleted in its history`;
     const to = await this.#movedTo(m, sha);
     return to ? `code \`${label}\` moved to \`${moduleLabel(to)}\` in ${sha} -- docs_move.mjs ${doc} ${moduleDoc(to)}` : `code \`${label}\` deleted in ${sha} -- archive the doc (docs_move.mjs --archive)`;
@@ -77,23 +80,37 @@ class Head {
   }
 }
 
-/** The docs among docs (docs-relative; others are left out) still in an older layout -> the first reason; none unless `migration: incremental` is on. A public doc is not ours to lay out. */
-export async function legacyDocs(g: Graph, docs: Iterable<string>): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
-  const asked = migrationMode(g.root) === "incremental" ? [...new Set(docs)].filter((d) => g.texts.has(d) && isPrivate(d) && !isUnmanaged(d)).sort() : [];
-  if (!asked.length) return found;
-  const live = asked.filter((d) => !isArchived(d)), plans = live.filter((d) => d.startsWith(`${PLAN}/`)), modules = live.filter((d) => moduleOfDoc(d));
-  const [head, closed] = await Promise.all([plans.length || modules.length ? Head.read(g.code, modules.length > 0) : null, plans.length ? loadState(g).then((s) => new Set(planCandidates(g, s))) : new Set<string>()]);
-  const why = async (doc: string): Promise<string | null> => {
-    if (isArchived(doc)) return mirrorProblem(doc);
-    const text = g.texts.get(doc)!, front = frontmatter(text), module = moduleOfDoc(doc), has = (name: string): boolean => Boolean(front[name]?.length);
-    return kindProblem(doc, text) ?? (doc.startsWith(`${PLAN}/`) ? head?.planProblem(doc) : null) ?? (module && await head?.moduleProblem(doc, module))
-      ?? (closed.has(doc) ? "candidate -- read it, then archive it (docs_move.mjs --archive) or record its open work as a state row" : null)
-      ?? (!has("one_line") ? "no `one_line`" : !locationKind(doc, text) && !has("kind") ? "no `kind` (its path states none)" : null);
-  };
-  for (const doc of asked) {
-    const reason = await why(doc);
-    if (reason) found.set(doc, reason);
+/** The rule over one graph; git and the item state are read once, by the first doc that needs them. */
+export class Layout {
+  readonly #g: Graph;
+  readonly #on: boolean;
+  #head: Promise<Head | null> | null = null;
+  #closed: Promise<ReadonlySet<string>> | null = null;
+  constructor(g: Graph) { [this.#g, this.#on] = [g, migrationMode(g.root) === "incremental"]; }
+
+  /** The docs among docs (docs-relative; others are left out) still in an older layout -> the first reason; none unless `migration: incremental` is on. */
+  async legacy(docs: Iterable<string>): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    for (const doc of this.#on ? [...new Set(docs)].sort() : []) {
+      const why = await this.#why(doc);
+      if (why) found.set(doc, why);
+    }
+    return found;
   }
-  return found;
+
+  async #why(doc: string): Promise<string | null> {
+    const text = this.#g.texts.get(doc);
+    if (text === undefined || !isPrivate(doc) || isUnmanaged(doc)) return null; // a public doc is not ours to lay out
+    if (isArchived(doc)) return mirrorProblem(doc);
+    const front = frontmatter(text), module = moduleOfDoc(doc), isPlan = doc.startsWith(`${PLAN}/`), has = (name: string): boolean => Boolean(front[name]?.length);
+    const wrong = kindProblem(doc, text);
+    if (wrong) return wrong;
+    if (isPlan || module) {
+      const head = await (this.#head ??= Head.read(this.#g.code)), problem = isPlan ? head?.planProblem(doc) : await head?.moduleProblem(doc, module!);
+      if (problem) return problem;
+    }
+    if (isPlan && (await (this.#closed ??= loadState(this.#g).then((s) => new Set(planCandidates(this.#g, s))))).has(doc)) return "candidate -- read it, then archive it (docs_move.mjs --archive) or record its open work as a state row";
+    if (!has("one_line")) return "no `one_line`";
+    return !locationKind(doc, text) && !has("kind") ? "no `kind` (its path states none)" : null;
+  }
 }

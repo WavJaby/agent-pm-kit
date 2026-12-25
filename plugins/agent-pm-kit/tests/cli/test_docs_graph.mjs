@@ -183,6 +183,7 @@ cases("docs_graph", {
     r.append("proj", { t: "req", id: "req:7", text: "asked", msg: "a1b2c3d4.00000001" });
     const [w, big, h2, small, tops, req] = await Promise.all(["plan/topic/w.md", "plan/topic/big.md", "plan/topic/h2.md", "pkg/small.py", "pkg/tops.py"].map((id) => around(r, id)).concat(around(r, "pkg/small.py#a", "req:7")));
     const at = (name) => `read: Read docs/.agent/plan/topic/${name}.md offset=`;
+    assert.deepEqual(reads(await around(r, "req:7")), reads(req.slice(req.indexOf("node req:7 request")))); // alone too: the cited symbol is no node of the call
     assert.deepEqual(reads(w), [`${at("w")}8 limit=8  L8-15 P1`, `${at("w")}16 limit=3  L16-18 Q1`]);
     assert.deepEqual(big.filter((l) => /^(read:|\+)/.test(l)), [`${at("big")}3 limit=100  L3-102 A1`, "+1 more: B2"]);
     assert.deepEqual(reads(h2), [`${at("h2")}3 limit=8  L3-10 Scope`, `${at("h2")}11 limit=3  L11-13 Plan`]);

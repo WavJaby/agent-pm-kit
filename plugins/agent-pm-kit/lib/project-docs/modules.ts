@@ -88,10 +88,10 @@ function unitText(g: Graph, unit: string): string {
 }
 
 const DATE = /(?<![\p{L}\p{N}_])20\d{2}-\d{2}-\d{2}(?![\p{L}\p{N}_])/gu;
-/** The best landing candidate of an open item, searched from the earliest date its section names, else its doc's `measured:`. */
+/** The best landing candidate of an open item, searched from the earliest date its section names, else the first one its doc's `measured:` names. */
 async function landedCandidate(g: Graph, item: string, repos: readonly History[]): Promise<string> {
   const text = unitText(g, item), measured = frontmatter(g.texts.get(docOf(g, item))!).measured;
-  const since = (text.match(DATE) ?? (typeof measured === "string" ? measured.match(DATE) : null))?.sort()[0];
+  const since = text.match(DATE)?.sort()[0] ?? (typeof measured === "string" ? measured.match(DATE)?.[0] : undefined);
   if (since === undefined) return " (docs_landed: no date in the item, not searched)";
   let best: Ranked | undefined;
   for (const repo of repos) {

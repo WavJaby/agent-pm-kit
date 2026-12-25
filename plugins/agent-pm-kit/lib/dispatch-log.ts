@@ -350,7 +350,7 @@ export async function briefWarnings(root: string | null, text: string): Promise<
   const first = allNodes[0];
   if (rawNodes !== undefined && !first) out.push("Nodes: has no first item; this dispatch row will have no item to validate.");
   // No `#` id: intake can only expand whole docs/files/requests in file order, not the part this task reads.
-  if (first && !allNodes.some((n) => n.includes("#"))) out.push(`Nodes names no \`path#Symbol\` or \`doc#Section\`: run \`${uvRun(TOOLS.docsGraphPy, `around ${first}`)}\` and add the part the worker will read.`);
+  if (first && !allNodes.some((n) => n.includes("#"))) out.push(`Nodes names no \`path#Symbol\` or \`doc#Section\`: run \`${nodeRun(TOOLS.docsGraphMjs, `around ${first}`)}\` and add the part the worker will read.`);
   if (!first || !root) return out.join("\n");
   const ids = allNodes.slice(1).filter((n) => n.includes("#"));
   const r = await runToolBounded(STATE, ["context", "--work", first, ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });
@@ -362,7 +362,7 @@ export async function briefWarnings(root: string | null, text: string): Promise<
   for (const line of (r.stdout ?? "").split("\n").map((l: string) => l.trim()).filter(Boolean)) {
     if (line.startsWith("work ")) {
       const near = line.includes("; did you mean ") ? line.slice(line.indexOf("; did you mean ")) : "";
-      out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`${uvRun(TOOLS.docsGraphPy, `around ${first}`)}\`.`);
+      out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`${nodeRun(TOOLS.docsGraphMjs, `around ${first}`)}\`.`);
     } else {
       out.push(`Nodes context id does not resolve, fix the brief before the worker reads it: ${line}`);
     }
@@ -397,7 +397,7 @@ export async function migrationReminder(root: string, rows: any[], legacy: (root
   }
   return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
     (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
-    `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${uvRun(TOOLS.docsGraphPy, "around <id>")}\` marks a legacy doc; \`${uvRun(TOOLS.docsStatePy, "show --filter migration")}\` lists all), ` +
+    `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${nodeRun(TOOLS.docsGraphMjs, "around <id>")}\` marks a legacy doc; \`${uvRun(TOOLS.docsStatePy, "show --filter migration")}\` lists all), ` +
     "with project-docs references/incremental-migration.md as the how.";
 }
 

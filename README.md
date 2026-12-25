@@ -12,7 +12,7 @@ flowchart TD
   A & B & C & D -->|report| PM
 ```
 
-A brief names its work item and context as node ids of the project's doc graph (`Nodes: plan/x.md#S3 src/a.py#parse`); the worker expands them with one `docs_graph.py around` call and reads only those sections, instead of the brief repeating them or the worker searching the docs.
+A brief names its work item and context as node ids of the project's doc graph (`Nodes: plan/x.md#S3 src/a.py#parse`); the worker expands them with one `docs_graph.mjs around` call and reads only those sections, instead of the brief repeating them or the worker searching the docs.
 
 ## Why use it
 
@@ -23,7 +23,7 @@ A brief names its work item and context as node ids of the project's doc graph (
 - 🧠 **Fewer compactions, no lost progress**: workers read the files, PM gets short reports; compacts at clean points, state re-injected from the ledger
 - 🌙 **Works overnight**: keep-alive wakes + self-compaction + logged "manager away" decisions for your morning review
 - 📌 **Nothing gets lost**: every message → ledger request; PM can't end a turn with one unrecorded
-- 🕸️ **Docs as a graph**: section ids, request ledger, `docs_graph.py around`, drift gate, hidden per-file notes
+- 🕸️ **Docs as a graph**: section ids, request ledger, `docs_graph.mjs around`, drift gate, hidden per-file notes
 - 🗂️ **One memory everywhere**: your preferences load in Claude Code, Codex and Antigravity
 - 🛟 **Safe setup**: backup first, byte-identical restore, never overwrites your rules, asks per integration
 - 🩺 **Self-check**: `/agent-pm-kit:doctor` → say what looks wrong → cause + one proposed fix, applied only on your yes
