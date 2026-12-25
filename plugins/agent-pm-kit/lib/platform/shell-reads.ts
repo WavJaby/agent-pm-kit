@@ -166,7 +166,7 @@ export function shellFiles(command: unknown, base: string): string[] {
 /** Headless worker launch via shell (`worker_run[.mjs] start`). */
 export const WORKER_RUN_START = /\bworker_run(?:\.mjs)?["']?\s+start\b/;
 
-// Source file extensions for shell write target extraction (matches evidence/pm_edits.ts).
+// Source file extensions for shell write target extraction: code and build files, no docs or data.
 const WRITE_EXT = "py|pyi|ts|tsx|js|jsx|mjs|cjs|java|kt|kts|rs|c|cc|cpp|cxx|h|hpp|cs|go|swift|sh|ps1|vue|svelte|css|scss|html|xaml|sql|gradle|cmake|toml|ino|S|ld|glsl|cu|lua|rb|php|dart|smali";
 const WRITE_TARGET = `(?:"([^"\\r\\n&|;<>()=,]+\\.(?:${WRITE_EXT}))"|'([^'\\r\\n&|;<>()=,]+\\.(?:${WRITE_EXT}))'|([^\\s'"\`&|;<>()=,]+\\.(?:${WRITE_EXT}))(?=["']?(?:\\s|$|[;&|])))`;
 const REDIR = new RegExp(`(?<![0-9&<>=-])>>?\\s*${WRITE_TARGET}`, "g");
