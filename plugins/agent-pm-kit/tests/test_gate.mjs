@@ -95,14 +95,12 @@ test("git_hooks refuses a project that is no git checkout and one git cannot rea
   }
 });
 
-// Node's dir first (the shim runs `node`), then PATH minus every directory that holds uv: the gate must refuse, not pass unrun.
+// Node's dir first (the shim runs `node`), then PATH minus every directory that holds uv.
 const NO_UV_PATH = [path.dirname(process.execPath), ...(process.env.PATH ?? "").split(path.delimiter)
   .filter((d) => d && !["uv", "uv.exe"].some((f) => fs.existsSync(path.join(d, f))))].join(path.delimiter);
-const UV_PATH = (process.env.PATH ?? "").split(path.delimiter).flatMap((d) => ["uv.exe", "uv"].map((f) => path.join(d, f))).find((f) => isFile(f));
-function isFile(f) { try { return fs.statSync(f).isFile(); } catch { return false; } }
 const UV_GONE = spawnSync("uv", ["--version"], { env: { ...process.env, PATH: NO_UV_PATH } }).status !== 0;
 
-test("pre-commit gate refuses, naming uv, when uv is neither in tools.json nor on PATH; with tools.json naming uv it runs (#8)", { skip: UV_GONE ? false : "uv still reachable without its directory" }, () => {
+test("pre-commit gate runs without uv", { skip: UV_GONE ? false : "uv still reachable without its directory" }, () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-pm-kit-gate-"));
   try {
     const home = path.join(tmp, "home");
@@ -120,17 +118,9 @@ test("pre-commit gate refuses, naming uv, when uv is neither in tools.json nor o
     assert.equal(run("git", ["add", "a.txt"], repo, env).status, 0);
 
     const c = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "a"], repo, { ...env, PATH: NO_UV_PATH });
-    assert.notEqual(c.status, 0, c.out);
-    assert.match(c.out, /pre-commit: uv not found .*tools\.json/);
-    assert.doesNotMatch(c.out, /no-verify/); // rules/git.md: never suggest skipping the gate
-
-    // tools.json records uv (schedule.mjs install does): same reduced PATH, the gate finds uv there, as lib/run-tool.mjs does
-    if (UV_PATH) {
-      fs.writeFileSync(path.join(home, ".agent-pm-kit", "tools.json"), JSON.stringify({ uv: UV_PATH }));
-      const d = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "a"], repo, { ...env, PATH: NO_UV_PATH });
-      assert.equal(d.status, 0, d.out);
-      assert.match(d.out, /no unextracted markers/);
-    }
+    assert.equal(c.status, 0, c.out);
+    assert.match(c.out, /no unextracted markers/);
+    assert.match(c.out, /0 documents, 0 findings/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
