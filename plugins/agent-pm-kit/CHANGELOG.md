@@ -5,7 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-- The stored quota weights follow a sudden change of a plan's limits, such as a provider doubling them for a while, usually within a day of normal use. `quota_fit` and `quota_status` name the factor and since when. The quota report does not use it yet.
+- The stored quota weights follow a sudden change of a plan's limits, such as a provider doubling them for a while, usually within a day of normal use. `quota_fit` and `quota_status` name the factor and since when.
 - `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
 - A worker that fails because the subscription ended, a payment is due or credit ran out now puts its account on policy `stop` and tells the PM once, with the command that undoes it (Claude and Codex). `worker_run` prints it as a `notice:` line.
 - The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes use them now; the docs tools move to them in later 0.2 changes and keep the Python parsers until then.
@@ -18,7 +18,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `export_usage.mjs --since` accepts a datetime with `Z` or `+-hh:mm`; a datetime without a zone is local time.
 - `config.py` and `schedule.py` are replaced by `config.mjs` and `schedule.mjs`, run with `node`; output, files and installed jobs are the same. The doctor's scheduled-jobs check no longer needs uv.
 - `config.mjs` and `schedule.mjs` take full option names only (`--pol` for `--policy` no longer works). `--until` and `--reset-at` take `HH:MM`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]` with an optional `Z` or `+-hh:mm`; compact dates (`20261202`) and week dates are refused.
-- `quota_report_check.py` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log. The flags `--lang` and `--no-browser` are gone.
+- The quota report and its browser check run on Node: `quota_report.mjs` and `quota_report_check.mjs`, no Python or uv. The options `--no-cache` and `--series-window` are gone, and option names are written in full. Past spend is scaled to a plan's current limits, so its weights agree with `fits.json` after a limit change.
+- `quota_report_check.mjs` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log. The flags `--lang` and `--no-browser` are gone; `--selftest` proves that it finds broken pages.
 - `quota_status.py` is replaced by `quota_status.mjs`, run with `node`, with the same output. Its first run on a host reads the transcripts of the last 24 h into a new store (a few seconds); later runs take well under a second.
 - `quota_series.mjs`, run with `node`, takes the place of `quota_series.py`: same lines, no `--no-cache`, since a stored parse is checked against its source on every read.
 - The pace hook reads the account states itself instead of starting `quota_status`, so a prompt no longer waits for it. It reads the meters only, without the spend since the last meter step: a used % in its text can be up to half a point off `quota_status`.
@@ -63,6 +64,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Fixed
 - `git_hooks --uninstall` joined two lines of the pre-commit hook when another tool had appended text after a gate block that `--init` had put in a new file or below a last line without a newline; the hook then no longer ran.
 - `git_hooks --init` in a project that is no git checkout, or one git cannot read, made a `.git/hooks` directory and then refused; it now refuses first and writes nothing.
+- A tooltip of the quota report shows its text as text; markup in a conversation title could run as a script in the opened report.
 - `notes stale` no longer stops with an error at a note that has no text.
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
 - A worker that T3 reported as finished could stay listed as running and block a new dispatch of its task; workers that end together are now all recorded.
