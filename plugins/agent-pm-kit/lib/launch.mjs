@@ -14,7 +14,7 @@ const TABLE = {
   statusline: ["node", "lib/statusline.mjs"],
   keepalive: ["node", "lib/keepalive.mjs"],
   sample: ["node", "skills/delegation-orchestrator/scripts/quota_sample.mjs"],
-  route: ["python", "skills/delegation-orchestrator/scripts/route.py"],
+  route: ["node", "skills/delegation-orchestrator/scripts/route.mjs"],
   "pre-commit": ["sh", "skills/project-docs/hooks/pre-commit"],
   "config-links": ["node", "hooks/config-links.mjs"],
   hook: ["node", "hooks/run.mjs"],
@@ -47,7 +47,6 @@ if (!target || !fs.existsSync(target)) {
 let argv, env = process.env;
 const runTool = () => import(pathToFileURL(path.join(root, "lib", "run-tool.mjs")).href);
 if (runner === "node") argv = [process.execPath, target, ...args];
-else if (runner === "python") argv = (await runTool()).toolArgv(target, args);
 else { // sh scripts start Python tools too: hand them the uv run-tool.mjs resolves (tools.json, then PATH), so one rule finds uv under a minimal PATH (GUI git clients, jobs)
   argv = ["sh", target, ...args];
   env = { ...env, AGENT_PM_KIT_UV: (await runTool()).uv() };

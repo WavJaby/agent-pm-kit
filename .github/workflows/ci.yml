@@ -106,7 +106,7 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_dispatch_cost.py  # dispatch_cost stage rule + anomalies on synthetic transcripts; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects
-      - run: uv run plugins/agent-pm-kit/tests/test_route.py  # routing model: prior, MAP + Laplace, chains, ties, gates, CLI; numpy via its PEP 723 header; temp state only
+      - run: uv run plugins/agent-pm-kit/tests/test_route.py  # route.py, until its checks are in cli/test_route.mjs; temp state only
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
   version:

@@ -3,12 +3,12 @@
 import { configLine, effective, forFamily } from "./config.ts";
 import { FAMILIES, family } from "./quota/parse.ts";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, moduleOn, platformImported } from "./modules.ts";
 import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
-import { toolArgv } from "./run-tool-core.ts";
+import { sessionNotices } from "./routing/route.ts";
+import { HOST } from "./schedule.ts";
 import { NOTE_MAX, fitRules, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
@@ -107,7 +107,7 @@ function kitToolsBlock(root: string): string {
     ["docs_graph", nodeRun(t.docsGraphMjs)],
     ["docs_drift.py", uvRun(t.docsDriftPy)],
     ["docs_move", nodeRun(t.docsMoveMjs)],
-    ["route.py", uvRun(t.routePy)],
+    ["route", nodeRun(t.routeMjs)],
     ["quota_status", nodeRun(t.quotaStatusMjs)],
     ["context_usage", nodeRun(t.contextUsageMjs)],
   ];
@@ -171,15 +171,12 @@ function errorLine(): string {
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
 
-/** Routing notices (route.py notice): each new offered model once, a stale-inputs reminder once per stale period. "" with no routing state (no run) or nothing to say.
- *  One Python run, bounded: the session start waits for it. A failed run is logged and gives no line. */
-function routingLine(root: string): string {
+/** Routing notices (lib/routing/route.ts sessionNotices): each new offered model once, a stale-inputs reminder once per stale period. "" with no routing state or nothing to say.
+ *  The session start waits for the scheduler's answer, so it is bounded: 8 s, under the hook's 10 s. A failure is logged and gives no line. */
+function routingLine(): string {
   if (!fs.existsSync(path.join(stateRoot(), "routing"))) return "";
   try {
-    const [cmd, ...args] = toolArgv(pluginTools(root).routePy, ["notice"]);
-    const r = spawnSync(cmd!, args, { encoding: "utf8", timeout: 8_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    if (r.error || r.status !== 0) throw new Error(`route.py notice: ${r.error?.message ?? `exit ${r.status}: ${String(r.stderr).trim()}`}`);
-    return String(r.stdout).trim();
+    return sessionNotices(undefined, { ...HOST, run: (cmd) => HOST.run(cmd, 8_000) }).join("\n");
   } catch (e) {
     hookError("session-note:routing", e);
     return "";
@@ -204,7 +201,7 @@ export function main(platform: PlatformName): void {
         // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
         const read = ev.event === "SessionStart" && replyIsRead(platform);
         const errors = read ? errorLine() : "";
-        const routing = read ? routingLine(root) : "";
+        const routing = read ? routingLine() : "";
         const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
         text = [extra, rootLine, tools, compact, routing, errors].filter(Boolean).join("\n");
       }
