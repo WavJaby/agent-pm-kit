@@ -31,7 +31,7 @@ test("summarize: one entry per account from the quota_status line: state, room, 
   assert.deepEqual(s.accts["4567cd"], { label: "", state: "closed stale 40m", closed: true, room: 0.2, stale: true, age: 40, used5: "100" });
   assert.deepEqual(s.accts["89abcd"], { label: "", state: "closed stop", closed: true, room: null, stale: false, age: null, used5: "-" });
   assert.deepEqual(s.accts.eeee00000005, { label: "", state: "first", closed: false, room: 1, stale: false, age: null, used5: "10" });
-  assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
+  assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {}, fit: null });
 });
 
 test("line: nothing to say -> empty output: open or first accounts at or above route.room_min, no stale reading, quiet band or bands off; no quota reading", () => {
@@ -125,6 +125,32 @@ test("overrun: a row newer than the STALE reading extends the STALE text in line
   assert.deepEqual(diff(old, stale(newer)), [`CHANGE 4567cd ${STALE}${suffix}`]);
   assert.deepEqual(diff(old, stale(older)), [`CHANGE 4567cd ${STALE}`]);
 });
+
+test("failed fit: quota_status's fits.json line reaches the PM in line, once as a CHANGE, and goes away when quota_status no longer prints it", () => {
+  const fits = "fits.json written 160 h ago (older than fit.refresh_h); the last scheduled fit failed 12-24 21:18: rc 1; ModuleNotFoundError: No module named 'numpy': repair: uv run x";
+  const ok = S(QUIET_CTX, row("0123ab")), failed = S(QUIET_CTX, `${row("0123ab")}\n${fits}`);
+  assert.deepEqual(failed.accts, ok.accts); // no account made of it
+  assert.equal(line(failed), `pace: action needed\n- ${fits}`);
+  assert.deepEqual(diff(ok, failed), ["CHANGE the scheduled %/$ fit failed: see the fits.json line"]);
+  assert.deepEqual(diff(failed, failed), []);
+  assert.deepEqual(diff(failed, ok), []);
+  assert.equal(line(ok), "");
+});
+
+test("failed fit: a quota_status timeout keeps the known failure, so its return is not announced again", () => withHome(({ home, run, write }) => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  const f = write("drive-fit.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
+const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
+const out = [];
+for (const quota of ["", "fits.json missing (no cost fit); the last scheduled fit failed 12-24 21:18: rc 1: repair: x", null, "fits.json missing (no cost fit); the last scheduled fit failed 12-24 21:18: rc 1: repair: x"])
+  out.push(await pace(claudeEvent(p), "prompt", async (n) => (n === "context_usage.py" ? ${JSON.stringify(QUIET_CTX)} : quota)));
+process.stdout.write(JSON.stringify(out));`);
+  const out = JSON.parse(run(f).out);
+  assert.equal(out[0], "");
+  assert.match(out[1], /CHANGE the scheduled %\/\$ fit failed/);
+  assert.doesNotMatch(out[2] + out[3], /CHANGE/);
+}));
 
 // The shipped route.room_min (0.9) is the pace hook's line when the user config does not set it; the hook reads the config per run.
 test("pace: a user config without route.room_min reads the shipped 0.9 (0.85 speaks); with route.room_min 0.8 the same 0.85 is silent; nothing to say -> empty", () => withHome(({ home, state, run, write }) => {

@@ -14,7 +14,8 @@ Overlap guard: a lock file holding the pid; a run that finds a live holder exits
 Overrun trace: a taken-over lock = a run killed at the task limit or crashed -> one row in <state dir>/overruns.jsonl (pid, start, due platforms) + a printed line.
 Opt-in platforms (enabled callable false) are skipped and print 'off'.
 Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
-Fit job: `quota_fit.py --write-fits` (fits.json, read by route.py) is due every fit.refresh_h. It starts detached: the run does not wait for it and its result never sets the exit code. One at a time under fit.lock (a separate lock, so a fit never blocks the samplers), own timeout FIT_TIMEOUT_S, its result line in fit.log. --fit-job is its internal entry.
+Fit job: `quota_fit.py --write-fits` (fits.json, read by route.py) is due every fit.refresh_h. It starts detached: the run does not wait for it and its result never sets the exit code. One at a time under fit.lock (a separate lock, so a fit never blocks the samplers), own timeout FIT_TIMEOUT_S, its result in fit.log (last_fit_failure reads it for route.py rank and quota_status.py). --fit-job is its internal entry.
+The fit runs through uv (_paths.tool: tools.json, then PATH): this job's own interpreter has no numpy, quota_fit.py's PEP 723 header brings it.
 
 Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file, accounts.json
 Window-reset end: after any quota sampling, accounts.json is rewritten when a stored override ended at a budget's 7 d reset (quota_lib.end_at_window_reset) or stop's even rate (quota_lib.end_at_even_rate); one writer per rule, readers apply the time rule only.
@@ -48,9 +49,9 @@ OVERRUNS = "overruns.jsonl"  # in the state dir: one row per run that left its l
 OVERRUN_KEEP = 100  # ~100 B a row; a run killed every minute fills it in 100 min, the newest rows hold the current streak
 FIT_KEY = "fit"  # state key: epoch s of the last fit start; fits.json's "written" is the other term of the fit clock
 FIT_LOCK = "fit.lock"  # held by the detached fit child (its pid); not the samplers' lock, so a fit never blocks a sampling
-FIT_LOG = "fit.log"  # the fit child's one result line, overwritten per run
-FIT_TIMEOUT_S = 300  # 2 x the cold quota_fit run (138 s, measured 2026-12-09; warm ~8 s): a timeout a cold run hits never writes fits.json
-FIT_ARGV = [sys.executable, "-I", os.path.join(HERE, "quota_fit.py"), "--write-fits"]
+FIT_LOG = "fit.log"  # the last fit run's result, one JSON object {t: start epoch s, rc, msg}, overwritten per run
+FIT_REASON_CHARS = 200  # msg bound: it lands in a one-line note in the PM's context
+FIT_TIMEOUT_S = 480  # 300 = 2 x the cold quota_fit run (138 s, measured 2026-12-09; warm ~8 s) + 180 = uv's first numpy download (largest 2.5.5 wheel 17.1 MB = 137 s at 1 Mbit/s): a timeout a first run hits never writes fits.json. ! below LOCK_STALE_S, else a live fit loses its lock
 
 
 def newest_rows(log, platforms):
@@ -248,8 +249,25 @@ def start_fit(state_dir, state_path, now, out):
     out("fit: started (detached)")
 
 
+def fit_argv():
+    """quota_fit --write-fits the way every tool with a PEP 723 header starts (= lib/run-tool.mjs toolArgv). FileNotFoundError without uv: no second way, sys.executable lacks numpy."""
+    uv = _paths.tool("uv")
+    if not uv:
+        raise FileNotFoundError("uv not found (tools.json, PATH)")
+    return [uv, "run", "--no-project", "--quiet", os.path.join(HERE, "quota_fit.py"), "--write-fits"]
+
+
+def last_fit_failure(state_dir, written):
+    """-> {t, msg} of the last fit run when it failed and no fits.json was written since (written = its epoch or None); None otherwise, also without a fit.log (sample job never ran a fit)."""
+    row = _paths.read_json(os.path.join(state_dir, FIT_LOG))
+    t, rc = row.get("t"), row.get("rc")
+    if not isinstance(t, (int, float)) or not rc or (written is not None and written >= t):
+        return None
+    return {"t": t, "msg": str(row.get("msg", ""))}
+
+
 def fit_job(state_dir, now=None):
-    """Detached child of start_fit: one quota_fit --write-fits under FIT_TIMEOUT_S, under fit.lock (a live holder -> exit 0, nothing run); its result line -> fit.log. -> exit code."""
+    """Detached child of start_fit: one quota_fit --write-fits under FIT_TIMEOUT_S, under fit.lock (a live holder -> exit 0, nothing run); its result -> fit.log. -> exit code."""
     now = time.time() if now is None else now
     os.makedirs(state_dir, exist_ok=True)
     lock = os.path.join(state_dir, FIT_LOCK)
@@ -259,7 +277,7 @@ def fit_job(state_dir, now=None):
     msgs = [record_overrun(state_dir, prev, now)] if prev is not None else []
     rc = 1
     try:
-        code, _, err = _paths.run_no_pipes(FIT_ARGV, FIT_TIMEOUT_S)
+        code, _, err = _paths.run_no_pipes(fit_argv(), FIT_TIMEOUT_S)
         rc = 1 if code is None else code  # None = timeout, the tree is killed
         msgs.append(f"timeout after {FIT_TIMEOUT_S} s" if code is None else f"rc {code}")
         tail = (err.strip().splitlines() or [""])[-1]
@@ -269,8 +287,7 @@ def fit_job(state_dir, now=None):
         msgs.append(f"start failed: {e}")
     finally:
         os.remove(lock)
-    with open(os.path.join(state_dir, FIT_LOG), "w", encoding="utf-8") as f:
-        f.write(f"{int(now)} fit: " + "; ".join(msgs) + "\n")
+    _paths.write_json(os.path.join(state_dir, FIT_LOG), {"t": int(now), "rc": rc, "msg": "; ".join(msgs)[:FIT_REASON_CHARS]})
     return rc
 
 
@@ -294,7 +311,7 @@ def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_path
     if not write:
         out("dry-run: nothing run (add --write)")
         return 0
-    if fit_is_due:
+    if fit_is_due and os.path.exists(log or q.LOG):  # a new host's first pass: no log yet, quota_fit would fail; the next pass starts it
         start_fit(state_dir, state_path, now, out)
     if not names:
         return 0

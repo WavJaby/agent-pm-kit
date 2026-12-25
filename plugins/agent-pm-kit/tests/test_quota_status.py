@@ -196,6 +196,21 @@ class Printed(unittest.TestCase):
             self._pace_reads(r.stdout, {work: ("open", 3.01), "bbbb00000002": ("first", 1.0), "cccc00000003": ("closed", 1.61),
                                         "dddd00000004": ("closed", 0.0), "eeee00000005": ("closed", 1.0)})
 
+    def test_a_failed_scheduled_fit_is_the_last_line(self):
+        now = int(time.time())
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+            self._home(home, [{"t": now, "acct": "bbbb00000002", "used5": 10, "reset5": now + 2 * H, "used7": 50, "reset": now + 84 * H}], {"bbbb00000002": {"policy": "pace", "plan": "pro"}})
+            sd = os.path.join(home, ".agent-pm-kit", "cache", "quota-sample")
+            os.makedirs(sd)
+            for rc, n in ((1, 2), (0, 1)):  # failed: account line + note; a good run: the account line only
+                with open(os.path.join(sd, "fit.log"), "w", encoding="utf-8") as f:
+                    json.dump({"t": now - 60, "rc": rc, "msg": f"rc {rc}; boom"}, f)
+                r = self._run(home)
+                lines = r.stdout.strip().split("\n")
+                self.assertEqual((r.returncode, len(lines)), (0, n), r.stdout + r.stderr)
+                if rc:
+                    self.assertTrue(lines[-1].startswith("fits.json missing") and "rc 1; boom" in lines[-1], lines[-1])
+
     def _pace_reads(self, text, want):
         js = "import { summarize } from './lib/pace.ts'; let t = ''; process.stdin.on('data', (d) => (t += d)).on('end', () => process.stdout.write(JSON.stringify(summarize('', t.replace(/\\r\\n/g, '\\n')).accts)));"
         p = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT, input=text, capture_output=True, text=True, encoding="utf-8", timeout=60)

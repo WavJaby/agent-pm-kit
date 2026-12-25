@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // PM pace hook. `prompt` (UserPromptSubmit) suppresses digit-only repeats per context; state/band/policy changes and `startup|clear|compact` re-arm.
-// `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
+// `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading, a failed scheduled %/$ fit.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.ts storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: account state and room, route_pick.account_row); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
@@ -166,6 +166,7 @@ async function measure(p: HookEvent, old: any, runTool: ToolReader): Promise<any
     hookError("pace", new Error(`context_usage.py timed out after ${TOOL_TIMEOUT_MS} ms: context band kept as before`));
     Object.assign(s, { ctx: old.ctx ?? "?", band: old.band === undefined ? "" : old.band }); // a stored null (no usage yet) stays null: "" would announce a band change at the next reading
   }
+  if (quotaText === null) s.fit = old.fit ?? null; // timed out = no news: neither cleared nor announced again
   return s;
 }
 
@@ -179,7 +180,7 @@ function run(script: string, args: string[]): Promise<string | null> {
   });
 }
 
-/** {ctx, band, accts: {acct: {label, state, closed, room, stale, age, used5}}} from the two tools' text (formats: their --help). band null = no usage yet (first prompt): quiet, no change announced from or to it. state = quota_status's first | open | closed <why>; room = its route_pick room (null = "-"). Pure. */
+/** {ctx, band, accts: {acct: {label, state, closed, room, stale, age, used5}}, fit} from the two tools' text (formats: their --help). fit = quota_status's failed-fit line, null without one. band null = no usage yet (first prompt): quiet, no change announced from or to it. state = quota_status's first | open | closed <why>; room = its route_pick room (null = "-"). Pure. */
 export function summarize(ctxText: string, quotaText: string): any {
   const parent = ctxText.split("\n").find((l) => /^parent[ :]/.test(l)) ?? ""; // "parent <id> ..." or, with no transcript, "parent: ..."
   // no usage yet: parent_line's "parent <id>: no main-thread usage in <path>" or its no-transcript head "parent: no non-worker transcript ..."; not a failure
@@ -194,9 +195,10 @@ export function summarize(ctxText: string, quotaText: string): any {
     const age = state.match(/stale (\d+)m/);
     accts[id] = { label: label ?? "", state, closed: state.startsWith("closed"), room: room === "-" ? null : Number(room), stale: age !== null, age: age ? Number(age[1]) : null, used5 };
   }
-  if (noUsage) return { ctx: "-", band: null, accts };
+  const fit = quotaText.split("\n").find((l) => l.startsWith("fits.json ")) ?? null;
+  if (noUsage) return { ctx: "-", band: null, accts, fit };
   // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
-  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
+  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts, fit };
 }
 
 /** Account as routing names it: hash + quota_status's [name, t3_provider] label when it printed one. */
@@ -204,7 +206,7 @@ function who(id: string, x: any): string {
   return x?.label ? `${id} [${x.label}]` : id;
 }
 
-/** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account closed or below s.roomMin, with its action). */
+/** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account closed or below s.roomMin, with its action, then a failed %/$ fit). */
 export function line(s: any): string {
   const items = quietBand(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
   for (const [id, x] of Object.entries(s.accts) as [string, any][]) {
@@ -214,6 +216,7 @@ export function line(s: any): string {
     if (x.stale) act.push("quota reading STALE: check the usage-sample task before pacing on it" + overrunNote(s, x));
     if (act.length) items.push(`${who(id, x)} ${x.state}${x.room === null ? "" : ` room ${x.room.toFixed(2)}`}: ${act.join("; ")}`);
   }
+  if (s.fit) items.push(s.fit);
   return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
 }
 
@@ -268,6 +271,7 @@ export function diff(old: any, cur: any): string[] {
     }
     if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it${overrunNote(cur, x)}`);
   }
+  if (!old.fit && cur.fit) out.push("CHANGE the scheduled %/$ fit failed: see the fits.json line"); // line() goes with every change and carries the reason
   return out;
 }
 
