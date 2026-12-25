@@ -24,7 +24,7 @@ export type Stage = (typeof STAGES)[number];
 export type Sum = { n: number; tok: number; usd: number | null };
 export type StageSum = Sum & { calls: number; ctx: [first: number, last: number]; wall: number };
 /** Cost of one worker run: the `cost` of its ledger report row, and what costBlock renders. stages null = the platform's record has none; total null = no usage found either. wall_I = s from the first record to the first work write, null = no write. */
-export type Cost = { role: string; model: string | null; platform: PlatformName | null; total: Sum | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; notes: string[] };
+export type Cost = { role: string; model: string | null; platform: PlatformName; total: Sum | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; notes: string[] };
 export type CostConfig = { gate_responses_n: number; read_chars_n: number; repeat_n: number; reread_n: number; repeat_min_n: number; output_max_k: number; top_n: number; test_re: string };
 
 const COST_PREFIX = "cost.";
@@ -156,7 +156,7 @@ export function analyze(file: string, brief: string, cfg: CostConfig = costConfi
 /** The PM's cost block of one worker, 1-4 lines. */
 export function costBlock(name: string, c: Cost): string {
   const t = c.total, share = (s: Stage): string => { const a = c.stages![s]; return a && t?.tok ? `${s} ${a.n}r ${ktok(a.tok)} ${((100 * a.tok) / t.tok).toFixed(0)}%` : `${s} -`; };
-  const head = `cost ${name} (${c.role}, ${c.model ?? "?"}, ${t?.n ?? "?"} resp, D ${ktok(t?.tok)}, ${t?.usd == null ? "$?" : `$${t.usd.toFixed(2)}`}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform ?? "no transcript found"})`}`;
+  const head = `cost ${name} (${c.role}, ${c.model ?? "?"}, ${t?.n ?? "?"} resp, D ${ktok(t?.tok)}, ${t?.usd == null ? "$?" : `$${t.usd.toFixed(2)}`}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform})`}`;
   return [head, c.top.length && `top: ${c.top.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`].filter(Boolean).join("\n");
 }
 
@@ -173,7 +173,7 @@ async function transcriptOfWorker(row: LedgerRow, pm: string | null): Promise<{ 
   return null;
 }
 
-async function usageTotal(platform: PlatformName | null, file: string | undefined, row: LedgerRow): Promise<Sum | null> {
+async function usageTotal(platform: PlatformName, file: string | undefined, row: LedgerRow): Promise<Sum | null> {
   let recs: { tokens: Tokens; usd: number | null }[] = [];
   if (platform === "codex" && file) {
     const s = fs.statSync(file, { bigint: true });
@@ -183,12 +183,13 @@ async function usageTotal(platform: PlatformName | null, file: string | undefine
 }
 
 const HARNESS_PLATFORM: Readonly<Record<string, PlatformName>> = { "claude-code": "claude", codex: "codex", antigravity: "antigravity" };
-/** Cost of a ledger dispatch row's worker. Without a transcript of a platform that has stages: its usage when the platform's record gives one, stages null. */
-export async function workerCost(row: LedgerRow, pm: string | null): Promise<Cost> {
+/** Cost of a ledger dispatch row's worker. No Claude transcript here: stages null, total from the platform's own usage record when it has one. null = neither a transcript nor a routing row tells what ran. */
+export async function workerCost(row: LedgerRow, pm: string | null): Promise<Cost | null> {
   const hit = await transcriptOfWorker(row, pm);
   if (hit?.platform === "claude") return analyze(hit.file, briefCore(firstPrompt(hit.file) ?? null));
-  const harness = hit ? undefined : dispatchCandidate(row.id)?.harness, platform = hit?.platform ?? (harness ? HARNESS_PLATFORM[harness]! : null);
-  return { role: row.role ?? "?", model: row.model ?? null, platform: platform === "claude" ? null : platform, total: await usageTotal(platform, hit?.file, row), stages: null, wall_I: null, anoms: [], top: [], notes: [] };
+  const harness = hit ? undefined : dispatchCandidate(row.id)?.harness, platform = hit?.platform ?? (harness && HARNESS_PLATFORM[harness]);
+  if (!platform) return null;
+  return { role: row.role ?? "?", model: row.model ?? null, platform, total: await usageTotal(platform, hit?.file, row), stages: null, wall_I: null, anoms: [], top: [], notes: [] };
 }
 
 // ---- per dispatch, from the ledger

@@ -200,6 +200,7 @@ async function reportCosts(file: string, lock: string, rows: any[], ledgerRows: 
     if (!d) continue;
     try {
       const cost = await workerCost(d, pm);
+      if (!cost) continue;
       costs.set(JSON.stringify(r), cost);
       out.push(costBlock(d.task ?? r.id, cost));
     } catch (e: any) {
