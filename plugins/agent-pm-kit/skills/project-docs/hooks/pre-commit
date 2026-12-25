@@ -18,9 +18,6 @@ set -e
 SELF=$(printf '%s' "$0" | tr '\\' '/')
 TOOLS="${SELF%/*}/../tools"
 [ -d "$TOOLS" ] || { echo "pre-commit: tools missing at $TOOLS; the plugin root in ~/.agent-pm-kit/root is incomplete. Reinstall agent-pm-kit and start a Claude session (it refreshes the root), then commit again." >&2; exit 1; }
-# uv as lib/run-tool.mjs resolves it (<state>/tools.json "uv", else PATH), passed by the launcher; a Windows path gets / so command -v tests the file.
-UV=$(printf '%s' "${AGENT_PM_KIT_UV:-uv}" | tr '\\' '/')
-command -v "$UV" >/dev/null 2>&1 || { echo "pre-commit: uv not found (~/.agent-pm-kit/tools.json \"uv\", then PATH; tried '$UV'), so the gate cannot check this commit. Install uv (https://docs.astral.sh/uv/) or put its directory on PATH, or record its path with \`tools/schedule.mjs install\`, then commit again." >&2; exit 1; }
 
 status=0
 
@@ -33,7 +30,7 @@ node "$TOOLS/notes.mjs" pending --staged || status=1
 node "$TOOLS/tool_inventory.mjs" --check --staged || status=1
 
 # 3. The private half leaking: a staged public doc citing docs/.agent/, or docs/.agent itself reachable by git (not ignored, tracked, gitlink).
-"$UV" run --no-project --quiet "$TOOLS/docs_drift.py" --staged --only leak --only visibility || status=1
+node "$TOOLS/docs_drift.mjs" --staged --only leak --only visibility || status=1
 
 [ "$status" -eq 0 ] || echo "
 pre-commit: refusing. Nothing was changed. Fix the above, re-stage, and commit again."

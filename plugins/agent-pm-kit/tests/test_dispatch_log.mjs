@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/platform/claude-transcript.ts";
-import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
+import { answerOf, cancelRows, consultBy, consultRows, legacyNodes, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
 import { isBillingError } from "../lib/platform/index.ts";
 import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 
@@ -96,12 +96,6 @@ function project(h, { corpus = true } = {}) {
 // The one fake of both tools the hook runs through uv (node stands in): docs_graph `around <id>`; docs_state `context <ids>`, where an id with `stale` in it names no id'd section (did-you-mean S1).
 function fakeGraphRunner(h, p) {
   fs.writeFileSync(path.join(p.proj, "run"), `const args = process.argv.slice(2);\nif (args.includes("context")) {\n  const rest = args.slice(args.indexOf("context") + 1);\n  for (let i = 0; i < rest.length; i++) {\n    if (rest[i] === "--work") { const w = rest[++i]; if (w?.includes("missing")) console.log("work " + w + ": names no id'd section or request"); continue; }\n    if (rest[i].includes("stale")) console.log(rest[i] + ": names no id'd section or request; did you mean plan/x.md#S1");\n  }\n  process.exit(0);\n}\nconst node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
-  h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
-}
-// The hook's uv calls with their answers fixed, so no call races its bound under load: docs_drift prints `legacy`; the intake checks (docs_graph around, docs_state context) answer as fakeGraphRunner does; every other call (the ledger row's route_log) goes to the real uv.
-const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
-function legacyRunner(h, p, legacy) {
-  fs.writeFileSync(path.join(p.proj, "run"), `const { spawnSync } = require("child_process");\nconst args = process.argv.slice(2);\nconst script = args.find((a) => a.endsWith(".py")) ?? "";\nif (script.endsWith("docs_drift.py")) process.stdout.write(${JSON.stringify(legacy)});\nelse if (script.endsWith("docs_graph.py")) console.log("node " + args.at(-1) + " section L1-2");\nelse if (script.endsWith("docs_state.py") && args.includes("context")) process.exit(0);\nelse process.exitCode = spawnSync("uv", ["run", ...args], { stdio: "inherit" }).status ?? 1;\n`);
   h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
 }
 const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });
@@ -211,11 +205,7 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   const base = payload("payload-post-tool-agent-background-1.json");
   const input = { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: t\nNodes: plan/x.md#S1 plan/x.md#S2\n\nbody" } };
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a # this checkout\r\nmigration: Incremental\r\n");
-  // The real legacy run, unbounded here: the hook's 7 s bound (LEGACY_TIMEOUT_MS) is load-dependent, so the hook reads this answer from legacyRunner. The bound itself stays in the product.
-  const real = spawnSync("uv", ["run", "--no-project", "--quiet", DRIFT, "--legacy", "plan/x.md#S1", "plan/x.md#S2"], { cwd: p.proj, encoding: "utf8", timeout: 120_000 });
-  assert.equal(real.status, 0, real.stderr);
-  assert.deepEqual(Object.keys(legacyLines(real.stdout)), ["plan/x.md#S1", "plan/x.md#S2"]);
-  legacyRunner(h, p, real.stdout);
+  fakeGraphRunner(h, p); // the intake check runs through uv; the legacy pass is the real one
   const r = postTool(h, p, input);
   assert.equal(r.rc, 0, r.err);
   const out = JSON.parse(r.out).hookSpecificOutput;
@@ -232,15 +222,20 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
 test("dispatch-log post-tool: the ledger row is written before the legacy pass starts, so a pass that hangs or is killed with the hook cannot lose it", () => withHome((h) => {
   const p = project(h);
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n");
-  // fake uv = node, which runs `<cwd>/run` (argv[1] of `uv run ...`): it records what the ledger holds at that moment, then fails like a killed pass
-  const seen = path.join(h.home, "seen.txt");
-  fs.writeFileSync(path.join(p.proj, "run"), `require("fs").writeFileSync(${JSON.stringify(seen)}, require("fs").existsSync(${JSON.stringify(p.file)}) ? require("fs").readFileSync(${JSON.stringify(p.file)}, "utf8") : ""); process.exit(1);\n`);
-  h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
+  fakeGraphRunner(h, p);
+  // a thread that starts the legacy pass records what the ledger holds at that moment, then fails
+  const seen = path.join(h.home, "seen.txt"), spy = h.write("spy.mjs", `import fs from "node:fs";
+import wt from "node:worker_threads";
+import { syncBuiltinESMExports } from "node:module";
+wt.Worker = class { constructor(_, o) { fs.writeFileSync(${JSON.stringify(seen)}, o.workerData.fn + " " + fs.readFileSync(${JSON.stringify(p.file)}, "utf8")); throw new Error("no thread"); } };
+syncBuiltinESMExports();
+`);
   const base = payload("payload-post-tool-agent-background-1.json");
-  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: t\nNodes: plan/x.md#S1\n\nbody" } });
+  const input = { ...base, cwd: p.proj, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: t\nNodes: plan/x.md#S1\n\nbody" } };
+  const r = h.run(hook("dispatch-log.mjs"), ["post-tool"], { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}` } });
   assert.equal(r.rc, 0, r.err);
   assert.equal(p.ledger().length, 1);
-  assert.match(fs.readFileSync(seen, "utf8"), /"t":"dispatch"/); // the row was on disk when the pass ran
+  assert.match(fs.readFileSync(seen, "utf8"), /^legacyAmong .*"t":"dispatch"/); // the row was on disk when the pass ran
   assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /could not be read/);
 }));
 
@@ -270,13 +265,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   assert.equal(h.run(off, [p.proj]).out.trim(), '""');
 }));
 
-test("dispatch-log legacyLines: one `<node> <reason>` per line; CRLF (Python on Windows) and blank lines tolerated; no line = {}", () => {
-  assert.deepEqual(legacyLines(""), {});
-  assert.deepEqual(legacyLines("\r\n"), {});
-  assert.deepEqual(legacyLines("plan/x.md#S1 no one_line\r\nplan/y.md no kind\r\n"), { "plan/x.md#S1": "no one_line", "plan/y.md": "no kind" });
-});
-
-test("dispatch-log legacyNodes: the real --legacy run of a list with no legacy node -> {} (the tool prints no blank line)", () => withHome((h) => {
+test("dispatch-log legacyNodes: a list with no legacy node -> {}", () => withHome((h) => {
   const p = project(h);
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n");
   const script = h.write("none.mjs", `import { legacyNodes } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};

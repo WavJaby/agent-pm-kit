@@ -95,7 +95,7 @@ async function landedCandidate(g: Graph, item: string, repos: readonly History[]
   if (since === undefined) return " (docs_landed: no date in the item, not searched)";
   let best: Ranked | undefined;
   for (const repo of repos) {
-    const [first] = await repo.rank(since, termsOf(text, splitId(item)[1], repo.branches));
+    const { ranked: [first] } = await repo.rank(since, termsOf(text, splitId(item)[1], repo.branches));
     if (first && (!best || first.score > best.score)) best = first;
   }
   return best ? ` ?landed ${best.commit.sha.slice(0, 7)} ${best.commit.date} ${best.commit.subject} (docs_landed score ${best.score.toFixed(1)}; a candidate, judge it)` : "";

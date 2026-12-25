@@ -108,6 +108,11 @@ cases("docs_drift", {
     const staged = await r.run("docs_drift", "proj", "--only", "leak", "--staged");
     assert.equal(staged.rc, 0, staged.all); // nothing staged
     has(staged.all, "=== leak: 0 ===");
+    await r.git("proj", "add", "docs/tick.md");
+    r.put("proj/docs/tick.md", ref("clean on disk\n"));
+    const gated = await r.run("docs_drift", "proj", "--only", "leak", "--staged"); // judged as staged, not as on disk
+    assert.equal(gated.rc, 1, gated.all);
+    has(gated.all, "=== leak: 1 ===", "tick.md:5: cites private");
   },
 
   "visibility: the private corpus not ignored, a tracked private file, a private kind outside it, the corpus as a gitlink": async (r) => {
@@ -133,6 +138,7 @@ cases("docs_drift", {
       "report/R2.md": "one_line: derived, nothing written",
       "report/R3.md": "kind: unscheduled-finding\none_line: restated",
       "report/R1.md": "kind: plan\none_line: contradicted",
+      "report/R4.md": "kind: plan\none_line: both fields refused\nstatus: done",
       "plan/t/a.md": "kind: run-evidence\none_line: retired kind name",
       "plan/t/b.md": "kind: evidence\none_line: new name\nstatus: stale",
       "plan/t/c.md": "kind: state\none_line: clean working-set kind",
@@ -145,8 +151,8 @@ cases("docs_drift", {
     seed(r, Object.fromEntries(Object.entries(docs).map(([rel, front]) => [`${PRIVATE}/${rel}`, doc(front)])));
     r.put(`${A}/plan/t/README.md`, doc("kind: plan\none_line: working-set README", `# t\n\n${MARKER}`)); // markers, but below a live top dir: writes its own kind
     const out = await drift(r, ["kind", "archive-mirror"]);
-    has(out, "=== kind: 5 ===", ".agent/report/R3.md: kind `unscheduled-finding` restates its path", ".agent/report/R1.md: kind `plan` contradicts its path (`unscheduled-finding`)",
-      ".agent/plan/t/a.md: kind `run-evidence` is not one of", ".agent/plan/t/b.md: status `stale`", ".agent/papers/p/README.md: kind `paper-study` restates",
+    has(out, "=== kind: 7 ===", ".agent/report/R3.md: kind `unscheduled-finding` restates its path", ".agent/report/R1.md: kind `plan` contradicts its path (`unscheduled-finding`)",
+      ".agent/report/R4.md: kind `plan` contradicts", ".agent/report/R4.md: status `done` is not one of", ".agent/plan/t/a.md: kind `run-evidence` is not one of", ".agent/plan/t/b.md: status `stale`", ".agent/papers/p/README.md: kind `paper-study` restates",
       "=== archive-mirror: 1 ===", ".agent/archive/scratch/x.md");
     lacks(out, ...["report/R2.md", "plan/t/c.md", "reference/t/evidence/e.md", "archive/plan/t/old.md", "archive/legacy/scratch/y.md"].map((f) => `.agent/${f}:`), ".agent/plan/t/README.md");
   },
@@ -191,6 +197,23 @@ cases("docs_drift", {
     assert.ok(out.rc === 0 || out.rc === 1, out.all);
     has(out.all, "=== orphan: 1 ===");
     lacks(out.err, "Traceback");
+  },
+
+  "stale-date, paper-source, module-size, module-data, module-path, plan-path: one finding each, a clean neighbour silent; an unknown check is refused": async (r) => {
+    const big = "x".repeat(400);
+    await r.repo("proj", {
+      "pyproject.toml": '[project]\nname = "demo"\n', "src/a/one.py": `one = 1  # ${"y".repeat(150)}\n`, "src/b/two.py": `two = "${"z".repeat(900)}"\n`,
+      [`${PRIVATE}/reference/src/a/README.md`]: doc("one_line: a", `${big}\n`), [`${PRIVATE}/reference/src/b/README.md`]: doc("one_line: b\nmeasured: 2026-12-01", "# b\n"), [`${PRIVATE}/reference/src/gone/README.md`]: doc("one_line: gone", "# g\n"),
+      [`${PRIVATE}/plan/src/a/p.md`]: doc("kind: plan", "Updated: 2026-12-01\n\n- 2026-12-05 later\n"), [`${PRIVATE}/plan/topic/p.md`]: doc("kind: plan", "Updated: 2026-12-05\n\n- 2026-12-01 earlier\n"),
+      [`${PRIVATE}/papers/none/README.md`]: "# n\n", [`${PRIVATE}/papers/said/README.md`]: "no-source: paywalled\n", [`${PRIVATE}/papers/has/README.md`]: "# h\n", [`${PRIVATE}/papers/has/source/main.tex`]: "x\n",
+    }, { commit: true });
+    const out = await drift(r, ["stale-date", "paper-source", "module-size", "module-data", "module-path", "plan-path"]);
+    has(out, ...["stale-date", "paper-source", "module-size", "module-data", "module-path", "plan-path"].map((c) => `=== ${c}: 1 ===`),
+      "docs/.agent/plan/src/a/p.md: header says 2026-12-01, body has 2026-12-05", ".agent/papers/none/README.md: paper-study with no source", "chars of its code `src/a/`",
+      ".agent/reference/src/b/README.md: `measured:` field", ".agent/reference/src/gone/README.md: no code `src/gone/` at HEAD, never deleted", ".agent/plan/topic/p.md: `topic/` is no code path");
+    const unknown = await r.run("docs_drift", "proj", "--only", "nope");
+    assert.notEqual(unknown.rc, 0);
+    has(unknown.err, "unknown check(s): nope; known: stale-date, dangling");
   },
 
   "plan-closed names an archive candidate without asking any worktree for its status": async (r) => {
