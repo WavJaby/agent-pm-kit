@@ -1014,7 +1014,7 @@ def _common_dir(d: str) -> str | None:
     None: missing, unreadable, no gitdir line, or not a dir."""
     dotgit = _child(d, ".git")
     if os.path.isdir(dotgit):
-        return canon_path(os.path.realpath(dotgit))
+        return canon_path(real_path(dotgit))
     try:
         with open(dotgit, encoding="utf-8") as f:
             text = f.read()
@@ -1024,7 +1024,7 @@ def _common_dir(d: str) -> str | None:
     target = gitdir_target(m.group(1), d) if m and m.group(1) else None
     if target is None or not os.path.isdir(target):
         return None
-    target = canon_path(os.path.realpath(target))
+    target = canon_path(real_path(target))
     up = _parent(target)
     return _parent(up) if up is not None and up.rsplit("/", 1)[-1] == "worktrees" else target
 

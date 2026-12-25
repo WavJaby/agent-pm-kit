@@ -25,8 +25,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
 - `docs_state.py show --messages` and `project-state.mjs pending`: `show --clean --session <id>` covers both.
-- `--selftest` of `setup.py`, `personal.py` and `accounts.py`, and the doctor checks `selftest:setup` and `selftest:accounts`; the tests live in the repo. The project-docs selftest covers the docs, graph and state tools only.
+- `--selftest` of `setup.py`, `personal.py` and `accounts.py`, and the doctor checks `selftest:setup` and `selftest:accounts`; the tests live in the repo.
 - Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
+- `project-docs/tools/selftest.py` and its doctor check; the tests live in the repo.
 - `notes.py migrate-store` and the check for dotted-key note digests.
 - The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
@@ -35,6 +36,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
 - `setup.py own-rules scan` names the right rule when two kit rules share a heading.
+- `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
 
 ### Action needed
 - Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.

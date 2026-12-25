@@ -331,7 +331,7 @@ export function gitdirTarget(raw: string, dir: string): string | null {
 // null: .git missing, unreadable, no gitdir line, or the gitdir is not a dir. A submodule's gitdir (.git/modules/x) is its own common dir.
 function commonDir(dir: string): string | null {
   const dotgit = child(dir, ".git");
-  if (isDir(dotgit)) return canonPath(realpathSync.native(dotgit));
+  if (isDir(dotgit)) return canonPath(realPath(dotgit));
   let text;
   try {
     text = readFileSync(dotgit, "utf8");
@@ -341,7 +341,7 @@ function commonDir(dir: string): string | null {
   const m = /^gitdir:[ \t]*(.*?)[ \t\r]*$/m.exec(text);
   let target = m?.[1] ? gitdirTarget(m[1], dir) : null;
   if (target === null || !isDir(target)) return null;
-  target = canonPath(realpathSync.native(target));
+  target = canonPath(realPath(target));
   const up = parentDir(target);
   return up !== null && up.slice(up.lastIndexOf("/") + 1) === "worktrees" ? parentDir(up) : target;
 }
