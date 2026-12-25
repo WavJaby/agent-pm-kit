@@ -3,7 +3,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { ATTACH_BOILERPLATE, T3_HEADER, T3_INJECTED, T3_OTHER_HEADER, citationParts } from "../sticky.ts";
+import { ATTACH_BOILERPLATE, T3_HEADER, T3_INJECTED, T3_OTHER_HEADER, citationParts, stripSenderHeader } from "../sticky.ts";
 import type { CompactState, Completion, HookEvent, ManagerMessage, MessageParts, Notice, Transcript } from "./types.ts";
 
 type TranscriptRecord = Record<string, any>;
@@ -89,13 +89,23 @@ export function distinctCompletions(all: readonly Completion[]): Completion[] {
   return all.filter((c) => { const key = `${c.id} ${c.status} ${c.consult}`; return !seen.has(key) && seen.add(key); });
 }
 
+/** Completion of a native `<task-notification>` text. */
+function notificationCompletion(text: string): Completion[] {
+  const status = NOTIFICATION_STATUS.exec(text)?.[1];
+  return completionOf({ id: NOTIFICATION_ID.exec(text)?.[1], status, error: status === "failed" ? NOTIFICATION_ERROR.exec(text)?.[1]?.trim() : undefined });
+}
+
+/** Completions a submitted prompt carries, before its record is written: a native notification or T3 relays; [] for any other text. A prompt has no origin field, so its opening decides. Shared by every platform. */
+export function promptCompletions(prompt: string): Completion[] {
+  const text = stripSenderHeader(prompt).trim();
+  return text.startsWith("<task-notification>") ? notificationCompletion(text) : distinctCompletions(relayCompletions(text));
+}
+
 /** Worker completions the session received: [{id, status[, consult: true][, error]}] in transcript order, distinct; consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
 export function completions(path: string | null | undefined): Completion[] {
   return distinctCompletions([...inputRecords(path)].flatMap((o) => {
     const text = recordText(o);
-    if ((o.origin ?? o.attachment?.origin)?.kind !== "task-notification") return relayCompletions(text);
-    const status = NOTIFICATION_STATUS.exec(text)?.[1];
-    return completionOf({ id: NOTIFICATION_ID.exec(text)?.[1], status, error: status === "failed" ? NOTIFICATION_ERROR.exec(text)?.[1]?.trim() : undefined });
+    return (o.origin ?? o.attachment?.origin)?.kind === "task-notification" ? notificationCompletion(text) : relayCompletions(text);
   }));
 }
 

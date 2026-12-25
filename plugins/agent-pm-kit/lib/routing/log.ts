@@ -280,10 +280,12 @@ export function hookRow(d: Record<string, any>, state = stateRoot()): Dispatch {
   return dispatchRow(d.t, brief.task, d.kind, cand, { session: d.session, src: "hook", project: typeof d.cwd === "string" ? projectOf(d.cwd) : null, id: d.id, reason: d.reason, model_id: /\d/.test(model) ? model : null });
 }
 
-/** candidate.budget of the dispatch with this id; null = no routing row, or an account the row does not know. */
+/** Candidate of the dispatch with this id; null = no routing row. */
+export const dispatchCandidate = (id: string, state = stateRoot()): Candidate | null => readRows(logFile(state)).findLast((r): r is Dispatch => r.type === "dispatch" && r.id === id)?.candidate ?? null;
+/** Its budget; null = no routing row, or an account the row does not know. */
 export function dispatchBudget(id: string, state = stateRoot()): string | null {
-  const budget = readRows(logFile(state)).findLast((r) => r.type === "dispatch" && r.id === id && r.candidate.budget !== LEGACY) as Dispatch | undefined;
-  return budget?.candidate.budget ?? null;
+  const budget = dispatchCandidate(id, state)?.budget;
+  return budget === undefined || budget === LEGACY ? null : budget;
 }
 
 // ---- state notes
