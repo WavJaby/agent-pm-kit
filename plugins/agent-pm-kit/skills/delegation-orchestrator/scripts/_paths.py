@@ -190,8 +190,8 @@ def codex_on():
 CREATE_NO_WINDOW = 0x08000000  # Windows: a node child of a console-less sampler would open a window
 
 
-# Time bounds of the repo's test runners (selftest.py, tools/ci_local.ts) = slowest time measured alone x this.
-# Loaded / alone measured 2026-12-08 (20 cpus; load = other builds at --jobs 20): whole selftest -j 1 5.6x, one leg 10.8x (185 s / 17 s).
+# Time bounds of the repo's test runners (tests/harness.mjs loadedMs, tools/ci_local.ts) = slowest time measured alone x this.
+# Loaded / alone measured 2026-12-08 (20 cpus; load = other builds at --jobs 20): a whole test suite run serially 5.6x, one test of it 10.8x (185 s / 17 s).
 # 15 = that worst ratio with headroom: a false timeout costs a CI rerun, a late one only minutes.
 TEST_LOAD_FACTOR = 15
 

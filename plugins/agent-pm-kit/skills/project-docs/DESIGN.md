@@ -88,9 +88,9 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 - Hook prescan: both hooks answer a cheap question first (any `@@` in a source file; any annotated file's digest moved). Without it every turn paid the ~1.4 s `uv` start.
 - Git rename detection: `diff --cached -M` pairs a staged move (`R100`; `R095` for a move plus a renamed symbol in a 30-line file). An unstaged move reads as delete plus untracked and pairs with nothing. A 2-line file reads as `A` + `D` because one changed line of two is under git's 50% default: similarity decides, not the rename.
 
-### The selftest
+### Tests
 
-`selftest.py` drives the state tools through their real entry points in a temp directory. Notes (extraction, the store, STALE / LOST / STRANDED, code root, worktrees), every language, the commit gate and the tools that write or check documents have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes.mjs`, `test_languages.mjs`, `test_docs_gate.mjs` (also `tool_inventory` and `paper`), `test_docs_tools.mjs`, `test_docs_drift.mjs`, `test_docs_graph.mjs`. Nothing outside temp directories is touched. Run them all before shipping a change to a tool or the hooks.
+The tools have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes.mjs` (extraction, the store, STALE / LOST / STRANDED, code root, worktrees), `test_languages.mjs`, `test_docs_gate.mjs` (the commit gate, `tool_inventory`, `paper`), `test_docs_tools.mjs` and `test_docs_drift.mjs` (the tools that write or check documents), `test_docs_graph.mjs`, `test_docs_state.mjs`, `test_docs_requests.mjs`. They drive the real entry points in temp homes and touch nothing else. Run them all before shipping a change to a tool or the hooks.
 
 ## Tool docstring: measurements
 

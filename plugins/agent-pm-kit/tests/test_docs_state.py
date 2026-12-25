@@ -138,5 +138,15 @@ class PlanCandidates(unittest.TestCase):
         self.assertTrue(findings[0].startswith(".agent/plan/y.md: candidate"), findings[0])
 
 
+class RealPath(unittest.TestCase):
+    def test_unanswering_share_falls_back_to_the_absolute_path(self):
+        # A WSL share that fails for a moment (WinError 64) ended `show` with a traceback; the code root and a worktree under it must still compare equal.
+        share = os.path.abspath(os.sep + "share")
+        with mock.patch("os.path.realpath", side_effect=OSError(64, "network name")):
+            root = docs_state.code_root(docs_state.ROOT, os.path.join(share, "x", ".."))
+            self.assertEqual(str(root), share)
+            self.assertEqual(docs_state._canon(os.path.join(share, "x", "..")), docs_state._canon(str(root)))
+
+
 if __name__ == "__main__":
     unittest.main()

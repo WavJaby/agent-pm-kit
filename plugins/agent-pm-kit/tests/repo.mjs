@@ -91,7 +91,7 @@ export async function withRepos(fn) {
     fs.appendFileSync(at(`${dir}/${PRIVATE}/.ledger.jsonl`), rows.map((x) => `${JSON.stringify(x)}\n`).join(""));
   };
   const ledger = (dir) => read(`${dir}/${PRIVATE}/.ledger.jsonl`).split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  /** Session s gets a transcript holding one manager message: `rec` accepts the key `${s}.00000001`. */
+  /** A local Claude transcript of session s with one typed manager message, key `<s>.00000001`. */
   const say = (s) => put(`.claude/projects/t/${s}.jsonl`, `${JSON.stringify({ type: "user", uuid: "u", promptId: "00000001-0000", promptSource: "sdk", timestamp: "2026-12-02T00:00:00.000Z", message: { role: "user", content: "x" } })}\n`);
   /** What a session start leaves in the home: the launcher the commit gate calls. */
   const bootstrap = async () => {
