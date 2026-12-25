@@ -3,6 +3,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+/** Entry names of a directory; [] when it cannot be read. */
+export const names = (dir: string): string[] => { try { return fs.readdirSync(dir); } catch { return []; } };
+export const isFile = (file: string): boolean => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+
 /** mtime = epoch s; mtime_ns = exact, as text (past 2^53). */
 export type Source = { file: string; size: number; mtime: number; mtime_ns: string };
 

@@ -31,8 +31,9 @@ export function dispatchedPlatform(platform: PlatformName): DispatchedPlatform |
   return a as DispatchedPlatform;
 }
 
-export function readHookStdin(): string {
-  return readFileSync(0, "utf8");
+/** strict: bytes that are not UTF-8 throw instead of reading as U+FFFD. */
+export function readHookStdin(strict = false): string {
+  return new TextDecoder("utf-8", { fatal: strict, ignoreBOM: !strict }).decode(readFileSync(0));
 }
 
 export function readHookEvent(platform: PlatformName): HookEvent {

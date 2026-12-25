@@ -75,6 +75,43 @@ export interface Transcript {
   compactState(thread: string): CompactState;
 }
 
+/** Prompt size of the last request of a transcript's own thread. window null: the platform records none. */
+export interface ContextReading {
+  readonly session: string;
+  readonly model: string | null;
+  readonly at: string | null;
+  readonly tokens: number;
+  readonly window: number | null;
+  readonly readCostUsd?: number; // next request's cache read, where the price is known
+}
+
+/** Main thread now. tokens null = no usage yet. ended = the last record ends a turn; absent where the platform's reader does not tell. */
+export interface MainThread {
+  readonly tokens: number | null;
+  readonly model: string | null;
+  readonly ended?: boolean;
+}
+
+export type Compaction = readonly [at: string, trigger: string | null, before: number | null, after: number | null];
+
+/** Where a platform keeps its sessions' transcripts on this host, and the context each holds (`context.ts` maps platform -> reader). */
+export interface ContextReader {
+  // usage = what a report misses when there is none, stateUsage = the same in a --state line; modelWidth = column of --active
+  readonly text: { readonly transcript: string; readonly usage: string; readonly stateUsage: string; readonly modelWidth: number };
+  readonly hasWindow: boolean;
+  sessionOf(file: string): string; // full session id a transcript path names
+  transcripts(): Promise<string[]>; // every local session's, native subagents' left out
+  find(session: string): Promise<string | null>; // full session id
+  measure(file: string, agent?: boolean): ContextReading | null; // agent: the file is a native subagent's own; null before the first request with usage
+  main(file: string): MainThread | null;
+  compactions(file: string): Compaction[]; // oldest first; [] where none are read
+  lastCompaction(file: string, agent?: boolean): number | null; // epoch s, of the transcript's own thread
+  // the platform groups transcripts by project: dirs of a cwd, their transcripts, one session's transcript in them
+  readonly projects?: { dirs(cwd: string): string[]; files(dirs: readonly string[]): string[]; file(dirs: readonly string[], session: string): string | null };
+  // native subagents have transcripts of their own: path beside the parent's (may not exist), lookup by agent id
+  readonly agents?: { file(parent: string, agent: string): string; find(agent: string): string | null };
+}
+
 export interface HookEvent {
   readonly platform: PlatformName;
   readonly event: HookEventName | undefined;

@@ -16,7 +16,8 @@ const NOTE_B = "NOTE-B-4417: 3 chosen because 4 overflowed the buffer.";
 const NOTE_C = "NOTE-C-2290: spaced name.";
 import { dispatchedPlatform, platformAdapter } from "../lib/platform/index.ts";
 import { configDir, editHooksAtPostToolUse, eventOf, merge, projectRulesByHook, readEvent, render, replyIsRead, ruleFiles, tools as agyTools, transcriptAt } from "../lib/platform/antigravity.ts";
-import { antigravitySessionKey, cliTranscriptPath, contextTokens, escalationsSince, stripT3Wrapper } from "../lib/platform/antigravity-transcript.ts";
+import { antigravityContext } from "../lib/platform/antigravity-context.ts";
+import { antigravitySessionKey, cliTranscriptPath, escalationsSince, stripT3Wrapper } from "../lib/platform/antigravity-transcript.ts";
 import { MESSAGE_KEY, PM, WORKER, role } from "../lib/sticky.ts";
 
 const CONV_A = "44444444-4444-4444-8444-444444444444";
@@ -297,7 +298,7 @@ test("render and merge emit injectSteps, overwriteResult (original + note), deny
   assert.match(errs[0].msg, /dropped notice/);
 }));
 
-test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, contextTokens, escalationsSince, and compactState", async () => {
+test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, context size, escalationsSince, and compactState", async () => {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "agy-tx-")));
   const write = (rel, data) => {
     const f = path.join(home, rel);
@@ -318,7 +319,7 @@ test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, contex
     assert.match(`${t.sessionKey}.1234abcd`, MESSAGE_KEY);
     assert.equal(t.firstPrompt(), "Please check the plan for slice G1.");
     assert.equal(t.lastAssistantText(), "first reply"); // skips tool-only PLANNER_RESPONSE without content
-    assert.equal(contextTokens(tp), 3800);
+    assert.equal(antigravityContext.measure(tp).tokens, 3800);
 
     assert.deepEqual(await escalationsSince(tp, "2026-12-19T01:00:05.500Z"), ["echo new"]);
     assert.equal(await escalationsSince(path.join(home, "missing.jsonl"), "2026-12-19T01:00:00Z"), null);
@@ -327,7 +328,6 @@ test("antigravity transcript: sessionKey, firstPrompt, lastAssistantText, contex
     const missing = transcriptAt(path.join(home, "missing.jsonl"));
     assert.equal(missing.firstPrompt(), undefined);
     assert.equal(missing.lastAssistantText(), undefined);
-    assert.equal(contextTokens(path.join(home, "missing.jsonl")), null);
     assert.deepEqual(missing.managerMessages(), []);
     assert.deepEqual(missing.automatedNotices(), []);
     assert.equal(missing.promptMessage(undefined, null), undefined);
