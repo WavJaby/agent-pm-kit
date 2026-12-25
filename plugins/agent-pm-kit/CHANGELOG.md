@@ -43,6 +43,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Every step of `setup.mjs` that fails while writing puts all files of that step back, and `links apply` no longer needs the launcher. `memory off --platform codex` leaves a `config.toml` it cannot edit safely unchanged and says so.
 - `quota_fit.mjs`, run with `node`, does the work of `quota_fit.py` without numpy, and the scheduled fit uses it. `--by-hour`, `--tz`, `--variants`, `--lsq`, `--backfill` and `--no-cache` exist only in the Python script.
 - The Codex and Antigravity quota samplers exist as `quota_codex_sample.mjs` and `quota_antigravity_sample.mjs`, run with `node`. The Codex plan is read from Codex itself; a `plan` in `accounts.json` still wins. Codex cost weights are kept under `codex-<plan>`, apart from a Claude plan of the same name.
+- `docs_graph.py` is replaced by `docs_graph.mjs`, run with `node`. The worker intake reads the docs graph inside its own process, in about half the time.
+- The sample job, the Claude quota sampler and the accounts tool run on Node; `accounts.mjs` takes the place of `accounts.py`, and installed schedules keep working. The day after the recorded last day of a subscription, the sampler sets that account to policy `stop`, once.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
@@ -75,6 +77,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
 - If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
 - Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+- `docs_graph around req:<n>` alone lists the code its sections cite.
 
 ## [0.1.38] - 2026-12-25
 
