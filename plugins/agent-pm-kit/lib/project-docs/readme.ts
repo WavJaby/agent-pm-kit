@@ -106,7 +106,7 @@ async function regenerate(root: string, readmes: readonly string[]): Promise<Lis
 
 /** Keeps the listings current after a tool changed docs: every marked README on the parent chain of each docs-relative path in rels (its own directory lists it, each ancestor lists a subdirectory by its README) is regenerated.
  * Pass the old and the new paths of a move. Creates no README. write false: names those that may change (nothing is written yet, so nothing can be rendered). */
-export async function refresh(root: string, rels: readonly string[], { write }: { write: boolean }): Promise<void> {
+export async function refresh(root: string, rels: readonly string[], { write, quiet = false }: { write: boolean; quiet?: boolean }): Promise<void> {
   const docs = docsOf(root), dirs = new Set<string>();
   for (const rel of rels) {
     const parts = rel.replace(/^\/+|\/+$/g, "").split("/").slice(0, -1);
@@ -120,7 +120,7 @@ export async function refresh(root: string, rels: readonly string[], { write }: 
   for (const { readme, text, newline, next } of await regenerate(root, readmes)) {
     if (text === null || next === text) continue;
     writeDoc(readme, next, newline);
-    say(`  docs/${relPosix(readme, docs)}: index regenerated`);
+    if (!quiet) say(`  docs/${relPosix(readme, docs)}: index regenerated`);
   }
 }
 

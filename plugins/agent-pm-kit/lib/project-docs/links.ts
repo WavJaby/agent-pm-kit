@@ -69,13 +69,13 @@ function namedDoc(root: string, name: string): string {
   return realPath(file);
 }
 
-/** label -> the doc's code citations and baseline. A link to a file beside the doc (corpus data, an image) is no code. */
-export function load(root: string, files: readonly string[]): Map<string, Cited> {
-  return new Map(files.map((file) => {
-    const text = textOf(file), beside = inDocs(root, file) !== null;
-    return [label(root, file), { citations: codeCitations(text, (target) => beside && isFile(path.join(path.dirname(file), target))), codeAt: scalar(text, "code_at") || null }];
-  }));
+/** The code citations and baseline of a doc's text. A link to a file beside the doc (corpus data, an image) is no code. */
+export function citedIn(root: string, file: string, text: string): Cited {
+  const beside = inDocs(root, file) !== null;
+  return { citations: codeCitations(text, (target) => beside && isFile(path.join(path.dirname(file), target))), codeAt: scalar(text, "code_at") || null };
 }
+/** label -> citedIn. */
+const load = (root: string, files: readonly string[]): Map<string, Cited> => new Map(files.map((file) => [label(root, file), citedIn(root, file, textOf(file))]));
 
 // --- code side ---
 
