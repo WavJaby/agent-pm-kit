@@ -5,7 +5,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PLUGIN } from "./harness.mjs";
 
-export const RUNTIME = process.env.AGENT_PM_KIT_TEST_RUNTIME || "node";
+const BUN = process.env.AGENT_PM_KIT_TEST_BUN; // path of the bun binary (tools/test_plugin.mjs --runtime bun)
+export const RUNTIME = BUN ? "bun" : "node";
 
 /** Command words that start tool `name` of the plugin at root: `const [cmd, ...pre] = tool("lease")`. Looks in tools/ and each skill's scripts/ and tools/. */
 export function tool(name, root = PLUGIN, { preload } = {}) {
@@ -14,5 +15,5 @@ export function tool(name, root = PLUGIN, { preload } = {}) {
   const files = dirs.map((d) => path.join(d, `${name}.mjs`)).filter((f) => fs.existsSync(f));
   if (files.length !== 1) throw new Error(`tool ${name}: ${files.length ? `in ${files.join(", ")}` : `not found under ${root}`}`);
   const pre = preload ? (RUNTIME === "bun" ? ["--preload", preload] : ["--import", pathToFileURL(preload).href]) : [];
-  return [RUNTIME === "bun" ? "bun" : process.execPath, ...pre, files[0]];
+  return [BUN || process.execPath, ...pre, files[0]];
 }

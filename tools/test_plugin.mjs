@@ -3,7 +3,7 @@
 // --source-only: the source suite without the files the built suite also runs (ci_local.ts, beside a --built run).
 // Whole suites run one at a time per OS user (run_limits.ts); named files start at once.
 // Default: mutating
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -85,9 +85,9 @@ async function main() {
   const env = { ...process.env }; // after limitLoad and takeTurn: both add to it
   if (built) env.AGENT_PM_KIT_TEST_ROOT = ARTIFACT;
   if (runtime === "bun") {
-    env.AGENT_PM_KIT_TEST_RUNTIME = "bun";
+    env.AGENT_PM_KIT_TEST_BUN = execSync("bun -p process.execPath", { encoding: "utf8" }).trim(); // through a shell: npm installs bun.cmd on Windows, which spawn cannot start; the tests start the binary
     env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0"; // keep bun's transpiler cache out of temp test homes
-  } else delete env.AGENT_PM_KIT_TEST_RUNTIME;
+  } else delete env.AGENT_PM_KIT_TEST_BUN;
   const files = positionals.length ? positionals : suites()[runtime === "bun" ? "cli" : built ? "built" : sourceOnly ? "sourceOnly" : "source"];
   const runner = spawn(process.execPath, ["--test", "--test-concurrency", CONCURRENT_FILES, ...files], {
     cwd: ROOT,
