@@ -250,9 +250,14 @@ test("httpGet: bytes, a refusal and a dead host by name", async () => {
   const at = `http://127.0.0.1:${server.address().port}`;
   assert.equal(Buffer.from(await f.httpGet(`${at}/ok`)).toString(), "é");
   await assert.rejects(f.httpGet(`${at}/no`), /\/no: HTTP 503/);
-  await new Promise((r) => server.close(r));
-  await assert.rejects(f.httpGet(`${at}/ok`), (e) => e instanceof b.BenchError && /\/ok: fetch failed \(.*ECONN/.test(e.message));
+  // own port, never connected to: fetch may still hold a pooled socket to `server` -> "other side closed", not a refusal
+  const dead = createServer();
+  await new Promise((r) => dead.listen(0, "127.0.0.1", r));
+  const gone = `http://127.0.0.1:${dead.address().port}`;
+  await new Promise((r) => dead.close(r));
+  await assert.rejects(f.httpGet(`${gone}/ok`), (e) => e instanceof b.BenchError && /\/ok: fetch failed \(.*ECONN/.test(e.message));
   assert.deepEqual(seen, ["agent-pm-kit-bench-fetch", "agent-pm-kit-bench-fetch"]);
+  await new Promise((r) => server.close(r));
 });
 
 // ---- the Python twins
