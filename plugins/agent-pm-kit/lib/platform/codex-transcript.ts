@@ -152,15 +152,15 @@ export function promptMessage(path: string, sinceTs: string | undefined, prompt:
   return managerMessages(path, sinceTs).findLast((m) => m.promptId === prompt.id && m.raw === text);
 }
 
-/** Worker completions the rollout received: T3 relays (`Delegated task ...` UserMessage) as claude-transcript completions, one per (id, status); a relay that does not parse is skipped. */
+/** Worker completions the rollout received: T3 relays (`Delegated task ...` UserMessage) as claude-transcript completions, one per (id, status, consult); a relay that does not parse is skipped. */
 export function completions(path: string): Completion[] {
   const out: Completion[] = [];
   const seen = new Set<string>();
   for (const { text } of userMessages(path)) {
     if (!text.startsWith("Delegated task ")) continue;
     const { id, status, consult } = relayCompletion(text);
-    if (!id || !status || seen.has(`${id} ${status}`)) continue;
-    seen.add(`${id} ${status}`);
+    if (!id || !status || seen.has(`${id} ${status} ${consult}`)) continue;
+    seen.add(`${id} ${status} ${consult}`);
     out.push(consult ? { id, status, consult } : { id, status });
   }
   return out;

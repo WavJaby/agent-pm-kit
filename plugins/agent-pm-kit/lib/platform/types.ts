@@ -52,7 +52,7 @@ export interface Notice {
 }
 
 export interface Completion {
-  readonly id: string;
+  readonly id: string; // agent id, T3 task id, or child thread id: what the notification names
   readonly status: string;
   readonly consult?: true;
 }

@@ -47,18 +47,22 @@ export const recordText = (o: TranscriptRecord): string => contentText(o.type ==
 // Native `<task-notification>`: origin.kind marks it (on the record, or on the attachment when absorbed mid-turn); id = the launching Agent's agentId.
 const NOTIFICATION_ID = /<task-id>([^<]+)<\/task-id>/;
 const NOTIFICATION_STATUS = /<status>([^<]+)<\/status>/;
-// T3 completion relay, first line: `Delegated task <taskId> (<title>) in child thread <childThreadId> [<status>]:`; the report follows. Shape from the recorded relay (P0 Items 3c); title may hold parentheses.
-const RELAY = /^Delegated task (\S+) \(.*\) in child thread \S+ \[([^\]]+)\]:$/;
+// T3 completion relay, first line; the report follows. Two shapes, by T3 version; the title may hold quotes, brackets, parentheses.
+// `Delegated task "<title>" [<status>] in child thread <childThreadId> (…<last 4 of the task id>):` (since 2026-12-21): no whole task id, so the thread is what it names.
+const RELAY = /^Delegated task ".*" \[([^\]]+)\] in child thread (\S+)(?: \([^)]*\))?:$/;
+// `Delegated task <taskId> (<title>) in child thread <childThreadId> [<status>]:` (before)
+const RELAY_BY_TASK = /^Delegated task (\S+) \(.*\) in child thread \S+ \[([^\]]+)\]:$/;
 // A worker's CONSULT: turn end (rules Worker, Consult / raise): the report's first non-empty line; a question, not a finished report.
 const CONSULT_BODY = /^\s*CONSULT:/;
 
-/** A T3 completion relay's {id, status, consult} from its text: the first line `Delegated task <id> (<title>) in child thread <thread> [<status>]:` (undefined id/status when it does not parse); consult = the report is a CONSULT:. Shared with the Codex reader. */
+/** A T3 completion relay's {id, status, consult} from its first line (RELAY, RELAY_BY_TASK; undefined id/status when it does not parse); id = the child thread, or the task id where the line holds it; consult = the report is a CONSULT:. Shared with the Codex and Antigravity readers. */
 export function relayCompletion(text: string): { id?: string; status?: string; consult: boolean } {
-  const [, id, status] = (RELAY.exec((text.split("\n", 1)[0] as string).trimEnd()) ?? []) as Array<string | undefined>;
+  const head = (text.split("\n", 1)[0] as string).trimEnd(), named = RELAY.exec(head), byTask = named ? null : RELAY_BY_TASK.exec(head);
+  const id = named?.[2] ?? byTask?.[1], status = named?.[1] ?? byTask?.[2];
   return { id, status, consult: CONSULT_BODY.test(text.slice(text.indexOf("\n") + 1)) };
 }
 
-/** Worker completions the session received: [{id, status[, consult: true]}] in transcript order, one per (id, status); consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
+/** Worker completions the session received: [{id, status[, consult: true]}] in transcript order, one per (id, status, consult): a thread asks and then finishes under one id; consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
 export function completions(path: string | null | undefined): Completion[] {
   const out = [];
   const seen = new Set();
@@ -73,8 +77,8 @@ export function completions(path: string | null | undefined): Completion[] {
     } else if (text.startsWith("Delegated task ")) {
       ({ id, status, consult } = relayCompletion(text));
     }
-    if (!id || !status || seen.has(`${id} ${status}`)) continue;
-    seen.add(`${id} ${status}`);
+    if (!id || !status || seen.has(`${id} ${status} ${consult}`)) continue;
+    seen.add(`${id} ${status} ${consult}`);
     out.push(consult ? { id, status, consult } : { id, status });
   }
   return out;

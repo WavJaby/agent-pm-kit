@@ -493,10 +493,11 @@ test("codex completions: T3 relay once per (id, status), CONSULT flagged, unpars
     userItem(ID_1, TURN_1, "Delegated task t1 (research) in child thread c1 [completed]:\nreport text", "2026-12-13T11:46:10.000Z"),
     userItem(ID_2, TURN_1, "Delegated task t2 (build) in child thread c2 [failed]:\nCONSULT: which slice first?", "2026-12-13T11:46:20.000Z"),
     userItem(ID_3, TURN_1, "Delegated task t1 (research) in child thread c1 [completed]:\nreport again", "2026-12-13T11:46:30.000Z"),
+    userItem(ID_4, TURN_1, 'Delegated task "build" [completed] in child thread c4 (\u2026ab12):\nreport', "2026-12-13T11:46:35.000Z"),
     userItem(ID_4, TURN_1, "Delegated task broken line", "2026-12-13T11:46:40.000Z"),
   ));
   const t = transcriptAt(rollout);
-  assert.deepEqual(t.completions(), [{ id: "t1", status: "completed" }, { id: "t2", status: "failed", consult: true }]);
+  assert.deepEqual(t.completions(), [{ id: "t1", status: "completed" }, { id: "t2", status: "failed", consult: true }, { id: "c4", status: "completed" }]);
   assert.deepEqual(t.managerMessages(), []);
   assert.deepEqual(t.automatedNotices(), []);
 }));

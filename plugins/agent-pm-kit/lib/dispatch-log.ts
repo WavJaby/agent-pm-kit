@@ -195,8 +195,8 @@ function mcpText(r: any): any {
   return Array.isArray(r) ? r[0]?.text : r?.content?.[0]?.text;
 }
 
-/** The attempt a task id belongs to: a PM answer's fresh task (consult `resumed`) -> the dispatch id it resumes; any other id -> itself. */
-const attemptOf = (ledgerRows: any[], taskId: string): any => ledgerRows.find((r) => r.t === "consult" && r.resumed === taskId)?.id ?? taskId;
+/** The dispatch id a completion or cancel belongs to. id = a PM answer's fresh task (consult `resumed`) -> the dispatch it resumes; a child thread -> the last dispatch on it; any other id -> itself. */
+const attemptOf = (ledgerRows: any[], id: string): any => ledgerRows.find((r) => r.t === "consult" && r.resumed === id)?.id ?? ledgerRows.findLast((r) => r.t === "dispatch" && r.thread === id)?.id ?? id;
 
 /** A PM answer to a worker's question from a consult tool call: {thread, answers, resumed?}; null when the call is no answer. answers = the values (respond: keyed by the question text, the keys are not kept);
  *  resumed = the taskId a send to a finished thread started (an unparsable send result: one hookError, the answer still counts, no resumed). */

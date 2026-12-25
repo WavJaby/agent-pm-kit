@@ -360,7 +360,7 @@ class Bands(unittest.TestCase):
         self.assertIsNone(context_usage.band(900_000, "fable", self.CFG, ext=100))  # bands off for the family: no extension either
 
     def test_land_and_stop_texts_name_the_extension(self):
-        self.assertIn("work in flight needs more room -> extend yourself (`context_usage.py --extend K`), stating the size and reason", self.rule(1))
+        self.assertIn("work in flight needs more room -> extend yourself (`context_usage.mjs --extend K`), stating the size and reason", self.rule(1))
         for text in (context_usage.T3_RULES[1], context_usage.T3_RULES[2]):  # one action each: no ask-the-manager branch left
             self.assertNotIn("ask the manager", text)
             self.assertNotIn("unless the manager extends", text)
