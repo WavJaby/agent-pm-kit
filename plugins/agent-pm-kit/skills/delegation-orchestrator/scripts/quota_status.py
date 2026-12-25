@@ -19,8 +19,9 @@ One line per account of --platform (default claude). Figures come from route.acc
   --json    = one object per account and quota group (--platform's only, else every platform): route_pick.account_row fields + platform, state
     Fields include used5/used7 live estimates, meter5, meter7, err5, err7, k, k_n, r5, r7_24h, now7, target7, clamp7, cap7, at_reset7, full_at7, surplus, bind5,
     reset7 (in force), reset7_provider, bank ({reset_at, n, expires, now, spent} = quota_lib.bank_plan, or null).
+Last line, only when the sample job's last %/$ fit failed and fits.json is no newer: `fits.json ...` with the reason and the repair (route.fits_note; not in --json).
 Exit 1 when no account has a reading.
-Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks), delegation-orchestrator config (route.*); once <state>/routing/fits.json holds a plan fit also the transcripts (<config dir>/projects/**/*.jsonl, Codex rollouts) for the live estimates
+Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks), <state>/cache/quota-sample/fit.log, delegation-orchestrator config (route.*); once <state>/routing/fits.json holds a plan fit also the transcripts (<config dir>/projects/**/*.jsonl, Codex rollouts) for the live estimates
 Writes: the transcript cache <state>/cache/quota-report/cache.bin, updated by that spend load
 Default: mutating
 """
@@ -107,6 +108,8 @@ def main():
     else:
         for r in rows:
             print(line(r))
+        if note := route.failed_fit_note():
+            print(note)
     if not rows and not os.path.exists(q.LOG):  # no sampler has written the log; stderr only (pace reads stdout)
         print(f"no usage log at {q.LOG}: the usage-sample job has not written one; set it up (setup SKILL step 7)", file=sys.stderr)
     return 0 if rows else 1

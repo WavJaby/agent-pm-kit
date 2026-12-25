@@ -161,6 +161,7 @@ async function measure(p, old, runTool) {
     hookError("pace", new Error(`context_usage.py timed out after ${TOOL_TIMEOUT_MS} ms: context band kept as before`));
     Object.assign(s, { ctx: old.ctx ?? "?", band: old.band === void 0 ? "" : old.band });
   }
+  if (quotaText === null) s.fit = old.fit ?? null;
   return s;
 }
 function run(script, args) {
@@ -184,8 +185,9 @@ function summarize(ctxText, quotaText) {
     const age = state.match(/stale (\d+)m/);
     accts[id] = { label: label ?? "", state, closed: state.startsWith("closed"), room: room === "-" ? null : Number(room), stale: age !== null, age: age ? Number(age[1]) : null, used5 };
   }
-  if (noUsage) return { ctx: "-", band: null, accts };
-  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
+  const fit = quotaText.split("\n").find((l) => l.startsWith("fits.json ")) ?? null;
+  if (noUsage) return { ctx: "-", band: null, accts, fit };
+  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts, fit };
 }
 function who(id, x) {
   return x?.label ? `${id} [${x.label}]` : id;
@@ -199,6 +201,7 @@ function line(s) {
     if (x.stale) act.push("quota reading STALE: check the usage-sample task before pacing on it" + overrunNote(s, x));
     if (act.length) items.push(`${who(id, x)} ${x.state}${x.room === null ? "" : ` room ${x.room.toFixed(2)}`}: ${act.join("; ")}`);
   }
+  if (s.fit) items.push(s.fit);
   return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
 }
 function lastOverrun() {
@@ -249,6 +252,7 @@ function diff(old, cur) {
     }
     if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it${overrunNote(cur, x)}`);
   }
+  if (!old.fit && cur.fit) out.push("CHANGE the scheduled %/$ fit failed: see the fits.json line");
   return out;
 }
 function paceBand(sessionId) {
@@ -270,4 +274,4 @@ export {
   resetPromptState,
   paceBand
 };
-//# sourceMappingURL=chunk-WDTPIMMZ.mjs.map
+//# sourceMappingURL=chunk-GDLUXUUD.mjs.map

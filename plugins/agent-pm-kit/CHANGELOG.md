@@ -4,6 +4,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.1.38] - 2026-12-25
+
+### Added
+- When the last scheduled quota fit failed, the `fits.json` line of `route.py rank` names the time and the reason. `quota_status.py` prints the same line, and the pace note shows it to the PM until a fit succeeds. Without the `sample` job nothing new appears.
+
+### Fixed
+- The quota fit that the `sample` job starts every `fit.refresh_h` hours failed with `No module named 'numpy'` when the job's Python lacked numpy, so `fits.json` stopped updating and routing priced work on old weights. The fit now starts through uv, which supplies numpy. Its time limit is 480 s (was 300 s), because the first run may download numpy.
+
+### Action needed
+None.
+
 ## [0.1.37] - 2026-12-25
 
 ### Added
