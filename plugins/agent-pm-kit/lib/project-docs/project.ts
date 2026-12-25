@@ -554,6 +554,9 @@ const settings = (root: string, key: string, value = "\\S+"): string[] => optInL
 /** `module-stem-min: <chars>`: a stem group below it gets no module of its own; the last line wins, 0 = unset. */
 export const moduleStemMin = (root: string): number => Number(settings(root, "module-stem-min", "\\d+").at(-1) ?? 0);
 
+/** `migration-drain: on`: the state names the module to migrate next while an incremental migration runs. As written, lower case; null = no line. */
+export const drainMode = (root: string): string | null => settings(root, "migration-drain")[0]?.toLowerCase() ?? null;
+
 /** Shell glob over a whole path: `*` and `?` cross `/`, `[abc]`, `[!abc]`. */
 function globMatch(glob: string, s: string): boolean {
   const re = glob.replace(/\[(!?)(\][^\]]*|[^\]]+)\]|[^]/g, (c, not: string | undefined, set: string | undefined) =>

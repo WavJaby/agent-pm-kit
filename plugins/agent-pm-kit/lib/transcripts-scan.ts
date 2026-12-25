@@ -11,6 +11,13 @@ export class TranscriptError extends Error {}
 
 const KEY_CHARS = 8; // each half of a message key; a Codex key takes the session id's end, since UUIDv7 ids of one time window share their start
 
+let byKey: Promise<Map<string, string[]>> | null = null;
+/** Session key -> its transcript files on this host. Listed once per process: the three platforms' homes hold thousands. */
+const listed = (): Promise<Map<string, string[]>> => byKey ??= (async () => {
+  const found = await Promise.all(PLATFORM_NAMES.map(async (p) => (await contextReaders[p].transcripts()).map((file) => ({ file, key: platformAdapter(p).transcriptAt(file).sessionKey }))));
+  return new Map([...groupBy(found.flat(), (f) => f.key ?? "")].map(([key, files]) => [key, files.map((f) => f.file)]));
+})();
+
 /** Local transcript files of a message key's session: the own session's file, else every session whose key is the prefix. Callers need exactly one. */
 async function sessionTranscripts(prefix: string): Promise<string[]> {
   const own = ownSession();
@@ -18,8 +25,7 @@ async function sessionTranscripts(prefix: string): Promise<string[]> {
     const file = await contextReaders.claude.find(own) ?? await contextReaders.antigravity.find(own);
     return file ? [realPath(file)] : [];
   }
-  const found = await Promise.all(PLATFORM_NAMES.map(async (p) => (await contextReaders[p].transcripts()).filter((f) => platformAdapter(p).transcriptAt(f).sessionKey === prefix)));
-  return [...new Set(found.flat().map(realPath))]; // linked config dirs name one file twice
+  return [...new Set(((await listed()).get(prefix) ?? []).map(realPath))]; // linked config dirs name one file twice
 }
 
 /** `what` opens the TranscriptError text. */

@@ -24,7 +24,7 @@ const USAGE = `Usage:
   worktree_set prune [--project DIR]                       prune stale entries and landed member branches; list unlocked worktrees and unmerged private branches
   worktree_set repos [--project DIR]                       the private repos`;
 
-type Tree = { path: string; branch: string | null; locked: string | null };
+type Tree = { path: string; head: string | null; branch: string | null; locked: string | null };
 export type Commits = { commits: Record<string, string>; errors: Record<string, string> };
 export type Landed = { landed: Record<string, string>; unchanged: string[] };
 
@@ -95,10 +95,11 @@ function privateDefault(repo: string): string {
 }
 
 // Ignored dirs of main with their own .git dir (a .git file is someone's worktree or submodule), repo-relative posix paths.
+// The listings and their readers are exported: project-docs/git-state.ts finds the same sets through its own git, async and into a WSL checkout.
+export const LIST_NESTED = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"];
+export const nestedIn = (listing: string): string[] => listing.split("\0").filter((e) => e.endsWith("/")).map((e) => e.slice(0, -1));
 function nestedRepos(main: string): string[] {
-  return git(main, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").split("\0")
-    .filter((e) => e.endsWith("/")).map((e) => e.slice(0, -1))
-    .filter((p) => { try { return fs.statSync(path.join(main, p, ".git")).isDirectory(); } catch { return false; } });
+  return nestedIn(git(main, ...LIST_NESTED)).filter((p) => { try { return fs.statSync(path.join(main, p, ".git")).isDirectory(); } catch { return false; } });
 }
 
 const isPrivate = (repo: string): boolean => git(repo, "remote") === "";
@@ -126,14 +127,17 @@ function members(main: string, wt: string): string[] {
   });
 }
 
-function worktrees(repo: string): Tree[] {
-  return git(repo, "worktree", "list", "--porcelain", "-z").split("\0\0").filter(Boolean).map((record) => {
+export const LIST_TREES = ["worktree", "list", "--porcelain", "-z"];
+const worktrees = (repo: string): Tree[] => treesIn(git(repo, ...LIST_TREES));
+/** The worktrees of a listing, the main one first. */
+export function treesIn(listing: string): Tree[] {
+  return listing.split("\0\0").filter(Boolean).map((record) => {
     const fields = record.split("\0");
     const value = (key: string): string | null => {
       const hit = fields.find((f) => f === key || f.startsWith(`${key} `));
       return hit === undefined ? null : hit.slice(key.length + 1);
     };
-    return { path: value("worktree")!, branch: value("branch")?.slice("refs/heads/".length) ?? null, locked: value("locked") };
+    return { path: value("worktree")!, head: value("HEAD"), branch: value("branch")?.slice("refs/heads/".length) ?? null, locked: value("locked") };
   });
 }
 
@@ -218,7 +222,7 @@ export function create(project: string, id: string, from?: string): string {
         if (!start) throw new Error("cannot resolve the default branch (origin/HEAD, main or master)");
         made.push(main); // before the call: a failing post-checkout hook leaves the branch and the worktree
         git(main, "worktree", "add", "-b", id, wt, start);
-        tree = { path: wt, branch: id, locked: null };
+        tree = { head: null, path: wt, branch: id, locked: null };
       } else if (tree.branch !== id) throw new Error(`${wt} is on ${tree.branch ?? "no branch"}, not ${id}`);
       if (tree.locked === null) git(main, "worktree", "lock", "--reason", LOCK_REASON, wt);
       if (fresh) copyIncluded(main, wt);
