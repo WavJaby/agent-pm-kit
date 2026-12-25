@@ -289,7 +289,7 @@ test("end-to-end launch.mjs hook --platform codex: the largest PM start note (ev
   write(path.join("proj", "docs", ".agent", ".project-docs"), "layout: off\n");
   write(path.join("proj", "docs", ".agent", ".ledger.jsonl"), jsonl({ t: "optin", ts: "2026-12-13T10:00:00.000Z" }, ...reqs));
   write(path.join(".codex", "config.toml"), "");
-  const setup = exec("uv", ["run", "--quiet", path.join(PLUGIN, "tools", "setup.py"), "hooks", "--platform", "codex"], { extraEnv: { CODEX_HOME: path.join(home, ".codex") }, cwd: home });
+  const setup = exec(process.execPath, [path.join(PLUGIN, "tools", "setup.mjs"), "hooks", "--platform", "codex"], { extraEnv: { CODEX_HOME: path.join(home, ".codex") }, cwd: home });
   assert.equal(setup.rc, 0, setup.err);
   const groups = JSON.parse(fs.readFileSync(path.join(home, ".codex", "hooks.json"), "utf8")).hooks;
   const limit = groups.UserPromptSubmit[0].hooks[0].additionalContextLimit;

@@ -19,12 +19,12 @@ HOME = os.path.expanduser("~")
 
 
 def state_root():
-    """-> <home>/.agent-pm-kit at call time: tools/schedule.py and tools/setup.py import this; STATE is the import-time copy."""
+    """-> <home>/.agent-pm-kit at call time: tools/schedule.py imports this; STATE is the import-time copy."""
     return os.path.join(os.path.expanduser("~"), "." + NAME)
 
 
 def personal_index():
-    """-> <state>/personal/index/INDEX.md at call time: the personal store's generated index (lib/personal-tool.ts writes it, setup.py codex_override reads it)."""
+    """-> <state>/personal/index/INDEX.md at call time: the personal store's generated index (lib/personal-tool.ts writes it)."""
     return os.path.join(state_root(), "personal", "index", "INDEX.md")
 
 
@@ -71,7 +71,7 @@ ACCOUNTS = os.path.join(STATE, "accounts.json")  # {"accounts": {acct: {plan, po
 REMOTE = os.path.join(STATE, "quota-remote")
 CACHE = os.path.join(STATE, "cache")
 TOOLS = os.path.join(STATE, "tools.json")  # {"claude", "node", "uv": abs path}, stored by tools/schedule.mjs install: launchd / systemd start with a minimal PATH
-OPTIONS = os.path.join(STATE, "options.json")  # {"reply_language"}: written by setup (tools/setup.py language); the one source of every hook and tool
+OPTIONS = os.path.join(STATE, "options.json")  # {"reply_language"}: written by setup (tools/setup.mjs language); the one source of every hook and tool
 BCP47 = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")  # = lib/options.ts BCP47; tests/test_parity.py holds them equal
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".."))  # realpath: link-independent, see route.py
 

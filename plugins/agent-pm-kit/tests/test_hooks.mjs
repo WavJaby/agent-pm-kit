@@ -409,7 +409,7 @@ test("bootstrap: setup nudge once per shipped rule set for the PM, silent once s
   assert.equal(ctx(startPayload(home)), "");
 }));
 
-test("bootstrap: a Codex override behind its inputs -> setup.py sync (detached) regenerates it; one sync cannot touch, or older rules, nudge once (F7)", () => withHome(({ home, state, run, write }) => {
+test("bootstrap: a Codex override behind its inputs -> setup.mjs sync (detached) regenerates it; one sync cannot touch, or older rules, nudge once (F7)", () => withHome(({ home, state, run, write }) => {
   const ctx = () => {
     const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
     assert.equal(r.rc, 0, r.err);
@@ -420,7 +420,7 @@ test("bootstrap: a Codex override behind its inputs -> setup.py sync (detached) 
   const shipped = rulesSha(PLUGIN, offered);
   write(".codex/AGENTS.md", "user rules\n");
   const real = fs.realpathSync.native(path.join(home, ".codex"));
-  const codex = process.platform === "win32" ? real.toLowerCase() : real; // the key setup records (setup.py canon)
+  const codex = process.platform === "win32" ? real.toLowerCase() : real; // the key setup records
   const setupJson = path.join(state, "setup.json");
   const read = () => JSON.parse(fs.readFileSync(setupJson, "utf8"));
   const record = (rules_sha) => write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: offered, offered, installed, platforms: { codex: { version: PLUGIN_VERSION, rules_sha, choice: "import", rules: installed, homes: { [codex]: {} } } } });
@@ -457,7 +457,7 @@ test("bootstrap: a Codex override behind its inputs -> setup.py sync (detached) 
   assert.match(ctx(), /Codex: rules written from an earlier rule set/);
 }));
 
-test("bootstrap: shipped texts changed in an unchanged rule set -> setup.py sync (detached) rewrites the copies but a kept one and records the sha, no nudge; a set change nudges", () => withHome(({ home, state, run, write }) => {
+test("bootstrap: shipped texts changed in an unchanged rule set -> setup.mjs sync (detached) rewrites the copies but a kept one and records the sha, no nudge; a set change nudges", () => withHome(({ home, state, run, write }) => {
   const ctx = () => {
     const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
     assert.equal(r.rc, 0, r.err);

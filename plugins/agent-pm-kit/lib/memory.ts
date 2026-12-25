@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account-core.ts";
 import { writeFileAtomic } from "./lockfile.ts";
-import { codexHomes, projectKey } from "./paths.ts";
+import { codexHomes, nodeRun, pluginTools, projectKey } from "./paths.ts";
 
 const readText = (f: string): string => { try { return fs.readFileSync(f, "utf8").replace(/^﻿/, ""); } catch { return ""; } };
 const readJson = (f: string): any => { try { return JSON.parse(readText(f)); } catch { return null; } };
@@ -68,13 +68,12 @@ export function memoryNotice(state: string, root: string | null | undefined, plu
     const cur = readJson(file) ?? {};
     writeFileAtomic(file, JSON.stringify({ ...cur, projects: { ...cur.projects, [root]: true } }, null, 2) + "\n");
   };
-  const tool = path.join(pluginRoot, "tools", "setup.py");
   const parts = [
     on.length && `Claude Code auto-memory is on (global) in: ${on.join(", ")}.`,
     stored.length && `Claude memory files of this project: ${stored.join(", ")}.`,
     codex.length && `Codex memories are on in: ${codex.join(", ")}.`,
   ].filter(Boolean);
   const text = `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} ` +
-    `Tell the Manager once, in this turn's closing message: the setup step "Project memory" (\`/agent-pm-kit:setup\`; status: \`uv run --no-project --quiet "${tool}" memory status --project "${root}"\`) turns it off per platform and archives the store into docs/.agent, on their yes. Do not act yourself.`;
+    `Tell the Manager once, in this turn's closing message: the setup step "Project memory" (\`/agent-pm-kit:setup\`; status: \`${nodeRun(pluginTools(pluginRoot).setupMjs, `memory status --project "${root}"`)}\`) turns it off per platform and archives the store into docs/.agent, on their yes. Do not act yourself.`;
   return { text, mark };
 }

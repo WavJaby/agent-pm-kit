@@ -13,7 +13,7 @@ Every file change goes through the tool below (backs up first, changes only its 
 Tool, called `T` below:
 
 ```
-uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/setup.py" <mode> [options]
+node "${CLAUDE_PLUGIN_ROOT}/tools/setup.mjs" <mode> [options]
 ```
 
 It acts on this session's config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`); `--config-dir DIR` targets another. `T --help` lists every mode.
@@ -101,7 +101,7 @@ Run `T links plan`. `needed` false (one config dir): skip this step silently. Ot
 2. Ask once whether to share `projects` too (session history and `--resume` across accounts). Default: no.
 3. Run `T links plan --primary DIR`, plus `--share CLAUDE.md,settings.json,plugins,skills,agents,commands,projects` only on a yes to step 2. Show one table: mirror dir, item, status, detail. `differs`: both texts in full (`primary_text`, `mirror_text`) with a proposed keep. Each `excluded` reason as printed.
 4. Ask whether to apply. No: stop; nothing changed.
-5. Yes: run `T links apply --primary DIR` with the same `--share`. Show `backup`, `relink.fixed`, `relink.not_fixed`. Per `not_fixed` line, report the item, its origin and the proposed fix; act only on the user's choice, then rerun apply: `is a real directory` -> move its contents into the primary, or aside; `hard link broken` -> copy the file the user picks over the other; `other` -> show as printed.
+5. Yes: run `T links apply --primary DIR` with the same `--share`. Show `backup`, `relink.fixed`, `relink.not_fixed`. Per `not_fixed` line, report the item, its origin and the proposed fix; act only on the user's choice, then rerun apply: `is a real directory` -> move its contents into the primary, or aside; `hard link broken` -> copy the file the user picks over the other.
 6. Tell the user, short: CLAUDE.md and settings.json are hard links; plugins, skills, agents, commands are directory links (junctions on Windows); login state (`.claude.json`, credentials) is never linked; `T restore <backup>` undoes the step byte-identical; the config-links hook (SessionStart and Stop of every session) repairs each unambiguous hard-link break and leaves the rest for the PM to report (its Stop blocked once per new breakage); missing links and junctions are made by `config-links relink`; a shared `plugins` gives every account the same plugins; a dir on another volume is excluded (hard links need one volume).
 
 ## 7. Scheduled jobs and status line

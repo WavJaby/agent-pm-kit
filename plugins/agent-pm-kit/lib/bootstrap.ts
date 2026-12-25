@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
-// Also: one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex override is stale.
+// Also: one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.mjs sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex override is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Old layouts (lib/legacy-state.ts): checked once per start. One on this host -> no sync and no setup nudge (setup refuses to write over it); a PM start shows the refusal text at every start until it is converted, no decline.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted (the old-layout notice has no mark: owed until converted); one that throws costs that one only, and it comes back next start.
@@ -22,7 +22,6 @@ import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { t3Thread } from "./context-usage.ts";
 import { codexStale, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
-import { toolArgv } from "./run-tool-core.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
@@ -59,17 +58,16 @@ function nudge(state: string, root: string): Notice | null {
   return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
 }
 
-/** Installed rule copies follow this plugin root without a setup rerun: starts `setup.py sync` detached when a copy differs from root's file, a Codex override's inputs changed (the one generated
+/** Installed rule copies follow this plugin root without a setup rerun: starts `setup.mjs sync` detached when a copy differs from root's file, a Codex override's inputs changed (the one generated
  *  copy; the other platforms load by reference), or the set is unchanged and an import record still holds an older rules_sha (a text-only manifest change). Copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM), a hard link breaks on replace.
- *  Detached (no hook waits on Python): this session may load the old texts, the next one the new. A failing sync lands in hook-errors.log via the launcher. -> started. */
+ *  Detached (no hook waits on it): this session may load the old texts, the next one the new. A failing sync lands in hook-errors.log via the launcher. -> started. */
 function syncRules(state: string, root: string): boolean {
   const done = readJson(path.join(state, "setup.json"));
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const imports = [done.choice === "import" ? done.rules_sha : shipped, ...Object.keys(PLATFORM_NAME).map((p) => (done.platforms?.[p]?.choice === "import" ? done.platforms[p].rules_sha : shipped))];
-  const override = Array.isArray(done.installed) && codexStale(state, done).sync.length > 0; // setup.py sync does nothing without "installed"
+  const override = Array.isArray(done.installed) && codexStale(state, done).sync.length > 0; // setup.mjs sync does nothing without "installed"
   if (!override && !staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
-  const [cmd, ...args] = toolArgv(path.join(root, "tools", "setup.py"), ["sync"]);
-  startDetached(cmd!, args);
+  startDetached(process.execPath, [path.join(root, "tools", "setup.mjs"), "sync"]);
   return true;
 }
 
@@ -170,7 +168,7 @@ export function main(platform: PlatformName): void {
     const { cwd } = p;
     const pm = replyIsRead(platform) && role(p) === PM;
     const project = pm ? guarded(() => projectOf(cwd)) : null; // a worker is told nothing: the host's layouts decide its sync
-    const old = guarded(() => owed(project, { state })) ?? []; // a failed check logs; setup.py and personal.mjs run their own
+    const old = guarded(() => owed(project, { state })) ?? []; // a failed check logs; setup.mjs and personal.mjs run their own
     const hostOld = old.some((o) => o.scope === "global");
     if (!hostOld) guarded(() => syncRules(state, root));
     if (pm) {

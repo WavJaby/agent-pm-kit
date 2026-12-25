@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Rule choices the person made at setup (<state>/setup.json): "modules" = the Claude rule set, one set shared by every platform; "platforms".<p>.choice = each other platform's rule import. A hook whose text depends on a choice asks here.
-// tools/setup.py module_on + counted_in decide the same (tests/test_parity.py).
 import fs from "node:fs";
 import path from "node:path";
 import { NAME, stateRoot } from "./paths.ts";
@@ -18,12 +17,12 @@ export function setupRecord(state: string = stateRoot()): unknown {
 
 const isRecord = (r: unknown): r is SetupRecord => r !== null && typeof r === "object" && !Array.isArray(r);
 
-/** modules.json of modDir (default root's rules/): {name: entry}. Unreadable -> throws (setup.py manifest refuses it too). */
+/** modules.json of modDir (default root's rules/): {name: entry}. Unreadable -> throws. */
 export function manifestOf(root: string = PLUGIN_ROOT, modDir: string = path.join(root, "rules")): ModuleManifest {
   return JSON.parse(fs.readFileSync(path.join(modDir, "modules.json"), "utf8")) as ModuleManifest;
 }
 
-/** Whether a record counts module name, choice aside (tools/setup.py counted_in decides the same). rec {} = no record.
+/** Whether a record counts module name, choice aside. rec {} = no record.
  *  A group no member of rec.offered belongs to -> its default member; else rec.modules; no "modules" -> every non-group module. */
 export function counted(name: string, m: ModuleManifest, rec: SetupRecord): boolean {
   const e = (Object.hasOwn(m, name) ? m[name] : {}) as ModuleEntry;

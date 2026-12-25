@@ -221,7 +221,7 @@ def resolve_tools(jobs):
 
 def write_tools(tools):
     f = os.path.join(state_root(), "tools.json")
-    with locked(f):  # read-modify-write: setup.py `antigravity yes` adds "agy" to the same file
+    with locked(f):  # read-modify-write: setup.mjs `antigravity yes` adds "agy" to the same file
         try:
             with open(f, encoding="utf-8") as fh:
                 cur = json.load(fh)
