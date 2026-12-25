@@ -67,7 +67,7 @@ const withRoute = (body) => withHome((h) => {
     config: (o) => h.write(CONFIG, { ...LADDER, ...o }),
     bench: (scores = { [FC]: SCORES }, usd = USD, o) => h.write(`${ST}/routing/benchmarks.local.json`, download(scores, usd, o)),
     fits: (more) => h.write(`${ST}/routing/fits.json`, fits(more)),
-    log: (...rows) => h.write(LOG, jsonl(rows.flat())),
+    log: (...rows) => h.write(LOG, jsonl(rows.flat(Infinity))),
     rows: () => (fs.existsSync(path.join(h.home, LOG)) ? fs.readFileSync(path.join(h.home, LOG), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []),
   };
   return body(r);
@@ -385,4 +385,162 @@ test("refresh: the download is made anew without the sources it did not opt into
   assert.match(got.out, /\nwritten .*benchmarks\.local\.json\n$/);
   assert.deepEqual(asked(), ["datasets-server.huggingface.co", "epoch.ai"]);
   assert.ok(doc.rows.length > 0 && doc.sources.every((s) => s.fetched !== "2026-11-01") && !doc.optional?.length);
+}));
+
+// ---- trials
+
+const TERRA = "gpt-6.1-terra", TRIALS = `${ST}/routing/trials.json`, trialsOf = (h) => JSON.parse(fs.readFileSync(path.join(h.home, TRIALS), "utf8")).models;
+/** A running trial's record, begun a day ago. */
+const running = (o = {}) => ({ answer: "yes", at: nowS() - DAY, started: nowS() - DAY, until: nowS() + 13 * DAY, cap: "max", ...o });
+const refused = (h, why, ...args) => { const r = h.run("trial", ...args); assert.deepEqual([r.rc, r.out], [2, ""]); assert.match(r.err, why); };
+
+test("trial: yes records the start and a temporary cap; later, never and drop only the answer", () => withRoute((h) => {
+  assert.equal(h.ok("trial"), "no trials\n");
+  const t = nowS();
+  assert.equal(h.ok("trial", TERRA, "later"), `trial ${TERRA}: later\n`);
+  h.ok("trial", "gpt-6.2-astra", "never");
+  assert.deepEqual([trialsOf(h)[TERRA].answer, trialsOf(h)["gpt-6.2-astra"].scores, fs.existsSync(path.join(h.home, CONFIG))], ["later", {}, false]);
+  h.ok("trial", TERRA, "yes", "--cap", "low");
+  const r = trialsOf(h)[TERRA], temp = JSON.parse(fs.readFileSync(path.join(h.home, CONFIG), "utf8"))._temp[`route.trust.${TERRA}`];
+  assert.deepEqual([Object.keys(r).sort(), r.answer, r.cap, temp.value, temp.until], [["answer", "at", "cap", "started", "until"], "yes", "low", "low", r.until]);
+  near(r.until, t + 14 * DAY, "until", 60);
+  const [astra, terra] = [`TRIAL gpt-6.2-astra: never; benchmark scores unchanged`, `TRIAL ${TERRA} running: 0/5 passes, 0/2 misses, 0 open; until `], list = h.lines("trial");
+  assert.deepEqual([list.find((l) => l.startsWith(astra)), list.some((l) => l.startsWith(terra)), list.length], [astra, true, 2]);
+  refused(h, /--part needs an ended trial/, TERRA, "yes", "--part", "bounded");
+  refused(h, /trial is running; answer keep or drop first/, TERRA, "yes");
+  refused(h, /no ended trial to keep/, TERRA, "keep");
+  // ended: keep makes the cap permanent, drop takes it back
+  const cap = () => { const c = JSON.parse(fs.readFileSync(path.join(h.home, CONFIG), "utf8")); return [c["route.trust"]?.[TERRA], c._temp?.[`route.trust.${TERRA}`]]; };
+  for (const [answer, want] of [["drop", undefined], ["keep", "low"]]) {
+    fs.rmSync(path.join(h.home, TRIALS)); fs.rmSync(path.join(h.home, CONFIG)); h.log([]);
+    h.ok("trial", TERRA, "yes", "--cap", "low");
+    h.log(times(2, () => attempt(h.project, `${TERRA} low`, "bounded", "fail", -5)));
+    h.ok("trial", TERRA, answer);
+    assert.deepEqual([trialsOf(h)[TERRA].answer, cap()], [answer, [want, undefined]]);
+  }
+}));
+
+test("trial: passes and misses of every project; 5 passes or 2 misses end it", () => withRoute((h) => {
+  const list = (outcomes, o) => { h.write(TRIALS, { models: { [TERRA]: running(o) } }); h.log(outcomes.map(([outcome, kind = "bounded", more = {}, ago = H], i) => attempt(`C:/p${i}`, `${TERRA} low`, kind, outcome, ago, more))); return h.lines("trial")[0]; };
+  const n = (k, v) => times(k, () => [[v]]), run = `TRIAL ${TERRA} running: `, end = `TRIAL ${TERRA} ended: `, ask = ": ask the manager to keep or drop";
+  assert.match(list([...n(4, "done"), ["fail"]]), new RegExp(`^${run}4/5 passes, 1/2 misses, 0 open; until \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d$`));
+  assert.equal(list(n(5, "done")), `${end}5 passes, 0 misses (bounded 5/0)${ask}`);
+  assert.equal(list(n(2, "fail")), `${end}0 passes, 2 misses (bounded 0/2)${ask}`);
+  // a fail without a cause is an old row = the model's; a done without "first" is no first-time pass
+  assert.equal(list([["done"], ["fail"], ["fail", "research", { cause: undefined }], ["fail", "review", { cause: "brief" }], ["fail", "test", { cause: "outside" }], ["abandoned", "design", { cause: undefined }], ["done", "plan", { first: undefined }]]), `${end}1 passes, 2 misses (bounded 1/1, research 0/1)${ask}`);
+  assert.ok(list([[null], [null, "bounded", {}, 2 * DAY], ["fail", "bounded", {}, 2 * DAY]]).startsWith(`${run}0/5 passes, 0/2 misses, 1 open`)); // before the start: not counted
+  assert.equal(list([], { until: nowS() - 60 }), `${end}0 passes, 0 misses (none)${ask}`);
+  // on parts: no miss limit, over when every part is under the bar: 2.7 / 4 = 0.68
+  assert.equal(list([["fail", "research"]], { parts: ["research:low"] }), `${end}0 passes, 1 misses (research:low 0/1)${ask}`);
+}));
+
+test("rank: a running trial's cell when an account can run it, the question of an ended one; TRY leaves the model out", () => withRoute((h) => {
+  h.config();
+  const line = (trial, log = [], ...args) => { h.write(TRIALS, { models: { sonnet: trial } }); h.log(log); return h.lines("rank", "bounded", ...args).filter((l) => l.startsWith("TRIAL")); };
+  const sonnet = (k, outcome) => times(k, () => attempt(h.project, "sonnet low", "bounded", outcome, H)), now = (k) => [`TRIAL sonnet low claude-code: ${k}/5 passes, 0/2 misses; use it for this task`];
+  assert.deepEqual(line(running()), now(0)); // no quota readings, no cost
+  assert.deepEqual(line(running(), [], "--providers", "codex"), []);
+  accounts(h, { a1: {} });
+  assert.deepEqual(line(running(), [...sonnet(2, "done"), ...sonnet(2, null)]), now(2));
+  assert.deepEqual(line(running(), [...sonnet(2, "done"), ...sonnet(3, null)]), []); // five on the way
+  assert.deepEqual(line(running({ parts: ["test"] })), []);
+  accounts(h, { a1: { used5: 100 } });
+  assert.deepEqual(line(running()), []);
+  assert.deepEqual(line(running(), sonnet(2, "fail")), ["TRIAL sonnet ended: 0 passes, 2 misses (bounded 0/2): ask the manager to keep or drop"]);
+
+  // the TRY fixture: sonnet low scores 151 against the pick's 150 at a quarter of its cost
+  accounts(h, { a1: {} }); h.fits();
+  const bench = (score) => h.bench({ [FC]: { ...SCORES, "sonnet low": 40, "fable low": 40 }, [ECI]: { "opus low": 150, "haiku low": 140, "sonnet low": score } }, { "opus low": 4, "opus medium": 6, "sonnet low": 1 });
+  const tries = (trial) => { h.write(TRIALS, { models: { sonnet: trial } }); h.log([]); return h.lines("rank", "bounded").some((l) => l.startsWith("TRY sonnet low ")); };
+  bench(151);
+  assert.deepEqual([running(), running({ until: nowS() - 60 }), { answer: "later", at: nowS() }, { answer: "later", at: nowS() - 2 * DAY }].map(tries), [false, false, false, true]);
+  h.write(TRIALS, { models: {} });
+  h.ok("trial", "sonnet", "never");
+  const never = trialsOf(h).sonnet;
+  assert.equal(tries(never), false);
+  bench(152); // its scores changed since: asked again
+  assert.deepEqual([tries(never), h.lines("trial")], [true, ["TRIAL sonnet: never; benchmark scores changed"]]);
+}));
+
+test("rank: an ended trial, or one on other parts, keeps the model out of the fallback too", () => withRoute((h) => {
+  const trust = { opus: "off", haiku: "off", fable: "off", sonnet: "max" };
+  h.config({ "route.trust": trust, "route.fallback": { bounded: "sonnet low", test: "sonnet low" } });
+  accounts(h, { a1: {} });
+  h.write(TRIALS, { models: { sonnet: running({ until: nowS() - 60 }) } });
+  assert.deepEqual(h.lines("rank", "bounded").filter((l) => /^(PICK|TRY|TRIAL)/.test(l)), ["PICK none (bounded): no open account", "TRIAL sonnet ended: 0 passes, 0 misses (none): ask the manager to keep or drop"]);
+  h.write(TRIALS, { models: { sonnet: running({ parts: ["test:medium"] }) } });
+  assert.deepEqual(h.lines("rank", "test").filter((l) => /^(PICK|TRY|TRIAL)/.test(l)), ["PICK none (test): no open account", "TRIAL sonnet medium claude-code: 0/5 passes, 0 misses; use it for this task"]);
+}));
+
+test("trial continued on parts: only they count and open; a part under the bar closes", () => withRoute((h) => {
+  codexList(h, ".codex", [{ slug: TERRA }]);
+  // trust set by hand for a while, as a whole map: only the changed model is a trial, begun at its first dispatch
+  h.write(CONFIG, { "route.trust": { "gpt-6.2-sol": "high" }, _temp: { "route.trust": { value: { [TERRA]: "max", "gpt-6.2-sol": "high" }, until: nowS() + 600 } } });
+  const rows = [attempt(h.project, "gpt-6.2-sol low", "bounded", "done", H)], add = (kind, outcome, ago, effort = "low") => { rows.push(attempt(`C:/q${rows.length}`, `${TERRA} ${effort}`, kind, outcome, ago)); h.log(...rows); };
+  add("bounded", "done", 1000); add("bounded", "done", 990);
+  for (const ago of [980, 970, 960]) add("research", "fail", ago);
+  const started = rows[1][0].t, list = () => h.lines("trial"), state = (kind, effort) => byCell(h.json("board", kind), kind)[`${TERRA} ${effort}`].state, line = (kind) => h.lines("rank", kind).find((l) => l.startsWith("TRIAL")) ?? null;
+  assert.deepEqual(list(), [`TRIAL ${TERRA} ended: 2 passes, 3 misses (bounded 2/0, research 0/3): ask the manager to keep or drop`]);
+  assert.equal(state("bounded", "low"), "not open: trial ended");
+  refused(h, /trial part under route\.bar already: research:low/, TERRA, "yes", "--part", "research:low"); // 2.7 / 6
+  assert.equal(h.lines("trial", TERRA, "yes", "--part", "bounded", "--part", "research:medium").at(-1), `trial ${TERRA}: yes; continued on bounded, research:medium`);
+  refused(h, /--cap cannot change the effort cap/, TERRA, "yes", "--part", "bounded", "--cap", "high");
+  refused(h, /trial list takes no answer, --cap, or --part/, "--part", "bounded");
+  assert.deepEqual([trialsOf(h)[TERRA].started, trialsOf(h)[TERRA].parts], [started, ["bounded", "research:medium"]]);
+  assert.match(list()[0], /running: 2\/5 passes, 0 misses, 0 open; parts bounded, research:medium; until /);
+  assert.equal(state("research", "low"), "not open: trial on bounded, research:medium only");
+  assert.match(state("research", "medium"), /; trial running on bounded, research:medium 2\/5 passes, 0 misses, 0 open$/);
+  const use = (effort, misses) => `TRIAL ${TERRA} ${effort} codex: 2/5 passes, ${misses} misses; use it for this task`;
+  assert.deepEqual(["bounded", "research", "mechanical"].map(line), [use("low", 0), use("medium", 0), null]);
+  add("research", "fail", 30, "medium"); // 2.7 / 4
+  assert.match(list()[0], /running: 2\/5 passes, 1 misses/);
+  assert.deepEqual([state("research", "medium"), line("research")], ["not open: trial part research:medium closed", null]);
+  add("bounded", "fail", 20); // (2.7 + 2) / 6 = 0.78 at low: the next effort
+  assert.match(list()[0], /running: 2\/5 passes, 2 misses/);
+  assert.equal(line("bounded"), use("medium", 2));
+  for (const ago of [19, 18, 17]) add("bounded", "done", ago);
+  assert.match(list()[0], /ended: 5 passes, 2 misses \(bounded 5\/1, research:medium 0\/1\)/);
+}));
+
+// ---- record, audit, note, the failed fit
+
+test("record closes the project's open attempt, also outside git; audit names what is left", () => withRoute((h) => {
+  h.write("nogit/docs/.agent/x.md", "x");
+  const plain = path.join(h.home, "nogit").replaceAll("\\", "/"), open = (task, project = h.project) => attempt(project, "opus low", "bounded", null, 60, { task }), last = () => h.rows().at(-1);
+  h.log(open("one"), open("two"), open("three", plain));
+  h.ok("record", "one", "--outcome", "done");
+  assert.deepEqual([last().type, last().task, last().outcome, last().first], ["outcome", "one", "done", true]);
+  for (const args of [["--outcome", "fail"], ["--outcome", "done", "--cause", "model"], ["--outcome", "nap"]]) assert.equal(h.run("record", "two", ...args).rc, 2, args.join(" "));
+  assert.equal(h.rows().filter((r) => r.type === "outcome").length, 1);
+  assert.match(h.ok("audit"), /\btwo\b/);
+  h.ok("record", "two", "--outcome", "fail", "--cause", "outside");
+  assert.deepEqual([last().outcome, last().cause], ["fail", "outside"]);
+  const [cmd, ...pre] = tool("route"), r = h.exec(cmd, [...pre, "record", "three", "--outcome", "done"], { extraEnv: h.env, cwd: plain });
+  assert.deepEqual([r.rc, last().task, last().project], [0, "three", plain], r.err);
+  assert.equal(h.ok("audit", "--all").trim(), "no open attempts (all projects)");
+}));
+
+test("note: one path per project and task, a worktree names its main checkout's; --remove refuses a task still open", () => withRoute((h) => {
+  const git = (...a) => assert.equal(spawnSync("git", ["-C", h.repo, "-c", "user.email=t@example.com", "-c", "user.name=t", ...a]).status, 0), wt = path.join(h.home, "wt");
+  git("commit", "-q", "--allow-empty", "-m", "i"); git("worktree", "add", "-q", wt, "-b", "wt");
+  const dir = path.join(h.state, "state-notes", path.resolve(h.repo).replace(/[^A-Za-z0-9]/g, "-")), file = (task) => path.join(dir, `${task}.md`), want = `${file("w1").replaceAll("\\", "/")}\n`;
+  assert.deepEqual([h.ok("note", "w1"), h.ok("note", "w1", "--project", wt)], [want, want]);
+  assert.ok(!fs.existsSync(path.join(h.state, "state-notes")));
+  for (const bad of ["a/b", "..", "two words"]) assert.equal(h.run("note", bad).rc, 2, bad);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const task of ["open", "stray"]) fs.writeFileSync(file(task), "x");
+  h.log(attempt(h.project, "opus low", "bounded", null, 60, { task: "open" }));
+  const r = h.run("note", "--remove", "stray", "open");
+  assert.equal(r.rc, 2);
+  assert.match(r.err, /open attempt or running dispatch of open; nothing deleted/);
+  assert.deepEqual(fs.readdirSync(dir), ["open.md", "stray.md"]);
+  h.ok("note", "--remove", "stray");
+  assert.deepEqual(fs.readdirSync(dir), ["open.md"]);
+}));
+
+test("rank: a failed scheduled fit is named beside the age of fits.json, until a newer one", () => withRoute((h) => {
+  const line = (hours) => { h.fits({ written: nowS() - hours * H }); return h.lines("rank", "bounded").find((l) => l.startsWith("fits.json")) ?? null; };
+  h.write(`${ST}/cache/quota-sample/fit.log`, { t: nowS() - 60, rc: 1, msg: "rc 1; broken" });
+  assert.match(line(160), /^fits\.json written 160 h ago \(older than fit\.refresh_h\); the last scheduled fit failed .*: rc 1; broken: repair: /);
+  assert.equal(line(0), null);
 }));

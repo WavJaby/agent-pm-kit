@@ -255,7 +255,7 @@ export function sessionNotices(now = nowS(), host: Host = HOST): string[] {
 function note(tasks: string[], o: Options): void {
   const root = callerProject(o.project);
   if (root === LEGACY) throw new Refusal("note: --project wants a repo dir");
-  const files = tasks.map((t) => stateNotePath(root, t));
+  const files = tasks.map((t) => { try { return stateNotePath(root, t); } catch (e) { throw new Refusal((e as Error).message); } }); // a task that is no file name
   if (o.remove) {
     const live = liveTasks(root, readRows(logFile())), busy = [...new Set(tasks)].filter((t) => live.has(t)).sort();
     if (busy.length) throw new Refusal(`note --remove: open attempt or running dispatch of ${busy.join(", ")}; nothing deleted`);

@@ -12,8 +12,9 @@ import { withHome } from "./harness.mjs";
 const NOW = Date.UTC(2027, 0, 15, 12) / 1000, DAY = 86400, ROUTING = ".agent-pm-kit/routing";
 /** body(h) with this process's home on a temp dir; h.notices(host), h.agy(ids, days ago), h.bench(date). */
 const withNotices = (body) => withHome((h) => {
-  const vars = { HOME: h.home, USERPROFILE: h.home, CODEX_HOME: path.join(h.home, ".codex") }, old = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  const vars = { XDG_CONFIG_HOME: path.join(h.home, ".config"), HOME: h.home, USERPROFILE: h.home, CODEX_HOME: path.join(h.home, ".codex") }, old = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
   Object.assign(process.env, vars);
+  h.write(".config/systemd/user/agent-pm-kit-weekly.timer", ""); // Linux asks systemd only about a unit that is there
   try {
     return body({
       ...h, notices: (host = never) => sessionNotices(NOW, host), agy: (models, days) => h.write(`${ROUTING}/agy-models.json`, { fetched: NOW - days * DAY, models }),
