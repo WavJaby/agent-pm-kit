@@ -267,7 +267,7 @@ cases("docs_state", {
     r.append("proj", { t: "req", id: "req:1", text: "waits on the first section", msg: "a1b2c3d4.00000001" }, { t: "req", id: "req:2", text: "cited outside any section", msg: "a1b2c3d4.00000001" });
     const sha = (await head(r, "proj")).slice(0, 7);
     const owed = async () => lines(await show(r, "proj", "--filter", "owed"));
-    const candidate = `archive? ${N}: docs_move.py --archive ${N}`;
+    const candidate = `archive? ${N}: docs_move.mjs --archive ${N}`;
     const line = `owed req:1: ${P}#S1 landed ${sha}`;
     const landing = await rec(r, "proj", { state: { [`${P}#S2`]: "queued" }, commits: { [`${P}#S1`]: sha } });
     assert.equal(landing.rc, 0, landing.all);

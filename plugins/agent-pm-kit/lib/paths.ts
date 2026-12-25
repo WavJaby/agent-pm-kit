@@ -38,7 +38,7 @@ export function pluginTools(root: string) {
     docsStatePy: at("skills", "project-docs", "tools", "docs_state.py"),
     docsGraphPy: at("skills", "project-docs", "tools", "docs_graph.py"),
     docsDriftPy: at("skills", "project-docs", "tools", "docs_drift.py"),
-    docsMovePy: at("skills", "project-docs", "tools", "docs_move.py"),
+    docsMoveMjs: at("skills", "project-docs", "tools", "docs_move.mjs"),
     contextUsageMjs: at("skills", "delegation-orchestrator", "scripts", "context_usage.mjs"),
     routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
     quotaStatusMjs: at("skills", "delegation-orchestrator", "scripts", "quota_status.mjs"),
