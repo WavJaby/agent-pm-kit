@@ -1,15 +1,7 @@
 {
   "permissions": {
-    "allow": [
-      "Bash(uv run --no-project --quiet *agent-pm-kit*/tools/config.py*)",
-      "Bash(python *agent-pm-kit*/tools/config.py*)"
-    ],
-    "deny": [
-      "Bash(git commit --no-verify *)",
-      "Bash(git commit -n *)",
-      "Bash(git commit --no-gpg-sign *)",
-      "Bash(git push --no-verify *)"
-    ]
+    "allow": ["Bash(node *agent-pm-kit*/tools/config.mjs*)"],
+    "deny": ["Bash(git commit --no-verify *)", "Bash(git commit -n *)", "Bash(git commit --no-gpg-sign *)", "Bash(git push --no-verify *)"]
   },
   "attribution": {
     "commit": "",

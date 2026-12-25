@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../../../plugins/agent-pm-kit/skills/delegation-orchestrator/scripts/context_usage.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../../../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// A session's context size, the PM's pacing band and derived session state.\n// Default: read-only\nimport { main } from \"../../../lib/context-usage.ts\";\n\nprocess.exitCode = await main(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;;;;;;;;;;;;;;AAMA,QAAQ,WAAW,MAAM,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

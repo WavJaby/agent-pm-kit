@@ -1,7 +1,7 @@
 {
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/hooks/project-rules.mjs"],
-  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json SessionStart): the code is lib/project-rules.ts.\nimport { hook } from \"../lib/project-rules.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nhook(platformOf(process.argv));\n"],
-  "mappings": ";;;;;;;;;;;;AAMA,KAAK,WAAW,QAAQ,IAAI,CAAC;",
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry: one handler on its own, for sessions that loaded a hooks.json naming this file. The code is lib/project-rules.ts.\nimport { single } from \"../lib/hook-run.ts\";\n\nawait single(\"project-rules\", process.argv);\n"],
+  "mappings": ";;;;;;;;;;;;;;;AAKA,MAAM,OAAO,iBAAiB,QAAQ,IAAI;",
   "names": []
 }

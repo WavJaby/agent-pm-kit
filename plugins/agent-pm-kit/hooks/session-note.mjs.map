@@ -1,7 +1,7 @@
 {
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/hooks/session-note.mjs"],
-  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json): the code is lib/session-note.ts.\nimport { main } from \"../lib/session-note.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nmain(import.meta.url, platformOf(process.argv));\n"],
-  "mappings": ";;;;;;;;;;;;;;;;;AAMA,KAAK,YAAY,KAAK,WAAW,QAAQ,IAAI,CAAC;",
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry: one handler on its own, for sessions that loaded a hooks.json naming this file. The code is lib/session-note.ts.\nimport { single } from \"../lib/hook-run.ts\";\n\nawait single(\"session-note\", process.argv);\n"],
+  "mappings": ";;;;;;;;;;;;;;;AAKA,MAAM,OAAO,gBAAgB,QAAQ,IAAI;",
   "names": []
 }

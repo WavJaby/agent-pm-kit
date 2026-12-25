@@ -1,7 +1,51 @@
 #!/usr/bin/env node
 import {
+  NODE_MIN
+} from "../../../chunks/chunk-JLRO7XXL.mjs";
+import {
+  owed,
+  projectOf,
+  refuseOld
+} from "../../../chunks/chunk-OXJ5XQT6.mjs";
+import "../../../chunks/chunk-VLGYXELY.mjs";
+import {
+  configCommand,
+  harnessStatus
+} from "../../../chunks/chunk-7P4UKYHM.mjs";
+import {
+  replyLanguageOf
+} from "../../../chunks/chunk-Y7BH2DLB.mjs";
+import {
+  cmdArgv,
+  findExecutable
+} from "../../../chunks/chunk-E4ME4FE5.mjs";
+import {
+  inventory
+} from "../../../chunks/chunk-OGGZ2XM3.mjs";
+import {
+  generate
+} from "../../../chunks/chunk-4XOB36S2.mjs";
+import "../../../chunks/chunk-LO4AW6KX.mjs";
+import "../../../chunks/chunk-TVPWLB7Q.mjs";
+import "../../../chunks/chunk-2RD2VYHF.mjs";
+import "../../../chunks/chunk-7AJ4MZHJ.mjs";
+import "../../../chunks/chunk-BAMRVMWH.mjs";
+import {
+  writeFileAtomic
+} from "../../../chunks/chunk-ENPIDIIG.mjs";
+import {
+  runBounded
+} from "../../../chunks/chunk-GZP7XJ4N.mjs";
+import {
+  configDir2 as configDir
+} from "../../../chunks/chunk-2QVKKKRZ.mjs";
+import "../../../chunks/chunk-6RCMHGIC.mjs";
+import "../../../chunks/chunk-MSMOFQSU.mjs";
+import {
+  PLUGIN_ROOT
+} from "../../../chunks/chunk-5IZVCS4I.mjs";
+import {
   NAME,
-  NODE_MIN,
   antigravityHomes,
   codexHomes,
   docsPaths,
@@ -9,38 +53,8 @@ import {
   home,
   mainCheckout,
   stateRoot
-} from "../../../chunks/chunk-7VRE7NCW.mjs";
-import {
-  configCommand,
-  findExecutable,
-  harnessStatus
-} from "../../../chunks/chunk-7RTIV7CG.mjs";
-import "../../../chunks/chunk-IVBFRSXA.mjs";
-import "../../../chunks/chunk-XR26OA2H.mjs";
-import {
-  inventory
-} from "../../../chunks/chunk-E4OKDTJH.mjs";
-import {
-  generate
-} from "../../../chunks/chunk-R2B6QKOP.mjs";
-import {
-  writeFileAtomic
-} from "../../../chunks/chunk-FABKJUBV.mjs";
-import {
-  pluginRoot
-} from "../../../chunks/chunk-A2FJXY6R.mjs";
-import {
-  runBounded,
-  toolArgv
-} from "../../../chunks/chunk-HV3TXR3Z.mjs";
-import "../../../chunks/chunk-IUBYV7C3.mjs";
-import {
-  replyLanguageOf
-} from "../../../chunks/chunk-IDXVFHG2.mjs";
-import "../../../chunks/chunk-CKPJHG5R.mjs";
-import {
-  configDir
-} from "../../../chunks/chunk-I6JFOMWZ.mjs";
+} from "../../../chunks/chunk-2PWBDHSI.mjs";
+import "../../../chunks/chunk-FLGC65SR.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
 import fs3 from "node:fs";
@@ -51,7 +65,7 @@ import { parseArgs } from "node:util";
 // plugins/agent-pm-kit/lib/redact.ts
 import fs from "node:fs";
 import os from "node:os";
-var esc = (s) => s.replace(/[.*+?^${}()|[\]\\\/-]/g, (c) => c === "-" ? "\\x2d" : "\\" + c);
+var esc = (s) => s.replace(/[.*+?^${}()|[\]\\/-]/g, (c) => c === "-" ? "\\x2d" : "\\" + c);
 var word = "[\\p{L}\\p{N}_]";
 function nameRe(n) {
   return new RegExp(`(?<![\\p{L}\\p{N}_-])${esc(n)}(?![\\p{L}\\p{N}_-])`, "giu");
@@ -67,7 +81,13 @@ function redactor(opts = {}) {
   }
   const subs = /* @__PURE__ */ new Set();
   for (const h of homes) for (const v of [h, h.replace(/\\/g, "/"), h.replace(/\\/g, "\\\\"), h.replace(/\\/g, "/").toLowerCase(), h.toLowerCase()]) if (v.length > 3) subs.add(v);
-  const accounts = new Set([home2.replace(/[\\/]+$/, "").split(/[\\/]/).pop(), env.USERNAME, env.USER].filter((v) => v !== void 0 && v.length >= 3));
+  const accounts = new Set(
+    [
+      home2.replace(/[\\/]+$/, "").split(/[\\/]/).pop(),
+      env.USERNAME,
+      env.USER
+    ].filter((v) => v !== void 0 && v.length >= 3)
+  );
   const hosts = new Set([host, host.split(".")[0] ?? ""].filter((v) => v.length >= 3));
   const alt = [...accounts].sort((a, b) => b.length - a.length).map(esc).join("|");
   const boundary = `(?<!${word})`;
@@ -117,29 +137,28 @@ var CM_NOTE = "hidden notes miss Reads that claude-mem's file-read gate denies; 
 var KG_NOTE = "one design corpus per project: pick kg or project-docs per repo";
 var prereqFix = {
   kind: "report",
-  action: "Install missing prerequisites: uv https://docs.astral.sh/uv/, Node 22+ https://nodejs.org, git https://git-scm.com, Claude Code https://code.claude.com/docs/en/setup",
+  action: "Install missing prerequisites: Node 22+ https://nodejs.org, git https://git-scm.com, Claude Code https://code.claude.com/docs/en/setup",
   owner: "user"
 };
 var validateFix = { kind: "report", action: "/plugin -> agent-pm-kit -> update, then restart Claude Code", owner: "agent-pm-kit" };
 var hookFix = { kind: "report", action: "File the rows with the doctor report.", owner: "agent-pm-kit" };
-var migrationsStaticFix = { kind: "offer", action: `Run migrate.py plan <ID> --project "<cwd>", then migrate.py apply <ID> --project "<cwd>" on the user's yes (apply restores on failure).`, owner: "agent-pm-kit" };
-var rulesClaudeStaticFix = { kind: "offer", action: 'Run setup.py backup --config-dir "<cfg>", then setup.py apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
-var rulesCodexStaticFix = { kind: "offer", action: "Run setup.py backup --platform codex, then setup.py apply --platform codex --choice import.", owner: "agent-pm-kit" };
+var migrationsStaticFix = { kind: "offer", action: "On the user's yes, run the one command `node <plugin root>/tools/migrate.mjs check --project <cwd>` prints; it converts the old layout.", owner: "agent-pm-kit" };
+var rulesClaudeStaticFix = { kind: "offer", action: 'Run setup.mjs backup --config-dir "<cfg>", then setup.mjs apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
+var rulesCodexStaticFix = { kind: "offer", action: "Run setup.mjs backup --platform codex, then setup.mjs apply --platform codex --choice import.", owner: "agent-pm-kit" };
 var CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
 var trustFix = { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" };
-var hooksCodexStaticFix = { kind: "offer", action: `Run setup.py backup --platform codex, then setup.py hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
-var rulesAgyStaticFix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
-var hooksAgyStaticFix = { kind: "offer", action: "Run setup.py hooks --platform antigravity.", owner: "agent-pm-kit" };
+var hooksCodexStaticFix = { kind: "offer", action: `Run setup.mjs backup --platform codex, then setup.mjs hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
+var rulesAgyStaticFix = { kind: "offer", action: "Run setup.mjs backup --platform antigravity, then setup.mjs apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
+var hooksAgyStaticFix = { kind: "offer", action: "Run setup.mjs hooks --platform antigravity.", owner: "agent-pm-kit" };
 var configLinksStaticFix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
-var scheduledJobsStaticFix = { kind: "offer", action: "Run schedule.py install --job <job> on the user's yes.", owner: "agent-pm-kit" };
-var personalStoreStaticFix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
-var harnessesStaticFix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.py set, or install the CLI and sign in.", owner: "agent-pm-kit" };
-var routingOfferStaticFix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
+var scheduledJobsStaticFix = { kind: "offer", action: "Run schedule.mjs install --job <job> on the user's yes.", owner: "agent-pm-kit" };
+var personalStoreStaticFix = { kind: "report", action: "Edit or delete the named entry, then run personal.mjs sync.", owner: "user" };
+var harnessesStaticFix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.mjs set, or install the CLI and sign in.", owner: "agent-pm-kit" };
+var routingOfferStaticFix = { kind: "offer", action: "Run route.mjs offer --refresh (network: agy models).", owner: "agent-pm-kit" };
 var replyLanguageStaticFix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
 var pollHooksStaticFix = { kind: "report", action: "File the report; the sampler's poll should not fire plugin hooks.", owner: "agent-pm-kit" };
 var samplerRowsStaticFix = { kind: "report", action: "Sign in the missing account (CLAUDE_CONFIG_DIR=<dir> claude, then /login), or install the sample scheduled job.", owner: "user" };
 var otherPluginsStaticFix = { kind: "report", action: "Adjust the conflicting plugin's setting or pick one design corpus per repo.", owner: "user" };
-var MIGRATION_REFUSAL_RE = /\bmigration\s+([0-9]+(?:\.[0-9]+)*_[a-z0-9_]+)\b/i;
 var MANUAL_LINK_ACTIONS = {
   "real-dir": "move its contents into the primary or aside, then rerun",
   differs: "keep one copy and copy it over the other, then rerun",
@@ -149,25 +168,10 @@ var MANUAL_LINK_ACTIONS = {
 function q(value) {
   return `"${value}"`;
 }
-function uvCmd(ctx, relScript, args = []) {
+var setupArgv = (root, args) => [process.execPath, path.join(root, "tools", "setup.mjs"), ...args];
+function nodeCmd(ctx, relScript, args = []) {
   const script = ctx?.root ? path.join(ctx.root, relScript) : relScript;
-  return ["uv", "run", "--no-project", "--quiet", q(script), ...args].join(" ");
-}
-function needsUv(run) {
-  return (ctx) => ctx.uv ? run(ctx) : Promise.resolve({ status: "not tested", reason: "uv not found" });
-}
-function migrationsFix(ids, ctx) {
-  const cwd = ctx?.cwd ?? ".";
-  const steps = ids.map((id) => `${uvCmd(ctx, "tools/migrate.py", ["plan", id, "--project", q(cwd)])} (show plan), then ${uvCmd(ctx, "tools/migrate.py", ["apply", id, "--project", q(cwd)])} on the user's yes (apply restores on failure)`);
-  return { kind: "offer", action: steps.join("; "), owner: "agent-pm-kit" };
-}
-function migrationRefusal(out, ctx) {
-  if (out.status === 0) return null;
-  for (const line of lines(out.stderr)) {
-    const match = MIGRATION_REFUSAL_RE.exec(line);
-    if (match) return { status: "warn", reason: line, detail: { migration: match[1] }, fix: migrationsFix([match[1]], ctx) };
-  }
-  return null;
+  return ["node", q(script), ...args].join(" ");
 }
 function parseJson(stdout) {
   try {
@@ -190,18 +194,12 @@ function readJsonFile(file) {
     return null;
   }
 }
-var VERSIONED_TOOLS = ["uv", "claude", "git", "node"];
+var VERSIONED_TOOLS = ["claude", "git", "node"];
 function lastLine(text) {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
 }
 function lines(text) {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-}
-function cmdArgv(exe, args) {
-  if (process.platform !== "win32" || !exe.toLowerCase().endsWith(".cmd")) return [exe, ...args];
-  if ([exe, ...args].some((part) => /["%]/.test(part))) return null;
-  const command = `""${exe}" ${args.map((arg) => `"${arg}"`).join(" ")}"`;
-  return [process.env.ComSpec || "cmd.exe", "/d", "/s", "/c", command];
 }
 async function commandVersion(exe, shim, args, ctx) {
   const file = exe ?? shim;
@@ -216,18 +214,12 @@ ${result.stderr}`);
 }
 async function runPrereq(ctx) {
   const tools = {
-    uv: { exe: ctx.uv, shim: null },
     claude: findExecutable("claude"),
     git: findExecutable("git"),
     node: findExecutable("node")
   };
-  const [uv, claude, git, node] = await Promise.all([
-    commandVersion(tools.uv.exe, tools.uv.shim, ["--version"], ctx),
-    commandVersion(tools.claude.exe, tools.claude.shim, ["--version"], ctx),
-    commandVersion(tools.git.exe, tools.git.shim, ["--version"], ctx),
-    commandVersion(tools.node.exe, tools.node.shim, ["--version"], ctx)
-  ]);
-  const versions = { uv, claude, git, node };
+  const [claude, git, node] = await Promise.all([commandVersion(tools.claude.exe, tools.claude.shim, ["--version"], ctx), commandVersion(tools.git.exe, tools.git.shim, ["--version"], ctx), commandVersion(tools.node.exe, tools.node.shim, ["--version"], ctx)]);
+  const versions = { claude, git, node };
   const missing = VERSIONED_TOOLS.filter((name) => !versions[name].found);
   const warnings = VERSIONED_TOOLS.filter((name) => versions[name].warning).map((name) => `${name}: ${versions[name].warning}`);
   if (claude.shim) warnings.push("claude.cmd shim");
@@ -236,18 +228,6 @@ async function runPrereq(ctx) {
   if (parsedNode) nodeMajor = Number(parsedNode[1]);
   if (node.found && nodeMajor === null) warnings.push("node: version unavailable");
   if (nodeMajor !== null && nodeMajor < NODE_MIN) missing.push("node");
-  let python = "missing";
-  if (ctx.uv) {
-    const found = await runBounded([ctx.uv, "python", "find"], { timeoutMs: VERSION_TIMEOUT_MS, signal: ctx.signal });
-    const executable = found.status === 0 && !found.timedOut ? lines(found.stdout)[0] ?? "" : "";
-    if (executable) {
-      const py = await runBounded([executable, "--version"], { timeoutMs: VERSION_TIMEOUT_MS, signal: ctx.signal });
-      python = lastLine(`${py.stdout}
-${py.stderr}`) || "missing";
-      if (py.timedOut || py.status !== 0 || python === "missing") warnings.push("python: version unavailable");
-    }
-  }
-  if (python === "missing") warnings.push("python not found");
   const osName = `${os2.type()} ${os2.release()} (${os2.machine()})`;
   const versionText = (value) => value.version === "missing" ? "missing" : value.version;
   const detail = {
@@ -255,10 +235,8 @@ ${py.stderr}`) || "missing";
     node: `v${process.versions.node}`,
     nodeProcess: { executable: process.execPath, version: process.versions.node },
     pathNode: versionText(node),
-    uv: versionText(uv),
     claude: `${versionText(claude)}${claude.shim ? " (claude.cmd)" : ""}`,
     git: versionText(git),
-    python: python === "missing" ? "missing" : python.replace(/^Python\s+/i, ""),
     warnings
   };
   if (missing.length) return { status: "fail", reason: `missing: ${[...new Set(missing)].join(", ")}${warnings.length ? `; ${warnings.join("; ")}` : ""}`, detail };
@@ -334,16 +312,13 @@ async function runWorktreeSets(ctx) {
       return [`${root}: ${error instanceof Error ? error.message : String(error)}`];
     }
   }) : [];
-  const hookLogs = (await Promise.all(roots.flatMap((root) => {
-    const file = docsPaths(root).hookLog;
-    return [`${file}.1`, file].map((log) => notesHookErrors(log, ctx.since));
-  }))).flat();
-  const warnings = [
-    unlocked.length && "unlocked outer worktrees",
-    Object.keys(unmerged).length && "unlanded member branches",
-    staleRules.length && "stale project rules outputs",
-    hookLogs.length && "project hook logs with errors"
-  ].filter(Boolean);
+  const hookLogs = (await Promise.all(
+    roots.flatMap((root) => {
+      const file = docsPaths(root).hookLog;
+      return [`${file}.1`, file].map((log) => notesHookErrors(log, ctx.since));
+    })
+  )).flat();
+  const warnings = [unlocked.length && "unlocked outer worktrees", Object.keys(unmerged).length && "unlanded member branches", staleRules.length && "stale project rules outputs", hookLogs.length && "project hook logs with errors"].filter(Boolean);
   return warnings.length ? { status: "warn", reason: warnings.join(", "), detail: { unlocked, unmerged, staleRules, hookLogs } } : { status: "pass", reason: "no worktree set warnings" };
 }
 async function runHookErrors(ctx) {
@@ -381,15 +356,7 @@ async function runHookErrors(ctx) {
   };
 }
 var SHIPPED_SELFTESTS = [
-  { label: "quota_sample", id: "quota-sample", script: "skills/delegation-orchestrator/scripts/quota_sample.py", args: ["--selftest"] },
-  { label: "usage_refresh", id: "usage-refresh", script: "skills/delegation-orchestrator/scripts/usage_refresh.py", args: ["--selftest"] },
-  { label: "accounts", id: "accounts", script: "tools/accounts.py", args: ["--selftest"] },
-  { label: "export_usage", id: "export-usage", script: "skills/delegation-orchestrator/scripts/export_usage.py", args: ["--selftest"] },
-  { label: "setup", id: "setup", script: "tools/setup.py", args: ["--selftest"] },
-  { label: "project-docs", id: "project-docs", script: "skills/project-docs/tools/selftest.py" },
-  { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.py", args: ["--selftest"] },
-  { label: "test_parity", id: "test-parity", script: "tests/test_parity.py" },
-  { label: "test_schedule", id: "test-schedule", script: "tests/test_schedule.py" },
+  { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.mjs", args: ["--selftest"] },
   { label: "node tests", id: "node-tests", nodeTests: true }
 ];
 function selftestCheck(spec) {
@@ -401,7 +368,6 @@ function selftestCheck(spec) {
     symptoms: [],
     fix: SELFTEST_FIX,
     run: async (ctx) => {
-      if (!ctx.uv) return { status: "not tested", reason: "uv not found" };
       let argv;
       if (spec.fakePath) argv = [process.execPath, spec.fakePath];
       else if (spec.nodeTests) {
@@ -413,10 +379,7 @@ function selftestCheck(spec) {
         }
         if (!tests.length) return { status: "not tested", reason: "no shipped tests" };
         argv = [process.execPath, "--test", ...tests];
-      } else {
-        const script = path.join(ctx.root, spec.script);
-        argv = toolArgv(script, spec.args ?? []);
-      }
+      } else argv = [process.execPath, path.join(ctx.root, spec.script), ...spec.args ?? []];
       const result = await runBounded(argv, { cwd: os2.tmpdir(), timeoutMs: SELFTEST_TIMEOUT_MS, signal: ctx.signal });
       const rc = result.timedOut ? "timeout" : result.status ?? "error";
       const outLines = lines(result.stdout);
@@ -438,25 +401,17 @@ ${result.stderr}`.trim().slice(-SELFTEST_TAIL) }
     }
   };
 }
-function classifyMigrations(out, ctx) {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
-  if (out.status !== 0 || out.timedOut) return failOutput(out);
-  const parsed = parseJson(out.stdout);
-  if (!parsed.ok) return parsed.outcome;
-  if (!Array.isArray(parsed.value)) return { status: "fail", reason: `check error: unparseable output: ${out.stdout.replace(/\s+/g, " ").trim().slice(0, UNPARSEABLE_SNIPPET_MAX)}` };
-  const ids = parsed.value.map((row) => row && typeof row === "object" && typeof row.id === "string" ? row.id : "").filter(Boolean);
-  if (!parsed.value.length) return { status: "pass", reason: "no pending migrations", detail: { pending: [] } };
-  const listed = ids.length ? ids : parsed.value.map((_, index) => `#${index + 1}`);
-  return { status: "warn", reason: `pending: ${listed.join(", ")}`, detail: { pending: listed }, fix: migrationsFix(listed, ctx) };
+function classifyMigrations(list, refusal) {
+  const ids = list.map((o) => o.id);
+  if (!ids.length) return { status: "pass", reason: "no old 0.1.x layout", detail: { owed: ids } };
+  return { status: "warn", reason: `old 0.1.x layout: ${ids.join(", ")}`, detail: { owed: ids }, fix: { kind: "offer", action: `On the user's yes, run the command at the end. ${refusal}`, owner: "agent-pm-kit" } };
 }
-var runMigrations = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "migrate.py"), ["list", "--project", ctx.cwd]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
-  return classifyMigrations(result, ctx);
-});
+async function runMigrations(ctx) {
+  const project = projectOf(ctx.cwd);
+  const list = owed(project, { state: ctx.state });
+  return classifyMigrations(list, refuseOld(list, project, { state: ctx.state, root: ctx.root }));
+}
 function classifyRulesClaude(out, setupRecord, ctx) {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -471,7 +426,7 @@ function classifyRulesClaude(out, setupRecord, ctx) {
       status: "warn",
       reason: `your own file ${shadowed[0]} holds a plugin rule name: that plugin rule is not installed`,
       detail: { shadowed: shadowed.slice(0, 10) },
-      fix: { kind: "report", action: `Rename your file(s), or keep them (setup.py apply --keep), then run /agent-pm-kit:setup: ${shadowed.slice(0, 5).join(", ")}`, owner: "user" }
+      fix: { kind: "report", action: `Rename your file(s), or keep them (setup.mjs apply --keep), then run /agent-pm-kit:setup: ${shadowed.slice(0, 5).join(", ")}`, owner: "user" }
     };
   }
   if (setupRecord.choice === "skip") return { status: "pass", reason: "declined in setup", detail: "declined in setup" };
@@ -480,8 +435,10 @@ function classifyRulesClaude(out, setupRecord, ctx) {
   const cfg = ctx?.cfg ?? "";
   if (missingCore.length) {
     const rules = [...new Set(missingCore.map((row) => String(row.rule ?? "unknown")))];
-    const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--config-dir", q(cfg)])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--choice", "import", "--config-dir", q(cfg)])}`;
-    return { status: "warn", reason: "rules link lost", detail: { missing: rules.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
+    const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--config-dir", q(cfg)])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--choice", "import", "--config-dir", q(cfg)])}`;
+    const known = Array.isArray(setupRecord.rules) ? setupRecord.rules : rules, added = rules.filter((r) => !known.includes(r));
+    const reason = added.length === rules.length ? `core rule(s) new since the last setup, not installed: ${added.join(", ")}` : "rules link lost";
+    return { status: "warn", reason, detail: { missing: rules.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   if (foreign.length) {
     const paths = foreign.map((row) => String(row.path ?? row.rule ?? "unknown"));
@@ -495,14 +452,12 @@ function classifyRulesClaude(out, setupRecord, ctx) {
   }
   return { status: "pass", reason: "all core rules imported", detail: { coreRows: rows.filter((row) => !row?.module).length } };
 }
-var runRulesClaude = needsUv(async (ctx) => {
+async function runRulesClaude(ctx) {
   const setupRecord = readJsonFile(path.join(ctx.state, "setup.json"));
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--config-dir", ctx.cfg]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(setupArgv(ctx.root, ["compare", "--config-dir", ctx.cfg]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesClaude(result, setupRecord, ctx);
-});
+}
 function classifyRulesCodex(out, ctx) {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -531,20 +486,26 @@ function classifyRulesCodex(out, ctx) {
     const list = Array.isArray(home2?.older_pm_kit) ? home2.older_pm_kit : [];
     return list.filter((row) => row?.match === "same").map((row) => ({ dir: String(home2.dir ?? "unknown"), section: String(row.section ?? "") }));
   });
-  if (changed.length || absent.length || olderSame.length) {
+  const links = (Array.isArray(data.skills) ? data.skills : []).filter((row) => row?.recorded === true && ["absent", "foreign", "moved"].includes(String(row.status))), linksAt = (...statuses) => links.filter((row) => statuses.includes(String(row.status))).map((row) => String(row.path ?? "unknown")), aside = linksAt("foreign");
+  if (changed.length || absent.length || olderSame.length || links.length) {
     const parts = [];
+    if (linksAt("absent").length) parts.push(`skill link(s) missing: ${linksAt("absent").join(", ")}`);
+    if (linksAt("foreign", "moved").length) parts.push(`skill link(s) not pointing at this plugin's skill: ${linksAt("foreign", "moved").join(", ")}`);
     if (changed.length) parts.push("AGENTS.override.md inputs changed since it was generated");
     if (absent.length) parts.push("AGENTS.override.md absent");
-    if (olderSame.length) parts.push(`older pm-kit section(s) in AGENTS.md: ${olderSame.slice(0, 3).map((row) => row.section).join(", ")}`);
-    const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "codex"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "codex", "--choice", "import"])}`;
-    return { status: "warn", reason: parts.join("; "), detail: { changed, absent, olderSame: olderSame.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
+    if (olderSame.length)
+      parts.push(
+        `older pm-kit section(s) in AGENTS.md: ${olderSame.slice(0, 3).map((row) => row.section).join(", ")}`
+      );
+    const action = `${aside.length ? `Move ${aside.join(", ")} aside (not setup's, never replaced), then ` : ""}${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "codex"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "codex", "--choice", "import"])}`;
+    return { status: "warn", reason: parts.join("; "), detail: { changed, absent, olderSame: olderSame.slice(0, 10), links: links.map((row) => row.path) }, fix: aside.length ? { kind: "report", action, owner: "user" } : { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   return { status: "pass", reason: "Codex rules up to date", detail: { homes: homes.length } };
 }
-var runRulesCodex = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--platform", "codex"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+async function runRulesCodex(ctx) {
+  const result = await runBounded(setupArgv(ctx.root, ["compare", "--platform", "codex"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesCodex(result, ctx);
-});
+}
 var CODEX_EVENT_SNAKE = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PreCompact: "pre_compact", Stop: "stop" };
 function codexTrustedKeys(toml) {
   const unq = (k) => k.startsWith('"') ? JSON.parse(k) : k.slice(1, -1);
@@ -572,7 +533,9 @@ function codexTrustedKeys(toml) {
 }
 var CODEX_MATCHER_EVENTS = /* @__PURE__ */ new Set(["PreToolUse", "PostToolUse", "SessionStart", "PreCompact"]);
 var CODEX_HOOK_HASH = /^sha256:[0-9a-f]{64}$/;
-var sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
+var sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(
+  Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])
+) : v;
 function codexHookHash(event, group, handlerIndex) {
   const snake = CODEX_EVENT_SNAKE[event];
   const h = Array.isArray(group.hooks) ? group.hooks[handlerIndex] : void 0;
@@ -604,10 +567,12 @@ function classifyCodexHooks(recorded, homes) {
       continue;
     }
     const file = path.join(h.home, "hooks.json");
-    const trusted = new Map([...codexTrustedKeys(h.toml)].map(([k, hash]) => {
-      const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/);
-      return [m ? `${fold(m[1])}:${m[2]}` : k, hash];
-    }));
+    const trusted = new Map(
+      [...codexTrustedKeys(h.toml)].map(([k, hash]) => {
+        const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/);
+        return [m ? `${fold(m[1])}:${m[2]}` : k, hash];
+      })
+    );
     const events = h.hooks?.hooks ?? {};
     for (const [ev, group] of Object.entries(own)) {
       const arr = Array.isArray(events[ev]) ? events[ev] : [];
@@ -653,8 +618,6 @@ async function runHooksCodex(ctx) {
   return classifyCodexHooks(platforms?.["codex-hooks"] ?? null, homes);
 }
 function classifyRulesAntigravity(out, ctx) {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -682,9 +645,15 @@ function classifyRulesAntigravity(out, ctx) {
   const absentFiles = files.filter((row) => row?.status === "absent" && row?.own !== true && (expected === null || expected.has(String(row.rule ?? ""))));
   if (absentFiles.length || ownAbsent.length) {
     const parts = [];
-    if (absentFiles.length) parts.push(`absent rule(s): ${absentFiles.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
-    if (ownAbsent.length) parts.push(`own rule(s) without import file: ${ownAbsent.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
-    const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "antigravity"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
+    if (absentFiles.length)
+      parts.push(
+        `absent rule(s): ${absentFiles.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`
+      );
+    if (ownAbsent.length)
+      parts.push(
+        `own rule(s) without import file: ${ownAbsent.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`
+      );
+    const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "antigravity"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
     return {
       status: "warn",
       reason: parts.join("; "),
@@ -694,10 +663,10 @@ function classifyRulesAntigravity(out, ctx) {
   }
   return { status: "pass", reason: "Antigravity rules up to date", detail: { files: files.filter((row) => row?.status === "ours").length } };
 }
-var runRulesAntigravity = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--platform", "antigravity"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+async function runRulesAntigravity(ctx) {
+  const result = await runBounded(setupArgv(ctx.root, ["compare", "--platform", "antigravity"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesAntigravity(result, ctx);
-});
+}
 function classifyAntigravityHooks(recorded, homes) {
   if (!homes.length) return { status: "not tested", reason: "no Antigravity home" };
   const fold = (p) => {
@@ -738,8 +707,6 @@ async function runHooksAntigravity(ctx) {
   return classifyAntigravityHooks(platforms?.["antigravity-hooks"] ?? null, homes);
 }
 function classifyConfigLinks(out, hasManifest, ctx) {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) {
     if (!out.timedOut && (out.status === 2 || /is not a config dir/i.test(out.stderr))) {
       return {
@@ -786,7 +753,7 @@ function classifyConfigLinks(out, hasManifest, ctx) {
   }
   return { status: "warn", reason: parts.join("; "), detail: { unlinked: unlinked.slice(0, 10), excluded: excluded.slice(0, 5) }, fix };
 }
-var runConfigLinks = needsUv(async (ctx) => {
+async function runConfigLinks(ctx) {
   const manifest = readJsonFile(path.join(ctx.state, "config-links.json"));
   const hasManifest = typeof manifest?.primary === "string" && manifest.primary.length > 0;
   const args = ["links", "plan"];
@@ -797,9 +764,9 @@ var runConfigLinks = needsUv(async (ctx) => {
     const share = [...hardlinks, ...junctions];
     if (share.length) args.push("--share", share.join(","));
   }
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), args), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(setupArgv(ctx.root, args), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyConfigLinks(result, hasManifest, ctx);
-});
+}
 function classifyScheduledJobs(out, setupRecord, ctx) {
   if (out.timedOut) return failOutput(out);
   const outLines = lines(out.stdout);
@@ -826,20 +793,18 @@ function classifyScheduledJobs(out, setupRecord, ctx) {
     if (lingerNo) parts.push("timers stop at logout");
     const reason = parts.length ? parts.join("; ") : lastLine(out.stderr) || lastLine(out.stdout) || "scheduled jobs not installed";
     const jobArgs = notInstalled.length ? notInstalled.map((name) => name.replace(/^agent-pm-kit-/, "")) : ["sample"];
-    const action = jobArgs.map((job) => uvCmd(ctx, "tools/schedule.py", ["install", "--job", job])).join("; ");
+    const action = jobArgs.map((job) => nodeCmd(ctx, "tools/schedule.mjs", ["install", "--job", job])).join("; ");
     return { status: "warn", reason, detail: { notInstalled, lingerNo, lines: outLines.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   return failOutput(out);
 }
-var runScheduledJobs = needsUv(async (ctx) => {
-  const script = path.join(ctx.root, "tools", "schedule.py");
-  if (!fs2.existsSync(script)) return { status: "not tested", reason: "schedule.py absent" };
-  const result = await runBounded(toolArgv(script, ["status"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+async function runScheduledJobs(ctx) {
+  const script = path.join(ctx.root, "tools", "schedule.mjs");
+  if (!fs2.existsSync(script)) return { status: "not tested", reason: "schedule.mjs absent" };
+  const result = await runBounded([process.execPath, script, "status"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyScheduledJobs(result, readJsonFile(path.join(ctx.state, "setup.json")), ctx);
-});
+}
 function classifyPersonalStore(out, ctx) {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 && out.status !== 1 || out.timedOut) return failOutput(out);
   const parsed = parseJson(out.stdout);
   if (!parsed.ok) return parsed.outcome;
@@ -855,15 +820,15 @@ function classifyPersonalStore(out, ctx) {
     status: "warn",
     reason,
     detail: { entries, problems: data.problems.slice(0, 10) },
-    fix: { kind: "report", action: `Edit or delete the named entry, then run ${uvCmd(ctx, "tools/personal.py", ["sync"])}`, owner: "user" }
+    fix: { kind: "report", action: `Edit or delete the named entry, then run ${nodeCmd(ctx, "tools/personal.mjs", ["sync"])}`, owner: "user" }
   };
 }
-var runPersonalStore = needsUv(async (ctx) => {
+async function runPersonalStore(ctx) {
   const storeDir = path.join(ctx.state, "personal");
   if (!fs2.existsSync(storeDir)) return { status: "not tested", reason: "no personal store" };
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "personal.py"), ["check"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded([process.execPath, path.join(ctx.root, "tools", "personal.mjs"), "check"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyPersonalStore(result, ctx);
-});
+}
 function classifyHarnesses(rows, ctx) {
   const broken = rows.filter((row) => row.on && row.missing);
   if (broken.length) {
@@ -879,8 +844,6 @@ async function runHarnesses(ctx) {
   return classifyHarnesses(harnessStatus(), ctx);
 }
 function classifyRoutingOffer(out, ctx) {
-  const refusal = migrationRefusal(out, ctx);
-  if (refusal) return refusal;
   if (out.status !== 0 || out.timedOut) {
     return { ...failOutput(out), fix: { kind: "report", action: "File the report with this check's output.", owner: "agent-pm-kit" } };
   }
@@ -891,19 +854,19 @@ function classifyRoutingOffer(out, ctx) {
     status: "warn",
     reason: "no offered models cached",
     detail: { lines: outLines.slice(0, 10) },
-    fix: { kind: "offer", action: uvCmd(ctx, "skills/delegation-orchestrator/scripts/route.py", ["offer", "--refresh"]), owner: "agent-pm-kit" }
+    fix: { kind: "offer", action: nodeCmd(ctx, "skills/delegation-orchestrator/scripts/route.mjs", ["offer", "--refresh"]), owner: "agent-pm-kit" }
   };
 }
-var runRoutingOffer = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.py"), ["offer", "--cached"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+async function runRoutingOffer(ctx) {
+  const result = await runBounded([process.execPath, path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.mjs"), "offer", "--cached"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRoutingOffer(result, ctx);
-});
+}
 function classifyReplyLanguage(saved, tag = "") {
   if (saved === "absent") {
-    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: `Run the setup skill's reply language step (setup.py language <tag>, or "" for none).`, owner: "user" } };
+    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: `Run the setup skill's reply language step (setup.mjs language <tag>, or "" for none).`, owner: "user" } };
   }
   if (saved === "malformed") {
-    return { status: "warn", reason: "reply_language in options.json is not a BCP-47 tag: ignored", detail: {}, fix: { kind: "report", action: "Rerun setup.py language <tag> with a BCP-47 tag (en, zh-TW).", owner: "user" } };
+    return { status: "warn", reason: "reply_language in options.json is not a BCP-47 tag: ignored", detail: {}, fix: { kind: "report", action: "Rerun setup.mjs language <tag> with a BCP-47 tag (en, zh-TW).", owner: "user" } };
   }
   if (saved === "empty") return { status: "pass", reason: "reply language empty: no language hook", detail: {} };
   return { status: "pass", reason: `reply language ${tag}`, detail: {} };
@@ -928,14 +891,13 @@ function countFileLines(file) {
 }
 async function runPollHooks(ctx) {
   if (!ctx.probePoll) return { status: "not tested", reason: "needs --probe-poll: one quota poll of this account, no model call" };
-  if (!ctx.uv) return { status: "not tested", reason: "uv not found" };
   const acctLog = path.join(ctx.state, "session-acct.jsonl");
   const before = countFileLines(acctLog);
   const tmpDir = await fs2.promises.mkdtemp(path.join(os2.tmpdir(), "agent-pm-kit-poll-"));
   let result;
   try {
-    const script = path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "usage_refresh.py");
-    result = await runBounded(toolArgv(script, ["--force", "--log", path.join(tmpDir, "log.jsonl")]), { timeoutMs: POLL_TIMEOUT_MS, signal: ctx.signal });
+    const script = path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "usage_refresh.mjs");
+    result = await runBounded([process.execPath, script, "--force", "--log", path.join(tmpDir, "log.jsonl")], { timeoutMs: POLL_TIMEOUT_MS, signal: ctx.signal });
   } finally {
     await fs2.promises.rm(tmpDir, { recursive: true, force: true });
   }
@@ -977,7 +939,7 @@ function classifySamplerRows(jsonlText, accounts, options = {}) {
   }
   const names = missing.map((entry) => entry.name);
   const prefix = (options.platform ?? process.platform) === "darwin" ? "macOS Keychain: " : "";
-  const fix = options.scheduleWarn ? { kind: "offer", action: uvCmd(options.ctx, "tools/schedule.py", ["install", "--job", "sample"]), owner: "agent-pm-kit" } : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
+  const fix = options.scheduleWarn ? { kind: "offer", action: nodeCmd(options.ctx, "tools/schedule.mjs", ["install", "--job", "sample"]), owner: "agent-pm-kit" } : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
   return {
     status: "warn",
     reason: `${prefix}no sample in 15 min: ${names.join(", ")}`,
@@ -985,7 +947,7 @@ function classifySamplerRows(jsonlText, accounts, options = {}) {
     fix
   };
 }
-var runSamplerRows = needsUv(async (ctx) => {
+async function runSamplerRows(ctx) {
   const logFile = path.join(ctx.state, "usage-log.jsonl");
   let text;
   try {
@@ -994,7 +956,7 @@ var runSamplerRows = needsUv(async (ctx) => {
     if (error.code === "ENOENT") return { status: "not tested", reason: "no samples yet" };
     throw error;
   }
-  const acctsOut = await runBounded(toolArgv(path.join(ctx.root, "tools", "accounts.py"), ["list"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const acctsOut = await runBounded([process.execPath, path.join(ctx.root, "tools", "accounts.mjs"), "list"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   if (acctsOut.timedOut || acctsOut.status !== 0 && acctsOut.status !== 1) return failOutput(acctsOut);
   const accounts = acctsOut.status === 0 ? parseAccountsList(acctsOut.stdout) : [];
   const loggedIn = accounts.filter((entry) => entry.acct && entry.acct !== "-");
@@ -1002,16 +964,16 @@ var runSamplerRows = needsUv(async (ctx) => {
   const hasMissing = loggedIn.some((entry) => !recent.has(entry.acct));
   let scheduleWarn = false;
   if (hasMissing) {
-    const schedScript = path.join(ctx.root, "tools", "schedule.py");
+    const schedScript = path.join(ctx.root, "tools", "schedule.mjs");
     if (fs2.existsSync(schedScript)) {
-      const schedOut = await runBounded(toolArgv(schedScript, ["status"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+      const schedOut = await runBounded([process.execPath, schedScript, "status"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
       if (schedOut.status === 1) {
         scheduleWarn = classifyScheduledJobs(schedOut, readJsonFile(path.join(ctx.state, "setup.json")), ctx).status === "warn";
       }
     }
   }
   return classifySamplerRows(text, accounts, { scheduleWarn, ctx });
-});
+}
 function isDirectoryPath(target) {
   try {
     return fs2.statSync(target).isDirectory();
@@ -1272,10 +1234,7 @@ function checksForRoot(root, fakeSelftests = []) {
       return [];
     }
   })();
-  return [
-    ...CORE_CHECKS,
-    ...SHIPPED_SELFTESTS.filter((spec) => spec.nodeTests ? nodeTestFiles.length > 0 : fs2.existsSync(path.join(root, spec.script))).map(selftestCheck)
-  ];
+  return [...CORE_CHECKS, ...SHIPPED_SELFTESTS.filter((spec) => spec.nodeTests ? nodeTestFiles.length > 0 : fs2.existsSync(path.join(root, spec.script))).map(selftestCheck)];
 }
 function validateRegistry(checks) {
   const ids = /* @__PURE__ */ new Set();
@@ -1461,9 +1420,7 @@ function markdownReport(result) {
     "",
     `- plugin: ${result.version}`,
     `- os: ${String(prereq.os ?? "missing")}`,
-    `- python: ${String(prereq.python ?? "missing")}`,
     `- node: ${String(prereq.node ?? `v${result.host.node}`)}`,
-    `- uv: ${String(prereq.uv ?? "missing")}`,
     `- claude: ${String(prereq.claude ?? "missing")}`,
     `- git: ${String(prereq.git ?? "missing")}`,
     "",
@@ -1566,7 +1523,7 @@ function parseMainArgs(args) {
   if (parsed.positionals.length) throw new UsageError(USAGE);
   return parsed.values;
 }
-async function runDoctor(entryUrl, args) {
+async function runDoctor(args) {
   const values = parseMainArgs(args);
   if (values.help) {
     process.stdout.write(`${USAGE}
@@ -1574,7 +1531,7 @@ async function runDoctor(entryUrl, args) {
     process.exitCode = 0;
     return;
   }
-  const root = pluginRoot(entryUrl);
+  const root = PLUGIN_ROOT;
   const fakes = [...new Set(values["fake-selftest"] ?? [])];
   const checks = checksForRoot(root, fakes);
   try {
@@ -1616,7 +1573,6 @@ async function runDoctor(entryUrl, args) {
     state: stateRoot(),
     cfg: typeof values["config-dir"] === "string" ? path2.resolve(values["config-dir"]) : configDir(),
     cwd: process.cwd(),
-    uv: findExecutable("uv", { toolsJson: true }).exe,
     probePoll: Boolean(values["probe-poll"]),
     since,
     signal: controller.signal
@@ -1642,14 +1598,14 @@ async function runDoctor(entryUrl, args) {
 `);
   process.exitCode = result.counts.fail ? 1 : 0;
 }
-async function runFileReport(entryUrl, args) {
+async function runFileReport(args) {
   const [file, ...rest] = args;
   if (!file) throw new UsageError(USAGE);
   const parsed = parseArgs({ args: rest, options: { repo: { type: "string" } }, allowPositionals: true });
   if (parsed.positionals.length) throw new UsageError(USAGE);
-  await fileReport(pluginRoot(entryUrl), file, parsed.values.repo);
+  await fileReport(PLUGIN_ROOT, file, parsed.values.repo);
 }
-async function main(entryUrl) {
+async function main(argv) {
   process.stdout.on("error", (error) => {
     if (error.code === "EPIPE") process.exitCode = 1;
     else {
@@ -1670,9 +1626,9 @@ async function main(entryUrl) {
     return;
   }
   try {
-    const [command, ...args] = process.argv.slice(2);
-    if (command === "file-report") await runFileReport(entryUrl, args);
-    else await runDoctor(entryUrl, process.argv.slice(2));
+    const [command, ...args] = argv;
+    if (command === "file-report") await runFileReport(args);
+    else await runDoctor(argv);
   } catch (error) {
     if (error instanceof UsageError || error?.code?.startsWith("ERR_PARSE_ARGS")) {
       process.stderr.write(`doctor: ${errorLine(error)}
@@ -1688,5 +1644,5 @@ ${USAGE}
 }
 
 // plugins/agent-pm-kit/skills/doctor/scripts/doctor.mjs
-await main(import.meta.url);
+await main(process.argv.slice(2));
 //# sourceMappingURL=doctor.mjs.map

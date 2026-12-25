@@ -1,50 +1,17 @@
 #!/usr/bin/env node
+import "../chunks/chunk-JLRO7XXL.mjs";
 import {
-  hookError,
-  stateRoot
-} from "../chunks/chunk-7VRE7NCW.mjs";
-import {
-  pluginRoot
-} from "../chunks/chunk-A2FJXY6R.mjs";
-import {
-  NOTE_MAX,
-  audienceRules,
-  fitRules,
-  preSplit
-} from "../chunks/chunk-IUBYV7C3.mjs";
-import {
-  claudeImported,
-  moduleOn,
-  platformImported,
-  setupRecord
-} from "../chunks/chunk-CKPJHG5R.mjs";
-import {
-  WORKER,
-  addContext,
-  platformOf,
-  readHookEvent,
-  role,
-  sticky
-} from "../chunks/chunk-I6JFOMWZ.mjs";
-
-// plugins/agent-pm-kit/lib/role-rules.ts
-function main(entryUrl, platform) {
-  try {
-    const root = pluginRoot(entryUrl);
-    const ev = readHookEvent(platform);
-    const imported = platform === "claude" ? claudeImported() : platformImported(platform);
-    if (imported && !preSplit(setupRecord())) {
-      const r = role(ev);
-      const open = "Your role's rules, part of the global rules:\n\n";
-      const rules = audienceRules(root, stateRoot(), r === WORKER ? "worker" : "pm", (n) => moduleOn(n));
-      const max = NOTE_MAX - sticky("role-rules", r, open).length;
-      addContext({ platform: ev.platform, event: "SessionStart" }, sticky("role-rules", r, open + fitRules(rules, max)));
-    }
-  } catch (e) {
-    hookError("role-rules", e);
-  }
-}
+  single
+} from "../chunks/chunk-URM2EEEP.mjs";
+import "../chunks/chunk-2WRJS57V.mjs";
+import "../chunks/chunk-GZP7XJ4N.mjs";
+import "../chunks/chunk-2QVKKKRZ.mjs";
+import "../chunks/chunk-6RCMHGIC.mjs";
+import "../chunks/chunk-MSMOFQSU.mjs";
+import "../chunks/chunk-5IZVCS4I.mjs";
+import "../chunks/chunk-2PWBDHSI.mjs";
+import "../chunks/chunk-FLGC65SR.mjs";
 
 // plugins/agent-pm-kit/hooks/role-rules.mjs
-main(import.meta.url, platformOf(process.argv));
+await single("role-rules", process.argv);
 //# sourceMappingURL=role-rules.mjs.map

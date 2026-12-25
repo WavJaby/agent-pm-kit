@@ -1,10 +1,24 @@
 #!/usr/bin/env node
+import "../../../chunks/chunk-JLRO7XXL.mjs";
 import {
-  hookError,
-  projectRoot,
-  projectStateRoot,
-  stateRoot
-} from "../../../chunks/chunk-7VRE7NCW.mjs";
+  INTAKE_BODY_MAX,
+  ensureTmpExclude,
+  intakeBlock,
+  seedStateNote
+} from "../../../chunks/chunk-7JGF2L64.mjs";
+import {
+  mirrorStateNote
+} from "../../../chunks/chunk-2HO3XNJD.mjs";
+import {
+  record
+} from "../../../chunks/chunk-QLI7QU5Q.mjs";
+import {
+  workerNote
+} from "../../../chunks/chunk-NAJ7LG5V.mjs";
+import "../../../chunks/chunk-OTSJPZ26.mjs";
+import "../../../chunks/chunk-YYJ3UCJG.mjs";
+import "../../../chunks/chunk-FCFZHJAW.mjs";
+import "../../../chunks/chunk-VU7RNYTH.mjs";
 import {
   HARNESSES,
   HARNESS_TABLE,
@@ -13,62 +27,77 @@ import {
   configCommand,
   harnessStatus,
   isHarnessName
-} from "../../../chunks/chunk-7RTIV7CG.mjs";
-import {
-  workerNote
-} from "../../../chunks/chunk-25K2UUI6.mjs";
-import {
-  mirrorStateNote
-} from "../../../chunks/chunk-Q65WW2XS.mjs";
-import {
-  startDetached
-} from "../../../chunks/chunk-DYIAJA4F.mjs";
-import "../../../chunks/chunk-OTSJPZ26.mjs";
-import {
-  effective
-} from "../../../chunks/chunk-IVBFRSXA.mjs";
-import {
-  candidates
-} from "../../../chunks/chunk-XR26OA2H.mjs";
-import {
-  record
-} from "../../../chunks/chunk-ZG5CVB4I.mjs";
+} from "../../../chunks/chunk-7P4UKYHM.mjs";
+import "../../../chunks/chunk-4YUAJOPR.mjs";
+import "../../../chunks/chunk-ML4HP2ON.mjs";
+import "../../../chunks/chunk-4WNXIOV4.mjs";
+import "../../../chunks/chunk-ZR7IVQEX.mjs";
+import "../../../chunks/chunk-6YIDJLMR.mjs";
+import "../../../chunks/chunk-BTXEOZ35.mjs";
+import "../../../chunks/chunk-HK35D4SH.mjs";
+import "../../../chunks/chunk-EMJHFLCR.mjs";
+import "../../../chunks/chunk-E4ME4FE5.mjs";
 import {
   commit,
   create,
   defaultRef,
   discard,
   heads
-} from "../../../chunks/chunk-E4OKDTJH.mjs";
-import "../../../chunks/chunk-R2B6QKOP.mjs";
+} from "../../../chunks/chunk-OGGZ2XM3.mjs";
+import "../../../chunks/chunk-4XOB36S2.mjs";
+import "../../../chunks/chunk-LO4AW6KX.mjs";
+import "../../../chunks/chunk-TVPWLB7Q.mjs";
+import {
+  startDetached
+} from "../../../chunks/chunk-XAOGPZ3O.mjs";
+import "../../../chunks/chunk-ZS5N47L5.mjs";
+import "../../../chunks/chunk-OYUC2HKI.mjs";
+import "../../../chunks/chunk-XRY3UA22.mjs";
+import "../../../chunks/chunk-2GRO6DOA.mjs";
+import "../../../chunks/chunk-FLJGV3UW.mjs";
+import "../../../chunks/chunk-4VSLUFXF.mjs";
+import "../../../chunks/chunk-QSVOQEIG.mjs";
+import "../../../chunks/chunk-2RD2VYHF.mjs";
+import "../../../chunks/chunk-SYH6ITXW.mjs";
+import {
+  effective
+} from "../../../chunks/chunk-7AJ4MZHJ.mjs";
+import {
+  candidates
+} from "../../../chunks/chunk-BAMRVMWH.mjs";
 import {
   LOCK_WAIT_MS,
+  PROCESS_QUERY_MS,
   acquire,
   alive,
   locked,
+  processStart,
   release,
   writeFileAtomic
-} from "../../../chunks/chunk-FABKJUBV.mjs";
-import {
-  INTAKE_BODY_MAX,
-  ensureTmpExclude,
-  intakeBlock,
-  seedStateNote
-} from "../../../chunks/chunk-7XMLBT6C.mjs";
-import {
-  pluginRoot
-} from "../../../chunks/chunk-A2FJXY6R.mjs";
+} from "../../../chunks/chunk-ENPIDIIG.mjs";
 import {
   killProcessTree
-} from "../../../chunks/chunk-HV3TXR3Z.mjs";
-import "../../../chunks/chunk-IUBYV7C3.mjs";
-import "../../../chunks/chunk-CKPJHG5R.mjs";
+} from "../../../chunks/chunk-GZP7XJ4N.mjs";
 import {
   WORKER,
   ownSession,
-  parseBrief,
   sticky
-} from "../../../chunks/chunk-I6JFOMWZ.mjs";
+} from "../../../chunks/chunk-2QVKKKRZ.mjs";
+import {
+  parseBrief
+} from "../../../chunks/chunk-6RCMHGIC.mjs";
+import {
+  hookError
+} from "../../../chunks/chunk-MSMOFQSU.mjs";
+import {
+  PLUGIN_ROOT
+} from "../../../chunks/chunk-5IZVCS4I.mjs";
+import {
+  projectRoot,
+  projectStateRoot,
+  stateRoot
+} from "../../../chunks/chunk-2PWBDHSI.mjs";
+import "../../../chunks/chunk-FLGC65SR.mjs";
 
 // plugins/agent-pm-kit/lib/worker-run.ts
 import { spawn, spawnSync } from "node:child_process";
@@ -79,7 +108,6 @@ import { parseArgs } from "node:util";
 var POLL_MS = 1e3;
 var STOP_MS = 15e3;
 var START_POLL_MS = 50;
-var PROCESS_QUERY_MS = 2250 * 15;
 var RUN_LOCK_WAIT_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS;
 var START_MS = PROCESS_QUERY_MS + RUN_LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
 var WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
@@ -133,24 +161,6 @@ function owned(pid, started) {
   return now === started;
 }
 var supervised = (run) => run.supervisor_pid !== null ? owned(run.supervisor_pid, run.supervisor_started) : owned(run.launcher_pid, run.launcher_started);
-function processStart(pid) {
-  const opts = { encoding: "utf8", windowsHide: true, timeout: PROCESS_QUERY_MS };
-  if (process.platform === "win32") {
-    const systemRoot = process.env.SystemRoot;
-    if (!systemRoot) return null;
-    const shell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const query = `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToFileTimeUtc()`;
-    const result2 = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query], opts);
-    const started2 = result2.stdout?.trim();
-    return result2.status === 0 && started2 && /^\d+$/.test(started2) ? started2 : null;
-  }
-  const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-    ...opts,
-    env: { ...process.env, LC_ALL: "C", TZ: "UTC0" }
-  });
-  const started = result.stdout?.trim();
-  return result.status === 0 && started && /\d{2}:\d{2}:\d{2}/.test(started) ? started : null;
-}
 function killRecordedChild(run) {
   const pid = run.child_pid;
   if (!pid || !Number.isInteger(pid) || pid < 1 || pid > 2147483647 || !alive(pid)) return null;
@@ -319,17 +329,18 @@ async function finalize(dir, run, termination, lost = false) {
       escalations: observed.escalations,
       denials: observed.denials,
       consult: status === "completed" ? question(readText(reportFile(dir)) ?? "") : null,
+      notice: null,
       started: run.started,
       ended: (/* @__PURE__ */ new Date()).toISOString()
     };
-    writeJson(completion(dir), result);
     const recordId = run.attempt_of ?? run.id;
-    if (!result.consult) try {
-      const notice = status === "cancelled" ? await record("cancel", { id: recordId, cwd: run.project, session: run.dispatch_session }, result.ended) : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status }, result.ended);
-      if (notice) hookError("worker_run record", notice);
-    } catch (e) {
-      hookError("worker_run record", e);
-    }
+    if (!result.consult)
+      try {
+        result.notice = (status === "cancelled" ? await record("cancel", { id: recordId, cwd: run.project, session: run.dispatch_session }, result.ended) : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status, error: outcomeError }, result.ended)) || null;
+      } catch (e) {
+        hookError("worker_run record", e);
+      }
+    writeJson(completion(dir), result);
     return result;
   } finally {
     release(lock);
@@ -342,17 +353,21 @@ async function supervise(dir) {
   let started;
   try {
     const self = selfStart();
-    locked(runLock(dir), () => {
-      if (fs.existsSync(completion(dir))) return;
-      run.supervisor_pid = process.pid;
-      run.supervisor_started = self;
-      if (!fs.existsSync(stopFile(dir))) {
-        started = spawnWorker(dir, run);
-        run.child_pid = started.child.pid ?? null;
-        run.child_started = run.child_pid ? processStart(run.child_pid) : null;
-      }
-      writeJson(manifest(dir), run);
-    }, RUN_LOCK_WAIT_MS);
+    locked(
+      runLock(dir),
+      () => {
+        if (fs.existsSync(completion(dir))) return;
+        run.supervisor_pid = process.pid;
+        run.supervisor_started = self;
+        if (!fs.existsSync(stopFile(dir))) {
+          started = spawnWorker(dir, run);
+          run.child_pid = started.child.pid ?? null;
+          run.child_started = run.child_pid ? processStart(run.child_pid) : null;
+        }
+        writeJson(manifest(dir), run);
+      },
+      RUN_LOCK_WAIT_MS
+    );
     if (started) termination = await started.done;
   } catch (e) {
     if (started?.child.pid) {
@@ -443,11 +458,7 @@ async function start(root, entry, args) {
       run.base = base;
       run.member_bases = members;
     }
-    const text = [
-      ...spec.injectsWorkerNote ? [await workerNote2(root, cwdOf(run), validHarness, brief)] : [],
-      ...spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : [],
-      brief
-    ].filter(Boolean).join("\n\n");
+    const text = [...spec.injectsWorkerNote ? [await workerNote2(root, cwdOf(run), validHarness, brief)] : [], ...spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : [], brief].filter(Boolean).join("\n\n");
     fs.writeFileSync(path.join(dir, "brief.md"), text);
     for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
     const notice = await record("dispatch", {
@@ -620,6 +631,7 @@ function printResult(result) {
   const denialsPart = result.denials?.length ? ` denials=${result.denials.length}` : "";
   console.log(`${result.id} ${result.status} commit=${result.commit?.slice(0, 7) ?? "none"} escalations=${esc}${denialsPart}`);
   if (result.error) console.log(`error: ${result.error}`);
+  if (result.notice) console.log(`notice: ${result.notice}`);
   if (result.commit_error) console.log(`commit_error: ${result.commit_error}`);
   for (const cmd of result.escalations ?? []) console.log(`escalation: ${cmd}`);
   for (const line of result.denials ?? []) console.log(`denial: ${line}`);
@@ -648,18 +660,22 @@ async function stop(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { reason: { type: "string" } } });
   if (positionals.length !== 1) throw new UsageError(USAGE);
   const { dir } = findRun(positionals[0]);
-  const result = locked(runLock(dir), () => {
-    const existing = readJson(completion(dir));
-    if (existing) return existing;
-    const run = readJson(manifest(dir));
-    const file = stopFile(dir);
-    const previous = readJson(file);
-    const stop2 = previous ?? { reason: values.reason ?? null };
-    if (!previous) writeJson(file, stop2);
-    const childError = killRecordedChild(run);
-    if (childError && childError !== stop2.child_error) writeJson(file, { ...stop2, child_error: childError });
-    return null;
-  }, RUN_LOCK_WAIT_MS);
+  const result = locked(
+    runLock(dir),
+    () => {
+      const existing = readJson(completion(dir));
+      if (existing) return existing;
+      const run = readJson(manifest(dir));
+      const file = stopFile(dir);
+      const previous = readJson(file);
+      const stop2 = previous ?? { reason: values.reason ?? null };
+      if (!previous) writeJson(file, stop2);
+      const childError = killRecordedChild(run);
+      if (childError && childError !== stop2.child_error) writeJson(file, { ...stop2, child_error: childError });
+      return null;
+    },
+    RUN_LOCK_WAIT_MS
+  );
   if (result) {
     printResult(result);
     return 0;
@@ -703,18 +719,18 @@ function harnesses(root, args) {
   console.log(`change: ${configCommand(root, Object.keys(HARNESS_TABLE))}`);
   return 0;
 }
-async function main(entryUrl) {
-  const [command, ...args] = process.argv.slice(2);
+async function main(argv) {
+  const [command, ...args] = argv;
   try {
     switch (command) {
       case "start":
-        process.exitCode = await start(pluginRoot(entryUrl), process.argv[1], args);
+        process.exitCode = await start(PLUGIN_ROOT, process.argv[1], args);
         break;
       case "answer":
-        process.exitCode = await resume("answer", pluginRoot(entryUrl), process.argv[1], args);
+        process.exitCode = await resume("answer", PLUGIN_ROOT, process.argv[1], args);
         break;
       case "continue":
-        process.exitCode = await resume("continue", pluginRoot(entryUrl), process.argv[1], args);
+        process.exitCode = await resume("continue", PLUGIN_ROOT, process.argv[1], args);
         break;
       case "wait":
         process.exitCode = await wait(args);
@@ -726,7 +742,7 @@ async function main(entryUrl) {
         process.exitCode = list(args);
         break;
       case "harnesses":
-        process.exitCode = harnesses(pluginRoot(entryUrl), args);
+        process.exitCode = harnesses(PLUGIN_ROOT, args);
         break;
       case "supervise":
         if (args.length !== 1) throw new UsageError(USAGE);
@@ -747,5 +763,5 @@ async function main(entryUrl) {
 }
 
 // plugins/agent-pm-kit/skills/delegation-orchestrator/scripts/worker_run.mjs
-await main(import.meta.url);
+await main(process.argv.slice(2));
 //# sourceMappingURL=worker_run.mjs.map

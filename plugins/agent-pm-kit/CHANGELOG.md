@@ -2,7 +2,74 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-25
+
+The whole plugin now runs on Node.js: no Python and no `uv`. Read "Action needed" before updating.
+
+### Added
+- Setup sorts the sections of your own global instruction files, on every account and platform: one you choose moves to `~/.agent-pm-kit/rules/` and loads everywhere. Nothing moves without your answer, every edited file is backed up first, and a session start says once when there are new or changed sections you have not answered for.
+- Importing the rules for Codex also links the kit skills Codex can use (`delegation-orchestrator`, `design-principles`, `project-docs`) into `~/.agents/skills` and keeps the links on the installed version. Links already there are taken over; anything else under those names is reported and never replaced. Skip and remove take out only the links. The doctor warns when a link is missing or points elsewhere.
+- Setup shows each Claude config dir's auto-compact window beside the PM's context bands.
+- The stored quota weights follow a sudden change of a plan's limits, such as a provider doubling them for a while, usually within a day of normal use. `quota_fit` and `quota_status` name the factor and since when.
+- `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it, and the day after it the sampler sets the account to policy `stop`, once.
+- A worker that fails because the subscription ended, a payment is due or credit ran out puts its account on policy `stop` and tells the PM once, with the command that undoes it (Claude and Codex).
+- The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap), the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
+
+### Changed
+- Every tool runs on Node 22 or newer. Each `<name>.py` is now `<name>.mjs`, run with `node`, with the same commands and output except as listed here. Setup, the doctor and the scheduled jobs no longer look for Python or `uv`. The one exception is the conversion of an old 0.1.x layout (see Action needed).
+- Options take their full names only (`--pol` for `--policy` no longer works).
+- Each hook event starts one Node process instead of up to nine; a Claude Code session start uses three and a subagent start two, because Claude Code limits the text of one process. A part that fails or hangs loses only its own output and leaves one row in the hook error log. Sessions already open keep working; Codex and Antigravity need no new setup.
+- A session start takes about 2 s instead of 5, a context check about 0.3 s instead of 1.0-1.3 s, and the worker intake about half its former time. A prompt no longer waits for `quota_status`; the hook's used % can be up to half a point off that tool's.
+- The quota report takes about 6 s when nothing changed and under 30 s after new readings; the first one after the update refits everything once. Past spend is scaled to a plan's current limits.
+- `quota_report_check.mjs` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log.
+- The sample job cleans the quota cache once a day: parses of deleted transcripts, fits unused for 30 days, and the old `cache.bin`.
+- The quota lines of the session start show each account's state, policy, room and early reset, and the Antigravity groups. `quota_status` says when Antigravity usage cannot be read because Node is older than 22.13.
+- The Codex plan is read from Codex itself; a `plan` in `accounts.json` still wins. Codex cost weights are kept apart from a Claude plan of the same name.
+- `config.mjs` and `schedule.mjs`: `--until` and `--reset-at` take `HH:MM`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]` with an optional `Z` or `+-hh:mm`; compact dates (`20261202`) and week dates are refused.
+- `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command); that machine needs Node 22 or newer. `--since` accepts a datetime with a zone; without one it is local time.
+- `docs_state.mjs show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself. A check it cannot make exits 1 with the reason instead of passing.
+- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) are WebAssembly grammars shipped with the plugin (about 6 MB more per release).
+- Moving the notes of a whole file keeps a note whose symbol the new file lacks under its old key and reports it; it used to be deleted. Hidden notes shown at one tool call are capped at 8,500 characters (was 9,500).
+- `tool_inventory.mjs` also lists JavaScript and TypeScript tools: a file that parses its arguments and is run directly. `--check`, and so the pre-commit gate for staged files, asks them for a purpose line and `Default:` in their first comment (project-docs `references/tools.md`).
+- `paper.mjs figures` uses `pdftotext` and `pdftoppm` from PATH in place of PyMuPDF, and prints a `uv` command where one is missing. `fetch` refuses an archive with links, devices, absolute paths or `..` before it writes anything, and a failed `--force` keeps the existing source. An old-style arXiv id (`hep-th/9901001`) is stored as `hep-th_9901001`.
+- `docs_data` and `docs_links affirm` treat the project's own docs (an own-docs root in `.external-roots`) as read-only, as `docs_move` and `docs_frontmatter` do. `docs_links affirm` no longer refuses over uncommitted changes in files the document does not cite.
+- `docs_split` points a link to a section's anchor (`](big.md#S1)`) at that section's file and keeps the anchor. `docs_readme` writes an empty listing for a directory with nothing left to list, and `docs_drift` reports a row left there. A link that leaves `docs/` and re-enters it (`../docs/x.md`) resolves. An unknown `docs_drift --only` check exits 2.
+- `docs_graph around req:<n>` alone lists the code its sections cite. The outline of an unknown symbol lists overloads with varargs and members of generic types.
+- Every step of `setup.mjs` that fails while writing puts all files of that step back. `memory off --platform codex` leaves a `config.toml` it cannot edit safely unchanged and says so.
+- `personal.mjs check` and `sync` name an entry they cannot read, and accept a file with a byte order mark.
+- `dispatch_cost.mjs --json` adds routing kind, candidate and outcome; `--id` still works from the stored cost once the transcript is gone.
+
+### Removed
+- Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
+- project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift` checks `stale-symbol` and `index-vs-file` and the options `--symbol-limit` and `--source-root`. A bare backticked name without a path is no longer checked; `docs_links check` judges path citations. Each project's drift baseline is re-seeded once.
+- `quota_fit`: the modes `--by-hour`, `--tz`, `--variants`, `--lsq` and `--backfill`. `quota_report`: `--series-window`. `quota_report_check`: `--lang` and `--no-browser`. All quota tools: `--no-cache`. `route`: `--state`.
+- `docs_state show --messages` and `project-state.mjs pending`: `show --clean --session <id>` covers both.
+- `--selftest` of the setup, personal, accounts, lease and export tools, `project-docs/tools/selftest.py`, and the doctor checks that ran them.
+- `notes.py migrate-store` and the check for dotted-key note digests.
+- The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
+
+### Fixed
+- The time-of-day cost trend of the quota report could show a false spike where only one clock hour had data nearby. It now leaves a gap there.
+- `git_hooks --uninstall` joined two lines of the pre-commit hook when another tool had appended text after a gate block that `--init` had put in a new file or below a last line without a newline; the hook then no longer ran.
+- `git_hooks --init` in a project that is no git checkout, or one git cannot read, made a `.git/hooks` directory and then refused; it now refuses first and writes nothing.
+- A tooltip of the quota report shows its text as text; markup in a conversation title could run as a script in the opened report.
+- `notes stale` no longer stops with an error at a note that has no text.
+- Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
+- A worker that T3 reported as finished could stay listed as running and block a new dispatch of its task; workers that end together are now all recorded.
+- Two tools writing the routing log at the same moment could lose a row.
+- `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
+- `own-rules scan` of the setup tool names the right rule when two kit rules share a heading.
+- `docs_state show` no longer crashes when a WSL share does not answer (WinError 64).
+- The doctor said `rules link lost` when a release had added a core rule; it now names the rule that setup has yet to install.
+- Setup replaced a symlinked `settings.json` (kept in a dotfiles repository, for example) with a plain file; it now writes through the link.
+- `setup.mjs restore` of a files backup keeps hard links, and `~~~` code fences are recognised when an instruction file is split into sections.
+
+### Action needed
+- In your own scripts, notes, project instructions and permission rules, replace every kit tool name `<name>.py` with `<name>.mjs` and call it with `node` instead of `uv run`; remove the options listed under "Removed". Jobs already installed keep running; no reinstall.
+- Run `/agent-pm-kit:setup` once: step 5 adds the allow rule for `tools/config.mjs` (without it auto mode may stop the PM's config changes; the two `tools/config.py` rules in your settings.json can go), the own-rules step sorts your global instruction files, and the Codex step links the kit skills if `~/.agents/skills` lacks them.
+- In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date. The gate now also refuses a commit that adds or changes a JavaScript or TypeScript command-line tool without a purpose line and `Default:` in its first comment; `tool_inventory.mjs --check` lists what is missing.
+- If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
+- Delete a leftover `docs/.agent/.index.json`. A `personal-memory` rule you chose to keep in your own version still names `personal.py`: change it there too.
 
 ## [0.1.38] - 2026-12-25
 

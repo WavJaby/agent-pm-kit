@@ -1,29 +1,17 @@
 #!/usr/bin/env node
+import "../chunks/chunk-JLRO7XXL.mjs";
 import {
-  hookError,
-  stateRoot
-} from "../chunks/chunk-7VRE7NCW.mjs";
-import {
-  platformOf,
-  readHookEvent
-} from "../chunks/chunk-I6JFOMWZ.mjs";
-
-// plugins/agent-pm-kit/lib/last-stop.ts
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-function main(platform) {
-  try {
-    const id = readHookEvent(platform).sessionId;
-    if (/^[0-9a-f-]{36}$/.test(id ?? "")) {
-      const dir = join(stateRoot(), "last-stop");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, id), String(Math.floor(Date.now() / 1e3)));
-    }
-  } catch (e) {
-    hookError("last-stop", e);
-  }
-}
+  single
+} from "../chunks/chunk-URM2EEEP.mjs";
+import "../chunks/chunk-2WRJS57V.mjs";
+import "../chunks/chunk-GZP7XJ4N.mjs";
+import "../chunks/chunk-2QVKKKRZ.mjs";
+import "../chunks/chunk-6RCMHGIC.mjs";
+import "../chunks/chunk-MSMOFQSU.mjs";
+import "../chunks/chunk-5IZVCS4I.mjs";
+import "../chunks/chunk-2PWBDHSI.mjs";
+import "../chunks/chunk-FLGC65SR.mjs";
 
 // plugins/agent-pm-kit/hooks/last-stop.mjs
-main(platformOf(process.argv));
+await single("last-stop", process.argv);
 //# sourceMappingURL=last-stop.mjs.map

@@ -15,8 +15,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 var TABLE = {
   statusline: ["node", "lib/statusline.mjs"],
   keepalive: ["node", "lib/keepalive.mjs"],
-  sample: ["python", "skills/delegation-orchestrator/scripts/quota_sample.py"],
-  route: ["python", "skills/delegation-orchestrator/scripts/route.py"],
+  sample: ["node", "skills/delegation-orchestrator/scripts/quota_sample.mjs"],
+  route: ["node", "skills/delegation-orchestrator/scripts/route.mjs"],
   "pre-commit": ["sh", "skills/project-docs/hooks/pre-commit"],
   "config-links": ["node", "hooks/config-links.mjs"],
   hook: ["node", "hooks/run.mjs"]
@@ -50,17 +50,13 @@ if (!target || !fs.existsSync(target)) {
 `);
   process.exit(1);
 }
-var argv;
-var env = process.env;
-var runTool = () => import(pathToFileURL(path.join(root, "lib", "run-tool.mjs")).href);
-if (runner === "node") argv = [process.execPath, target, ...args];
-else if (runner === "python") argv = (await runTool()).toolArgv(target, args);
-else {
-  argv = ["sh", target, ...args];
-  env = { ...env, AGENT_PM_KIT_UV: (await runTool()).uv() };
-}
-var r = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", env });
-if (r.error) process.stderr.write(`agent-pm-kit: ${argv[0]}: ${r.error.message}
+if (runner === "node") {
+  process.argv = [process.execPath, target, ...args];
+  await import(pathToFileURL(target).href);
+} else {
+  const r = spawnSync(runner, [target, ...args], { stdio: "inherit" });
+  if (r.error) process.stderr.write(`agent-pm-kit: ${runner}: ${r.error.message}
 `);
-process.exit(r.status ?? 1);
+  process.exit(r.status ?? 1);
+}
 //# sourceMappingURL=launch.mjs.map

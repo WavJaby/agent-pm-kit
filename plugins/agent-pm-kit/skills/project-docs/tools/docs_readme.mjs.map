@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../../../plugins/agent-pm-kit/skills/project-docs/tools/docs_readme.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../../../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Regenerates a directory's listing from its children's frontmatter.\n// Default: dry-run\nimport { main } from \"../../../lib/project-docs/readme.ts\";\n\nprocess.exitCode = await main(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;;;;;;;;;;;AAMA,QAAQ,WAAW,MAAM,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

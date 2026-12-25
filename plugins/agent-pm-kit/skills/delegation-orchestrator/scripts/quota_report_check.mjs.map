@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../../../plugins/agent-pm-kit/skills/delegation-orchestrator/scripts/quota_report_check.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../../../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Checks a quota report in a headless browser: every tab, script errors, blank charts.\n// Default: read-only\nimport { main } from \"../../../lib/quota/report/check.ts\";\n\nprocess.exitCode = await main(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;AAMA,QAAQ,WAAW,MAAM,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

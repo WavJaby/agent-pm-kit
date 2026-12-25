@@ -7,7 +7,7 @@
  },
  "reply-shape": {
   "question": "Replies open with the answer: numbered steps, at most 5 options, one next action, no closers?",
-  "example": "\"uv run x.py -- fixes the path; next: rerun the test\"",
+  "example": "\"node x.mjs -- fixes the path; next: rerun the test\"",
   "binds": "pm",
   "settings_keys": []
  },

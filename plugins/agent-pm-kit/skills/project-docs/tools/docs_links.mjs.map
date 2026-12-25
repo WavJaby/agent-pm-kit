@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../../../plugins/agent-pm-kit/skills/project-docs/tools/docs_links.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../../../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Resolves doc -> code citations against git; affirm records a review.\n// Default: read-only\nimport { main } from \"../../../lib/project-docs/links.ts\";\n\nprocess.exitCode = await main(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;;;;;;AAMA,QAAQ,WAAW,MAAM,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

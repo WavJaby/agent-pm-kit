@@ -1,7 +1,7 @@
 {
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/hooks/pace.mjs"],
-  "sourcesContent": ["import \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json, UserPromptSubmit + PostToolUse): `node pace.mjs prompt|tool`. The code is lib/pace.ts.\nimport { main } from \"../lib/pace.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nawait main(platformOf(process.argv));\n"],
-  "mappings": ";;;;;;;;;;;;;AAKA,MAAM,KAAK,WAAW,QAAQ,IAAI,CAAC;",
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry: one handler on its own, for sessions that loaded a hooks.json naming this file. The code is lib/pace.ts.\nimport { single } from \"../lib/hook-run.ts\";\n\nawait single(\"pace\", process.argv);\n"],
+  "mappings": ";;;;;;;;;;;;;;;AAKA,MAAM,OAAO,QAAQ,QAAQ,IAAI;",
   "names": []
 }

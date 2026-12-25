@@ -1,7 +1,7 @@
 {
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/hooks/state-note.mjs"],
-  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json): the code is lib/state-note.ts.\nimport { main } from \"../lib/state-note.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nmain(platformOf(process.argv));\n"],
-  "mappings": ";;;;;;;;;;;AAMA,KAAK,WAAW,QAAQ,IAAI,CAAC;",
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry: one handler on its own, for sessions that loaded a hooks.json naming this file. The code is lib/state-note.ts.\nimport { single } from \"../lib/hook-run.ts\";\n\nawait single(\"state-note\", process.argv);\n"],
+  "mappings": ";;;;;;;;;;;;;;;AAKA,MAAM,OAAO,cAAc,QAAQ,IAAI;",
   "names": []
 }

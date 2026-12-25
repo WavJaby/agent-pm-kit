@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../../../plugins/agent-pm-kit/skills/project-docs/tools/docs_move.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../../../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Moves a document or directory and rewrites every reference.\n// Default: dry-run\nimport { main } from \"../../../lib/project-docs/move.ts\";\n\nprocess.exitCode = await main(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;;;;;;;;;;;;AAMA,QAAQ,WAAW,MAAM,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

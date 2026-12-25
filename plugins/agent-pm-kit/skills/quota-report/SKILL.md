@@ -5,10 +5,10 @@ description: Write the HTML quota report (used %, spend, %/$ fits, forecasts per
 
 # Quota report
 
-Run this command once, as written:
+Run this command once, as written, with a tool timeout of 10 minutes (the first run parses the whole history: minutes, later runs under one):
 
 ```bash
-uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.py"
+node "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.mjs"
 ```
 
 It writes one self-contained HTML file under `~/.agent-pm-kit/reports/` and prints its path. Page language: the configured reply language when it is English or Chinese (Traditional; any `zh*`); any other language -> English, and the page says so.

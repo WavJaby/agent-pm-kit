@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/tools/schedule.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Installs, removes and reports the plugin's scheduled jobs.\n// Default: read-only\nimport { main } from \"../lib/schedule.ts\";\n\nprocess.exitCode = main(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;;;;;;;;;AAMA,QAAQ,WAAW,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

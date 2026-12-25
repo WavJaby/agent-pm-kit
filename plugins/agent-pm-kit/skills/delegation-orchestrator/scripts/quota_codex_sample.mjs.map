@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../../../plugins/agent-pm-kit/skills/delegation-orchestrator/scripts/quota_codex_sample.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../../../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Appends one Codex quota reading to the usage log as a codex row.\n// Default: dry-run\nimport { run } from \"../../../lib/quota/sample-codex.ts\";\n\nprocess.exitCode = await run(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;;;;;;;;;;AAMA,QAAQ,WAAW,MAAM,IAAI,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

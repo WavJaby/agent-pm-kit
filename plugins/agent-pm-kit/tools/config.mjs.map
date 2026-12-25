@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/tools/config.mjs"],
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Shows and changes per-skill config and per-budget quota overrides.\n// Default: mutating\nimport { main } from \"../lib/config-tool.ts\";\n\nprocess.exitCode = main(process.argv.slice(2));\n"],
+  "mappings": ";;;;;;;;;;;;;;;;;;AAMA,QAAQ,WAAW,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
+  "names": []
+}

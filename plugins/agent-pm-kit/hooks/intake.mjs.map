@@ -1,7 +1,7 @@
 {
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/hooks/intake.mjs"],
-  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json): the code is lib/intake.ts.\nimport { main } from \"../lib/intake.ts\";\nimport { platformOf } from \"../lib/platform/index.ts\";\n\nawait main(import.meta.url, platformOf(process.argv));\n"],
-  "mappings": ";;;;;;;;;;;;;;AAMA,MAAM,KAAK,YAAY,KAAK,WAAW,QAAQ,IAAI,CAAC;",
+  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry: one handler on its own, for sessions that loaded a hooks.json naming this file. The code is lib/intake.ts.\nimport { single } from \"../lib/hook-run.ts\";\n\nawait single(\"intake\", process.argv);\n"],
+  "mappings": ";;;;;;;;;;;;;;;AAKA,MAAM,OAAO,UAAU,QAAQ,IAAI;",
   "names": []
 }

@@ -1,39 +1,17 @@
 #!/usr/bin/env node
+import "../chunks/chunk-JLRO7XXL.mjs";
 import {
-  hookError
-} from "../chunks/chunk-7VRE7NCW.mjs";
-import {
-  replyLanguage
-} from "../chunks/chunk-IDXVFHG2.mjs";
-import {
-  moduleOn
-} from "../chunks/chunk-CKPJHG5R.mjs";
-import {
-  PM,
-  addContext,
-  platformOf,
-  readHookEvent,
-  replyIsRead,
-  role,
-  sticky
-} from "../chunks/chunk-I6JFOMWZ.mjs";
-
-// plugins/agent-pm-kit/lib/language-note.ts
-function main(platform) {
-  try {
-    const lang = replyLanguage();
-    if (lang && replyIsRead(platform)) {
-      const ev = readHookEvent(platform);
-      if (role(ev) === PM) {
-        const note = ev.event === "UserPromptSubmit" ? `Closing message of this turn: ${lang}.` : `Write the closing message of every turn in ${lang}.${moduleOn("language") ? " Briefs and messages to workers stay English." : ""} Text between tool calls is not checked.`;
-        addContext(ev, sticky("language-note", PM, note));
-      }
-    }
-  } catch (e) {
-    hookError("language-note", e);
-  }
-}
+  single
+} from "../chunks/chunk-URM2EEEP.mjs";
+import "../chunks/chunk-2WRJS57V.mjs";
+import "../chunks/chunk-GZP7XJ4N.mjs";
+import "../chunks/chunk-2QVKKKRZ.mjs";
+import "../chunks/chunk-6RCMHGIC.mjs";
+import "../chunks/chunk-MSMOFQSU.mjs";
+import "../chunks/chunk-5IZVCS4I.mjs";
+import "../chunks/chunk-2PWBDHSI.mjs";
+import "../chunks/chunk-FLGC65SR.mjs";
 
 // plugins/agent-pm-kit/hooks/language-note.mjs
-main(platformOf(process.argv));
+await single("language-note", process.argv);
 //# sourceMappingURL=language-note.mjs.map
