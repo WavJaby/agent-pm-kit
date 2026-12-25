@@ -59,7 +59,7 @@ function stateJson(name: string): Record<string, any> {
 
 const mtime = (file: string): number => fs.statSync(file).mtimeMs / 1000;
 const isFile = (file: string): boolean => { try { return fs.statSync(file).isFile(); } catch { return false; } };
-const names = (dir: string): string[] => { try { return fs.readdirSync(dir); } catch { return []; } };
+export const names = (dir: string): string[] => { try { return fs.readdirSync(dir); } catch { return []; } };
 const stem = (file: string): string => path.basename(file, path.extname(file));
 const newestFirst = (files: readonly string[]): string[] => files.map((f) => [f, mtime(f)] as const).sort((a, b) => b[1] - a[1]).map(([f]) => f);
 
