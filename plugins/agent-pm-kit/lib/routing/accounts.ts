@@ -28,15 +28,20 @@ const FABLE = "fable";
 // ---- fits.json (quota/fit.ts)
 
 type PlanFit = Record<string, { w5?: number | null; w7?: number | null; w7_band?: [number, number] | null }>;
-export type Fits = { written: number | null; plans: Record<string, PlanFit>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; usd?: Record<string, number> }[]; ratio: number | null; spread: number };
+/** The level of a plan's limits when it is not the usual one: every %/$ weight of the plan already holds the factor. since null = from the first reading on. */
+export type LevelNow = { factor: number; since: number | null; n: number };
+export type Fits = { written: number | null; plans: Record<string, PlanFit>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; usd?: Record<string, number> }[]; ratio: number | null; spread: number };
 /** The fitted weights; every part empty without a file. */
 export function readFits(file = path.join(stateRoot(), "routing", "fits.json")): Fits {
   let doc: any;
   try { doc = parseJson(fs.readFileSync(file, "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
   const value = (v: any): number | null => (isObj(v) ? v.value : v) ?? null;
-  return { written: typeof doc?.written === "number" ? doc.written : null, plans: doc?.plans ?? {}, k75: doc?.k75 ?? {}, tasks: doc?.tasks ?? [], ratio: value(doc?.ratio), spread: value(doc?.spread) || DEFAULT_SPREAD };
+  return { written: typeof doc?.written === "number" ? doc.written : null, plans: doc?.plans ?? {}, level: doc?.level ?? {}, k75: doc?.k75 ?? {}, tasks: doc?.tasks ?? [], ratio: value(doc?.ratio), spread: value(doc?.spread) || DEFAULT_SPREAD };
 }
 const weights5 = (fits: Fits, plan: string): Weights5 => Object.fromEntries(Object.entries(fits.plans[plan] ?? {}).flatMap(([fam, e]) => (e?.w5 == null ? [] : [[fam, e.w5]])));
+
+/** The line on a plan whose limits moved. */
+export const levelLine = (plan: string, l: LevelNow): string => `${plan}: %/$ at ${l.factor.toFixed(2)} x its usual level since ${l.since === null ? "the first reading" : stamp(l.since)} (${l.n} intervals): the limits changed, the weights follow`;
 
 const FIT_SCRIPT = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts", "quota_fit.mjs");
 /** The line on a failed scheduled fit: its reason, the age of fits.json, the repair. null while the last run was good, a newer fits.json exists, or the sample job never ran a fit (no fit.log). = route.py fits_note. */
@@ -222,6 +227,7 @@ Per-account quota state, room, live used5/used7, burn rates, 7 d target and rese
   bank <n> redeem <when> (expires <when>) = n banked resets count in this window: redeem the earliest-expiring at <when>, "redeem now" once 7 d use is full; none counted or a manual reset -> absent
   stop without an end: closed stop until the sampler ends it at the even rate
 Accounts are rows of the usage log: Claude and Codex accounts (key = hash), Antigravity quota groups (key = group name).
+  "<plan>: %/$ at <f> x its usual level since <when>" = the provider changed the limits of a shown plan; used5 / used7 estimates already count it (text output only)
   last line = "fits.json ... the last scheduled fit failed <when>: <why>: repair: <command>" while the sample job's newest %/$ fit failed (text output only)
   --json    = one object per account and quota group (--platform's only, else every platform), numbers unrounded; + platform, state, meter5/7 (shown reading), err5/7 (bound of the estimate), k, k_n, cap7, reset7_provider, bank
 Exit 1 when no account has a reading.
@@ -242,8 +248,9 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (v.help) { process.stdout.write(HELP); return 0; }
   const platforms = v.platform ? [v.platform as Platform] : v.json ? PLATFORMS : [DEFAULT_PLATFORM], rows = await accountRows(platforms, Date.now() / 1000);
-  const now = Date.now() / 1000, note = v.json ? null : fitNote(now);
-  process.stdout.write(v.json ? `${JSON.stringify(rows.map((r) => ({ ...r, state: stateOf(r) })), null, 1)}\n` : [...rows.map(line), ...(note ? [note] : [])].map((l) => `${l}\n`).join(""));
+  const now = Date.now() / 1000, fits = readFits(), note = v.json ? null : fitNote(now, fits.written), shown = new Set(rows.map((r) => r.plan));
+  const moved = Object.entries(fits.level).filter(([plan]) => shown.has(plan)).map(([plan, l]) => levelLine(plan, l));
+  process.stdout.write(v.json ? `${JSON.stringify(rows.map((r) => ({ ...r, state: stateOf(r) })), null, 1)}\n` : [...rows.map(line), ...moved, ...(note ? [note] : [])].map((l) => `${l}\n`).join(""));
   const unread = platforms.includes("antigravity") ? unreadReason(path.join(home(), ".t3", "userdata", "statev2.sqlite")) : null;
   if (unread) process.stderr.write(`antigravity: ${unread}\n`);
   if (!rows.length && !fs.existsSync(usageLog())) process.stderr.write(`no usage log at ${usageLog()}: the usage-sample job has not written one; set it up (setup SKILL step 7)\n`);

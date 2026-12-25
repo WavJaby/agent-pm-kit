@@ -294,6 +294,9 @@ function tailLines(path: string): string[] {
 
 const parseLine = (line: string): any => { try { return JSON.parse(line); } catch { return null; } };
 
+/** A compaction record of the main thread, or of the native subagent the file belongs to (agent). */
+export const isCompaction = (o: any, agent = false): boolean => o?.subtype === "compact_boundary" && Boolean(o.isSidechain) === agent;
+
 /** Scan back from the end; the first of: this thread's own t3_thread_send tool_use with message /compact (queued), or the last main-thread compact_boundary ({stamp, epoch}). Neither -> nothing queued, no boundary. */
 export function compactState(path: string, thread: string): CompactState {
   const lines = tailLines(path);
@@ -301,7 +304,7 @@ export function compactState(path: string, thread: string): CompactState {
     const line = lines[i]!;
     if (line.includes('"compact_boundary"')) {
       const o = parseLine(line);
-      if (o?.subtype === "compact_boundary" && !o.isSidechain) return { queued: false, boundary: { stamp: o.timestamp ?? "?", epoch: Date.parse(o.timestamp) / 1000 } };
+      if (isCompaction(o)) return { queued: false, boundary: { stamp: o.timestamp ?? "?", epoch: Date.parse(o.timestamp) / 1000 } };
     } else if (line.includes('"/compact"') && line.includes("t3_thread_send")) {
       const content = parseLine(line)?.message?.content;
       if (Array.isArray(content) && content.some((c) => c?.type === "tool_use" && /t3_thread_send$/.test(c.name ?? "") && c.input?.threadId === thread && String(c.input?.message ?? "").trim() === "/compact")) return { queued: true, boundary: null };

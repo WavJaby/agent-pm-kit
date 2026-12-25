@@ -2,7 +2,8 @@
 // usage: node tools/bench_refresh.ts check [--file F] [--state DIR] [--today YYYY-MM-DD]
 // --file: the shipped file (default data/benchmarks.json); --state: root holding routing/benchmarks.local.json (default ~/.agent-pm-kit); --today: day of the staleness warning.
 // Coverage and staleness are asked only of a download (setup step 7: bench_fetch refresh): the shipped file has declarations and no rows.
-// Reads: the two files. Default: read-only.
+// Reads: the two files
+// Default: read-only
 import fs from "node:fs";
 import { parseArgs } from "node:util";
 import { stateRoot } from "../plugins/agent-pm-kit/lib/paths.ts";

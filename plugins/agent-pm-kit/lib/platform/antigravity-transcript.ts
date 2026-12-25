@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Antigravity JSONL transcript reader (adapter implementation of Transcript).
 import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync } from "node:fs";
-import path, { basename } from "node:path";
+import path from "node:path";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import { home } from "../paths.ts";
@@ -37,17 +37,24 @@ export function stripT3Wrapper(text: string): string {
   return stripSenderHeader(unwrapT3(text)).trim();
 }
 
-/** First 8 chars of conversationId (UUIDv4; transcript basename is always transcript_full.jsonl). */
-export function antigravitySessionKey(ref: string, conversationId?: string): string {
-  if (conversationId) return conversationId.slice(0, 8);
+/** conversationId a transcript path names: its brain directory (the basename is always transcript_full.jsonl). */
+export function antigravitySession(ref: string): string {
   const norm = stripWinLongPrefix(ref).replaceAll("\\", "/");
-  const m = /\/brain\/([^/]+)\/\.system_generated\/logs\/[^/]+$/.exec(norm);
-  return (m ? m[1]! : basename(norm, ".jsonl")).slice(0, 8);
+  return /\/brain\/([^/]+)\/\.system_generated\/logs\/[^/]+$/.exec(norm)?.[1] ?? path.parse(norm).name;
 }
+
+/** First 8 chars of conversationId (UUIDv4). */
+export const antigravitySessionKey = (ref: string, conversationId?: string): string => (conversationId || antigravitySession(ref)).slice(0, 8);
+
+/** Transcript of one conversation under a brain directory. */
+export const brainTranscript = (brain: string, session: string): string => path.join(brain, session, ".system_generated", "logs", "transcript_full.jsonl");
+
+/** The headless CLI's brain directory. */
+export const cliBrain = (homeDir: string): string => path.join(homeDir, ".gemini", "antigravity-cli", "brain");
 
 /** Headless CLI transcript path for an Antigravity conversation under `<homeDir>/.gemini/antigravity-cli/brain/`. */
 export function cliTranscriptPath(session: string, homeDir: string = home()): string {
-  return path.join(homeDir, ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript_full.jsonl");
+  return brainTranscript(cliBrain(homeDir), session);
 }
 
 function decodeArg(value: unknown): unknown {
@@ -124,23 +131,6 @@ export function lastAssistantText(file: string): string | undefined {
     }
   }
   return undefined;
-}
-
-/** Prompt token count (`input_tokens + cache_read_tokens`) of the last `PLANNER_RESPONSE` carrying token counts, or null. Python twin: `skills/delegation-orchestrator/scripts/context_usage.py#antigravity_measure` reads the same keys. */
-export function contextTokens(file: string): number | null {
-  const lines = readLinesOrNull(file);
-  if (!lines) return null;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (!line.includes('"PLANNER_RESPONSE"')) continue;
-    let o: TranscriptRecord;
-    try { o = JSON.parse(line) as TranscriptRecord; } catch { continue; }
-    if (o?.type !== "PLANNER_RESPONSE") continue;
-    const hasIn = typeof o.input_tokens === "number";
-    const hasCache = typeof o.cache_read_tokens === "number";
-    if (hasIn || hasCache) return (hasIn ? (o.input_tokens as number) : 0) + (hasCache ? (o.cache_read_tokens as number) : 0);
-  }
-  return null;
 }
 
 function stepHex(stepIndex: unknown): string | null {
