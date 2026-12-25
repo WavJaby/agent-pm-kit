@@ -50,6 +50,7 @@ for (const f of TIMES.slice(0, -1)) fs.utimesSync(at(`repo/${f}`), MTIME, MTIME)
 put("m.py", "LIMIT = 1\n\n\ndef top():\n    def inner():\n        pass\n\n\nclass K:\n    def g(self):\n        pass\n");
 put("K.java", "class K {\n    void run() {}\n    void run(int a, String... rest) {}\n    class In { void g() {} }\n}\n");
 put("f.rs", "pub struct Foo<T>(T);\nimpl Foo<u32> {\n    pub fn new() {}\n}\nimpl Foo<u64> {\n    pub fn new() {}\n}\nimpl Default for Foo<u8> {\n    fn default() -> Self { todo!() }\n}\n");
+put("o.js", "const o = {\n  m() {},\n};\nclass K {\n  g() {}\n}\n");
 const symbols = new Symbols(HOME);
 const outline = async (file) => (await symbols.outline(file)).map(([key, s]) => [key, s.line, s.end]);
 const when = await changeTimes(TIMES.map((f) => at(`repo/${f}`)));
@@ -65,6 +66,7 @@ const CASES = [
   ["span and lookup: a symbol, none, a file no language owns", async () => [await symbols.span("m.py", "K.g"), await symbols.span("m.py", "K.x"), await symbols.span("plain.md", "x"), await symbols.lookup("plain.md", "x"), await symbols.lookup("m.py", "K.G")],
     "[S.span('m.py', 'K.g'), S.span('m.py', 'K.x'), S.span('plain.md', 'x'), S.lookup('plain.md', 'x'), S.lookup('m.py', 'K.G')]", [[10, 11], null, null, null, "symbol not found; did you mean K.g"]],
   ["outline: top level and class members by line, a function's own functions left out", () => outline("m.py"), "[[s.name, s.lineno, s.endlineno] for s in S.outline('m.py')]", [["LIMIT", 1, 1], ["top", 4, 6], ["K", 9, 11], ["K.g", 10, 11]]],
+  ["outline: a member of an object literal left out", () => outline("o.js"), null, [["o", 1, 3], ["K", 4, 6], ["K.g", 5, 5]]],
   ["outline: overloads with varargs, a nested class", () => outline("K.java"), null, [["K", 1, 5], ["K.run()", 2, 2], ["K.run(int,String...)", 3, 3], ["K.In", 4, 4], ["K.In.g", 4, 4]]],
   ["outline: members of a type with arguments", () => outline("f.rs"), null, [["Foo", 1, 1], ["Foo<u32>.new", 3, 3], ["Foo<u64>.new", 6, 6], ["Foo<Default>.default", 9, 9]]],
 ];
