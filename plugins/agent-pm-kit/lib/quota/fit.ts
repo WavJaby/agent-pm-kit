@@ -15,7 +15,7 @@ import { cellKey, taskCosts } from "../routing/bench.ts";
 import { readRows } from "../routing/log.ts";
 import { OWN_MIN_N } from "../routing/pick.ts";
 import { DEFAULT_PLATFORM, LOCAL, WINDOW_QUOTAS, byPlan, codexUsage, fit, intervals, intervalsByAcct, isWorkerSession, loadMeters, loadUsage, parseSince, planOf, policies, spendBuckets, stamp, type Buckets, type Platform, type Sample, type Session, type Usage, type UsageRecord } from "./lib.ts";
-import { levelsOf, normalised, type Level } from "./level.ts";
+import { LEVEL_BOOTS, atNow, levelsOf, type Level } from "./level.ts";
 import { windowRatios, type Ratio } from "./meter.ts";
 import { FLAG_REASON, type Fit, type FlagKind, type Interval, type Weight } from "./numeric.ts";
 import { fitRatio, refModel } from "./pool.ts";
@@ -42,14 +42,10 @@ const pricedOf = (recs: readonly UsageRecord[], a: FitArgs): Priced[] => recs.fi
 const localOf = <T extends UsageRecord>(recs: readonly T[], sessions: Map<string, Session>): T[] => recs.filter((r) => sessions.get(r.path)!.machine === LOCAL);
 const rowsOf = (platform: Platform, a: FitArgs): Sample[] => loadMeters(a.since, platform).filter((r) => r.t <= a.until);
 const plainFit = (ivs: readonly Interval[], a: FitArgs, boots?: number): Fit => fit(ivs, { exclude: DROPS[a.exclude]!, ...(boots && { boots }) });
-const LEVEL_BOOTS = 20; // resamples of the fits behind the level search: it reads weights and "other" flags, not the band. 300 found the same levels in 10x the time (32 s, 3000 intervals)
 /** Levels of one pool, from its 5 h intervals. */
 const levelsIn = (five: readonly Interval[], a: FitArgs): Level[] => levelsOf(five, (ivs) => plainFit(ivs, a, LEVEL_BOOTS));
-/** Fit of one pool in either window, over its whole history: weights as of now, i.e. those of the usual level times the factor in force. */
-function fitOf(ivs: readonly Interval[], levels: readonly Level[], a: FitArgs): Fit {
-  const got = plainFit(normalised(ivs, levels), a), { factor } = levels.at(-1)!;
-  return factor === 1 ? got : { ...got, res: Object.fromEntries(Object.entries(got.res).map(([fam, w]): [string, Weight] => [fam, [w[0] * factor, w[1] * factor, w[2] * factor]])) };
-}
+/** Fit of one pool in either window, over its whole history: weights as of now. */
+const fitOf = (ivs: readonly Interval[], levels: readonly Level[], a: FitArgs): Fit => plainFit(atNow(ivs, levels), a);
 /** The level in force when it is not the usual one. */
 function levelNow(levels: readonly Level[]): LevelNow | null {
   const { factor, from, n } = levels.at(-1)!;

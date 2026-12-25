@@ -21,7 +21,7 @@ const CONCURRENT_FILES = "2";
 // Hook and CLI subprocesses use the artifact. Module imports and fixtures come from the checkout.
 const builtSuites = [
   "account", "codex_pm", "config", "config_links", "dispatch_log", "docs_snap", "doctor", "hook_errors", "hooks", "lang", "language",
-  "memory", "notes_stop", "pace", "personal", "plugin_root", "project_rules", "project_state", "quota_report_skill", "quota_sample", "run_tool", "statusline", "update", "worker_run", "worktree_set",
+  "memory", "notes_stop", "pace", "personal", "plugin_root", "project_rules", "project_state", "quota_report_data", "quota_report_skill", "quota_sample", "run_tool", "statusline", "update", "worker_run", "worktree_set",
 ];
 /** Test files of each suite, relative to root: { source, built, shared: in both, sourceOnly: the rest of source }. A new file is in source, and in built too when under cli/ or named in builtSuites. */
 export function suites(root = ROOT) {

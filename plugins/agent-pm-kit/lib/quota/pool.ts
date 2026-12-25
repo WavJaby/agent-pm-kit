@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Report data model. Owner = one quota holder (a Claude account, the Codex account, an Antigravity quota group). Pool = the owners of one (platform, plan); a platform without plans is one pool, a Claude account of unknown plan its own pool.
+// Every weight is one of today's limits: past spend is scaled by the level of its time (level.ts), as in fits.json, so an estimate says what the work would cost now. Readings, $ and the hours' own $/% stay as they were.
 // Each pool is computed once (poolOf); loadRun reads each source once, from the earliest plan start. No HTML and no page strings: a reason is a key with its numbers.
 // Reads: as lib.ts. Writes: the store, through loadUsage and fit.
 // Python twin quota_pool.py stays until the report is ported; tests/test_quota_parity.mjs holds both equal.
 import { effective, policyOf } from "../config.ts";
 import { CODEX_FREE, type QuotaKey } from "../platform/codex-usage.ts";
-import { DEFAULT_PLATFORM, LOCAL, QUOTAS, bucket, byPlan, fit, intervals, intervalsByAcct, loadMeters, loadSamples, loadUsage, planKey, policies, resetPlan, sameWindow, spendBuckets, splitPriced, tokenBuckets, type Buckets, type FreeRule, type Platform, type Policies, type Sample, type Scope, type Session, type UsageRecord } from "./lib.ts";
+import { DEFAULT_PLATFORM, LOCAL, QUOTAS, bucket, byPlan, fit, intervalsByAcct, loadMeters, loadSamples, loadUsage, planKey, policies, resetPlan, sameWindow, spendBuckets, splitPriced, tokenBuckets, type Buckets, type FreeRule, type Platform, type Policies, type Sample, type Scope, type Session, type UsageRecord } from "./lib.ts";
+import { LEVEL_BOOTS, atNow, levelsOf, type Level } from "./level.ts";
 import { RATE_S, forecast, kValue, liveRows, projection, windowRatios, windowsAt, type Forecast, type LiveRow, type Ratio } from "./meter.ts";
 import { flag, type Fit, type FlagKind, type Flag, type Interval, type Weight } from "./numeric.ts";
 import { TOKEN_TYPES } from "./parse.ts";
@@ -25,7 +27,7 @@ const per = <T>(f: (quota: QuotaKey) => T): Per<T> => ({ "5h": f("5h"), "7d": f(
 const sum = (v: Iterable<number>): number => { let s = 0; for (const x of v) s += x; return s; };
 const dollars = (iv: Interval): number => sum(Object.values(iv[2]));
 const mtok = (r: UsageRecord): number => sum(r.tokens) / 1e6;
-function group<T, K>(items: Iterable<T>, key: (x: T) => K): Map<K, T[]> {
+export function group<T, K>(items: Iterable<T>, key: (x: T) => K): Map<K, T[]> {
   const out = new Map<K, T[]>();
   for (const x of items) { const k = key(x), mine = out.get(k); if (mine) mine.push(x); else out.set(k, [x]); }
   return out;
@@ -100,6 +102,23 @@ function totals(recs: readonly UsageRecord[], sessions: Map<string, Session>): T
   };
 }
 
+// ---- limit levels
+
+/** Levels of the limits over time per owner. The owners of a plan share one history, each quota group has its own; an owner without one = one level. */
+export type Levels = ReadonlyMap<Acct, readonly Level[]>;
+const scaled = (ivs: readonly Interval[], acct: Acct, levels: Levels): Interval[] => { const own = levels.get(acct); return own ? atNow(ivs, own) : [...ivs]; };
+/** Intervals of several owners, each at its own levels, in time order. */
+const pooledNow = (by: ReadonlyMap<Acct, Interval[]>, levels: Levels): Interval[] => [...by].flatMap(([acct, ivs]) => scaled(ivs, acct, levels)).sort((a, b) => a[0] - b[0]);
+
+/** Read from the 5 h intervals whose $ is complete. */
+function levelsIn({ platform, rows, recs, sessions }: Source, window: number): Levels {
+  const mine = group(recs, (r) => r.acct), by = new Map([...intervalsByAcct(rows, localSpend(recs, sessions), { window }).by].map(([ac, ivs]) => [ac, splitPriced(ivs, mine.get(ac) ?? []).kept]));
+  const find = (ivs: readonly Interval[]): Level[] => levelsOf(ivs, (v) => fit(v, { boots: LEVEL_BOOTS }));
+  if (platform === "antigravity") return new Map([...by].map(([ac, ivs]) => [ac, find(ivs)]));
+  const plan = find(pooledNow(by, new Map()));
+  return new Map([...by.keys()].map((ac) => [ac, plan]));
+}
+
 // ---- fits
 
 /** One quota's intervals and weights in a pool. all: intervals before the left-out ones went; ivs: the kept ones of every owner in time order, accts[i] = owner of ivs[i]; samples: {model: kept intervals holding its spend}.
@@ -124,27 +143,30 @@ export function fableIntervals(by7: Map<Acct, Interval[]>, rows: readonly Sample
   return { direct: out.map((x) => x.iv), accts: out.map((x) => x.acct), rest: out.map((x) => x.rest) };
 }
 
-/** %/$ of one pool. Each owner's intervals are paired with its own spend, from priced responses of this machine's transcripts (another machine's spend is what the "other" flag finds); a response a rule leaves out spoils its own owner's interval only. */
-export function poolFits(rows: readonly Sample[], recs: readonly UsageRecord[], sessions: Map<string, Session>, windows: Per<number>, rules: Per<FreeRule>, min: number): PoolFits {
-  const paid = priced(recs), models = [...new Set(paid.map((r) => r.fam))].sort(), spend = spendBuckets(paid.filter((r) => sessions.get(r.path)!.machine === LOCAL)), mine = group(recs, (r) => r.acct), owners = new Set(rows.map((r) => r.acct ?? null)).size;
+/** $ of priced responses of this machine's transcripts: another machine's spend is what the "other" flag finds. */
+const localSpend = (recs: readonly UsageRecord[], sessions: Map<string, Session>): Buckets => spendBuckets(priced(recs).filter((r) => sessions.get(r.path)!.machine === LOCAL));
+
+/** %/$ of one pool, at today's limits (levels). Each owner's intervals are paired with its own spend; a response a rule leaves out spoils its own owner's interval only. */
+export function poolFits(rows: readonly Sample[], recs: readonly UsageRecord[], sessions: Map<string, Session>, windows: Per<number>, rules: Per<FreeRule>, min: number, levels: Levels = new Map()): PoolFits {
+  const paid = priced(recs), models = [...new Set(paid.map((r) => r.fam))].sort(), spend = localSpend(recs, sessions), mine = group(recs, (r) => r.acct), owners = new Set(rows.map((r) => r.acct ?? null)).size;
   const windowFits = (quota: QuotaKey): WindowFits => {
     const every = intervalsByAcct(rows, spend, { quota, window: windows[quota] }).by, by = new Map([...every].map(([ac, ivs]) => [ac, splitPriced(ivs, mine.get(ac) ?? [], rules[quota]).kept] as const).filter(([, ivs]) => ivs.length));
     const pooled = [...by].flatMap(([acct, ivs]) => ivs.map((iv) => ({ acct, iv }))).sort(byStart), ivs = pooled.map((x) => x.iv);
-    const own = [...by].filter(([, v]) => owners > 1 && v.length >= min).map(([ac, v]) => [ac, { fit: fit(v), samples: holding(v, models) }] as const);
-    return { all: sum([...every.values()].map((v) => v.length)), ivs, accts: pooled.map((x) => x.acct), by, samples: holding(ivs, models), fit: fit(ivs), ls: fit(ivs, { robust: false }), own: new Map(own) };
+    const today = pooledNow(by, levels), own = [...by].filter(([, v]) => owners > 1 && v.length >= min).map(([ac, v]) => [ac, { fit: fit(scaled(v, ac, levels)), samples: holding(v, models) }] as const);
+    return { all: sum([...every.values()].map((v) => v.length)), ivs, accts: pooled.map((x) => x.acct), by, samples: holding(ivs, models), fit: fit(today), ls: fit(today, { robust: false }), own: new Map(own) };
   };
-  const fits = per(windowFits), fable = fableIntervals(fits["7d"].by, rows);
-  return { ...fits, spend, fable: { ...fable, directFit: fit(fable.direct), restFit: fit(fable.rest) } };
+  const fits = per(windowFits), fable = fableIntervals(fits["7d"].by, rows), today = (ivs: readonly Interval[]): Interval[] => ivs.flatMap((iv, i) => scaled([iv], fable.accts[i]!, levels));
+  return { ...fits, spend, fable: { ...fable, directFit: fit(today(fable.direct)), restFit: fit(today(fable.rest)) } };
 }
 
 /** Why a stretch is out of a fit or of the hourly series. fit, hourly: a flag of the pooled fit on an interval or on a clock hour (dropped only when its kind is in EXCLUDE); left: holds a response without usable $; spend: $ under MIN_DOLLARS; nostep: the meter did not move; skip: no interval, detail says why. */
 export type Excluded = { t0: number; t1: number; usd: number | null; du: number | null; tag: "fit" | "hourly" | "spend" | "nostep" | "left" | "skip"; acct: Acct; window: QuotaKey | "Fable 7d"; flag: Flag | null; detail: string | null };
 export type Marked = { t0: number; t1: number; flag: Flag; acct: Acct };
-/** One quota's clock hours. series: hours above MIN_DOLLARS per owner; flagged: {hour: kind} per owner; n / left: hours in the series / hours above MIN_DOLLARS left out of it; marked: flagged stretches for the used-% chart, one an interval flag already marks listed once. */
-export type Hours = { series: Map<Acct, { t: number; usd: number; du: number }[]>; flagged: Map<Acct, Record<number, FlagKind>>; n: number; left: number; marked: Marked[] };
+/** One quota's clock hours. series: hours above MIN_DOLLARS per owner; usdNow = usd at today's limits; flagged: {hour: kind} per owner; n / left: hours in the series / hours above MIN_DOLLARS left out of it; marked: flagged stretches for the used-% chart, one an interval flag already marks listed once. */
+export type Hours = { series: Map<Acct, { t: number; usd: number; usdNow: number; du: number }[]>; flagged: Map<Acct, Record<number, FlagKind>>; n: number; left: number; marked: Marked[] };
 
 /** Flags and clock-hour series. An hour's flag compares its owner's quota rise with that owner's own spend. */
-export function poolHours(rows: readonly Sample[], recs: readonly UsageRecord[], fits: PoolFits, rules: Per<FreeRule>): { excluded: Excluded[]; hours: Per<Hours> } {
+export function poolHours(rows: readonly Sample[], recs: readonly UsageRecord[], fits: PoolFits, rules: Per<FreeRule>, levels: Levels = new Map()): { excluded: Excluded[]; hours: Per<Hours> } {
   const excluded: Excluded[] = [], mine = group(recs, (r) => r.acct);
   const out = (iv: Interval, tag: Excluded["tag"], acct: Acct, window: Excluded["window"], f: Flag | null = null): void => { excluded.push({ t0: iv[0], t1: iv[1], usd: dollars(iv), du: iv[3], tag, acct, window, flag: f, detail: null }); };
   const hoursOf = (quota: QuotaKey): Hours => {
@@ -156,7 +178,7 @@ export function poolHours(rows: readonly Sample[], recs: readonly UsageRecord[],
     }
     const { by, skipped } = intervalsByAcct(rows, fits.spend, { quota, clock: true });
     for (const [acct, every] of by) {
-      const { kept, left } = splitPriced(every, mine.get(acct) ?? [], rules[quota]), flags = flag(kept, w.fit.res, w.fit.sigma);
+      const { kept, left } = splitPriced(every, mine.get(acct) ?? [], rules[quota]), today = scaled(kept, acct, levels), flags = flag(today, w.fit.res, w.fit.sigma);
       for (const iv of left) { out(iv, "left", acct, quota); if (dollars(iv) > MIN_DOLLARS) h.left++; }
       h.flagged.set(acct, Object.fromEntries(Object.entries(flags).map(([i, f]) => [kept[Number(i)]![0], f.kind])));
       for (const [i, iv] of kept.entries()) {
@@ -167,7 +189,7 @@ export function poolHours(rows: readonly Sample[], recs: readonly UsageRecord[],
         } else if (!enough) { if (quota === "5h") out(iv, "spend", acct, quota); }
         else if (iv[3] < 1) out(iv, "nostep", acct, quota); // $/% undefined; the hour still feeds the trend
       }
-      const series = kept.filter((iv) => dollars(iv) > MIN_DOLLARS).map((iv) => ({ t: iv[0], usd: dollars(iv), du: iv[3] }));
+      const series = kept.map((iv, i) => ({ t: iv[0], usd: dollars(iv), usdNow: dollars(today[i]!), du: iv[3] })).filter((h) => h.usd > MIN_DOLLARS);
       h.series.set(acct, series);
       h.n += series.length;
     }
@@ -260,19 +282,20 @@ const withColumn = (recs: readonly UsageRecord[], kind: TermKind, column: string
 /** w: quota cost of the free responses, %/MTok; rule keep (they cost nothing) only when its band includes 0. */
 export type FreeCheck = { n: number; used: number; cond: number | null; rms: number | null; w: Weight | null; rule: FreeRule };
 /** null without a free response. */
-export function freeCheck(rows: readonly Sample[], recs: readonly UsageRecord[], quota: QuotaKey, window: number): FreeCheck | null {
+export function freeCheck(rows: readonly Sample[], recs: readonly UsageRecord[], quota: QuotaKey, window: number, levels: Levels = new Map()): FreeCheck | null {
   if (!recs.some((r) => termKind(r) === "free")) return null;
-  const ivs = intervals(rows, withColumn(recs, "free", FREE_COL), { quota, window }), { res, rms, n, cond } = fit(ivs), w = res[FREE_COL] ?? null;
+  const ivs = pooledNow(intervalsByAcct(rows, withColumn(recs, "free", FREE_COL), { quota, window }).by, levels), { res, rms, n, cond } = fit(ivs), w = res[FREE_COL] ?? null;
   return { n: ivs.length, used: n, cond, rms, w, rule: w && w[1] <= 0 && w[2] >= 0 ? "keep" : "exclude" };
 }
 
 /** Could the unpriced MTok be a fitted unknown, so that no interval is left out? clean: each priced model's weight from the intervals without unpriced responses, and how many hold it. why: reasons it cannot; empty = it could. */
 export type UnpricedCheck = { n: number; cond: number | null; rms: number | null; fit: Record<string, Weight>; clean: Record<string, { row: Weight; n: number }>; why: Reason[] };
 /** Required together: the columns are separately identified (cond), the unpriced weight is usable (band), no priced weight reaches 0 (neg), and each priced weight agrees with its clean measurement (differs), with enough samples for at least one (few). null without unpriced or without priced records. */
-export function unpricedCheck(rows: readonly Sample[], recs: readonly UsageRecord[], quota: QuotaKey, window: number, min: number): UnpricedCheck | null {
+export function unpricedCheck(rows: readonly Sample[], recs: readonly UsageRecord[], quota: QuotaKey, window: number, min: number, levels: Levels = new Map()): UnpricedCheck | null {
   const paid = priced(recs);
   if (!paid.length || !recs.some((r) => r.usd === null)) return null;
-  const cleanIvs = splitPriced(intervals(rows, spendBuckets(paid), { quota, window }), recs).kept, all = fit(intervals(rows, withColumn(recs, "unpriced", UNPRICED_COL), { quota, window })), { [UNPRICED_COL]: unknown, ...models } = all.res;
+  const cut = (spend: Buckets): Interval[] => pooledNow(intervalsByAcct(rows, spend, { quota, window }).by, levels);
+  const cleanIvs = splitPriced(cut(spendBuckets(paid)), recs).kept, all = fit(cut(withColumn(recs, "unpriced", UNPRICED_COL))), { [UNPRICED_COL]: unknown, ...models } = all.res;
   const clean = Object.fromEntries(Object.entries(fit(cleanIvs).res).map(([m, row]) => [m, { row, n: holding(cleanIvs, [m])[m]! }])), why: Reason[] = [];
   if (!unknown || all.cond === null) why.push(["none"]);
   else {
@@ -306,11 +329,11 @@ export function pairRates(rows: readonly Sample[], recs: readonly UsageRecord[],
   return out;
 }
 
-/** Per model the 5 h intervals its token-type fit may use, and how many hold its tokens. An interval with a response a rule leaves out has a cost no column holds. A free model has no $ to fit: not listed. */
-export function tokenIntervals(rows: readonly Sample[], recs: readonly UsageRecord[], window: number, rule: FreeRule): Record<string, { ivs: Interval[]; n: number }> {
+/** At today's limits, per model the 5 h intervals its token-type fit may use, and how many hold its tokens. An interval with a response a rule leaves out has a cost no column holds. A free model has no $ to fit: not listed. */
+export function tokenIntervals(rows: readonly Sample[], recs: readonly UsageRecord[], window: number, rule: FreeRule, levels: Levels = new Map()): Record<string, { ivs: Interval[]; n: number }> {
   const paid = recs.some((r) => r.usd !== null), mine = group(recs, (r) => r.acct), models = [...new Set((paid ? priced(recs) : recs).map((r) => r.fam))].sort();
   return Object.fromEntries(models.map((m) => {
-    const ivs = [...intervalsByAcct(rows, tokenBuckets(recs, m), { window }).by].flatMap(([ac, v]) => (paid ? splitPriced(v, mine.get(ac) ?? [], rule).kept : v)).sort((a, b) => a[0] - b[0]);
+    const ivs = [...intervalsByAcct(rows, tokenBuckets(recs, m), { window }).by].flatMap(([ac, v]) => scaled(paid ? splitPriced(v, mine.get(ac) ?? [], rule).kept : v, ac, levels)).sort((a, b) => a[0] - b[0]);
     return [m, { ivs, n: ivs.filter((iv) => dollars(iv) > 0).length }];
   }));
 }
@@ -323,14 +346,14 @@ export function fableShareCheck(rows: readonly Sample[]): { n: number; off: numb
 
 // ---- pools
 
-/** since: epoch s, null = each plan's first reading; windows: s per fit interval; rates: s a forecast looks back. */
-export type PoolOptions = { since: number | null; windows: Per<number>; rates: Per<number> };
-export const POOL_DEFAULTS: PoolOptions = { since: null, windows: { "5h": 1800, "7d": 3600 }, rates: RATE_S };
+/** levels false: every plan at one level, whatever its history shows. since: epoch s, null = each plan's first reading; windows: s per fit interval; rates: s a forecast looks back. */
+export type PoolOptions = { since: number | null; windows: Per<number>; rates: Per<number>; levels: boolean };
+export const POOL_DEFAULTS: PoolOptions = { since: null, windows: { "5h": 1800, "7d": 3600 }, rates: RATE_S, levels: true };
 
 /** read_t: time of the reading behind a forecast (live rows repeat the newest one at now). */
 export type PoolForecast = Forecast & { read_t: number };
 export type Pool = {
-  platform: Platform; plan: string; since: number; rows: Sample[]; recs: UsageRecord[]; sessions: Map<string, Session>; accts: Acct[]; k: Ratio | null; priced: boolean;
+  platform: Platform; plan: string; since: number; rows: Sample[]; recs: UsageRecord[]; sessions: Map<string, Session>; accts: Acct[]; k: Ratio | null; priced: boolean; levels: Levels;
   free: Per<FreeCheck | null>; rules: Per<FreeRule>; pairs: Per<{ free: PairRate; other: PairRate }> | null; unpriced: Per<UnpricedCheck | null>;
   fits: PoolFits; ctx: WeightContext; forecasts: PoolForecast[]; excluded: Excluded[]; hours: Per<Hours>; fableShare: { n: number; off: number }; totals: Totals; terms: Terms; tokens: Record<string, { ivs: Interval[]; n: number }>;
   left: Record<string, number>; unread: string | null; // as in Usage
@@ -351,14 +374,14 @@ function forecastsOf({ platform, rows, recs }: Source, w5: Record<string, number
 }
 
 /** Everything one pool shows, the same for every platform. */
-export function poolOf(source: Source, { windows, rates }: PoolOptions, pol: Policies, now: number): Pool {
-  const { platform, rows, recs, sessions } = source, min: number = effective("delegation-orchestrator")["fit.min_intervals"], ks = windowRatios(rows);
-  const free = per((q) => freeCheck(rows, recs, q, windows[q])), rules = per((q): FreeRule => free[q]?.rule ?? "exclude"), fits = poolFits(rows, recs, sessions, windows, rules, min), ctx = weightContext(fits, recs, ks.pooled, free, min);
+export function poolOf(source: Source, { windows, rates, levels: byLevel }: PoolOptions, pol: Policies, now: number): Pool {
+  const { platform, rows, recs, sessions } = source, min: number = effective("delegation-orchestrator")["fit.min_intervals"], ks = windowRatios(rows), levels: Levels = byLevel ? levelsIn(source, windows["5h"]) : new Map();
+  const free = per((q) => freeCheck(rows, recs, q, windows[q], levels)), rules = per((q): FreeRule => free[q]?.rule ?? "exclude"), fits = poolFits(rows, recs, sessions, windows, rules, min, levels), ctx = weightContext(fits, recs, ks.pooled, free, min);
   const w5 = Object.fromEntries(Object.entries(ctx["5h"].pool).map(([fam, row]) => [fam, row[0]]));
   return {
-    ...source, accts: [...new Set(rows.map((r) => r.acct ?? null))], k: ks.pooled, priced: recs.some((r) => r.usd !== null), free, rules, pairs: free["5h"] || free["7d"] ? per((q) => pairRates(rows, recs, q)) : null, unpriced: per((q) => unpricedCheck(rows, recs, q, windows[q], min)),
-    fits, ctx, forecasts: forecastsOf(source, w5, (ac) => (platform === "antigravity" ? (ks.by.get(ac) ?? null) : ks.pooled), rates, pol, now), ...poolHours(rows, recs, fits, rules),
-    fableShare: fableShareCheck(rows), totals: totals(recs, sessions), terms: pageTerms(recs, sessions, now), tokens: tokenIntervals(rows, recs, windows["5h"], rules["5h"]),
+    ...source, levels, accts: [...new Set(rows.map((r) => r.acct ?? null))], k: ks.pooled, priced: recs.some((r) => r.usd !== null), free, rules, pairs: free["5h"] || free["7d"] ? per((q) => pairRates(rows, recs, q)) : null, unpriced: per((q) => unpricedCheck(rows, recs, q, windows[q], min, levels)),
+    fits, ctx, forecasts: forecastsOf(source, w5, (ac) => (platform === "antigravity" ? (ks.by.get(ac) ?? null) : ks.pooled), rates, pol, now), ...poolHours(rows, recs, fits, rules, levels),
+    fableShare: fableShareCheck(rows), totals: totals(recs, sessions), terms: pageTerms(recs, sessions, now), tokens: tokenIntervals(rows, recs, windows["5h"], rules["5h"], levels),
   };
 }
 

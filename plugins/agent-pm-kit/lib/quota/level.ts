@@ -94,6 +94,11 @@ export const normalised = (ivs: readonly Interval[], levels: readonly Level[]): 
   return [t0, t1, f === 1 ? x : Object.fromEntries(Object.entries(x).map(([k, usd]) => [k, usd * f])), du];
 });
 
+/** Spend at the limits in force now: weights fitted on it are today's. One level: the intervals unchanged. */
+export const atNow = (ivs: readonly Interval[], levels: readonly Level[]): Interval[] => { const now = levels.at(-1)!.factor; return normalised(ivs, levels.map((l) => ({ ...l, factor: l.factor / now }))); };
+
+export const LEVEL_BOOTS = 20; // resamples of the fits behind the level search: it reads weights and "other" flags, not the band. 300 found the same levels in 10x the time (32 s, 3000 intervals)
+
 /** Levels of one plan from its 5 h intervals in time order, oldest first; the last one is in force. fit: the fit the weights come from.
  *  Factor 1 = the stretch with most intervals, and every stretch whose middle half of ratios holds that level: the limits are back where they were. */
 export function levelsOf(ivs: readonly Interval[], fit: (ivs: readonly Interval[]) => Fit): Level[] {
