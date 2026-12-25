@@ -13,8 +13,8 @@ The corpus is split by **how content decays**, not by topic: a fact goes where i
 
 - `docs/.agent/` = the private corpus: gitignored, its own local git repo, no remote; the docs-snap hook commits it on Stop and PreCompact. Every path in this skill is under `docs/.agent/` unless it is written `docs/`.
 - `docs/` outside `.agent/` = public dev docs, tracked. Only `kind` `reference` and `index` may live there.
-- Leak gate: `docs_drift.py` checks `leak` (a public doc citing `.agent/` by path, or a section id defined only in a private doc) and `visibility` (`docs/.agent/` not gitignored, tracked or a gitlink; a public doc of another kind). The pre-commit gate runs it with `--staged`.
-- Publish a reference: `docs_move.mjs --write .agent/reference/x.md:reference/x.md`, then `docs_drift.py --only leak`.
+- Leak gate: `docs_drift.mjs` checks `leak` (a public doc citing `.agent/` by path, or a section id defined only in a private doc) and `visibility` (`docs/.agent/` not gitignored, tracked or a gitlink; a public doc of another kind). The pre-commit gate runs it with `--staged`.
+- Publish a reference: `docs_move.mjs --write .agent/reference/x.md:reference/x.md`, then `docs_drift.mjs --only leak`.
 
 ## Where a fact goes
 
@@ -105,7 +105,7 @@ docs/
 
 ## Links and names
 
-Links to a file in the corpus are written relative to the file that contains them. A name outside the corpus (another repo, the harness memory, the skills directory) resolves only through a declared external root, root-relative: `project-docs/SKILL.md`, never a bare `SKILL.md`, as a link or in backticks. Roots are declared once per corpus in `docs/.agent/.external-roots` (one directory per line, relative to the project root or absolute; `#` = comment) or for one run with `docs_drift.py --external-root DIR`; `docs_links.mjs check` reads the same file: a cited code path absent from the code root but present under a declared root is not reported. No shorthand: `state/x.md` written from another directory is a dangling name.
+Links to a file in the corpus are written relative to the file that contains them. A name outside the corpus (another repo, the harness memory, the skills directory) resolves only through a declared external root, root-relative: `project-docs/SKILL.md`, never a bare `SKILL.md`, as a link or in backticks. Roots are declared once per corpus in `docs/.agent/.external-roots` (one directory per line, relative to the project root or absolute; `#` = comment) or for one run with `docs_drift.mjs --external-root DIR`; `docs_links.mjs check` reads the same file: a cited code path absent from the code root but present under a declared root is not reported. No shorthand: `state/x.md` written from another directory is a dangling name.
 
 **Own docs.** A project's own, human-maintained documentation system (a docs site such as mkdocs or Docusaurus, an ADR folder, a wiki export) is not our corpus and is never moved or rewritten. Declared by location: an `.external-roots` line naming a directory inside `docs/` (`docs/site`, or `docs` for every public doc) makes it an own-docs root (`_project.own_roots`); a line at or inside `docs/.agent` is a `dangling` finding. Its files are read-only for every tool: drift does not walk or judge them, the graph has no node for them, `docs_move` / `docs_frontmatter` refuse them and never rewrite them. They stay citable: root-relative like any external root, or by a relative link that lands on one of their files. Our items, ledger and notes stay in `docs/.agent` beside it. An agent-written corpus in public `docs/` is ours and is not declared.
 
@@ -115,7 +115,7 @@ A doc cites code root-relative: `[label](src/a.c)` for a file, `[label](src/m.py
 
 ### Graph
 
-`docs_graph.mjs` reads the corpus as one graph: nodes = docs, their section ids (`doc#R2`) cited code (`path`, `path#Symbol`) and data files (`.csv`/`.jsonl`, Measurements); edges = markdown links, backticked doc paths (`mention`), code citations (`cites`), `relations` and `superseded_by`/`derived_from` (`relation`), and hierarchy (`parent`: a directory's `README.md` parents its docs and the sub-directory READMEs, nearest README above when a directory has none, never across `docs/.agent/`; frontmatter `parent:` overrides). Orient by walking it: `around NODE [--depth N]` (parent chain, children, neighbours, code status), `path A B` (shortest edge path), `json`. A bad edge never stops the load: `docs_drift.py --only graph` reports it.
+`docs_graph.mjs` reads the corpus as one graph: nodes = docs, their section ids (`doc#R2`) cited code (`path`, `path#Symbol`) and data files (`.csv`/`.jsonl`, Measurements); edges = markdown links, backticked doc paths (`mention`), code citations (`cites`), `relations` and `superseded_by`/`derived_from` (`relation`), and hierarchy (`parent`: a directory's `README.md` parents its docs and the sub-directory READMEs, nearest README above when a directory has none, never across `docs/.agent/`; frontmatter `parent:` overrides). Orient by walking it: `around NODE [--depth N]` (parent chain, children, neighbours, code status), `path A B` (shortest edge path), `json`. A bad edge never stops the load: `docs_drift.mjs --only graph` reports it.
 
 ### Measurements
 
@@ -133,11 +133,11 @@ node $T/paper.mjs fetch 2501.12345 --slug my-paper-slug   # e-print -> docs/.age
 node $T/paper.mjs outline <paper>                 # section tree, \input order, with labels
 node $T/paper.mjs tables  <paper> --captions      # every table/figure/algorithm float
 node $T/paper.mjs figures <paper> --extract       # tier 2 text, or render for tier 3 (pdftotext / pdftoppm on PATH, else it prints a uv command)
-uv run $T/docs_drift.py            # what the docs claim vs what is true (read-only)
+node $T/docs_drift.mjs            # what the docs claim vs what is true (read-only)
 node $T/docs_links.mjs check      # doc -> code citations vs git (--since BASE, --json); `affirm DOC` sets code_at
 node $T/docs_graph.mjs around NODE  # parent chain, children, neighbours, code status (path A B, json)
 node $T/docs_graph.mjs candidates # split nominations by size and growth, one line each (read-only: an agent judges, nothing is applied)
-uv run $T/docs_landed.py plan/x.md#S3 --since 2026-11-20   # commits naming an item (id, backticked names, branches, feature words), ranked; code root + git external roots; the agent judges
+node $T/docs_landed.mjs plan/x.md#S3 --since 2026-11-20   # commits naming an item (id, backticked names, branches, feature words), ranked; code root + git external roots; the agent judges
 uv run $T/docs_state.py show       # the state store (ledger, requests, item state, git): delegation-orchestrator §7
 node $T/docs_frontmatter.mjs      # merge fields from a JSON map into each block, null deletes (--write)
 node $T/docs_readme.mjs           # regenerate a directory listing (--write); docs_move / docs_frontmatter / docs_split do it for what they change, run it after a hand-made doc; no hook writes it
@@ -149,13 +149,13 @@ node $T/tool_inventory.mjs        # the runnable-tool listing, derived (--check,
 node $T/git_hooks.mjs --init      # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
 ```
 
-Everything is read-only without `--write` (`docs_drift.py` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
+Everything is read-only without `--write` (`docs_drift.mjs` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
 
-For less used tools (`paper.mjs`, `docs_split.mjs`, `docs_renumber.mjs`, `docs_landed.py`): [references/tools.md](references/tools.md).
+For less used tools (`paper.mjs`, `docs_split.mjs`, `docs_renumber.mjs`, `docs_landed.mjs`): [references/tools.md](references/tools.md).
 
 - `docs_state.py`: the state store (ledger, `show`, `rec`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
 
-- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `graph`, `kind`, `one-line`, `archive-mirror`, `data-table`, `generated-stale`, `paper-source` (`--only` selects, `--quiet` counts). Also scans `CLAUDE.md`.
+- `docs_drift.mjs --help` lists the checks (`--only` selects, `--quiet` counts). More on some of them:
   - `paper-source`: a live paper-study document (derived or written kind) whose directory holds no `source/*.tex` and no PDF; a paper with no e-print declares `no-source:` in its directory README.
   - `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling` (the file also feeds `docs_links.mjs check`). Code citations are judged by `docs_links.mjs check`, not here; a bare backticked name without a path is judged by nothing. Documents under `archive/` are exempt from `dangling`, `duplicate-id`, `kind`, `one-line`, `orphan` and `uncovered` (links into them still resolve); documents in an `evidence/` dir from `uncovered` only (found through the doc citing them: one nothing cites is still an `orphan`).
   - `kind`: a private doc whose written `kind` restates or contradicts its path, or is outside the vocabulary (retired names `archive`, `run-evidence`, `working-state` included), or whose `status` is outside `live`/`superseded`/`unknown` (`stale` -> move to `archive/`). Not judged under `archive/`: an archived doc keeps its kind and status as history.

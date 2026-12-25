@@ -1,0 +1,9 @@
+<!doctype html><html lang="%LANG%"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%TITLE%</title>
+<style>%ULIBCSS%
+%CSS%%TABCSS%</style></head><body>%ICONS%%MODE%<main><h1>%TITLE%</h1><div class="gen">%GEN%</div>%TABS%%CONTROLS%%BODY%</main><div id="tip"></div>
+<script type="application/json" id="qdata">%DATA%</script>
+<script>%ULIBJS%</script><script>%JS%</script><script>(function(){var K='qmode',E=document.getElementById('qm-est'),U=document.getElementById('qm-usd');
+function rd(){try{return localStorage.getItem(K)}catch(e){return null}}
+function wr(v){try{localStorage.setItem(K,v)}catch(e){}}
+if(rd()==='usd'){U.checked=true}
+E.addEventListener('change',function(){wr('est')});U.addEventListener('change',function(){wr('usd')});})();</script></body></html>

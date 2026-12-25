@@ -2,7 +2,7 @@
 
 For a project whose docs are in an older layout and that has the line `migration: incremental` in `docs/.agent/.project-docs` ([adopting.md](adopting.md)). Each task brings the legacy docs it touches into the layout, in the same worker as the task. `T` = `<skill-dir>/tools`.
 
-- Legacy doc: derived, never stored (`docs_drift.legacy_docs`): a drift `kind`, `archive-mirror`, `plan-path`, `module-path` or `plan-closed` finding, no `one_line`, or no `kind` where its path states none.
+- Legacy doc: derived, never stored (`lib/project-docs/layout.ts`): a drift `kind`, `archive-mirror`, `plan-path`, `module-path` or `plan-closed` finding, no `one_line`, or no `kind` where its path states none.
 - Progress: `docs_state.py show` carries one line `migration incremental: N legacy doc(s) left`; `show --filter migration` lists them with the reason.
 - PM: the brief names the legacy docs of the item and of the docs the task will edit; the dispatch hook reminds after each dispatch. Worker: Retire and frontmatter, Placement, then Oversized docs below, for those docs only.
 - End: the next `docs_state.py rec` with no legacy doc left and no module open (`drain next` none) removes the `migration:` line and says so; nothing else ends the mode.
@@ -18,7 +18,7 @@ Archive before any frontmatter rewrite: the rewrite erases the status that says 
 2. One JSON map through `docs_frontmatter.mjs --write` (fields merge into the block, `null` deletes one, a refused entry is listed and the rest apply; it regenerates the READMEs listing what it wrote):
    - Status outside `live` / `superseded` / `unknown`: `active`, `design` and the like -> `"status": null` (live is the default); free text ("S1 landed, S2 open") -> `"status": null` plus the text kept as a body line under the title.
    - `kind` restating its path -> `"kind": null`; `run-evidence` -> `evidence`, `working-state` -> `state`; `kind: archive` -> the kind the doc had before (`git -C docs/.agent log -p` of the file), else dropped where the location states one.
-3. `one_line`, a second map after the kinds: for docs with none, and those `docs_drift.py --only one-line` lists. Candidate = the existing `one_line` cut at its first separator (` -- `, `;`, `: `, ` (`), or the H1 title when there is none, kept only within the word limit. Read each candidate against the doc's title and first paragraph; where it does not state the whole doc, write one (a trial found ~7 of 18 mechanical ones too thin: a slug, an id, a bare topic word).
+3. `one_line`, a second map after the kinds: for docs with none, and those `docs_drift.mjs --only one-line` lists. Candidate = the existing `one_line` cut at its first separator (` -- `, `;`, `: `, ` (`), or the H1 title when there is none, kept only within the word limit. Read each candidate against the doc's title and first paragraph; where it does not state the whole doc, write one (a trial found ~7 of 18 mechanical ones too thin: a slug, an id, a bare topic word).
 
 ### Placement
 
@@ -40,4 +40,4 @@ A nominated doc whose `one_line` no longer states the whole content but holds on
 
 ### Gate
 
-`docs_drift.py`: finding count by category unchanged except the categories this drains (`kind`, `one-line`, `archive-mirror`, `plan-path`, `module-path`, `plan-closed`, `data-table`). `docs_state.py show`: the same items (anchors may change).
+`docs_drift.mjs`: finding count by category unchanged except the categories this drains (`kind`, `one-line`, `archive-mirror`, `plan-path`, `module-path`, `plan-closed`, `data-table`). `docs_state.py show`: the same items (anchors may change).

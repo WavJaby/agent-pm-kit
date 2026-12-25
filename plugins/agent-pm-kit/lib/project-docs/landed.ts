@@ -1,19 +1,47 @@
 // SPDX-License-Identifier: MIT
-// Commits that may have landed a doc item, ranked by the names and words of its section. Candidates only: nothing is matched by meaning, a reader judges.
-// Python twin until its CLI is ported: tools/docs_landed.py, whose docstring derives the scoring.
+// Commits that may have landed a doc item, ranked by the names and words of its section (entry: skills/project-docs/tools/docs_landed.mjs; `docs_graph modules` ranks open items). HELP states the scoring.
+// Python twin until docs_state.py is ported: tools/docs_landed.py.
 import fs from "node:fs";
 import path from "node:path";
-import { realPath } from "../paths.ts";
+import { DOCS_TABLE, realPath } from "../paths.ts";
+import { runCli, say, UsageError } from "./cli.ts";
+import { headings, lfText } from "./graph.ts";
 import { defaultBranch } from "./items.ts";
-import { externalRoots, git, Refusal, relPosix, toHost } from "./project.ts";
+import { codeRoot, externalRoots, git, Refusal, relPosix, requireRoot, toHost } from "./project.ts";
+
+const HELP = `usage: docs_landed.mjs DOC#ID --since DATE [--code-root DIR]
+
+Commits since a date that may have landed one doc item, ranked.
+
+An item's recorded state can be older than the code, and a landing made outside the PM leaves no ledger row, so \`docs_state.py show\` cannot see it. This lists candidates; the reader judges each and records a real landing (\`docs_state.py rec\` \`commits\`) or a corrected state (\`state\`).
+Nothing is matched by meaning. Recall is not promised: a rebased landing whose branch is gone and whose message names nothing of the section stays invisible.
+
+Searched for, from the item's section:
+  names  its id, every backticked span without spaces (4+ characters), every word that is a branch of the repository; case-sensitive, whole
+  words  every other word (4+ characters), any case, whole
+
+A commit of any ref since DATE is a candidate when its subject or body holds one, or, off HEAD only, the ref it was reached by does.
+Score: a term that matches n of the N commits carries log2(N / n) bits, and a commit scores the sum of its terms. Dropped: a term that matches over half of them (and more than one), and the default branch's name. Best score first, then oldest.
+
+Repositories: the code root, then every external root outside docs/ that is a git work tree. A line per candidate:
+  <score> <sha> <date> <ref> <subject>  <- <names>  ~ <words>
+ref: HEAD when the commit is on the checked-out branch, with \`<repository>:\` in front when several are searched.
+
+Reads: the item's doc, the code root and the external roots with their git logs
+Default: read-only
+
+  DOC#ID           docs-relative doc (or bare, read under .agent/) and section id
+  --since DATE     the date of the note, YYYY-MM-DD or anything \`git --since\` takes
+  --code-root DIR  code checkout; default: the first line of docs/${DOCS_TABLE.CODE_ROOT}, else the project root
+`;
 
 const MIN_NAME = 4; // shorter spans and words match nearly every commit
 const SPAN = /`([^`\s]+)`/g;
 const TOKEN = /[A-Za-z0-9_]+/g;
 
 export type Commit = { sha: string; ref: string; date: string; subject: string; text: string; tokens: ReadonlySet<string> };
-export type Ranked = { score: number; commit: Commit };
 type Terms = { names: string[]; words: string[] };
+export type Ranked = Terms & { score: number; commit: Commit }; // names, words: the terms it matched
 
 /** names: the id, backticked spans, and words that are branches; words: every other word, lower case. */
 export function termsOf(section: string, id: string, branches: ReadonlySet<string>): Terms {
@@ -52,15 +80,18 @@ export class History {
     });
   }
 
-  /** Best score first, then oldest. A term's bits: log2(commits / commits it matches); one that matches over half the window, or names the default branch, singles nothing out. */
-  async rank(date: string, { names, words }: Terms): Promise<Ranked[]> {
-    const commits = await this.since(date), bits = new Map<string, number>();
+  /** Best score first, then oldest, and the terms left out. A term's bits: log2(commits / commits it matches); one that matches over half the window, or names the default branch, singles nothing out. */
+  async rank(date: string, { names, words }: Terms): Promise<{ ranked: Ranked[]; dropped: string[] }> {
+    const commits = await this.since(date), seen = new Map<string, number>();
     const patterns = names.map((n) => [n, new RegExp(`(?<![A-Za-z0-9_])${n.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![A-Za-z0-9_])`)] as const);
-    const hits = commits.map((c) => [...patterns.filter(([, p]) => p.test(c.text)).map(([n]) => n), ...words.filter((w) => c.tokens.has(w))]);
-    for (const t of hits.flat()) bits.set(t, (bits.get(t) ?? 0) + 1);
-    for (const [t, n] of bits) if (t === this.main || (n > 1 && n * 2 > commits.length)) bits.delete(t); else bits.set(t, Math.log2(commits.length / n));
-    return commits.map((commit, i) => ({ commit, terms: hits[i]!.filter((t) => bits.has(t)) })).filter(({ terms }) => terms.length)
-      .map(({ commit, terms }) => ({ commit, score: terms.reduce((sum, t) => sum + bits.get(t)!, 0) })).sort((a, b) => b.score - a.score);
+    const hits = commits.map((c) => ({ names: patterns.filter(([, p]) => p.test(c.text)).map(([n]) => n), words: words.filter((w) => c.tokens.has(w)) }));
+    for (const t of hits.flatMap((h) => [...h.names, ...h.words])) seen.set(t, (seen.get(t) ?? 0) + 1);
+    const dropped = new Set([...names, ...words].filter((t) => { const n = seen.get(t) ?? 0; return t === this.main || (n > 1 && n * 2 > commits.length); })), kept = (terms: readonly string[]): string[] => terms.filter((t) => !dropped.has(t));
+    const ranked = commits.map((commit, i): Ranked => {
+      const mine = { names: kept(hits[i]!.names), words: kept(hits[i]!.words) };
+      return { commit, ...mine, score: [...mine.names, ...mine.words].reduce((sum, t) => sum + Math.log2(commits.length / seen.get(t)!), 0) };
+    });
+    return { ranked: ranked.filter((r) => r.names.length || r.words.length).sort((a, b) => b.score - a.score), dropped: [...dropped] };
   }
 }
 
@@ -75,3 +106,29 @@ export async function repositories(root: string, code: string): Promise<string[]
   }
   return [...found.values()];
 }
+
+/** The section of an item, heading included. */
+function sectionOf(root: string, doc: string, id: string): string {
+  const file = [doc, `${DOCS_TABLE.PRIVATE}/${doc}`].map((d) => path.join(root, "docs", d)).find((f) => fs.statSync(f, { throwIfNoEntry: false })?.isFile());
+  if (file === undefined) throw new Refusal(`${doc}: no such doc under docs/ or docs/${DOCS_TABLE.PRIVATE}/`);
+  const lines = lfText(file).split("\n"), at = headings(lines).find((h) => h.id === id);
+  if (!at) throw new Refusal(`${doc}: no heading with id ${id}`);
+  return lines.slice(at.line - 1, at.end).join("\n");
+}
+
+export const main = (argv: readonly string[]): Promise<number> => runCli(HELP, { since: { type: "string" }, "code-root": { type: "string" } }, argv, async ({ values, positionals: [item = "", ...more] }) => {
+  const [, doc, id] = /^([^#]+)#(.+)$/.exec(item) ?? [], since = values.since as string | undefined;
+  if (!doc || !id || more.length) throw new UsageError("one DOC#ID is required");
+  if (!since) throw new UsageError("--since DATE is required");
+  const root = requireRoot(), section = sectionOf(root, doc, id), code = codeRoot(root, values["code-root"] as string | undefined), repos = await repositories(root, code);
+  if (!repos.length) throw new Refusal(`no git work tree at the code root ${code}`);
+  let total = 0;
+  for (const repo of repos) {
+    const history = await History.open(repo), terms = termsOf(section, id, history.branches), { ranked, dropped } = await history.rank(since, terms), name = repos.length > 1 ? `${path.basename(repo)}:` : "";
+    say(`${repo.split(path.sep).join("/")}: ${(await history.since(since)).length} commit(s) since ${since}; names: ${terms.names.join(", ")}; ${terms.words.length} feature word(s)${dropped.length ? `; dropped (match most of the window or the default branch): ${dropped.join(", ")}` : ""}`);
+    for (const { score, commit: c, names, words } of ranked) say(`${score.toFixed(1)} ${c.sha.slice(0, 7)} ${c.date} ${name}${c.ref} ${c.subject}  <- ${names.join(", ") || "-"}${words.length ? `  ~ ${words.join(", ")}` : ""}`);
+    total += ranked.length;
+  }
+  if (!total) say(`no commit since ${since} names any of them`);
+  return 0;
+});

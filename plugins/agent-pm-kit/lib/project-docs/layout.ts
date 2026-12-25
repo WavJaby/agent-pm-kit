@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Which docs are still in an older layout, and why: the one rule behind every ` legacy` mark while `migration: incremental` is on.
+// The layout rules a doc can break, each with its reason, and which docs are still in an older layout: the one rule behind every ` legacy` mark while `migration: incremental` is on.
 import fs from "node:fs";
 import path from "node:path";
 import { DOCS_TABLE, migrationMode } from "../paths.ts";
@@ -10,25 +10,28 @@ import { covers, EVIDENCE_DIR, fileStem, frontmatter, git, isArchived, isPrivate
 const { ARCHIVE, LEGACY, PLAN } = DOCS_TABLE;
 const oneOf = (names: readonly string[]): string => [...names].sort().join(", ");
 
-/** A written `kind` or `status` that the vocabulary or the path refuses. */
-function kindProblem(doc: string, text: string): string | null {
+export const CANDIDATE = "candidate -- read it, then archive it (docs_move.mjs --archive) or record its open work as a state row"; // a plan of planCandidates
+
+/** What the vocabulary or the path refuses of a written `kind` and `status`. */
+export function kindProblems(doc: string, text: string): string[] {
   const front = frontmatter(text), field = (name: string): string => (typeof front[name] === "string" ? front[name] : "");
   const kind = field("kind"), status = field("status"), derived = locationKind(doc, text);
-  if (kind && derived) return `kind \`${kind}\` ${kind === derived ? "restates its path -- drop it" : `contradicts its path (\`${derived}\`)`}`;
-  if (kind && !(KINDS as readonly string[]).includes(kind)) return `kind \`${kind}\` is not one of ${oneOf(KINDS)}`;
-  if (status && !(STATUSES as readonly string[]).includes(status)) return `status \`${status}\` is not one of ${oneOf(STATUSES)}${status === "stale" ? " -- retired = under archive/" : ""}`;
-  return null;
+  const out: string[] = [];
+  if (kind && derived) out.push(`kind \`${kind}\` ${kind === derived ? "restates its path -- drop it" : `contradicts its path (\`${derived}\`)`}`);
+  else if (kind && !(KINDS as readonly string[]).includes(kind)) out.push(`kind \`${kind}\` is not one of ${oneOf(KINDS)}`);
+  if (status && !(STATUSES as readonly string[]).includes(status)) out.push(`status \`${status}\` is not one of ${oneOf(STATUSES)}${status === "stale" ? " -- retired = under archive/" : ""}`);
+  return out;
 }
 
 /** An archived doc outside legacy/ that mirrors no live top-level dir. */
-function mirrorProblem(doc: string): string | null {
+export function mirrorProblem(doc: string): string | null {
   if (doc.startsWith(`${LEGACY}/`)) return null;
   const rest = doc.slice(ARCHIVE.length + 1).split("/");
   return (rest.length > 1 ? LIVE_TOPS.includes(rest[0]!) : rest[0] === "README.md") ? null : `mirrors no live dir (${LIVE_TOPS.join(", ")}) -- \`${LEGACY}/\` holds older layouts`;
 }
 
 /** The code root's HEAD; its deletions are read when a module doc's code is missing. */
-class Head {
+export class Head {
   #deletions: Promise<{ sha: string; files: string[] }[]> | null = null;
   readonly #dirs: ReadonlySet<string>;
   readonly code: string;
@@ -103,13 +106,13 @@ export class Layout {
     if (text === undefined || !isPrivate(doc) || isUnmanaged(doc)) return null; // a public doc is not ours to lay out
     if (isArchived(doc)) return mirrorProblem(doc);
     const front = frontmatter(text), module = moduleOfDoc(doc), isPlan = doc.startsWith(`${PLAN}/`), has = (name: string): boolean => Boolean(front[name]?.length);
-    const wrong = kindProblem(doc, text);
+    const [wrong] = kindProblems(doc, text);
     if (wrong) return wrong;
     if (isPlan || module) {
       const head = await (this.#head ??= Head.read(this.#g.code)), problem = isPlan ? head?.planProblem(doc) : await head?.moduleProblem(doc, module!);
       if (problem) return problem;
     }
-    if (isPlan && (await (this.#closed ??= loadState(this.#g).then((s) => new Set(planCandidates(this.#g, s))))).has(doc)) return "candidate -- read it, then archive it (docs_move.mjs --archive) or record its open work as a state row";
+    if (isPlan && (await (this.#closed ??= loadState(this.#g).then((s) => new Set(planCandidates(this.#g, s))))).has(doc)) return CANDIDATE;
     if (!has("one_line")) return "no `one_line`";
     return !locationKind(doc, text) && !has("kind") ? "no `kind` (its path states none)" : null;
   }

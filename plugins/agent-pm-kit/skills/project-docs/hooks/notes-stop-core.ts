@@ -21,11 +21,12 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { runInWorker, runToolBounded } from "../../../lib/run-tool-core.ts";
+import { runInWorker, type WorkerResult } from "../../../lib/run-tool-core.ts";
 import { PLUGIN_ROOT } from "../../../lib/plugin-root.ts";
 import { ACTIVE_SECS, PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, nodeRun, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
+import type { CheckName } from "../../../lib/project-docs/drift.ts";
 import { classify, GATE_CHAINED, type GateStatus } from "../../../lib/project-docs/gate-block.ts";
 import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
 import { PLATFORM_NAMES, type HookEvent, type PlatformName } from "../../../lib/platform/types.ts";
@@ -56,11 +57,10 @@ type DocStat = { p: string; sig: string };
 const TOOLS = join(PLUGIN_ROOT, "skills", "project-docs", "tools");
 const NOTES_TOOL = join(TOOLS, "notes.mjs");
 const GATE_TOOL = join(TOOLS, "git_hooks.mjs");
-const DRIFT_PY = join(TOOLS, "docs_drift.py");
 
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
 // `module-size` / `module-data` block too (layout v3 Q3): a module doc larger than its code, or holding data, is new drift.
-const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
+const DRIFT_CHECKS: readonly CheckName[] = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
                       "stale-date", "generated-stale", "data-table", "module-size", "module-data"];
 
 // Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
@@ -399,7 +399,7 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
   // reminder.
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
-    const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.mjs stale", run: (ms) => runStale(root, ms), inputs: () => staleInputs(root) });
+    const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.mjs stale", run: async (ms) => ran(await runInWorker("lib/project-docs/notes.ts", "staleReport", [root], ms)), inputs: () => staleInputs(root) });
     // A run that fails checks nothing, so it is a notes state to repair, never silence.
     if (failure) return blockOnce(root, failure, `project-docs: \`notes.mjs stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
     // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
@@ -443,26 +443,17 @@ function staleInputs(root: string): string {
   ])).digest("hex");
 }
 
-// One bound for all checks of one invocation, below the hook's own 130 s (hooks.json): the platform killing the hook first would orphan the uv -> python tree.
+// One bound for all checks of one invocation, below the hook's own 130 s (hooks.json): past that the platform kills the hook and nothing is reported.
 const CHECKS_TIMEOUT_MS = 120_000;
 
 // err: what the reader gets; cause: its one line for the error log.
 type Ran = { ok: true; out: string } | { ok: false; why: string; err: string; cause: string };
 
-/** `notes stale` in a worker thread: no process start. A refusal names what to repair; an error comes as its stack, cause first. */
-async function runStale(root: string, ms: number): Promise<Ran> {
-  const r = await runInWorker<{ report: string } | { refused: string }>("lib/project-docs/notes.ts", "staleReport", [root], ms);
+/** A check's answer from its worker thread: no process start. A refusal names what to repair; an error comes as its stack, cause first. */
+function ran(r: WorkerResult<{ report: string } | { refused: string }>): Ran {
   if (!r.ok) return { ok: false, why: r.failure, err: r.error.slice(0, 2000), cause: r.error.split("\n", 1)[0]! };
   if ("refused" in r.value) return { ok: false, why: "refused", err: r.value.refused, cause: r.value.refused };
   return { ok: true, out: r.value.report.trim() };
-}
-
-/** A Python tool. Past the bound the whole uv -> python tree dies: an orphan on Windows would hold cwd and hammer 9P. */
-async function runPython(root: string, ms: number, script: string, args: string[]): Promise<Ran> {
-  const s = await runToolBounded(script, args, { cwd: root, timeoutMs: ms });
-  if (s.status === 0 && !s.timedOut && !s.error) return { ok: true, out: s.stdout.trim() };
-  const err = (s.stderr || s.error || "").trim() || (s.timedOut ? `timed out (${CHECKS_TIMEOUT_MS / 1000} s for all checks of one run)` : "");
-  return { ok: false, why: s.timedOut ? "timeout" : String(s.status ?? s.error ?? "unknown"), err: err.slice(-2000), cause: err.split(/\r?\n/).at(-1)! }; // a traceback's cause is its last line
 }
 
 // The one way this hook runs a check -> {out} | {out: "", failure, repeated}. A failure is logged once and remembered with its inputs:
@@ -486,12 +477,12 @@ async function runCheck(root: string, ctx: StopContext, { id, label, run, inputs
 
 // The corpus can only change when a file does, so a Stop after a pure code turn must not pay
 // for a scan. Path + size + mtime, never contents: this decides *whether* to look, and
-// docs_drift.py decides what is true.
+// docs_drift decides what is true.
 //
 // ! it covers the corpus plus the instruction files drift judges (instructionFiles), not `scripts/`. `orphan` and
 // `uncovered` also count a gate manifest or a script as a referrer, so a reference deleted
 // *only* from `scripts/` is not noticed until the next document edit. Walking every project's
-// `scripts/` on every Stop is the wrong trade for that; `docs_drift.py` run by hand is exact.
+// `scripts/` on every Stop is the wrong trade for that; `docs_drift` run by hand is exact.
 function docsFingerprint(root: string): string | null {
   const parts = docsStats(root).map(({ p, sig }) => `${p}:${sig}`);
   if (!parts.length) return null;
@@ -554,15 +545,8 @@ export function freshFindings(findings: string[], baseline: string[]): string[] 
   return findings.filter((f) => now.get(driftKey(f))! > (was.get(driftKey(f)) || 0));
 }
 
-function parseFindings(out: string): string[] {
-  return out
-    .split("\n")
-    .map((l) => l.trimEnd())
-    .filter((l) => l.trim() && !/^===/.test(l) && !/Read-only: nothing was changed\.$/.test(l));
-}
-
 // Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, carried out by `docs_state.py init` or
-// by hand); one stat decides, so a project that did not opt in gets no uv start and no file. Whether it is committed is the project's choice.
+// by hand); one stat decides, so a project that did not opt in gets no run and no file. Whether it is committed is the project's choice.
 // Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
 const pmSession = (ev: HookEvent): boolean => role(ev) === PM;
 
@@ -581,11 +565,11 @@ async function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   if (state.fingerprint === fingerprint) return undefined;
 
   // Generated blocks (index:, data:) are never written here: drift `generated-stale` reports them, the agent runs the tool's --write.
-  const { out, failure, repeated } = await runCheck(root, ctx, { id: "drift", label: "docs_drift.py", run: (ms) => runPython(root, ms, DRIFT_PY, DRIFT_CHECKS.flatMap((c) => ["--only", c])), inputs: () => fingerprint });
+  const { out, failure, repeated } = await runCheck(root, ctx, { id: "drift", label: "docs_drift", run: async (ms) => ran(await runInWorker("lib/project-docs/drift.ts", "driftFindings", [root, DRIFT_CHECKS], ms)), inputs: () => fingerprint });
   // A check that cannot run must not be mistaken for a clean corpus, but it also must not trap the turn: one notice per input state, never a block.
   // The fingerprint stays put, so the next change to a document retries.
   if (failure) return repeated ? undefined : (ctx.prompt ? tell : say)(`project-docs: the docs check failed, so no document is being checked. It runs again after the next document change.\n\n${failure}`);
-  const findings = parseFindings(out);
+  const findings = out.split("\n").filter(Boolean);
 
   // **The baseline is what makes this a hook rather than a gate.** A project adopting the skill
   // has a standing residue, and blocking on it every turn forever is the failure this was
@@ -614,7 +598,7 @@ async function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
 
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
   // once instead of on every document edit. Nothing is stored that cannot be recomputed --
-  // docs_drift.py is read-only and rebuilds the whole set from the corpus.
+  // docs_drift is read-only and rebuilds the whole set from the corpus.
   // Area ownership: a finding in an area another session owns is that session's to fix -> warn, never block this Stop.
   // ! read the areas before the baseline write: a read that throws after it leaves the fresh findings baselined, never reported.
   const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));

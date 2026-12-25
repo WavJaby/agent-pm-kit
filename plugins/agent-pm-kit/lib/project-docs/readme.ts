@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { migrationMode, realPath } from "../paths.ts";
 import { DRY_RUN, runCli, say } from "./cli.ts";
-import { build } from "./graph.ts";
+import { build, type Graph } from "./graph.ts";
 import { Layout } from "./layout.ts";
 import { docKind, frontmatter, INDEX_BEGIN, INDEX_END, isPrivate, isUnmanaged, readDoc, Refusal, relPosix, requireRoot, sorted, walkTree, writeDoc } from "./project.ts";
 
@@ -72,11 +72,11 @@ function render(root: string, dir: string, legacy: ReadonlyMap<string, string>):
 
 type Listing = { readme: string; text: string | null; newline: "\n" | "\r\n"; next: string; rows: number }; // text null: no markers
 
-/** Every readme with its index block rendered again; the legacy question is asked once for all of them, and costs a graph only while the mode is on. */
-async function regenerate(root: string, readmes: readonly string[]): Promise<Listing[]> {
+/** Every readme with its index block rendered again; the legacy question is asked once for all of them, and costs a graph only while the mode is on (graph: the caller's, when it has one). */
+export async function regenerate(root: string, readmes: readonly string[], graph: () => Graph = () => build(root)): Promise<Listing[]> {
   const read = readmes.map((readme) => ({ readme, ...readDoc(readme) })).map((r) => ({ ...r, marked: r.text.includes(INDEX_BEGIN) && r.text.includes(INDEX_END) }));
   const listed = read.filter((r) => r.marked).flatMap(({ readme }) => children(path.dirname(readme)).map((n) => relPosix(path.join(path.dirname(readme), n), docsOf(root))));
-  const legacy = migrationMode(root) === "incremental" ? await new Layout(build(root)).legacy(listed) : new Map<string, string>();
+  const legacy = migrationMode(root) === "incremental" ? await new Layout(graph()).legacy(listed) : new Map<string, string>();
   return read.map(({ readme, text, newline, marked }) => {
     if (!marked) return { readme, text: null, newline, next: text, rows: 0 };
     const head = text.slice(0, text.indexOf(INDEX_BEGIN)), rest = text.slice(head.length + INDEX_BEGIN.length);

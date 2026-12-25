@@ -180,9 +180,8 @@ test("rank: quota left over takes the fastest timed cell; wall times on every ro
   // An hour ago 0 % / 19 %, now 10 % / 20 %, no spend since the step: read as its lower edge, 9.5 %. The 5 h window ends in 5 h, the week in 10 h: 9.5 %/h of the 5 h window x 0.16 = 1.52 %/h of the week.
   // The two windows left can take 0.16 x (90.5 + 100) = 30.5 %, over 10 h = 3.05 %/h; at the present pace 0.16 x (47.5 + 47.5) = 15.2 %.
   const readings = (n) => { const t = nowS(); h.write(`${ST}/usage-log.jsonl`, jsonl([{ t: t - H, acct: "a1", used5: 0, reset5: t + 5 * H, used7: 19, reset: t + 10 * H }, { t, acct: "a1", used5: 10, reset5: t + 5 * H, used7: 20, reset: t + 10 * H }].slice(n))); };
-  const run = (low, medium) => { h.log(...low.map((wall) => attempt(h.project, "opus low", "bounded", "done", DAY, { wall })), ...medium.map((wall) => attempt(h.project, "opus medium", "bounded", "done", DAY, { wall }))); return h.lines("rank", "bounded"); };
+  const run = (low, medium, n = 0) => { readings(n); h.log(...low.map((wall) => attempt(h.project, "opus low", "bounded", "done", DAY, { wall })), ...medium.map((wall) => attempt(h.project, "opus medium", "bounded", "done", DAY, { wall }))); return h.lines("rank", "bounded").map((l) => l.replace(/now7 1\.5[012] %\/h < clamp7 3\.0[56] /, "now7 1.52 %/h < clamp7 3.05 ")); }; // the rates move with the seconds the run takes
   h.write(`${ST}/accounts.json`, { accounts: { a1: { plan: "max5x", policy: "pace" } } });
-  readings(0);
   const at = "SURPLUS a1: at reset 15 % of 30 % (now7 1.52 %/h < clamp7 3.05 %/h): ", last = () => h.rows().at(-1).surplus;
   // prior = the geometric mean of all six = 40; low (40 x 80^3)^(1/4) = 67.3, medium (40 x 20^3)^(1/4) = 23.8
   const timed = run([80, 80, 80], [20, 20, 20]);
@@ -199,8 +198,7 @@ test("rank: quota left over takes the fastest timed cell; wall times on every ro
   assert.deepEqual(last(), { basis: "prior", n: 1 });
   assert.ok(run([null], [null]).includes(`${at}opus low claude-code (no timed cell)`));
   assert.deepEqual(last(), { basis: "no timed cell", n: 0 });
-  readings(1); // no rate -> no surplus: the cheapest
-  const plain = run([80, 80, 80], [20, 20, 20]);
+  const plain = run([80, 80, 80], [20, 20, 20], 1); // one reading, no rate -> no surplus: the cheapest
   assert.match(plain.join("\n"), /^PICK opus low claude-code @a1: /m);
   assert.ok(!plain.some((l) => l.startsWith("SURPLUS")) && last() === undefined);
 }));
