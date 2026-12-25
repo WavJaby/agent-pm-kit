@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@v6
-      - run: python -I -m compileall -q plugins tools  # every .py parses on this matrix Python (3.11 = the minimum): 3.12-only syntax (same-quote nested f-strings) fails here, not deep in a selftest
+      - run: python -I -m compileall -q plugins  # every .py parses on this matrix Python (3.11 = the minimum): 3.12-only syntax (same-quote nested f-strings) fails here, not deep in a selftest
       - run: uv run plugins/agent-pm-kit/tests/test_quota_sources.py  # usage log, transcripts, rollouts, titles; temp dirs only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_cache.py  # cached = cache-free results; temp cache only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fits.py  # fits, estimates, plans kept apart; synthetic weights
@@ -48,6 +48,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: node tools/bench_refresh.ts check  # routing priors: schema, licence, forbidden sources; no download on a runner
+      - run: node tools/lint_public.ts
   node-test:
     strategy:
       fail-fast: false
@@ -106,8 +107,6 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_quota_fit_cache.py  # fits.json shape, plan keys, task pricing on fixtures; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects
-      - run: python tools/lint_public.py --selftest
-      - run: python tools/lint_public.py
   version:
     runs-on: ubuntu-latest
     steps:
