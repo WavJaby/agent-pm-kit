@@ -25,12 +25,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `quota_series.mjs`, run with `node`, takes the place of `quota_series.py`: same lines, no `--no-cache`, since a stored parse is checked against its source on every read.
 - The pace hook reads the account states itself instead of starting `quota_status`, so a prompt no longer waits for it. It reads the meters only, without the spend since the last meter step: a used % in its text can be up to half a point off `quota_status`.
 - `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
-- `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
+- `docs_state.py` is replaced by `docs_state.mjs`, run with `node`: same commands and output. Session start, the dispatch hook and the prompt read the project state in their own process; a session start takes about 2 s instead of 5. A docs state that fails or exceeds its time limit is named there and logged. The Python docs tools and their tree-sitter packages are removed.
+- `docs_state.mjs show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
 - The project-docs tools share one section-id pattern and one link resolution; a link that leaves `docs/` and re-enters it (`../docs/x.md`) now resolves.
 - `notes.py` is replaced by `notes.mjs`, run with `node`: same commands, files and note keys, no uv. Options take full names only.
 - Moving the notes of a whole file (`notes.mjs move OLD NEW`, `@@move`, `renames --accept`) keeps a note whose symbol the new file lacks under its old key and reports it; it used to be deleted.
 - The Stop hook checks hidden notes inside its own process instead of starting uv.
-- The pre-commit gate is installed and removed by `git_hooks.mjs`, run with `node`: same options and output, no uv. `git_hooks.py` stays in this version for `docs_state.py init --gate` only. The gate block in the hook names the tool without a suffix.
+- The pre-commit gate is installed and removed by `git_hooks.mjs`, run with `node`: same options and output, no uv. The gate block in the hook names the tool without a suffix.
 - `tool_inventory.py` is replaced by `tool_inventory.mjs`, run with `node`. It also lists JavaScript and TypeScript tools: a file that parses its arguments and is run directly. `--check`, and so the pre-commit gate for staged files, asks them for a purpose line and `Default:` in their first comment (project-docs `references/tools.md`).
 - `paper.py` is replaced by `paper.mjs`, run with `node`. `figures` uses `pdftotext` and `pdftoppm` from PATH in place of PyMuPDF, and prints a `uv` command where one is missing.
 - `paper.mjs fetch` refuses an archive with links, devices, absolute paths or `..` before it writes anything, and a failed `--force` keeps the existing source. An old-style arXiv id (`hep-th/9901001`) is stored as `hep-th_9901001`.
@@ -76,6 +77,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Action needed
 - In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date.
+- Replace `docs_state.py` and the other `docs_*.py` tools with the `.mjs` names in your own scripts, project instructions and permission rules, and call them with `node`.
 - Replace `git_hooks.py` with `git_hooks.mjs` in your own scripts and project instructions, and call it with `node` instead of `uv run`.
 - Replace `notes.py` with `notes.mjs` in your own scripts, project instructions and permission rules, and call it with `node` instead of `uv run`.
 - Replace `setup.py`, `personal.py`, `context_usage.py`, `tool_inventory.py` and `paper.py` with the `.mjs` names in your own scripts, project instructions and permission rules, and call them with `node`. A `personal-memory` rule you chose to keep in your own version still names `personal.py`: change it there too.

@@ -564,6 +564,20 @@ cases("docs_state", {
     assert.deepEqual(await land("S1", base), [[], outcomes]);
     assert.deepEqual(await land("S2", second), [["land-b", "land-c"].map((t) => `! ${t} routing: several open tasks: record done or fail --cause`), outcomes]);
   },
+
+  "rec of a landing leaves a task open that took two rounds or has two candidates, with what it owes; a recorded fail stays": async (r) => {
+    const P = "plan/topic/p.md", tasks = { "land-rounds": "S1", "land-two": "S2", "land-fail": "S3" };
+    await project(r, "proj", [OPTIN], { [P]: planDoc(["S1 First", "S2 Second", "S3 Third"]) });
+    const [sha, key] = [(await head(r, "proj")).slice(0, 7), { project: await projectKey(r, "proj") }];
+    r.append("proj", ...Object.entries(tasks).flatMap(([task, id]) => [{ t: "dispatch", id: `d-${task}`, task, role: "implementer", nodes: [`${P}#${id}`] }, report(`d-${task}`)]));
+    const log = jsonl([attempt(1, "land-rounds", key), attempt(2, "land-rounds", key), attempt(3, "land-two", key), attempt(4, "land-two", { ...key, chain: [OPUS], candidate: OPUS }),
+      attempt(5, "land-fail", key), outcome(6, "land-fail", HAIKU, "fail", { cause: "brief", ...key })]);
+    r.put(LOG, log);
+    const p = await rec(r, "proj", { commits: Object.fromEntries(Object.values(tasks).map((id) => [`${P}#${id}`, sha])) });
+    assert.equal(p.rc, 0, p.all);
+    assert.deepEqual(lines(p.out).filter((l) => l.includes(" routing")).sort(), ["! land-rounds routing: 2 rounds: record done or fail --cause", "! land-two routing: several open attempts: record --candidate"]);
+    assert.equal(r.read(LOG), log); // no outcome written
+  },
 });
 
 if (process.platform === "win32") cases("docs_state, code root in WSL", onWindows);
