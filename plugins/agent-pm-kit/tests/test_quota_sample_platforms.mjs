@@ -2,7 +2,7 @@
 // quota_codex_sample and quota_antigravity_sample against a fake codex / agy: rows, exit codes, output lines, what the CLI receives; and the plan Codex reports, up to quota_status.
 // Black-box through tests/tool.mjs on a temp home; tools.json there names the fakes, so the real CLIs are never run. Expected values are written out by hand.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,12 +10,10 @@ import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { alive } from "../lib/lockfile.ts";
 import { loadMeters } from "../lib/quota/lib.ts";
-import { AMBIENT, SOURCE_PLUGIN, lib } from "./harness.mjs";
+import { AMBIENT, lib } from "./harness.mjs";
 import { tool } from "./tool.mjs";
 
 const ST = ".agent-pm-kit", H = 3600, NT = process.platform === "win32";
-const uvCache = process.env.UV_CACHE_DIR ?? spawnSync("uv", ["cache", "dir"], { encoding: "utf8" }).stdout?.trim(); // the host's cache, not a download into each temp home
-const IMPLS = process.env.AGENT_PM_KIT_TEST_ROOT ? ["mjs"] : ["mjs", "py"]; // antigravity's Python twin is the checkout's own; the built run needs the bundle only
 
 // One script, both CLIs. FAKE = {mode, reply, record}: record gets the arguments, pid, CODEX_HOME, update switch and every message received.
 const FAKE = `
@@ -55,7 +53,7 @@ async function withFakes(body) {
     const script = write("fake.mjs", FAKE), cli = write(NT ? "fake.cmd" : "fake", NT ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
     fs.chmodSync(cli, 0o755);
     write(`${ST}/tools.json`, { codex: cli, agy: cli });
-    const env = { ...process.env, HOME: home, USERPROFILE: home, ...(uvCache && { UV_CACHE_DIR: uvCache }) };
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
     for (const k of [...AMBIENT, "CODEX_HOME"]) delete env[k];
     const start = (argv, fake = {}) => new Promise((resolve, reject) => {
       const child = spawn(argv[0], argv.slice(1), { env: { ...env, FAKE: JSON.stringify({ record, mode: "ok", ...fake }) }, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
@@ -67,14 +65,8 @@ async function withFakes(body) {
     const call = (name, args, fake, impl) => start([...tool(name, { impl: impl ?? process.env.AGENT_PM_KIT_TEST_IMPL }), ...args], fake);
     /** run() of a sampler with a short bound: the only way to its timeout without waiting the real one out. */
     const bounded = (platform, boundS, fake) => start([process.execPath, "--input-type=module", "-e", `import { run } from ${JSON.stringify(pathToFileURL(lib(`quota/sample-${platform}.ts`)).href)}; process.exitCode = await run(["--write"], { boundS: ${boundS} });`], fake);
-    /** JSON a Python snippet prints; argv[1] = the scripts' directory. */
-    const python = async (code) => {
-      const r = await start(["uv", "run", "--no-project", "--quiet", "--with", "numpy", "python", "-c", code, path.join(SOURCE_PLUGIN, "skills", "delegation-orchestrator", "scripts")]);
-      assert.equal(r.rc, 0, r.err);
-      return JSON.parse(r.out);
-    };
     const rows = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : null);
-    return await body({ home, p, log, write, call, bounded, python, rows, seen: () => JSON.parse(fs.readFileSync(record, "utf8")) });
+    return await body({ home, p, log, write, call, bounded, rows, seen: () => JSON.parse(fs.readFileSync(record, "utf8")) });
   } finally {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -174,7 +166,7 @@ cases("codex sampler", {
     assert.deepEqual([none.rc, none.errors], [1, [`no codex readings under ${h.p("none")}`]]);
   },
 
-  "the reported plan: a change shows in quota_status, accounts.json wins, Python reads the same key": async (h) => {
+  "the reported plan: a change shows in quota_status, accounts.json wins": async (h) => {
     const plan = async (planType) => {
       assert.equal((await h.call("quota_codex_sample", ["--write"], { reply: reply({ ...SNAP, planType }) }, "mjs")).rc, 0);
       const r = await h.call("quota_status", ["--platform", "codex", "--json"]);
@@ -183,11 +175,8 @@ cases("codex sampler", {
     };
     assert.deepEqual(await plan("plus"), [["codex", "codex-plus"]]);
     assert.deepEqual(await plan("pro"), [["codex", "codex-pro"]]); // not "pro": Claude has a plan of that name
-    const python = () => h.python("import json, sys\nsys.path.insert(0, sys.argv[1])\nimport quota_lib as q\npol = q.policies()\nprint(json.dumps([q.detected_plans(), q.plan_of(pol, 'codex'), q.plan_key(pol, 'codex'), [r['used7'] for r in q.load_samples(0, platform='codex')]]))\n");
-    assert.deepEqual(await python(), [{ codex: "pro" }, "pro", "codex-pro", [31, 31]]);
     h.write(`${ST}/accounts.json`, { accounts: { codex: { plan: "Team" } } });
     assert.deepEqual(await plan("plus"), [["codex", "codex-team"]]);
-    assert.deepEqual((await python()).slice(1, 3), ["team", "codex-team"]);
   },
 
   "--help and a wrong option": async (h) => {
@@ -212,15 +201,13 @@ const ROWS = [reading("Gemini Models", "weekly", 1.4, 1796748133), reading("Gemi
 
 cases("antigravity sampler", {
   "one row per bucket; what agy receives; dry run and --write": async (h) => {
-    for (const [i, impl] of IMPLS.entries()) {
-      const since = Date.now() / 1000, dry = await h.call("quota_antigravity_sample", [], { reply: USAGE() }, impl);
-      assert.deepEqual([dry.rc, dry.lines.at(-1), h.rows()?.length ?? 0], [0, "dry-run: nothing written (add --write)", 4 * i], dry.err);
-      const r = await h.call("quota_antigravity_sample", ["--write"], { reply: USAGE() }, impl);
-      assert.deepEqual([r.rc, r.lines.at(-1), r.err], [0, `appended 4 row(s) to ${h.log}`, ""]);
-      assert.deepEqual(h.rows().slice(-4).map((row) => timeless(row, since)), ROWS, impl);
-      const { args, update } = h.seen();
-      assert.deepEqual([args, update], [["-p", "/usage", "--output-format", "json", "--print-timeout", "30s", "--log-file", h.p(ST, "cache", "antigravity", "agy-cli.log")], "true"], impl);
-    }
+    const since = Date.now() / 1000, dry = await h.call("quota_antigravity_sample", [], { reply: USAGE() });
+    assert.deepEqual([dry.rc, dry.lines.at(-1), h.rows()], [0, "dry-run: nothing written (add --write)", null], dry.err);
+    const r = await h.call("quota_antigravity_sample", ["--write"], { reply: USAGE() });
+    assert.deepEqual([r.rc, r.lines.at(-1), r.err], [0, `appended 4 row(s) to ${h.log}`, ""]);
+    assert.deepEqual(h.rows().slice(-4).map((row) => timeless(row, since)), ROWS);
+    const { args, update } = h.seen();
+    assert.deepEqual([args, update], [["-p", "/usage", "--output-format", "json", "--print-timeout", "30s", "--log-file", h.p(ST, "cache", "antigravity", "agy-cli.log")], "true"]);
     assert.deepEqual(loadMeters(0, "antigravity", h.log).slice(0, 2).map((m) => [m.acct, m.used5, m.used7]), [["Gemini Models", 2.4, 1.4], ["Claude and GPT models", 0, 0]]);
   },
 
@@ -230,9 +217,9 @@ cases("antigravity sampler", {
       { mode: "exit", reply: USAGE() }, { reply: "Usage: ..." }, { reply: "[]" }, changed((d) => { d.status = "ERROR"; }), changed((d) => { delete d.command; }), changed((d) => { d.command.data.groups = []; }), changed((_, b) => { b[0].window = "daily"; }),
       changed((_, b) => { b[0].remaining_fraction = 1.2; }), changed((_, b) => { delete b[0].remaining_fraction; }), changed((_, b) => { b.push(b[0]); }), changed((_, b) => { b[0].reset_time = "soon"; }), changed((d) => { d.command.data.groups[0].name = ""; }),
     ];
-    for (const impl of IMPLS) await Promise.all(bad.map(async (fake, i) => {
-      const r = await h.call("quota_antigravity_sample", ["--write"], fake, impl);
-      assert.deepEqual([r.rc, r.lines, r.errors.length, h.rows()], [1, [], 1, null], `${impl} case ${i}: ${r.err}`);
+    await Promise.all(bad.map(async (fake, i) => {
+      const r = await h.call("quota_antigravity_sample", ["--write"], fake);
+      assert.deepEqual([r.rc, r.lines, r.errors.length, h.rows()], [1, [], 1, null], `case ${i}: ${r.err}`);
       assert.match(r.err, /^error: (?!.*example\.com)/);
     }));
   },

@@ -14,6 +14,7 @@ import { runToFiles } from "../run-tool-core.ts";
 import { findExecutable } from "../which.ts";
 import { bankRows, endAtEvenRate, endAtWindowReset, latest7d, logRows, nameOf, rowPlatform, stopEven, windowBound, type Platform, type Policies, type Sample } from "./lib.ts";
 import { isObj } from "./parse.ts";
+import { SWEEP_EVERY_S, sweep } from "./store.ts";
 import { run as antigravity } from "./sample-antigravity.ts";
 import { run as claude } from "./sample-claude.ts";
 import { run as codex } from "./sample-codex.ts";
@@ -53,6 +54,7 @@ Due samplers run in parallel, each with its own timeout (its process tree is kil
 Overlap: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than ${LOCK_STALE_S} s, is taken over = that run was killed at the task limit or crashed -> one row in overruns.jsonl + a printed line.
 Fit: \`quota_fit.mjs --write-fits\` is due every fit.refresh_h, starts detached, one at a time, ${FIT_TIMEOUT_S} s limit, never in the exit code. Its result is fit.log; a failed one is shown by route.mjs rank, quota_status and the pace hook.
 After any sampling, accounts.json is rewritten when an override ended at a budget's 7 d reset or at stop's even rate, and when a subscription's last day (\`config.mjs accounts NAME ends DATE\`) has passed: that budget goes to policy stop, once per date, with one printed line.
+Once a day, after the samplers, it removes from <state>/cache/quota-report/ the parses of deleted transcripts, fits unused for 30 days, and the old cache.bin.
 Scheduled each minute by tools/schedule.mjs: \`node <state>/launch.mjs sample --write\`, 3 min limit, only while the user is logged on (Linux: linger).
 
 Options:
@@ -232,6 +234,11 @@ export async function sample({ platforms, log = null, dir, write, now = nowS(), 
         out(`accounts: ${what} not written: ${reason(e)}`);
         rc = 1;
       }
+    }
+    if (now - time(state.sweep) >= SWEEP_EVERY_S) { // recorded first: a sweep the task limit kills waits a day too
+      updateState(dir, { sweep: Math.trunc(now) });
+      const n = sweep(now);
+      if (n) out(`cache: ${n} unused file(s) removed`);
     }
     return rc;
   } finally {

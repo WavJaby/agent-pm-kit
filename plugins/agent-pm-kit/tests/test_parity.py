@@ -2,9 +2,9 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval.
+"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config.
 
-Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/config.py, tools/schedule.py, scripts/_paths.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
+Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, scripts/_paths.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
 Default: read-only
 """
 import contextlib, glob, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
@@ -18,7 +18,6 @@ SKILL = "delegation-orchestrator"
 sys.path[:0] = [SCRIPTS, os.path.join(ROOT, "tools")]
 import _config  # noqa: E402
 import _paths  # noqa: E402
-import config as cfgtool  # noqa: E402
 import quota_lib as q  # noqa: E402
 
 
@@ -351,15 +350,6 @@ class Parity(unittest.TestCase):
                 with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
                     self.assertIn(text, f.read())
 
-    def test_keepalive_poll_is_the_job_interval(self):
-        # keepalive-core.ts derives its idle threshold from the tick interval that schedule.py installs
-        url = "file:///" + os.path.join(ROOT, "lib", "keepalive-core.ts").replace("\\", "/").lstrip("/")
-        with tempfile.TemporaryDirectory() as d:
-            poll = run([shutil.which("node"), "--input-type=module", "-e", f"import * as k from {json.dumps(url)}; console.log(JSON.stringify(k.POLL_S))"], d)
-        sys.path.insert(0, os.path.join(ROOT, "tools"))
-        import schedule
-        self.assertEqual(schedule.JOBS["keepalive"]["interval_s"], poll)
-
 
 class PathsLock(unittest.TestCase):
     """_paths.locked and _paths.replace: the Python side of lib/lockfile.ts (tests/test_lockfile.mjs)."""
@@ -490,7 +480,7 @@ class PathsLock(unittest.TestCase):
 
 
 class PyConfig(unittest.TestCase):
-    """The Python readers route.py still uses; twins: tests/test_config.mjs, tests/test_config_tool.mjs."""
+    """The Python readers quota_fit.py and context_usage.py use; twin: tests/test_config.mjs."""
 
     NOW = datetime(2026, 12, 1, 18, 5).timestamp()  # an input, local
 
@@ -523,29 +513,6 @@ class PyConfig(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(_config.valid_for(entry, value), allowed)
         self.assertFalse(_config.valid_for({"value": ["a", "b"]}, ["a"]))
-
-    def test_finish_temp_sub_keeps_or_drops_one_model_in_both_temp_forms(self):
-        now = time.time()
-        for form in ("map", "entry"):
-            for keep in (True, False):
-                with self.subTest(form=form, keep=keep), tempfile.TemporaryDirectory() as home:
-                    skill_root = os.path.join(home, ".agent-pm-kit", SKILL)
-                    os.makedirs(skill_root)
-                    temp = {"route.trust": {"value": {"gpt-6.1-terra": "low", "gpt-6.2-sol": "high"}, "until": now + 600}} if form == "map" else {
-                        "route.trust.gpt-6.1-terra": {"value": "low", "until": now + 600},
-                        "route.trust.gpt-6.2-sol": {"value": "high", "until": now + 600},
-                    }
-                    with open(os.path.join(skill_root, "config.json"), "w", encoding="utf-8") as f:
-                        json.dump({"_temp": temp}, f)
-                    root = os.path.join(home, ".agent-pm-kit")
-                    with mock.patch.object(_paths, "state_root", return_value=root), contextlib.redirect_stdout(io.StringIO()):
-                        cfgtool.cmd_finish_temp_sub("route.trust.gpt-6.1-terra", "low" if keep else None, SKILL, now)
-                        effective = _config.effective(SKILL, now)["route.trust"]
-                        self.assertEqual(effective.get("gpt-6.1-terra"), "low" if keep else None)
-                        self.assertEqual(effective["gpt-6.2-sol"], "high")
-                        later = _config.effective(SKILL, now + 601)["route.trust"]
-                        self.assertEqual(later.get("gpt-6.1-terra"), "low" if keep else None)
-                        self.assertEqual(later["gpt-6.2-sol"], "max")
 
 
 class SkillText(unittest.TestCase):

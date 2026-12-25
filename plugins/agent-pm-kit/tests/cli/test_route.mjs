@@ -50,14 +50,12 @@ const times = (n, f) => Array.from({ length: n }, f).flat();
 
 const has = (dir, name) => ["", ".exe", ".cmd"].some((x) => fs.existsSync(path.join(dir, name + x)));
 const PATH = (process.env.PATH ?? "").split(path.delimiter).filter((d) => !has(d, "agy")).join(path.delimiter); // the host's agy is never found
-/** uv's directories, kept while LOCALAPPDATA and HOME are the temp home. */
-const UV = tool("route")[0] === "uv" ? Object.fromEntries([["UV_CACHE_DIR", "cache"], ["UV_PYTHON_INSTALL_DIR", "python"]].map(([k, c]) => [k, spawnSync("uv", [c, "dir"], { encoding: "utf8" }).stdout.trim()])) : {};
 /** A temp home with one git project; agy's list is read and empty, so no command asks for it. */
 const withRoute = (body) => withHome((h) => {
   const repo = path.join(h.home, "proj");
   assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
   h.write(AGY, { fetched: nowS(), models: [] });
-  const project = repo.replaceAll("\\", "/"), env = { ...UV, PATH, LOCALAPPDATA: h.home, CODEX_HOME: path.join(h.home, ".codex"), PYTHONIOENCODING: "utf-8" };
+  const project = repo.replaceAll("\\", "/"), env = { PATH, LOCALAPPDATA: h.home, CODEX_HOME: path.join(h.home, ".codex") };
   const r = {
     ...h, repo, project, env,
     run(...args) { const [cmd, ...pre] = tool("route"), got = h.exec(cmd, [...pre, ...args], { extraEnv: env, cwd: repo }); return { ...got, out: got.out.replaceAll("\r\n", "\n"), err: got.err.replaceAll("\r\n", "\n") }; },
@@ -77,7 +75,7 @@ const byCell = (board, kind = "bounded") => Object.fromEntries(board[kind].rows.
 
 // ---- rank and board
 
-const REPAIR = { fits: /quota_fit\.mjs"? --write-fits/, bench: /^no benchmark download \(no prior\): repair: .*bench_fetch\.(mjs|py)"? refresh$/m, agy: /^no offered list from antigravity .*route\.(mjs|py)"? offer --refresh$/m, quota: /^no quota readings \(quota unknown\); repair: \/agent-pm-kit:setup step 7$/m };
+const REPAIR = { fits: /quota_fit\.mjs"? --write-fits/, bench: /^no benchmark download \(no prior\): repair: .*bench_fetch\.mjs"? refresh$/m, agy: /^no offered list from antigravity .*route\.mjs"? offer --refresh$/m, quota: /^no quota readings \(quota unknown\); repair: \/agent-pm-kit:setup step 7$/m };
 
 test("rank: the pick with its numbers, a line per account, one log row", () => withRoute((h) => {
   h.config(); h.bench(); h.fits();
@@ -364,8 +362,8 @@ test("refresh: agy's list; it fails alone with exit 1", () => withRoute((h) => {
   assert.match(got.err, /^error: antigravity refresh failed, cache unchanged: agy exit 1/);
 }));
 
-// Node only: the Python tool cannot be given other replies from outside, and the network is never asked.
-test("refresh: the download is made anew without the sources it did not opt into; a refusal writes nothing and agy's list is still read", { skip: process.env.AGENT_PM_KIT_TEST_IMPL === "py" && "fetch is replaced in Node only" }, () => withRoute((h) => {
+// The network is never asked: fetch is replaced.
+test("refresh: the download is made anew without the sources it did not opt into; a refusal writes nothing and agy's list is still read", () => withRoute((h) => {
   const { optional: _, task_cost: _t, ...old } = download({}, {}, { fetched: "2026-11-01" }), rel = `${ST}/routing/benchmarks.local.json`, read = () => fs.readFileSync(path.join(h.home, rel), "utf8");
   h.write(rel, { ...old, sources: old.sources.filter((s) => !s.id.startsWith("benchlm")) });
   const before = read();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Download of the routing benchmark values into <state>/routing/benchmarks.local.json (HELP); the only network code of routing. Declarations, checks and the file's shape: bench.ts.
 // BenchLM's page format is undocumented: parsed strictly, a changed header or row refuses the whole refresh.
-// Python twin bench_fetch.py stays until route.py is ported; tests/test_bench.mjs holds both equal.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";

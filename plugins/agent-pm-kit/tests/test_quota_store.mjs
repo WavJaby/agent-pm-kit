@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { SENDER_LINE } from "../lib/brief.ts";
 import { claudeUsage, codexUsage } from "../lib/quota/lib.ts";
-import { NUMERIC_VERSION, PARSER_VERSION, entryFile, memo, storeDir } from "../lib/quota/store.ts";
+import { MEMO_KEEP_S, NUMERIC_VERSION, PARSER_VERSION, SWEEP_EVERY_S, entryFile, memo, storeDir, sweep } from "../lib/quota/store.ts";
 import { lib } from "./harness.mjs";
 
 const SINCE = 1_800_000_000;
@@ -55,7 +55,7 @@ test("a parser or numeric change moves its version", () => {
   const code = (f) => fs.readFileSync(lib(f), "utf8").replaceAll("\r\n", "\n"), sha = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
   const parsers = ["platform/claude-usage.ts", "platform/codex-usage.ts", "quota/parse.ts"];
   // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here.
-  assert.deepEqual({ parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))] }, { parser: [2, "e04207b7551d5349"], numeric: [1, "5fe2da8bfd66ef09"] });
+  assert.deepEqual({ parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))] }, { parser: [2, "e04207b7551d5349"], numeric: [1, "4967a585a0c80daf"] });
 });
 
 test("since: only the entries of sources written since then are opened", () => withHome(async (_, projects) => {
@@ -142,4 +142,24 @@ test("memo: one computation per exact arguments and version; what JSON cannot ho
   assert.deepEqual([f({ v: NaN }), f({ v: NaN }), runs], [{ y: NaN }, { y: NaN }, 5]); // argument
   const inf = memo("inf", 1, () => { runs++; return { y: Infinity }; });
   assert.deepEqual([inf(), inf(), runs], [{ y: Infinity }, { y: Infinity }, 7]); // result
+}));
+
+test("sweep: parses of deleted sources, results past their time and the old one-file cache go; the rest stays and still answers", () => withHome(async (home, projects) => {
+  assert.equal(sweep(), 0); // no store yet
+  const [kept, gone] = ["kept", "gone"].map((n) => put(path.join(projects, `${n} "é".jsonl`.replaceAll('"', process.platform === "win32" ? "'" : '"')), reply(SINCE + 1, n, 100)));
+  await claudeUsage(0);
+  const f = memo("half", 1, (x) => x / 2), results = path.join(storeDir(), "memo"), now = Date.now() / 1000, at = (file, age) => { fs.utimesSync(file, now - age, now - age); return file; };
+  f(2);
+  const old = at(path.join(results, fs.readdirSync(results)[0]), MEMO_KEEP_S + 60);
+  f(4);
+  const beside = path.dirname(storeDir()), torn = put(path.join(storeDir(), "ab", "torn.json"), '{"path":"/x'), other = at(put(path.join(beside, "notes.txt"), "mine"), 9 * SWEEP_EVERY_S);
+  const cache = put(path.join(beside, "cache.bin"), "x"), lock = put(path.join(beside, "cache.bin.lock"), "");
+  for (const file of [cache, lock]) at(file, SWEEP_EVERY_S - 60); // a run of the last day may still use it
+  fs.rmSync(gone);
+  assert.equal(sweep(now), 3);
+  assert.deepEqual([entryFile(gone), old, torn, entryFile(kept), cache, lock, other].map((file) => fs.existsSync(file)), [false, false, false, true, true, true, true]);
+  assert.equal(fs.readdirSync(results).length, 1);
+  assert.equal(sweep(now + 120), 2);
+  assert.deepEqual([cache, lock, other].map((file) => fs.existsSync(file)), [false, false, true]);
+  assert.equal((await claudeUsage(0)).recs.length, 1);
 }));

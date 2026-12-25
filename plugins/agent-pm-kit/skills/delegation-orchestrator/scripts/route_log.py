@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Routing log: pick, dispatch, report and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room, surplus?; room is null when quota is unknown, surplus = {basis, n} when picked on a surplus account. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
+Schema v1. pick = one route.mjs rank result: t, kind, project, pick (candidate), P, room, surplus?; room is null when quota is unknown, surplus = {basis, n} when picked on a surplus account. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
 dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id, model_id?; old rows may lack id or model_id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.ts) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
@@ -299,7 +299,7 @@ def provider_of(provider):
 
 
 def budget_of(harness, model, provider, session, state=None, acct=None):
-    """-> the candidate's budget token, as route.py budgets() names it per harness. antigravity -> the model's quota group (quota_lib.quota_group);
+    """-> the candidate's budget token, one per harness. antigravity -> the model's quota group (quota_lib.quota_group);
     codex -> CODEX_ACCT (one account); claude-code: an explicit acct (headless worker_run) -> that acct, a T3 delegate -> the accounts.json account whose t3_provider is the providerInstanceId, a native Agent ->
     the session's account (session-acct.jsonl, last row); none -> '?'."""
     if harness == "antigravity":

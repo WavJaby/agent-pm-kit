@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Account state for routing: one row per account with its room and closing reason, the quota_status CLI, and the rows of the pace hook.
 // Reads: <state>/usage-log.jsonl, accounts.json, routing/{log.jsonl,fits.json,benchmarks.local.json}, cache/quota-sample/fit.log; with spend also the transcripts and rollouts of the last 24 h, through the store (quota/store.ts), which it updates.
-// Python twin route.py#build_accounts + route_pick.py#account_row stays until route.py is ported; tests/test_quota_parity.mjs holds both equal.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";

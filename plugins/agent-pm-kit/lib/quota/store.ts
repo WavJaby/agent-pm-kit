@@ -80,3 +80,36 @@ export function memo<A extends unknown[], R>(name: string, version: number, fn: 
     return result;
   };
 }
+
+export const SWEEP_EVERY_S = 86400;
+const HEAD_BYTES = 8192; // holds the path, an entry's first field; the parse behind it can be megabytes
+/** The source an entry was parsed from; null when its head is not one of ours (torn, foreign). */
+function sourceOf(file: string): string | null {
+  const fd = fs.openSync(file, "r");
+  try {
+    const head = Buffer.alloc(HEAD_BYTES), n = fs.readSync(fd, head, 0, HEAD_BYTES, 0), m = /^\{"path":("(?:[^"\\]|\\.)*")/.exec(head.toString("utf8", 0, n));
+    return m ? (JSON.parse(m[1]!) as string) : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+/** Removes what no read uses again -> files removed: entries whose source is gone, results unused for MEMO_KEEP_S, and the one-file cache of the Python quota modules (cache.bin, its lock) beside the store once a day old.
+ *  That age keeps the file of a run in progress; quota_fit.py builds it again when it needs it. A file in use or already gone is left to the next sweep. */
+export function sweep(now = Date.now() / 1000): number {
+  let removed = 0;
+  const each = (dir: string, wanted: RegExp, stale: (file: string) => boolean): void => {
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir); } catch { } // no store yet
+    for (const file of names.filter((n) => wanted.test(n)).map((n) => path.join(dir, n))) {
+      try { if (stale(file)) { fs.unlinkSync(file); removed++; } } catch { }
+    }
+  };
+  const older = (s: number) => (file: string): boolean => now - fs.statSync(file).mtimeMs / 1000 > s;
+  const store = storeDir();
+  let parts: string[] = [];
+  try { parts = fs.readdirSync(store).filter((n) => /^[0-9a-f]{2}$/.test(n)); } catch { }
+  for (const part of parts) each(path.join(store, part), /\.json$/, (file) => { const source = sourceOf(file); return source === null || !fs.existsSync(source); });
+  each(path.join(store, "memo"), /\.json$/, older(MEMO_KEEP_S));
+  each(path.dirname(store), /^cache\.bin(\.lock)?$/, older(SWEEP_EVERY_S));
+  return removed;
+}

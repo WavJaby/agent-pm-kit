@@ -24,7 +24,7 @@ const minute = (t) => { const d = new Date(t * 1000); return `${day(t)}T${p2(d.g
 const uuidKey = (uuid) => createHash("sha256").update(uuid).digest("hex").slice(0, 12);
 const WORK = uuidKey("uuid-work");
 const GPT_GROUP = "Claude and GPT models";
-const lf = (r) => ({ ...r, out: r.out.replaceAll("\r\n", "\n"), err: r.err.replaceAll("\r\n", "\n") }); // Python's print writes CRLF on Windows
+const lf = (r) => ({ ...r, out: r.out.replaceAll("\r\n", "\n"), err: r.err.replaceAll("\r\n", "\n") });
 
 const withConfig = (fn) => withHome((h) => {
   const runTool = (name, args, opts) => { const [cmd, ...pre] = tool(name, opts); return lf(h.exec(cmd, [...pre, ...args], { extraEnv: { CODEX_HOME: "" } })); };
@@ -361,23 +361,21 @@ const together = (h, commands) => Promise.all(commands.map(([[cmd, ...pre], args
 // one key per writer, each value unlike its default
 const KEYS = [["route.room_min", 0.81], ["route.bar", 0.51], ["worker.wrap_up_pct", 61], ["route.climb_n", 7]];
 const BUDGETS = ["codex", GPT_GROUP, "Gemini Models", "work"];
-for (const [label, impls] of [["py", ["py"]], ["mjs", ["mjs"]], ["py and mjs", ["py", "mjs"]]]) {
-  test(`writers at the same moment keep each other's keys: ${label}`, async () => {
-    const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "config-race-")));
-    try {
-      fs.mkdirSync(path.join(home, ".claude-work"));
-      fs.writeFileSync(path.join(home, ".claude-work", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-work" } }));
-      const by = (i) => tool("config", { impl: impls[i % impls.length] });
-      const results = await together(home, [
-        ...KEYS.map(([k, v], i) => [by(i), ["set", k, String(v)]]),
-        ...BUDGETS.map((b, i) => [by(i), ["accounts", b, "ends", "2099-01-31"]]),
-      ]);
-      assert.deepEqual(results.filter((r) => r.rc !== 0), []);
-      const state = path.join(home, ".agent-pm-kit");
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, SKILL, "config.json"), "utf8")), Object.fromEntries(KEYS));
-      assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(state, "accounts.json"), "utf8")).accounts).sort(), [WORK, ...BUDGETS.slice(0, 3)].sort());
-    } finally {
-      fs.rmSync(home, { recursive: true, force: true });
-    }
-  });
-}
+test("writers at the same moment keep each other's keys", async () => {
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "config-race-")));
+  try {
+    fs.mkdirSync(path.join(home, ".claude-work"));
+    fs.writeFileSync(path.join(home, ".claude-work", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-work" } }));
+    const config = tool("config");
+    const results = await together(home, [
+      ...KEYS.map(([k, v]) => [config, ["set", k, String(v)]]),
+      ...BUDGETS.map((b) => [config, ["accounts", b, "ends", "2099-01-31"]]),
+    ]);
+    assert.deepEqual(results.filter((r) => r.rc !== 0), []);
+    const state = path.join(home, ".agent-pm-kit");
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, SKILL, "config.json"), "utf8")), Object.fromEntries(KEYS));
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(state, "accounts.json"), "utf8")).accounts).sort(), [WORK, ...BUDGETS.slice(0, 3)].sort());
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
