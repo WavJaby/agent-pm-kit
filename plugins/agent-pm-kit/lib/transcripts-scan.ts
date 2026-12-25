@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Manager-message words, read from the local transcripts at query time. A message key = session prefix + "." + message id prefix; its record is the one the platform's `managerMessages` gives in the session's one local transcript. The ledger keeps keys only; nothing is written.
 // Python twin _transcripts.py stays until docs_state.py and docs_graph.py are ported; tests/test_transcripts_scan.mjs holds both equal.
-import path from "node:path";
-import { antigravityBrains, antigravitySession, codexRollouts, codexSession, localRoots, names, transcriptOf } from "./context-usage.ts";
 import { realPath } from "./paths.ts";
+import { contextReaders } from "./platform/context.ts";
 import { ownSession, platformAdapter, transcriptPlatform } from "./platform/index.ts";
 import { PLATFORM_NAMES, type ManagerMessage, type MessageParts, type Notice } from "./platform/types.ts";
 
@@ -12,17 +11,15 @@ export class TranscriptError extends Error {}
 
 const KEY_CHARS = 8; // each half of a message key; a Codex key takes the session id's end, since UUIDv7 ids of one time window share their start
 
-/** Local transcript files of a message key's session: the own session's file, else every Claude and Antigravity session starting with the prefix and Codex session ending in it. Callers need exactly one. */
+/** Local transcript files of a message key's session: the own session's file, else every session whose key is the prefix. Callers need exactly one. */
 async function sessionTranscripts(prefix: string): Promise<string[]> {
   const own = ownSession();
   if (own?.startsWith(prefix)) {
-    const file = await transcriptOf("claude", own) ?? await transcriptOf("antigravity", own);
+    const file = await contextReaders.claude.find(own) ?? await contextReaders.antigravity.find(own);
     return file ? [realPath(file)] : [];
   }
-  const claude = localRoots().flatMap((r) => names(r).flatMap((p) => names(path.join(r, p)).filter((n) => n.startsWith(prefix) && n.endsWith(".jsonl")).map((n) => path.join(r, p, n))));
-  const codex = (await codexRollouts()).filter((f) => codexSession(f).slice(-KEY_CHARS) === prefix);
-  const antigravity = antigravityBrains().filter((f) => antigravitySession(f).startsWith(prefix));
-  return [...new Set([...claude, ...codex, ...antigravity].map(realPath))]; // linked config dirs name one file twice
+  const found = await Promise.all(PLATFORM_NAMES.map(async (p) => (await contextReaders[p].transcripts()).filter((f) => platformAdapter(p).transcriptAt(f).sessionKey === prefix)));
+  return [...new Set(found.flat().map(realPath))]; // linked config dirs name one file twice
 }
 
 /** `what` opens the TranscriptError text. */
@@ -46,7 +43,7 @@ const asked = (keys: readonly string[]): string => `msgs ${keys.join(", ")}`;
 /** Manager message keys at or after `since` of the session with this full id, in transcript order. TranscriptError when no platform has a local transcript of it, or it cannot be read. */
 export async function sessionKeys(session: string, since?: string): Promise<string[]> {
   for (const platform of PLATFORM_NAMES) {
-    const file = await transcriptOf(platform, session);
+    const file = await contextReaders[platform].find(session);
     if (file) return read(file, since, `session ${session}`).messages.map((m) => m.key);
   }
   throw new TranscriptError(`no local transcript of session ${session}`);

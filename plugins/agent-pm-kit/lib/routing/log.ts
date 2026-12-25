@@ -16,6 +16,7 @@ import { LOCK_WAIT_MS, locked } from "../lockfile.ts";
 import { docsPaths, projectRoot, projectStateRoot, stateNotePath, stateNotesDir, projectKey as dirKey, stateRoot } from "../paths.ts";
 import { quotaGroup } from "../platform/antigravity.ts";
 import { CODEX_ACCT } from "../platform/codex.ts";
+import { readHookStdin } from "../platform/index.ts";
 import { Refusal, readLedger, requireRoot, runningDispatches } from "../project-docs/project.ts";
 import { appendRows, loadUsage } from "../quota/lib.ts";
 import { FAMILIES, family, isObj, parseJson } from "../quota/parse.ts";
@@ -395,7 +396,7 @@ const listed = (a: Attempt): string => `${a.task.padEnd(26)} ${(a.kind ?? "-").p
 
 function hook(o: Record<string, any>): void {
   let d: unknown;
-  try { d = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(0))); } catch (e) { throw new Refusal(`hook input: not JSON (${(e as Error).message})`); }
+  try { d = JSON.parse(readHookStdin(true)); } catch (e) { throw new Refusal(`hook input: not JSON (${(e as Error).message})`); }
   if (!isObj(d)) throw new Refusal("hook input: want one JSON object");
   recordDispatch(d, o);
 }

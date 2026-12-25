@@ -3,6 +3,7 @@
 import fs from "node:fs";
 
 const BLOCK_BYTES = 1 << 16; // I/O step, no effect on the result
+const TAIL_BYTES = 4 << 20; // a transcript's last main-thread assistant record is always within its tail
 
 /** ended: the line has its newline (only the newest can lack it: a write in progress). fromEnd: bytes from the file's end to the start of the block that completed the line. Empty lines are left out; a BOM at byte 0 is dropped. */
 export type BackLine = { line: string; ended: boolean; fromEnd: number };
@@ -30,4 +31,9 @@ export function* linesBackward(file: string): Generator<BackLine, void> {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** The lines of the file's last TAIL_BYTES, newest first. */
+export function* tail(file: string): Generator<string, void> {
+  for (const { line, fromEnd } of linesBackward(file)) { yield line; if (fromEnd > TAIL_BYTES) return; }
 }

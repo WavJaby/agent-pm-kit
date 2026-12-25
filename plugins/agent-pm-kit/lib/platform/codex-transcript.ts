@@ -96,6 +96,9 @@ function tailLines(path: string): string[] {
 
 const parseLine = (line: string): RolloutRecord | null => { try { return JSON.parse(line) as RolloutRecord; } catch { return null; } };
 
+/** A compaction record: `compacted`, or an `item_completed` `ContextCompaction`. */
+export const isCompaction = (o: RolloutRecord | null): boolean => o?.type === "compacted" || (o?.type === "event_msg" && o?.payload?.type === "item_completed" && o?.payload?.item?.type === "ContextCompaction");
+
 /**
  * Scan rollout tail for the last compaction boundary (`compacted` record or `event_msg/item_completed` `ContextCompaction`).
  * Live compaction and queued `/compact` via MCP rollout records are unverified (C0 P1 did not reach compaction).
@@ -106,8 +109,7 @@ export function compactState(path: string, _thread: string): CompactState {
     const line = lines[i]!;
     if (!line.includes('"compacted"') && !line.includes('"ContextCompaction"')) continue;
     const o = parseLine(line);
-    const isBoundary = o?.type === "compacted" || (o?.type === "event_msg" && o?.payload?.type === "item_completed" && o?.payload?.item?.type === "ContextCompaction");
-    if (isBoundary) return { queued: false, boundary: { stamp: o.timestamp ?? "?", epoch: Date.parse(o.timestamp) / 1000 } };
+    if (o && isCompaction(o)) return { queued: false, boundary: { stamp: o.timestamp ?? "?", epoch: Date.parse(o.timestamp) / 1000 } };
   }
   return { queued: false, boundary: null };
 }

@@ -30,7 +30,7 @@ Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CON
 --platform codex: the same report for a Codex rollout jsonl (--transcript = a hook's transcript_path, or --session under the Codex homes): context = last request's input tokens of its last token_count info, window = model_context_window;
   --active, --state (parent line + band), --json and --extend work (a Codex compaction = a `compacted` record or ContextCompaction item after set); child, worker and quota lines are Claude-only.
 --platform antigravity: the same report for an Antigravity brain transcript (`transcript_full.jsonl` under T3 instances `<home>/.t3/userdata/providers/antigravity/<instance>/antigravity-acp/brain/<id>/.system_generated/logs/` and CLI `<home>/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/`):
-  context = `input_tokens + cache_read_tokens` of the last `PLANNER_RESPONSE` carrying token counts (same keys as `lib/platform/antigravity-transcript.ts#contextTokens`); window is null (no per-model window is measurable, so bands and caps use the `default` row);
+  context = `input_tokens + cache_read_tokens` of the last `PLANNER_RESPONSE` carrying token counts (same keys as `lib/platform/antigravity-context.ts#measure`); window is null (no per-model window is measurable, so bands and caps use the `default` row);
   --active lists brains across both homes; --state (parent line + band), --json and --extend work; child, worker and quota lines are Claude-only.
 
 Default: read-only
@@ -725,7 +725,7 @@ def antigravity_path(session):
 
 def antigravity_measure(path):
     """{session, model, at, tokens, window, pct} of an Antigravity brain transcript; None when it has no `PLANNER_RESPONSE` with token counts.
-    Reads only the keys `lib/platform/antigravity-transcript.ts#contextTokens` reads (`type == "PLANNER_RESPONSE"`, `input_tokens + cache_read_tokens`), plus `model` and `created_at` for reporting. window/pct are None (no per-model window is measurable)."""
+    Reads only the keys `lib/platform/antigravity-context.ts#measure` reads (`type == "PLANNER_RESPONSE"`, `input_tokens + cache_read_tokens`), plus `model` and `created_at` for reporting. window/pct are None (no per-model window is measurable)."""
     with open(path, "rb") as f:
         f.seek(max(0, os.path.getsize(path) - TAIL_BYTES))
         lines = f.read().decode("utf-8", "replace").splitlines()
