@@ -1,8 +1,8 @@
 """Numerics of the quota fits: interval regression (fit, huber, flag) and the trends: LOWESS with its bootstrap band (boot_band, time of day) and the kernel ratio with its band (ratio_band, hourly charts). Pure functions of their arguments.
 
 Cache key of fit, boot_band and ratio_band = sha256 of this file (quota_lib memo, code=(__file__,)). One file, because a result depends on these definitions
-and their constants only: nothing outside may change one without changing this file. Imports are stdlib + numpy only (quota_report_check
---selftest checks it). Loading, presentation and the page template stay out, so editing them keeps the memo warm.
+and their constants only: nothing outside may change one without changing this file. Imports are stdlib + numpy only (tests/test_quota_cache.py
+checks it). Loading, presentation and the page template stay out, so editing them keeps the memo warm.
 """
 import random
 import statistics

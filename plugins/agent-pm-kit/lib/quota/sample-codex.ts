@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // quota_codex_sample: one Codex quota reading -> one usage-log row, through `codex app-server` (stdio JSON-RPC under the Codex sign-in, no model call). A failed read writes nothing; no passive fallback.
-// Python twin quota_codex_sample.py stays until its last importer is ported; tests/test_quota_sample_platforms.mjs holds both equal.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { parseArgs } from "node:util";
 import { linesBackward } from "../lines-backward.ts";
