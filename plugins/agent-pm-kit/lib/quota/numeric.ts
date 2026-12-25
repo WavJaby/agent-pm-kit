@@ -71,9 +71,25 @@ function resamples(n: number, boots: number, seed: number): number[][] {
 
 const ascending = (v: Vec): Float64Array => (v instanceof Float64Array ? v.slice() : Float64Array.from(v)).sort();
 
-function median(v: Vec): number {
-  const s = ascending(v), h = s.length >> 1;
-  return s.length % 2 ? s[h]! : (s[h - 1]! + s[h]!) / 2;
+/** Median; v is reordered. Quickselect (Hoare, median of three): a fit takes some 10^5 medians, sorting for them was a third of its time. */
+function median(v: Float64Array): number {
+  const n = v.length, h = n >> 1;
+  for (let lo = 0, hi = n - 1; lo < hi;) {
+    const a = v[lo]!, b = v[(lo + hi) >> 1]!, c = v[hi]!, pivot = a < b ? (b < c ? b : a < c ? c : a) : a < c ? a : b < c ? c : b;
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (v[i]! < pivot) i++;
+      while (v[j]! > pivot) j--;
+      if (i <= j) { const x = v[i]!; v[i++] = v[j]!; v[j--] = x; }
+    }
+    if (h <= j) hi = j;
+    else if (h >= i) lo = i;
+    else break;
+  }
+  if (n % 2) return v[h]!;
+  let below = v[0]!; // the largest of the lower half: v[0..h) <= v[h]
+  for (let i = 1; i < h; i++) if (v[i]! > below) below = v[i]!;
+  return (below + v[h]!) / 2;
 }
 
 /** numpy percentile, method "linear", its two-sided lerp included. */
@@ -119,9 +135,11 @@ function jacobi(cols: readonly Float64Array[]): { US: Float64Array[]; V: Float64
 const condOf = (s: readonly number[]): number => Math.max(...s) / Math.min(...s);
 
 /** Minimum-norm least squares; singular values at or below eps * max(n, p) * s_max count as zero (numpy lstsq rcond=None). */
-export function lstsqMinNorm(X: readonly Vec[], y: Vec): number[] {
-  const n = X.length, p = X[0]!.length;
-  const { US, V, s } = jacobi(Array.from({ length: p }, (_, j) => column(X, j)));
+export const lstsqMinNorm = (X: readonly Vec[], y: Vec): number[] => minNorm(Array.from({ length: X[0]!.length }, (_, j) => column(X, j)), y, X.length);
+
+/** cols = columns of the design, n = its rows, all-zero ones left out of cols included. */
+function minNorm(cols: readonly Float64Array[], y: Vec, n: number): number[] {
+  const p = cols.length, { US, V, s } = jacobi(cols);
   const cutoff = Number.EPSILON * Math.max(n, p) * Math.max(...s);
   const w = new Array<number>(p).fill(0);
   for (let i = 0; i < p; i++) {
@@ -157,23 +175,43 @@ function solve(A: number[][], b: number[]): number[] {
 // or a zero column takes the minimum-norm path instead: the answer for a rank-deficient resample.
 const GRAM_COND_MAX = 1e8;
 
+/** Rows of p columns on y, for the inner loops of a fit: x holds the rows with a value other than 0, one after another, y theirs, n their number; rest = y of the all-zero rows.
+ *  An all-zero row adds exactly 0 to every sum and its residual is its y whatever the weights: only the residual scale needs it. Most intervals of a quota log hold no spend. */
+type Design = { x: Float64Array; y: Float64Array; n: number; p: number; rest: Float64Array };
+function designOf(X: readonly Vec[], y: Vec, idx: ArrayLike<number> = X.map((_, i) => i), zero = X.map((r) => Array.prototype.every.call(r, (v) => v === 0))): Design {
+  const p = X[0]!.length, x = new Float64Array(idx.length * p), split = new Float64Array(idx.length); // y of the filled rows from the front, of the others from the back
+  let n = 0, end = idx.length;
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k]!, row = X[i]!;
+    if (zero[i]) { split[--end] = y[i]!; continue; }
+    for (let j = 0; j < p; j++) x[n * p + j] = row[j]!;
+    split[n++] = y[i]!;
+  }
+  return { x: x.subarray(0, n * p), y: split.subarray(0, n), n, p, rest: split.subarray(n) };
+}
+
 /** Least squares of rows X on y; sw = square root of each row's weight. */
-export function lstsq(X: readonly Vec[], y: Vec, sw?: Vec): number[] {
-  const p = X[0]!.length, G = Array.from({ length: p }, () => new Array<number>(p).fill(0)), b = new Array<number>(p).fill(0);
-  for (let i = 0; i < X.length; i++) { // Gram matrix in one pass: a fit solves this some 10^4 times
-    const row = X[i]!, w = sw ? sw[i]! * sw[i]! : 1;
-    for (let j = 0; j < p; j++) {
-      const v = w * row[j]!;
-      b[j]! += v * y[i]!;
-      for (let k = 0; k <= j; k++) G[j]![k]! += v * row[k]!;
+export const lstsq = (X: readonly Vec[], y: Vec, sw?: Vec): number[] => leastSquares(designOf(X, y, undefined, sw && X.map(() => false)), sw);
+
+/** sw: of the rows in x. */
+function leastSquares({ x, y, n, p, rest }: Design, sw?: Vec): number[] {
+  const g = new Float64Array(p * p), b = new Array<number>(p).fill(0);
+  for (let i = 0, at = 0; i < n; i++, at += p) { // Gram matrix in one pass: a fit solves this some 10^4 times
+    const w = sw ? sw[i]! * sw[i]! : 1, yi = y[i]!;
+    for (let j = 0, gj = 0; j < p; j++, gj += p) {
+      const v = w * x[at + j]!;
+      b[j]! += v * yi;
+      for (let k = 0; k <= j; k++) g[gj + k]! += v * x[at + k]!;
     }
   }
+  const G = Array.from({ length: p }, (_, j) => Array.from(g.subarray(j * p, j * p + p)));
   const norm = G.map((r, j) => Math.sqrt(r[j]!));
   if (norm.every((v) => v > 0)) {
     for (let j = 0; j < p; j++) for (let k = 0; k <= j; k++) G[j]![k] = G[k]![j] = G[j]![k]! / (norm[j]! * norm[k]!);
     if (condOf(jacobi(G.map((r) => Float64Array.from(r))).s) < GRAM_COND_MAX) return solve(G, b.map((v, j) => v / norm[j]!)).map((v, j) => v / norm[j]!);
   }
-  return sw ? lstsqMinNorm(X.map((r, i) => Float64Array.from(r, (v) => v * sw[i]!)), Float64Array.from(y, (v, i) => v * sw[i]!)) : lstsqMinNorm(X, y);
+  const cols = Array.from({ length: p }, (_, j) => Float64Array.from({ length: n }, (_, i) => x[i * p + j]! * (sw ? sw[i]! : 1)));
+  return minNorm(cols, sw ? y.map((v, i) => v * sw[i]!) : y, n + rest.length);
 }
 
 // ---- robust fit constants
@@ -192,30 +230,40 @@ export const FLAG_REASON: Record<FlagKind, string> = { other: "other machine", o
 /** Default exclusion: only "other". Huber already down-weights outliers; dropping them too moved the fitted 5h weight below the LS band (0.489 vs 0.492-0.531). */
 export const EXCLUDE: readonly FlagKind[] = ["other"];
 
-/** Robust residual scale: MAD_SD x MAD, floored at ROUND_SD. */
-function scale(r: Float64Array): number {
-  const m = median(r);
-  return Math.max(MAD_SD * median(r.map((v) => Math.abs(v - m))), ROUND_SD);
+/** Robust residual scale: MAD_SD x MAD, floored at ROUND_SD. v = scratch of r's length. */
+function scale(r: Float64Array, v = new Float64Array(r.length)): number {
+  v.set(r);
+  const m = median(v);
+  for (let i = 0; i < v.length; i++) v[i] = Math.abs(v[i]! - m); // of r in another order: a median does not see it
+  return Math.max(MAD_SD * median(v), ROUND_SD);
 }
 
-function residuals(X: readonly Vec[], y: Vec, w: Vec): Float64Array {
-  const r = new Float64Array(X.length);
-  for (let i = 0; i < r.length; i++) r[i] = y[i]! - dot(X[i]!, w);
-  return r;
+/** Residuals of the rows in x, then those of the all-zero rows. */
+function residuals({ x, y, n, p, rest }: Design, w: Vec, r: Float64Array): void {
+  for (let i = 0, at = 0; i < n; i++, at += p) {
+    let s = 0;
+    for (let j = 0; j < p; j++) s += x[at + j]! * w[j]!;
+    r[i] = y[i]! - s;
+  }
+  r.set(rest, n);
 }
 
 const HUBER_ITERS = 50, HUBER_TOL = 1e-9;
 
 /** Huber M-estimate by IRLS from the least-squares start, scale re-estimated each step. */
-export function huber(X: readonly Vec[], y: Vec): number[] {
-  let w = lstsq(X, y);
+export const huber = (X: readonly Vec[], y: Vec): number[] => robust(designOf(X, y));
+
+function robust(X: Design): number[] {
+  const size = X.n + X.rest.length, r = new Float64Array(size), v = new Float64Array(size), sw = new Float64Array(X.n);
+  let w = leastSquares(X);
   for (let it = 0; it < HUBER_ITERS; it++) {
-    const r = residuals(X, y, w), c = HUBER_C * scale(r);
-    const sw = r.map((v) => { const a = Math.abs(v) / c; return a <= 1 ? 1 : Math.sqrt(1 / a); });
-    const w2 = lstsq(X, y, sw);
-    const moved = Math.max(...w2.map((v, j) => Math.abs(v - w[j]!))), size = Math.max(...w.map(Math.abs));
+    residuals(X, w, r);
+    const c = HUBER_C * scale(r, v);
+    for (let i = 0; i < sw.length; i++) { const a = Math.abs(r[i]!) / c; sw[i] = a <= 1 ? 1 : Math.sqrt(1 / a); }
+    const w2 = leastSquares(X, sw);
+    const moved = Math.max(...w2.map((v, j) => Math.abs(v - w[j]!))), top = Math.max(...w.map(Math.abs));
     w = w2;
-    if (moved <= HUBER_TOL * (1 + size)) break;
+    if (moved <= HUBER_TOL * (1 + top)) break;
   }
   return w;
 }
@@ -243,22 +291,22 @@ export type FitOptions = { boots?: number; minDollars?: number; seed?: number; r
 
 /** rise = sum_k w_k * x_k; keys under minDollars in total are dropped. The bootstrap (of the same estimator) resamples intervals.
  *  robust: Huber IRLS; intervals flagged with a kind in `exclude` are dropped and the model is refit once. robust false: plain least squares, no flags (the comparison column of the report). */
-export function fit(ivs: readonly Interval[], { boots = 300, minDollars = 1, seed = 1, robust = true, exclude = EXCLUDE }: FitOptions = {}): Fit {
+export function fit(ivs: readonly Interval[], { boots = 300, minDollars = 1, seed = 1, robust: huberFit = true, exclude = EXCLUDE }: FitOptions = {}): Fit {
   const keys = [...new Set(ivs.flatMap((iv) => Object.keys(iv[2])))].sort();
   const none = (n: number, flags: Record<number, Flag>, sigma: number | null): Fit => ({ res: {}, rms: null, n, cond: null, flags, sigma });
   const total = (k: string, rows: readonly Interval[]): number => rows.reduce((s, iv) => s + (iv[2][k] ?? 0), 0);
   let keep = keys.filter((k) => total(k, ivs) > minDollars);
-  if (!keep.length) return none(ivs.length, robust ? flag(ivs, {}, null) : {}, null);
-  const solver = robust ? huber : lstsq;
+  if (!keep.length) return none(ivs.length, huberFit ? flag(ivs, {}, null) : {}, null);
+  const solver = huberFit ? robust : leastSquares;
   let rows = ivs, flags: Record<number, Flag> = {}, sigma: number | null = null;
   for (let round = 0; ; round++) {
-    const X = rows.map((iv) => Float64Array.from(keep, (k) => iv[2][k] ?? 0)), y = Float64Array.from(rows, (iv) => iv[3]);
-    const w = solver(X, y);
-    const b = resamples(y.length, boots, seed).map((idx) => solver(idx.map((i) => X[i]!), Float64Array.from(idx, (i) => y[i]!)));
-    const r = residuals(X, y, w);
+    const X = rows.map((iv) => Float64Array.from(keep, (k) => iv[2][k] ?? 0)), y = Float64Array.from(rows, (iv) => iv[3]), zero = X.map((r) => r.every((v) => v === 0));
+    const w = solver(designOf(X, y, undefined, zero));
+    const b = resamples(y.length, boots, seed).map((idx) => solver(designOf(X, y, idx, zero)));
+    const r = Float64Array.from(X, (row, i) => y[i]! - dot(row, w));
     const res = Object.fromEntries(keep.map((k, j): [string, Weight] => { const v = b.map((m) => m[j]!); return [k, [w[j]!, percentile(v, 10), percentile(v, 90)]]; }));
-    if (robust) sigma = scale(r);
-    if (robust && round === 0) {
+    if (huberFit) sigma = scale(r);
+    if (huberFit && round === 0) {
       flags = flag(ivs, res, sigma);
       const left = ivs.filter((_, i) => !(flags[i] && exclude.includes(flags[i].kind)));
       if (left.length < ivs.length) {
@@ -291,8 +339,8 @@ const tricube = (d: number): number => (d < 1 ? (1 - d ** 3) ** 3 : 0);
 
 /** Weighted local-linear intercept at each grid point; NaN where < 2 points inside the span. */
 function local(t: Vec, y: Vec, w: Vec, grid: Vec, span: number, period: number | null): Float64Array {
-  const n = t.length, off = new Float64Array(n), k = new Float64Array(n);
-  return Float64Array.from(grid, (g) => {
+  const n = t.length, off = new Float64Array(n), k = new Float64Array(n), done = new Map<number, number>(); // by position: clock hours repeat, hundreds of points sit on 24
+  const at = (g: number): number => {
     let s0 = 0, s1 = 0, s2 = 0, t0 = 0, t1 = 0, inside = 0;
     for (let i = 0; i < n; i++) {
       let o = t[i]! - g;
@@ -307,7 +355,8 @@ function local(t: Vec, y: Vec, w: Vec, grid: Vec, span: number, period: number |
     const det = s0 * s2 - s1 * s1;
     if (det > LOWESS_DET_TOL * s0 * s2) return (s2 * t0 - s1 * t1) / det;
     return lstsqMinNorm(Array.from(k, (v, i) => [Math.sqrt(v), off[i]! * Math.sqrt(v)]), Float64Array.from(k, (v, i) => y[i]! * Math.sqrt(v)))[0]!;
-  });
+  };
+  return Float64Array.from(grid, (g) => { let v = done.get(g); if (v === undefined) done.set(g, v = at(g)); return v; });
 }
 
 function lowessAt(t: Vec, y: Vec, s: Vec, grid: Vec, span: number, period: number | null): Float64Array {
