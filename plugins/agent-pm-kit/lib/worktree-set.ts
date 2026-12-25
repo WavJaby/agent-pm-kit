@@ -426,9 +426,10 @@ function projectMain(dir: string): string {
 }
 
 /** worktree_set.mjs CLI entry. */
-export function main(): void {
+export function main(argv: string[]): void {
   try {
     const { values, positionals } = parseArgs({
+      args: argv,
       allowPositionals: true,
       options: { project: { type: "string" }, from: { type: "string" }, help: { type: "boolean", short: "h" } },
     });

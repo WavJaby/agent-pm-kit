@@ -256,7 +256,7 @@ def _body_lineno(lines: list[str], obj: _Obj) -> int | None:
 
 class PythonBackend(Backend):
     name = "python"
-    # The trailing `Key: value` block a runnable tool declares (see `tool_inventory.py`). A note must not run into it: they are two different tails of the same docstring, read by two tools.
+    # The trailing `Key: value` block a runnable tool declares (see `tool_inventory.mjs`). A note must not run into it: they are two different tails of the same docstring, read by two tools.
     declared = re.compile(r"^[A-Z][A-Za-z]+:\s+\S")
 
     def skip(self, path: Path) -> bool:
@@ -289,7 +289,7 @@ class PythonBackend(Backend):
             kept = lines[first - 1: marker - 1]
             while kept and not kept[-1].strip():
                 kept.pop()
-            # The trailing declaration block belongs to the *tool*, not to the note, and sits after it. It has to survive the strip -- deleting it would silently undo a tool's `Default:` and leave `tool_inventory.py --check` failing for a reason nothing points at.
+            # The trailing declaration block belongs to the *tool*, not to the note, and sits after it. It has to survive the strip -- deleting it would silently undo a tool's `Default:` and leave `tool_inventory.mjs --check` failing for a reason nothing points at.
             tail = [ln for ln in lines[marker - 1: last - 1] if self.declared.match(ln.strip())]
             opening = kept[0].strip() if kept else ""
             only_quote = opening.lstrip("rRuU") in ('"""', "'''") or not kept

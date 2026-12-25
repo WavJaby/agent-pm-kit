@@ -21,6 +21,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
 - `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
 - The project-docs tools share one section-id pattern and one link resolution; a link that leaves `docs/` and re-enters it (`../docs/x.md`) now resolves.
+- `tool_inventory.py` is replaced by `tool_inventory.mjs`, run with `node`. It also lists JavaScript and TypeScript tools: a file that parses its arguments and is run directly. `--check`, and so the pre-commit gate for staged files, asks them for a purpose line and `Default:` in their first comment (project-docs `references/tools.md`).
+- `paper.py` is replaced by `paper.mjs`, run with `node`. `figures` uses `pdftotext` and `pdftoppm` from PATH in place of PyMuPDF, and prints a `uv` command where one is missing.
+- `paper.mjs fetch` refuses an archive with links, devices, absolute paths or `..` before it writes anything, and a failed `--force` keeps the existing source. An old-style arXiv id (`hep-th/9901001`) is stored as `hep-th_9901001`.
 - `docs_drift.py` no longer runs `git status` in every linked worktree, so it starts fewer processes.
 
 ### Removed

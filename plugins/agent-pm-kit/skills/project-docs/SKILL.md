@@ -125,14 +125,14 @@ Before citing a paper: an abstract is never evidence; read the full text first. 
 
 ## Tools
 
-Beside this file in `tools/`; run from anywhere inside the project -- root is the nearest `docs/.agent` inside the nearest git repo (else that repo's root); with no repo above, the nearest `docs/.agent`, else `pyproject.toml`. The corpus belongs to the repo: from a linked worktree the same rule runs in its main checkout (cwd mapped to the same relative dir), so a worktree shares the main checkout's corpus, ledger and `.project-docs`. Except a worktree whose `docs/.agent` is itself a git worktree of the main `docs/.agent` repo: the worktree is the root (its own corpus, `.project-docs`, derived state and hook log), while the ledger and its lock stay in the main checkout; any other `docs/.agent` in a linked worktree is refused. `--code-root .` checks the worktree's own code. A worktree set's `docs/.agent` leaves paper sources (`papers/*/source/`) out: `paper.py` and `docs_move.py` check a paper's source out on their first call; a grep over `papers/` there finds no source and says nothing, so read a `.tex` by hand only after `paper.py outline <paper>`, or search sources in the main checkout.
+Beside this file in `tools/`; run from anywhere inside the project -- root is the nearest `docs/.agent` inside the nearest git repo (else that repo's root); with no repo above, the nearest `docs/.agent`, else `pyproject.toml`. The corpus belongs to the repo: from a linked worktree the same rule runs in its main checkout (cwd mapped to the same relative dir), so a worktree shares the main checkout's corpus, ledger and `.project-docs`. Except a worktree whose `docs/.agent` is itself a git worktree of the main `docs/.agent` repo: the worktree is the root (its own corpus, `.project-docs`, derived state and hook log), while the ledger and its lock stay in the main checkout; any other `docs/.agent` in a linked worktree is refused. `--code-root .` checks the worktree's own code. A worktree set's `docs/.agent` leaves paper sources (`papers/*/source/`) out: `paper.mjs` and `docs_move.py` check a paper's source out on their first call; a grep over `papers/` there finds no source and says nothing, so read a `.tex` by hand only after `paper.mjs outline <paper>`, or search sources in the main checkout.
 
 ```bash
 T=<skill-dir>/tools   # <skill-dir>: the base directory the harness prints when this skill loads
-uv run $T/paper.py fetch 2501.12345 --slug my-paper-slug   # e-print -> docs/.agent/papers/
-uv run $T/paper.py outline <paper>                 # section tree, \input order, with labels
-uv run $T/paper.py tables  <paper> --captions      # every table/figure/algorithm float
-uv run $T/paper.py figures <paper> --extract       # tier 2 text, or render for tier 3
+node $T/paper.mjs fetch 2501.12345 --slug my-paper-slug   # e-print -> docs/.agent/papers/
+node $T/paper.mjs outline <paper>                 # section tree, \input order, with labels
+node $T/paper.mjs tables  <paper> --captions      # every table/figure/algorithm float
+node $T/paper.mjs figures <paper> --extract       # tier 2 text, or render for tier 3 (pdftotext / pdftoppm on PATH, else it prints a uv command)
 uv run $T/docs_drift.py            # what the docs claim vs what is true (read-only)
 uv run $T/docs_links.py check      # doc -> code citations vs git (--since BASE, --json); `affirm DOC` sets code_at
 uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
@@ -145,13 +145,13 @@ uv run $T/docs_data.py             # regenerate tables between data: markers fro
 uv run $T/docs_move.py             # move a doc or directory + rewrite every reference
 uv run $T/docs_split.py            # cut one document into a file per section
 uv run $T/docs_renumber.py         # renumber a section id + classify every mention
-uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags; --skill DIR rewrites a `.agents/skills/<name>/SKILL.md` listing + description)
+node $T/tool_inventory.mjs        # the runnable-tool listing, derived (--check, --json, --flags; --skill DIR rewrites a `.agents/skills/<name>/SKILL.md` listing + description)
 uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
 ```
 
 Everything is read-only without `--write` (`docs_drift.py` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
 
-For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_landed.py`): [references/tools.md](references/tools.md).
+For less used tools (`paper.mjs`, `docs_split.py`, `docs_renumber.py`, `docs_landed.py`): [references/tools.md](references/tools.md).
 
 - `docs_state.py`: the state store (ledger, `show`, `rec`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
 
@@ -167,7 +167,7 @@ For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_land
 - `docs_graph.py candidates` nominates a live doc for a split by `size` (more than one `Read` takes: over 2000 lines or ~100 KB) and by `growth` (bytes added since its `one_line` took its current value, git of the repo holding it, threshold measured; derivations in `candidates()`); a doc whose history starts with its current `one_line`, or never committed, is listed `unmeasurable`. The `one_line` wording is never a signal. The judgement is the agent's: does the `one_line` still state the whole content, and is there a seam.
 - Write-time `one_line` check: the notes-stop hook (opted-in projects; when, see [starting or adopting a project](references/adopting.md)) reminds once per change, never blocks, when a turn created a doc, added a `##`/`###` heading to one, or added a top-level `def`/`class` to a Python module with a docstring: rewrite the `one_line` (docstring first line) or split at a seam while the content is in context. Snapshot under `oneLine` in `docs/.agent/.drift-state`; the first run seeds it silently.
 - `docs_links.py check` with no doc named reads every live doc (not under `archive/`, `status` not done/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only, unless `--since` gives the baseline. Run by hand; the Stop hook does not run it.
-- `tool_inventory.py` answers "is there already a tool for this" without a stored list: any `.py` with `__main__` and an argparse parser counts. `--check` exits 1 on what a human still owes; `--flags` shows the full flag surface.
+- `tool_inventory.mjs` answers "is there already a tool for this" without a stored list: a Python, JavaScript or TypeScript file that parses its arguments and is run directly counts ([references/tools.md](references/tools.md)). `--check` exits 1 on what a human still owes; `--flags` shows the full flag surface.
 - Every tool that rewrites a doc keeps its line endings (`_project.read_doc` / `write_doc`).
 - `docs_move.py` also rewrites the moved file's own outbound links and paths inside a moved directory. It rewrites `.md` / `.json` under `docs/` and the root `CLAUDE.md` / `AGENTS.md`; a match anywhere else (scripts, code) is listed for a hand check; so is `CLAUDE.md` / `AGENTS.md` when a doc moves into `archive/` (a rule naming a retired doc needs the manager's new text, not a pointer at history). Pairs: `OLD:NEW` or `OLD NEW` (two arguments; Git Bash mangles the colon form). `--archive DOC...` derives each target (its mirrored path under `archive/`). Every move regenerates the marked READMEs on the old and new parent chains (`docs_readme.refresh`, the one mechanism docs_frontmatter and docs_split share); it creates none (archive/ needs no listing). `--copied-from SRC DOC...` moves nothing: paths in text copied out of SRC (HANDOFF rows homed elsewhere) are respelled for DOC's location. Ledger `node` / `at` / `nodes` fields naming a moved doc or anchor (docs-relative or bare `report/R2.md` form) are rewritten too, under the ledger lock. Refuses a move that also renames unless `--allow-basename-change`.
 - `docs_data.py` refuses (doc untouched, exit 1) a data file with no provenance, a missing file, a path outside `docs/`, a suffix other than `.csv`/`.jsonl`, an unknown arg or column, malformed jsonl, an unclosed marker.

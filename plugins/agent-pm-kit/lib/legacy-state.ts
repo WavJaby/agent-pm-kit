@@ -179,7 +179,7 @@ export function refuseOld(list: readonly Owed[], project: string | null, { state
 
 const USAGE = "usage: migrate.mjs list|check [--project DIR] [--scope global|project]";
 /** list: JSON [{id, scope, what}], exit 0. check: nothing and exit 0, or the refusal text on stdout and exit 1. --project: any dir in the project, default the current one. Exit 2: usage. */
-export function main(argv: readonly string[] = process.argv.slice(2)): void {
+export function main(argv: readonly string[]): void {
   const [verb, ...rest] = argv;
   const opts: Record<string, string> = {};
   for (let i = 0; i < rest.length; i += 2) opts[rest[i]!] = rest[i + 1] ?? "";

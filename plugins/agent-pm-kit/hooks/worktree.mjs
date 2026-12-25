@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Entry (hooks.json WorktreeCreate `create`, WorktreeRemove `remove`): the code is lib/worktree-set.ts#hookMain.
+// Default: mutating
 import { hookMain } from "../lib/worktree-set.ts";
 import { platformOf, readHookStdin } from "../lib/platform/index.ts";
 

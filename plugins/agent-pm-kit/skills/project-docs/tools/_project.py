@@ -215,7 +215,7 @@ def materialize(docs: Path, rels: list[str], *, write: bool = True) -> list[str]
     """Checks out the paper sources at or under each docs-relative `rel` (`.agent/papers/<p>`, a file in it, `.agent/papers`, `.agent`) when the corpus worktree is sparse
     (a worktree set's docs/.agent leaves PAPER_SOURCE out): one `git sparse-checkout add` of `/papers/<p>/source/**` per paper with a left-out file.
     -> the papers with a left-out file (added unless write=False); [] on a full checkout.
-    Absent sources read as "no paper" (paper.py) and stay behind a move (docs_move: `git rm` keeps skip-worktree entries in the index), so both call this first."""
+    Absent sources read as "no paper" (paper.mjs) and stay behind a move (docs_move: `git rm` keeps skip-worktree entries in the index), so both call this first."""
     member = docs / PRIVATE
     if not (member / ".git").exists():  # plain dir: git would answer for the outer repo
         return []

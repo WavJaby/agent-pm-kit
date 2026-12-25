@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Prints the messages of one session transcript of any platform.
+// Default: read-only
 import { platformAdapter, transcriptPlatform } from "./platform/index.ts";
 import { PLATFORM_NAMES } from "./platform/types.ts";
 
