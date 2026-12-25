@@ -212,8 +212,8 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
   assert.match(gateOf(), /no pre-commit hook is installed/);
   fs.writeFileSync(hookFile, "#!/bin/sh\necho other-tool\n");
   assert.match(gateOf(), /the pre-commit hook has no project-docs gate/);
-  const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.py");
-  const inst = spawnSync("uv", ["run", "--no-project", "--quiet", installer, "--init"], { cwd: wt, encoding: "utf8", env });
+  const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs");
+  const inst = spawnSync(process.execPath, [installer, "--init"], { cwd: wt, encoding: "utf8", env });
   assert.equal(inst.status, 0, inst.stderr);
   assert.match(fs.readFileSync(hookFile, "utf8"), /project-docs pre-commit/); // the installer wrote the same dir the status reads
   assert.doesNotMatch(gateOf(), /pre-commit/);

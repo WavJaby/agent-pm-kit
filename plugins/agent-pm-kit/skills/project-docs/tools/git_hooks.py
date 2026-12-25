@@ -27,12 +27,11 @@ from _project import PRIVATE, _git_run, git, repo_root, to_host
 
 BEGIN = "# >>> project-docs pre-commit >>>"
 END = "# <<< project-docs pre-commit <<<"
-# The block text. hooks/notes-stop-core.ts GATE_BLOCK must equal it (tests/test_parity.py holds them equal).
-# No backticks and no `${` in it: the JS copy is a template literal.
+# Twin of lib/project-docs/gate-block.ts GATE_BLOCK (tests/test_parity.py holds them equal).
 BLOCK = """# >>> project-docs pre-commit >>>
-# do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
+# do not edit: git_hooks --init rewrites this block; git commit --no-verify skips the gate for one commit
 pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status
-[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks.py --uninstall' >&2; exit 1; }
+[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks --uninstall' >&2; exit 1; }
 node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
 # <<< project-docs pre-commit <<<
 """
@@ -180,7 +179,7 @@ def compose(target: Path, pre: str | None, folded: str | None) -> tuple[str, lis
 def classify(text: str | None, chained: bool) -> str:
     """ok | missing | foreign | stale for pre-commit text (None: no file).
 
-    hooks/notes-stop-core.ts gateStatus repeats these tests in this order: one answer for --init and the Stop check.
+    Twin of lib/project-docs/gate-block.ts classify: the same tests in the same order.
     """
     if text is None:
         return "stale" if chained else "missing"
@@ -255,7 +254,7 @@ def remove(repo: Path) -> list[str]:
     if text is None:
         return [f"no pre-commit in {directory}: nothing to remove"]
     if chained.exists():
-        raise GateError(f"{CHAINED} is left over from the old layout: run `git_hooks.py --init` first (it folds that hook into the block), then --uninstall")
+        raise GateError(f"{CHAINED} is left over from the old layout: run --init first (it folds that hook into the block), then --uninstall")
     span = _span(text)
     if span is None:
         if _legacy(text):  # the old whole-file shim: every byte of it is ours
@@ -263,9 +262,10 @@ def remove(repo: Path) -> list[str]:
             return [f"removed {target} (old whole-file shim)"]
         raise GateError(f"{target} has no project-docs block: not installed by this tool, nothing removed")
     s, e = span
-    if s > 0 and text[s - 1] == "\n":  # the newline --init put in front of the block goes with it
-        s -= 1
-    rest = text[:s] + text[e:]
+    head, tail = text[:s], text[e:]
+    bare = head[:-1] if head.endswith("\n") else head
+    # --init put a newline in front of the block: it goes too, unless it now ends the line above text another tool appended later.
+    rest = (bare if not tail or not bare or bare.endswith("\n") else head) + tail
     lines = [line for line in rest.split("\n") if line.strip()]
     if not lines or (len(lines) == 1 and lines[0].startswith("#!")):
         target.unlink()

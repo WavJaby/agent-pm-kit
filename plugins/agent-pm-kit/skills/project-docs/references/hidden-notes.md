@@ -148,7 +148,7 @@ A bug also writes one row to the hook-errors log (`lib/hook-errors.ts`); the hoo
 ## Commit gate
 
 - `hooks/pre-commit` runs `notes.mjs pending --staged`: a commit whose staged files hold unextracted `@@` markers fails; in a linked worktree it judges that worktree's staged files. The gate checks and fails; it never rewrites. `--no-verify` skips it.
-- `git_hooks.py --init` adds a marked block to `.git/hooks/pre-commit` (it calls `node ~/.agent-pm-kit/launch.mjs pre-commit`); `--uninstall` removes only the block. Hooks are per clone: the Stop hook reports a missing or out-of-date gate.
+- `git_hooks.mjs --init` adds a marked block to `.git/hooks/pre-commit` (it calls `node ~/.agent-pm-kit/launch.mjs pre-commit`); `--uninstall` removes only the block. Hooks are per clone: the Stop hook reports a missing or out-of-date gate.
 - The gate sees git-tracked files only. Markers under a gitignored `scripts/`, `test/` or `docs/.agent/` are covered by the Stop hook's pending report and nothing else.
 
 ## Extraction

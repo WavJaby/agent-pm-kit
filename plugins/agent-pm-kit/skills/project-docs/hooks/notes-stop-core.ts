@@ -26,6 +26,7 @@ import { PLUGIN_ROOT } from "../../../lib/plugin-root.ts";
 import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, nodeRun, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
+import { classify, GATE_CHAINED, type GateStatus } from "../../../lib/project-docs/gate-block.ts";
 import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
 import { PLATFORM_NAMES, type HookEvent, type PlatformName } from "../../../lib/platform/types.ts";
 
@@ -54,6 +55,7 @@ type DocStat = { p: string; sig: string };
 // From the plugin root: it moves per version, so no home-relative path.
 const TOOLS = join(PLUGIN_ROOT, "skills", "project-docs", "tools");
 const NOTES_TOOL = join(TOOLS, "notes.mjs");
+const GATE_TOOL = join(TOOLS, "git_hooks.mjs");
 const DRIFT_PY = join(TOOLS, "docs_drift.py");
 
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
@@ -80,18 +82,6 @@ const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplic
 const DOT_DIRS_KEPT = new Set<string>([".agents"]);
 const PRUNED = new Set<string>(["__pycache__", "docs"]);
 
-// The gate block git_hooks.py --init writes; equal to git_hooks.BLOCK (tests/test_parity.py). Template literal: no backticks, no `${`.
-const GATE_BEGIN = "# >>> project-docs pre-commit >>>";
-const GATE_BLOCK = `# >>> project-docs pre-commit >>>
-# do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
-pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status
-[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks.py --uninstall' >&2; exit 1; }
-node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
-# <<< project-docs pre-commit <<<
-`;
-const GATE_LEGACY_LINE = "# project-docs:pre-commit-shim";
-const GATE_CHAINED = "pre-commit.project-docs-chained";
-
 // Git's common dir, where config and hooks live. `.git` is a directory, or a file in a linked worktree (`gitdir: <dir>`); that dir's `commondir`
 // names the common dir (a submodule's gitdir has none: it is the common dir). null: no .git at all. A .git that is present but is no gitdir pointer throws:
 // null would read as "not a git project" and the gate check would go quiet on a checkout git cannot read.
@@ -110,11 +100,10 @@ function commonGitDir(root: string): string | null {
 // gone after a fresh clone -- so the one thing standing between an agent-facing note and the
 // repository is also the easiest thing to be silently absent. Nothing else would report it.
 //
-// Done inline rather than by shelling out to `git_hooks.py`: this runs on every Stop, and a
-// `uv run` costs ~1.4s against the two file reads here. `core.hooksPath` is read straight out
+// Two file reads and no process: this runs on every Stop. `core.hooksPath` is read straight out
 // of the config file for the same reason -- spawning `git config` on every turn to learn a
 // setting almost nobody sets is the wrong trade.
-function gateStatus(root: string): "ok" | "missing" | "stale" | "foreign" | null {
+function gateStatus(root: string): GateStatus | null {
   const common = commonGitDir(root);
   if (!common) return null; // no .git at all: not a git project, nothing to report
   let dir = join(common, "hooks");
@@ -128,17 +117,11 @@ function gateStatus(root: string): "ok" | "missing" | "stale" | "foreign" | null
   } catch {
     return null;
   }
-  const chained = existsSync(join(dir, GATE_CHAINED));
-  let text;
+  let text: string | null = null;
   try {
-    text = readFileSync(join(dir, "pre-commit"), "utf8");
-  } catch {
-    return chained ? "stale" : "missing";
-  }
-  // The same tests in the same order as git_hooks.classify(): --init and this check must not disagree.
-  if (text.includes(GATE_BLOCK)) return chained ? "stale" : "ok";
-  const legacy = text.split("\n", 3).some((l) => l.startsWith(GATE_LEGACY_LINE));
-  return text.includes(GATE_BEGIN) || legacy || chained ? "stale" : "foreign";
+    text = readFileSync(join(dir, "pre-commit"), "latin1");
+  } catch { /* no hook */ }
+  return classify(text, existsSync(join(dir, GATE_CHAINED)));
 }
 
 function gateCheck(root: string): Outcome | undefined {
@@ -147,8 +130,8 @@ function gateCheck(root: string): Outcome | undefined {
   const why = s === "missing" ? "no pre-commit hook is installed"
     : s === "stale" ? "the project-docs gate in pre-commit is out of date"
     : "the pre-commit hook has no project-docs gate, so the gate may not run";
-  return say(`project-docs: ${why}. Nothing stops an unextracted \`@@\` note from being `
-           + `committed. Install it: \`uv run "${join(TOOLS, "git_hooks.py")}" --init\``);
+  return say(`project-docs: ${why}. An unextracted \`@@\` note may get `
+           + `committed. Install it: \`${nodeRun(GATE_TOOL, "--init")}\``);
 }
 
 const keptParts = (parts: string[]): boolean => !parts.some((p) => PRUNED.has(p) || (p.startsWith(".") && !DOT_DIRS_KEPT.has(p)));
