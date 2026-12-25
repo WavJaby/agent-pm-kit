@@ -88,10 +88,10 @@ test("a parser, numeric or transcript analysis change moves its version", () => 
     sha = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
   const parsers = ["platform/claude-usage.ts", "platform/codex-usage.ts", "quota/parse.ts"],
     transcripts = ["quota/dispatch-cost.ts", "platform/claude-responses.ts", "brief.ts", "quota/parse.ts"];
-  // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here. Comments only: the hash alone.
+  // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here. Comments or layout only: the hash alone.
   assert.deepEqual(
     { parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))], transcript: [TRANSCRIPT_VERSION, sha(transcripts.map(code).join(""))] },
-    { parser: [2, "e04207b7551d5349"], numeric: [2, "17cf46ce9ae422da"], transcript: [1, "957ef74aceda8aff"] },
+    { parser: [2, "b14e32a313745678"], numeric: [2, "129a98f9fed79333"], transcript: [1, "29d4884a65e1964b"] },
   );
 });
 
@@ -223,7 +223,7 @@ test("memo: one computation per exact arguments and version; what JSON cannot ho
   }));
 
 test("sweep: parses of deleted sources, results past their time and the old one-file cache go; the rest stays and still answers", () =>
-  withHome(async (home, projects) => {
+  withHome(async (_, projects) => {
     assert.equal(sweep(), 0); // no store yet
     const [kept, gone] = ["kept", "gone"].map((n) => put(path.join(projects, `${n} "é".jsonl`.replaceAll('"', process.platform === "win32" ? "'" : '"')), reply(SINCE + 1, n, 100)));
     await claudeUsage(0);

@@ -149,8 +149,8 @@ test("names from transcripts are text everywhere, tooltips included", () => {
     has(codex["conv-bars"], `data-tip="Codex · ${EVIL_HTML}`, `data-models="${EVIL_HTML}"`); // escaped once: the script shows a tip as text
     has(items[lang]["claude:max5x"].machines, EVIL_HTML);
   }
-  assert.match(pages.en, /tip\.textContent=h\.dataset\.tip/);
-  assert.doesNotMatch(pages.en, /innerHTML=h\.dataset/);
+  assert.match(pages.en, /tip\.textContent\s*=\s*h\.dataset\.tip/);
+  assert.doesNotMatch(pages.en, /innerHTML\s*=\s*h\.dataset/);
 });
 
 test("hourly chart: its $ are named as unscaled in both languages", () => {
