@@ -11,6 +11,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) are now TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes and the docs tools use them.
 - The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap) with Python and Node test runs counted as test, the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
 - Importing the rules for Codex also links the kit skills Codex can use (`delegation-orchestrator`, `design-principles`, `project-docs`) into `~/.agents/skills` and keeps the links on the installed version. Links already there are taken over; anything else under those names is reported and never replaced. Skip and remove take out only the links. The doctor warns when a link is missing or points elsewhere.
+- Setup sorts the sections of your own global instruction files, on every account and platform: one you choose moves to `~/.agent-pm-kit/rules/` and loads everywhere. Nothing moves without your answer, every edited file is backed up first, and a session start says once when there are new or changed sections you have not answered for.
+- Setup shows each Claude config dir's auto-compact window beside the PM's context bands.
 
 ### Changed
 - The plugin needs no Python and no `uv`: every tool runs on Node 22 or newer. Setup, the doctor and the scheduled jobs no longer look for them, and the install report no longer lists them. The one exception is the conversion of an old 0.1.x layout (see Action needed).
@@ -81,6 +83,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - `own-rules scan` of the setup tool names the right rule when two kit rules share a heading.
 - `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
+- Setup replaced a symlinked `settings.json` (kept in a dotfiles repository, for example) with a plain file; it now writes through the link.
+- `setup.mjs restore` of a files backup keeps hard links, and `~~~` code fences are recognised when an instruction file is split into sections.
 
 ### Action needed
 - In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date.
