@@ -458,6 +458,12 @@ cases("docs tools", {
     has(r.read(`${A}/report/R5.md`), "[big](../plan/s/design/README.md)");
   },
 
+  "docs_split: a link to a section's anchor goes to the section's own file, anchor kept; one to the document goes to the set README": async (r) => {
+    await corpus(r, { "plan/s/big.md": doc("kind: plan\none_line: big", "## S1 one\n\nx\n\n## S2 two\n\ny\n"), "README.md": "[a](.agent/plan/s/big.md#S1), [b](.agent/plan/s/big.md#s2-two), [c](plan/s/big.md), `.agent/plan/s/big.md` S2.\n" });
+    await r.ok("docs_split", "proj", "--write", ".agent/plan/s/big.md", ".agent/plan/s/set");
+    assert.equal(r.read(`${A}/README.md`), "[a](plan/s/set/S1.md#S1), [b](plan/s/set/S2.md#s2-two), [c](plan/s/set/README.md), `plan/s/set/S2.md`.\n");
+  },
+
   "docs_split: a split in place keeps the source as the set README; where the path states the kind none is written": async (r) => {
     await corpus(r, { "plan/u/README.md": doc("kind: plan\none_line: u", "# u\n\n## R1 a finding\n\nx\n"), "plan/u/keep.md": doc("kind: plan\none_line: keep"), "plan/t/findings.md": doc("kind: plan\none_line: f", "## R7 a report\n\nx\n") });
     await r.ok("docs_split", "proj", "--write", ".agent/plan/u/README.md", ".agent/plan/u");

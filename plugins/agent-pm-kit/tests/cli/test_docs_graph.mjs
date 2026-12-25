@@ -335,11 +335,11 @@ cases("docs_graph modules and project roots", {
     const checks = ["module-size", "module-data", "module-path", "plan-path", "plan-closed"];
     const [drift, owed, next, cited, uncited] = await Promise.all([r.run("docs_drift", "proj", ...checks.flatMap((c) => ["--only", c])).then((d) => d.out), r.ok("docs_state", "proj", "show", "--filter", "owed"),
       r.ok("docs_state", "proj", "show", "--filter", "next"), around(r, "pkg/route.py#run"), around(r, "newdir/thing.py#thing")]);
-    for (const d of ["pkg/landed.md", "pkg/empty.md", "topic/b.md", "pkg/c.md", "topic/no-state.md"]) has(owed, `archive? .agent/plan/${d}: docs_move.py --archive .agent/plan/${d}\n`);
+    for (const d of ["pkg/landed.md", "pkg/empty.md", "topic/b.md", "pkg/c.md", "topic/no-state.md"]) has(owed, `archive? .agent/plan/${d}: docs_move.mjs --archive .agent/plan/${d}\n`);
     lacks(owed, ".agent/plan/pkg/a.md");
     assert.ok(!lines(next).some((l) => l.startsWith("archive ")), next);
     has(drift, `${R}/pkg/other.md: `, "> 6 chars of its code `pkg/other*`", `${R}/pkg/other.md: \`measured:\` field`, `${R}/old/README.md: code \`old/\` moved to \`newdir/\``,
-      `docs_move.py ${R}/old/README.md ${R}/newdir/README.md`, ".agent/plan/topic/b.md: `topic/` is no code path", ".agent/plan/topic/b.md: candidate");
+      `docs_move.mjs ${R}/old/README.md ${R}/newdir/README.md`, ".agent/plan/topic/b.md: `topic/` is no code path", ".agent/plan/topic/b.md: candidate");
     lacks(drift, "runs.md", ".agent/plan/pkg/a.md: `", ".agent/plan/pkg/a.md: candidate");
     lacks(drift.split("=== module-data")[0], "route.md");
     assert.equal(cited[0], "node pkg/route.py#run code L1-2");

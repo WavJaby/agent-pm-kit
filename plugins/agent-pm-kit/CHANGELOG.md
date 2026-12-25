@@ -22,6 +22,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
 - The project-docs tools share one section-id pattern and one link resolution; a link that leaves `docs/` and re-enters it (`../docs/x.md`) now resolves.
 - `docs_drift.py` no longer runs `git status` in every linked worktree, so it starts fewer processes.
+- `docs_move.py`, `docs_split.py`, `docs_renumber.py` and `docs_frontmatter.py` are replaced by `docs_move.mjs`, `docs_split.mjs`, `docs_renumber.mjs` and `docs_frontmatter.mjs`, run with `node`. `docs_data.mjs`, `docs_links.mjs` and `docs_readme.mjs` take the place of the `.py` commands; those three files stay only as modules of `docs_graph.py`, `docs_drift.py` and `docs_state.py`. Options need their full names.
+- `docs_data` and `docs_links affirm` treat the project's own docs (an own-docs root in `.external-roots`) as read-only, as `docs_move` and `docs_frontmatter` do.
+- `docs_split` points a link to a section's anchor (`](big.md#S1)`) at that section's file and keeps the anchor; before, it broke the link.
+- `docs_readme` writes an empty listing for a directory with nothing left to list, and `docs_drift.py` reports a row left there. The outline of an unknown symbol in `docs_graph.py` lists overloads with varargs and members of generic types.
+- `docs_links affirm` no longer refuses over uncommitted changes in files the document does not cite.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.

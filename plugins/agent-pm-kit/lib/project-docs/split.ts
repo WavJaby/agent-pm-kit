@@ -82,7 +82,7 @@ export const main = (argv: readonly string[]): Promise<number> => runCli(HELP, {
       const to = rel.startsWith("docs/") ? relTo(`docs/${piece.rel}`, dir) : `docs/${piece.rel}`, id = literal(piece.id);
       const prose = new RegExp(`\`${literal(source)}\`([^\`\\n]{0,40}?)(?<![\\p{L}\\p{N}_])${id}(?![\\p{L}\\p{N}_])`, "gu");
       const link = new RegExp(`\\]\\(${literal(source)}(#${id}(?![A-Za-z0-9])[^)]*)\\)`, "gi");
-      content = content.replace(prose, (_, between: string) => { count++; return `\`${to}\`${between}`; });
+      content = content.replace(prose, (_, between: string) => { count++; return `\`${to}\`${between.trimEnd()}`; }); // the id goes, and the space before it
       content = content.replace(link, (_, anchor: string) => { count++; return `](${to}${anchor})`; });
     }
     const general = rewrite(content, dir, dir, moves);
