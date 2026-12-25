@@ -461,7 +461,7 @@ def cmd_move(args: argparse.Namespace) -> int:
     Pairs from stdin, so an ambiguous bulk rename -- several symbols whose bodies are byte-identical, which no digest can tell apart -- is still one call.
     """
     if args.stdin:
-        words = sys.stdin.read().split()
+        words = sys.stdin.buffer.read().decode("utf-8").split()  # bytes: piped stdin takes the locale encoding
         if len(words) % 2:
             raise SystemExit(f"stdin holds {len(words)} words; pairs must come two at a time")
         pairs = list(zip(words[::2], words[1::2], strict=True))

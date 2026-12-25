@@ -1483,7 +1483,7 @@ def main() -> int:
                 print("\n".join(out))
             return 0
         try:
-            payload = json.load(sys.stdin)
+            payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))  # bytes: piped stdin takes the locale encoding (the ANSI code page on Windows)
         except ValueError as e:
             raise RecError(f"stdin is not JSON: {e}")
         print("\n".join(record(payload) + finish_migration()))
