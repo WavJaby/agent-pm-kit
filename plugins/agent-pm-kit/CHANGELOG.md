@@ -48,6 +48,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The sample job, the Claude quota sampler and the accounts tool run on Node; `accounts.mjs` takes the place of `accounts.py`, and installed schedules keep working. The day after the recorded last day of a subscription, the sampler sets that account to policy `stop`, once.
 - `dispatch_cost.mjs`, run with `node`, takes the place of `dispatch_cost.py`. `--json` adds routing kind, candidate and outcome; `--id` still works from the stored cost once the transcript is gone.
 - Worker billing notices arrive with the completion message, no longer in a turn of their own at Stop.
+- `docs_drift.py` and `docs_landed.py` are replaced by `docs_drift.mjs` and `docs_landed.mjs`, run with `node`. The Stop hook, the dispatch hook and the commit gate no longer start uv for them; `docs_drift --help` lists the checks; an unknown `--only` check exits 2.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.

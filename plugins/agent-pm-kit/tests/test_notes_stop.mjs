@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// project-docs notes-stop: drift on docs change (baseline, opt-in, areas), generated blocks reported never written, `@@` notes. Runs uv (docs_drift.py); `stale` runs in a worker thread of the hook.
+// project-docs notes-stop: drift on docs change (baseline, opt-in, areas), generated blocks reported never written, `@@` notes. Both tools run in a worker thread of the hook.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -332,7 +332,7 @@ function spied(h, file, input) {
   const spy = h.write("spy.mjs", SPY), log = path.join(h.home, "spy.log");
   const r = h.run(file, [], { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}`, SPY_LOG: log } });
   const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
-  return { ...r, reads: lines.filter((l) => l.startsWith("read ")).map((l) => l.slice(5)), spawns: lines.filter((l) => l.startsWith("spawn ")).map((l) => l.slice(6)), staleRuns: lines.filter((l) => /^worker \S+\/notes\.(ts|mjs) staleReport$/.test(l)).length };
+  return { ...r, reads: lines.filter((l) => l.startsWith("read ")).map((l) => l.slice(5)), spawns: lines.filter((l) => l.startsWith("spawn ")).map((l) => l.slice(6)), staleRuns: lines.filter((l) => /^worker \S+\/notes\.(ts|mjs) staleReport$/.test(l)).length, driftRuns: lines.filter((l) => /^worker \S+\/drift\.(ts|mjs) driftFindings$/.test(l)).length };
 }
 // The PreToolUse / PostToolUse notes-context run that logs one row, as Claude delivers it.
 const logRow = (h, file, cwd, tool = "Edit", event = "PreToolUse", session = SID) =>
@@ -625,7 +625,7 @@ test("notes-stop: a broken link under reference/src/ is reported", () => withHom
   assert.match(contextOf(promptRun(h.run, h.home)), /src\/mod\.md: links to `src-missing\.md`/);
 }));
 
-const driftRuns = (r) => r.spawns.filter((s) => /docs_drift\.py/.test(s)).length; // the spy log accumulates over a home
+const driftRuns = (r) => r.driftRuns; // the spy log accumulates over a home
 const workerSpied = (h) => spied(h, HOOK, stopPayload(h.home, { cwd: path.join(h.home, "proj"), agent_id: "w1" })); // a worker's Stop runs drift and one_line
 
 test("notes-stop: an edit under papers/x/source/ starts no drift run and no reminder; one beside it does", () => withHome((h) => {
@@ -658,18 +658,19 @@ test("notes-stop: an edit of a rule file or .agents/AGENTS.md runs the check; th
 test("notes-stop: a failing drift tool gives one notice and one hook error, is not rerun until a document changes, and never blocks", () => withHome((h) => {
   corpus(h.write, false);
   const errors = () => fs.readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8").trim().split("\n");
-  const uv = h.write(".agent-pm-kit/tools.json", { uv: process.execPath }); // `node run ...`: exits 1, as a broken tool does
+  const bad = h.write("proj/docs/.agent/plan/bad/README.md", "");
+  fs.writeFileSync(bad, Buffer.from("<!-- index:begin -->\n\xff\n<!-- index:end -->\n", "latin1")); // no UTF-8: the listing cannot be rendered
   const first = promptRun(h.run, h.home);
   assert.equal(first.rc, 0, first.err);
-  assert.match(contextOf(first), /the docs check failed[\s\S]*docs_drift\.py failed \(1\)/);
+  assert.match(contextOf(first), /the docs check failed[\s\S]*docs_drift failed \(throw\): .*not UTF-8/);
   for (let i = 0; i < 2; i++) assert.equal(promptRun(h.run, h.home).out, "");
   assert.equal(errors().length, 1);
   h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "More.\n");
   const worker = stopRun(h.run, h.home, W);
-  assert.match(JSON.parse(worker.out).systemMessage, /docs_drift\.py failed/); // a notice, no `decision`
+  assert.match(JSON.parse(worker.out).systemMessage, /docs_drift failed/); // a notice, no `decision`
   assert.equal(JSON.parse(worker.out).decision, undefined);
   assert.equal(errors().length, 2);
-  fs.rmSync(uv);
+  fs.rmSync(bad);
   h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "Even more.\n");
   assert.equal(promptRun(h.run, h.home).out, ""); // the tool works again: seeds
   assert.equal(danglingSeeded(h.home), 0);

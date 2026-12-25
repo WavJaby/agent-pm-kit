@@ -42,7 +42,7 @@ import { readLedger, runningDispatches } from "./project-docs/project.ts";
 import { costBlock, workerCost, type Cost } from "./quota/dispatch-cost.ts";
 import { budgetTargets } from "./quota/lib.ts";
 import { budgetId, callerProject, dispatchBudget, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
-import { runToolBounded } from "./run-tool-core.ts";
+import { runInWorker, runToolBounded } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { promptCompletions, t3Failure } from "./platform/claude-transcript.ts";
 import { isBillingError, readHookEvent } from "./platform/index.ts";
@@ -365,7 +365,6 @@ export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date(
   return out;
 }
 
-const DRIFT = join(PLUGIN_ROOT, "skills", "project-docs", "tools", "docs_drift.py");
 const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
 const STATE = join(PLUGIN_ROOT, "skills", "project-docs", "tools", "docs_state.py");
 const CONTEXT_TIMEOUT_MS = 7_000; // run beside the migration reminder: the same PostToolUse budget
@@ -401,22 +400,16 @@ export async function briefWarnings(root: string | null, text: string): Promise<
   return out.join("\n");
 }
 
-/** `docs_drift.py --legacy` stdout -> {node: reason}, one `<node> <reason>` line per legacy node. Python writes CRLF on Windows: lines are trimmed and blank ones
- *  dropped, so no legacy node is {}, never a "" key. */
-export function legacyLines(text: string): Record<string, string> {
-  return Object.fromEntries(text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(0, i), l.slice(i + 1)]; }));
-}
-
-/** Brief nodes whose doc is legacy -> reason, from `docs_drift.py --legacy` (the one rule, docs_drift.legacy_docs, for the nodes' docs only); throws when the run fails or times out (the reminder then says so, never names every node). */
+/** Brief nodes whose doc is legacy -> reason (drift.ts legacyAmong, for the nodes' docs only); throws when the run fails or times out (the reminder then says so, never names every node). */
 export async function legacyNodes(root: string, nodes: string[]): Promise<Record<string, string>> {
   if (!nodes.length) return {};
-  const r = await runToolBounded(DRIFT, ["--legacy", ...nodes], { cwd: root, timeoutMs: LEGACY_TIMEOUT_MS });
-  if (r.timedOut || r.status !== 0) throw new Error(`docs_drift --legacy: ${r.timedOut ? `timed out after ${LEGACY_TIMEOUT_MS} ms` : (r.stderr ?? "").trim() || `rc ${r.status}`}`);
-  return legacyLines(r.stdout);
+  const r = await runInWorker<Record<string, string>>("lib/project-docs/drift.ts", "legacyAmong", [root, nodes], LEGACY_TIMEOUT_MS);
+  if (!r.ok) throw new Error(`docs_drift --legacy: ${r.error}`);
+  return r.value;
 }
 
 /** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Names only the brief's nodes
- *  `docs_drift.py --legacy` marks (never a code path, `req:<n>` or a migrated doc); the full list stays `docs_state.py show --filter migration`. */
+ *  `docs_drift --legacy` marks (never a code path, `req:<n>` or a migrated doc); the full list stays `docs_state.py show --filter migration`. */
 export async function migrationReminder(root: string, rows: any[], legacy: (root: string, nodes: string[]) => Record<string, string> | Promise<Record<string, string>> = legacyNodes): Promise<string> {
   if (migrationMode(root) !== "incremental") return "";
   const nodes = rows.find((r) => r.t === "dispatch")?.nodes ?? [];

@@ -109,7 +109,7 @@ function csvTable(text: string): Table {
   return { cols, rows: records.map((r) => new Map(cols.map((c, i) => [c, r[i] ?? ""]))) };
 }
 
-// A jsonl cell that is no string is spelled as Python's json.dumps spells it: docs_drift.py renders the same block and compares. JSON.parse alone loses what that needs: `12.0`, a long integer, the order of a key like "8".
+// A jsonl cell that is no string is spelled as Python's json.dumps spells it: the Python twin docs_data.py renders the same block. JSON.parse alone loses what that needs: `12.0`, a long integer, the order of a key like "8".
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|[\w.+-]+|\S/g;
 const NOT_FINITE = new Set(["NaN", "Infinity", "-Infinity"]); // json.dumps writes them, JSON has none
 
