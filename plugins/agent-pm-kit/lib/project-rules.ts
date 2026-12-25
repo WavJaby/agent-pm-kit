@@ -5,7 +5,7 @@
 //   generate: <root>/.claude/CLAUDE.md (imports + index lines) + .claude/skills/<name>/SKILL.md copies (Claude reads no .agents file). Committing them is the caller's.
 // always_on -> inlined / imported; model_decision, glob -> one index line; manual -> omitted. A rule that cannot be mapped is named in both outputs, never dropped silently.
 // Ownership: only what generate wrote is overwritten or deleted: CLAUDE.md by its first line, skill copies by the manifest .claude/.project-rules.json.
-// CLI: tools/project_rules.mjs; hook: hooks/project-rules.mjs.
+// CLI: tools/project_rules.mjs; hook: hook().
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -186,7 +186,7 @@ function checkoutRoot(dir: string): string {
   return findRoot(dir, [DOCS_TABLE.ROOT_MARKERS[1]]) ?? projectRoot(dir) ?? path.resolve(dir);
 }
 
-/** SessionStart hook (hooks.json startup|clear|compact): PM and worker alike; silent on a platform that reads the rules from files. */
+/** SessionStart hook (startup|clear|compact): PM and worker alike; silent on a platform that reads the rules from files. */
 export function hook(call: HookCall): string {
   try {
     if (!platformAdapter(call.platform).projectRulesByHook) return "";

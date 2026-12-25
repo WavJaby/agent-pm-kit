@@ -367,7 +367,7 @@ export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date(
   return out;
 }
 
-const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
+const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (lib/hook-handlers.ts) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
 const CONTEXT_TIMEOUT_MS = 7_000; // run beside the migration reminder: the same PostToolUse budget
 
 /** PM warnings for an invalid Task token, first Nodes id (must be an id'd section or request), or stale context ids (`doc#Section`, `path#Symbol` after the first);

@@ -23,13 +23,13 @@ import { callEvent, renderHookOutput } from "./platform/index.ts";
 import type { HookCall, HookEvent, ManagerMessage, Transcript } from "./platform/types.ts";
 
 type EntryPaths = { docsStateMjs: string; contextUsageMjs: string };
-// Each part's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap. The timeout leaves the rest of hooks.json's 45 s to the in-process part.
+// Each part's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap. The timeout leaves the rest of lib/hook-handlers.ts's 45 s to the in-process part.
 const SHOW_TIMEOUT_MS = 20_000;
 const SESSION_BLOCK_DIFF_LIMIT = 0.7;
 // Per-session state (state blocks, blocked keys) of a session idle this long goes: 30 days = Claude Code's default transcript retention (cleanupPeriodDays), after which the session cannot be resumed.
 // A session resumed later all the same (longer setting, other platform) costs one full block or one repeated Stop block.
 const SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-const BLOCKED_LOCK_WAIT_MS = 5000; // half the Stop hook's 10 s limit (hooks.json): a holder does one read + one write (ms), and the wait must end before the hook is killed
+const BLOCKED_LOCK_WAIT_MS = 5000; // half the Stop hook's 10 s limit (lib/hook-handlers.ts): a holder does one read + one write (ms), and the wait must end before the hook is killed
 // PreCompact stdout becomes summary instructions (10,000-character cap per hook).
 function guidance(paths: EntryPaths): string {
   return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${nodeRun(paths.docsStateMjs, "show")}\` and from the session by \`${nodeRun(paths.contextUsageMjs, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `

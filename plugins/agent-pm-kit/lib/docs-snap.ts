@@ -7,7 +7,7 @@
 // A lock file git names (index.lock, refs/heads/<branch>.lock, ...): younger than LOCK_STALE_MS = a commit in flight: that repo is skipped silently, the others still run; the next Stop retries.
 // Older = stale: one hookError row per session and lock, naming the path; the lock is never removed.
 // Any other failure: one hookError row; the turn is never blocked.
-// One BUDGET_MS deadline over all repos and git calls; the hooks.json timeout (35 s) stays above it.
+// One BUDGET_MS deadline over all repos and git calls; the timeout in lib/hook-handlers.ts (35 s) stays above it.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";

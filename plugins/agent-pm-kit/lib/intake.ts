@@ -15,7 +15,7 @@ import type { intake } from "./project-docs/around.ts"; // type only: the worker
 import { runInWorker, type WorkerResult } from "./run-tool-core.ts";
 import { WORKER, contextOutput, isBrief, role, sticky, stripSenderHeader } from "./sticky.ts";
 
-// Internal bound inside hooks.json's 45 s entry timeout so a hung graph read logs and emits a warning before the harness kills the hook.
+// Internal bound inside the 45 s entry timeout of lib/hook-handlers.ts so a hung graph read logs and emits a warning before the dispatcher ends the handler.
 export const INTERNAL_TIMEOUT_MS = 40_000;
 export const INTAKE_BODY_MAX = NOTE_MAX - sticky("intake", WORKER, "").length;
 const AGENT_PREFIX = `${NAME}:`;

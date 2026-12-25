@@ -446,7 +446,7 @@ function staleInputs(root: string): string {
   ])).digest("hex");
 }
 
-// One bound for all checks of one invocation, below the hook's own 130 s (hooks.json): past that the platform kills the hook and nothing is reported.
+// One bound for all checks of one invocation, below the hook's own 130 s (lib/hook-handlers.ts): past that the dispatcher ends the handler and nothing is reported.
 const CHECKS_TIMEOUT_MS = 120_000;
 
 // err: what the reader gets; cause: its one line for the error log.

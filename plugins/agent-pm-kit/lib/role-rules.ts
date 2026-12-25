@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: the rules of this session's role, installed in <state>/rules/pm/ or worker/; only shared/ is global (setup.mjs apply). Own hook, not part of session-note: the note limit then holds for the rules alone.
-// hooks.json matcher: startup, clear, compact. Not resume: the transcript still holds the copy, a second one only adds tokens.
+// Matcher (lib/hook-handlers.ts): startup, clear, compact. Not resume: the transcript still holds the copy, a second one only adds tokens.
 // Silent when this config dir does not load the rules (declined, never set up).
 // Claude: its config link reaches <state>/rules/shared; Codex / Antigravity: setup.json platforms.<p> import (global rules hold shared/, this hook the role's own audience).
 // Native role agent: SubagentStart, session-note.mjs. Never fails the session; an error is logged.
