@@ -505,6 +505,15 @@ test("bootstrap: a Codex override behind its inputs -> setup.mjs sync (detached)
     regenerated();
     assert.equal(ctx(), "");
     assert.equal(fs.existsSync(path.join(state, "platform-nudged")), false); // the mark was removed
+    const link = path.join(home, ".agents", "skills", "project-docs"),
+      target = path.join(PLUGIN, "skills", "project-docs"),
+      codexRec = () => read().platforms.codex;
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(target, link, "junction"); // made by hand: adopted by the sync a start begins
+    assert.equal(ctx(), "");
+    for (const end = Date.now() + CHILD_WAIT_MS; (!codexRec().skills || fs.existsSync(setupJson + ".lock")) && Date.now() < end; ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    assert.deepEqual(Object.keys(codexRec().skills ?? {}), ["project-docs"]);
+    assert.ok(fs.existsSync(path.join(target, "SKILL.md")));
     record("0".repeat(64)); // recorded under older rules of another set
     write(`.${NAME}/setup.json`, { ...read(), offered: [] });
     assert.match(ctx(), /Codex: rules written from an earlier rule set/);

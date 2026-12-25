@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Setup on Codex, in every Codex home. Codex reads AGENTS.override.md instead of AGENTS.md and has no import syntax: the override is generated whole = AGENTS.md + the shared rules + the personal index; AGENTS.md itself stays the person's.
-// Also the deny rules, the sandbox grant for the personal store, the hooks. Apart from the adapter, which every hook loads.
+// Also the links to the kit's skills, the deny rules, the sandbox grant for the personal store, the hooks. Apart from the adapter, which every hook loads.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,8 +11,9 @@ import { NAME, codexHomes, stateNotesDir, stateRoot } from "../paths.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { OVR_HEAD, codexInputsSha } from "../rules.ts";
 import { canon, isFile, readBytes, readText, writeIfChanged, writeSet, type Json } from "../setup-files.ts";
-import { hookHandler, olderText, platformRecord, updatePlatform, type HookEdit, type PlatformSetup, type Status } from "../setup-platform.ts";
+import { hookHandler, olderText, platformRecord, updatePlatform, type HookEdit, type Owned, type PlatformSetup, type Status } from "../setup-platform.ts";
 import { installedPath, personalIndex, personalStore } from "../setup-rules.ts";
+import { linkSkills, skillRows, unlinkSkills } from "../skill-links.ts";
 import { deleteKey, setKey, stringList } from "../toml-edit.ts";
 import { cmdArgv, findExecutable } from "../which.ts";
 
@@ -42,18 +43,34 @@ function overrideText(home: string, delivered: readonly string[]): string {
   const parts = [agentsFile(home), ...delivered.map((r) => installedPath(`shared/${r}`)), personalIndex()].map((f) => readText(f).replace(/\n+$/, ""));
   return `${[OVR_HEAD, ...parts.filter((t) => t.trim())].join("\n\n")}\n`;
 }
-/** sync also reaches a recorded home this session does not see (CODEX_HOME unset), and only overrides that are ours. */
-function deliver(delivered: readonly string[], rec: Json | null): { written: string[]; entry: Json } {
+/** The skill links go first: they are put back when an override fails. sync also reaches a recorded home this session does not see (CODEX_HOME unset), and only overrides that are ours. */
+function deliver(delivered: readonly string[], rec: Json | null): { written: string[]; entry: Json; report: Json } {
   const homes = rec ? [...new Map([...Object.keys(rec.homes ?? {}), ...codexHomes()].map((h) => [canon(h), h])).values()].filter((h) => headStatus(overrideFile(h), OVR_HEAD) === "ours") : codexHomes();
   const inputs = homes.map((h) => [canon(h), { inputs_sha: codexInputsSha(stateRoot(), h) }]); // before the reads: an edit in between leaves it stale, never wrongly fresh
-  return { written: writeSet(homes.map((h) => [overrideFile(h), overrideText(h, delivered)] as const)), entry: { homes: { ...rec?.homes, ...Object.fromEntries(inputs) } } };
+  const { links, skills, undo } = linkSkills(PLUGIN_ROOT, rec ?? platformRecord("codex"), rec === null);
+  try {
+    const written = writeSet(homes.map((h) => [overrideFile(h), overrideText(h, delivered)] as const));
+    return { written, entry: { homes: { ...rec?.homes, ...Object.fromEntries(inputs) }, ...(Object.keys(skills).length ? { skills } : {}) }, report: { skill_links: links } };
+  } catch (e) {
+    undo();
+    throw e;
+  }
 }
 const check = (): { conflicts: Json[] } => ({
-  conflicts: codexHomes()
-    .map(overrideFile)
-    .filter((f) => headStatus(f, OVR_HEAD) === "conflict")
-    .map((f) => ({ path: f, status: "conflict", detail: "AGENTS.override.md not written by setup: never replaced; merge it into AGENTS.md or move it aside, then rerun" })),
+  conflicts: [
+    ...codexHomes()
+      .map(overrideFile)
+      .filter((f) => headStatus(f, OVR_HEAD) === "conflict")
+      .map((f) => ({ path: f, status: "conflict", detail: "AGENTS.override.md not written by setup: never replaced; merge it into AGENTS.md or move it aside, then rerun" })),
+    ...skillRows(PLUGIN_ROOT, platformRecord("codex"))
+      .filter((r) => r.status === "foreign")
+      .map((r) => ({ path: r.path, status: "conflict", detail: `not setup's link to the kit's skill ${r.skill}: never replaced; move it aside, then rerun` })),
+  ],
 });
+function unlink({ skills, ...rec }: Json): { rec: Json; removed: string[]; kept: Owned[] } {
+  const { removed, kept } = unlinkSkills(PLUGIN_ROOT, { skills });
+  return { rec, removed, kept: kept.map((p) => ({ path: p, status: "conflict" })) };
+}
 function compare(): Json {
   const rec = platformRecord("codex");
   return {
@@ -63,6 +80,7 @@ function compare(): Json {
         mine = rec?.homes?.[canon(dir)];
       return { dir, agents_md: isFile(agents) ? agents : null, override: headStatus(overrideFile(dir), OVR_HEAD), deny_rules: headStatus(denyFile(dir), DENY_HEAD), inputs_changed: mine ? mine.inputs_sha !== codexInputsSha(stateRoot(), dir) : null, older_pm_kit: olderText([agents]) };
     }),
+    skills: skillRows(PLUGIN_ROOT, rec),
     recorded: rec ? { choice: rec.choice ?? null, rules: rec.rules ?? null } : null,
   };
 }
@@ -196,6 +214,7 @@ export const setup: PlatformSetup = {
   compare,
   check,
   deliver,
+  unlink,
   owned: () =>
     codexHomes().flatMap((h) => [
       { path: overrideFile(h), status: headStatus(overrideFile(h), OVR_HEAD) },

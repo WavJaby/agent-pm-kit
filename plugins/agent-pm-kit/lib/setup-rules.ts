@@ -9,7 +9,7 @@ import { counted, manifestOf, type ModuleManifest } from "./modules.ts";
 import { NAME, stateRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { BINDS_DIR, coreRules, rulesSha, setUnchanged } from "./rules.ts";
-import { Refusal, byText, canon, isDir, isFile, keyOf, linkTarget, mdFiles, message, norm, normLines, present, readBytes, readText, record, removeLink, sections, spans, updateRecord, withRecordLock, writeIfChanged, writeRecord, type Json } from "./setup-files.ts";
+import { Refusal, byText, canon, isDir, isFile, linkDirs, linkTarget, mdFiles, message, norm, normLines, present, reaches, readBytes, readText, record, removeLink, sections, spans, updateRecord, withRecordLock, writeIfChanged, writeRecord, type Json } from "./setup-files.ts";
 import { findExecutable } from "./which.ts";
 
 // ---- the shipped set
@@ -253,10 +253,6 @@ type Kind = "rules" | "personal";
 type LinkStatus = "absent" | "ours" | "foreign" | "real";
 const linkPath = (cfg: string, kind: Kind): string => path.join(cfg, "rules", kind === "rules" ? NAME : `${NAME}-personal`);
 const linkDir = (kind: Kind): string => (kind === "rules" ? path.join(installedDir(), "shared") : path.dirname(personalIndex()));
-function reaches(p: string, target: string): boolean {
-  const t = linkTarget(p);
-  return t !== null && (t === keyOf(target) || (fs.existsSync(p) && fs.existsSync(target) && canon(p) === canon(target)));
-}
 /** ours = points to linkDir(kind), resolving or not; foreign = a link elsewhere; real = no link. */
 function linkStatus(cfg: string, kind: Kind): { status: LinkStatus; target: string | null } {
   const p = linkPath(cfg, kind),
@@ -283,37 +279,17 @@ const conflicts = (dirs: readonly string[], kind: Kind): Json[] =>
 function link(dirs: readonly string[], kind: Kind): string[] {
   const target = linkDir(kind),
     want = mdFiles(target).map((f) => path.basename(f, ".md"));
-  const todo = dirs
-      .map((d) => linkPath(d, kind))
-      .filter((p) => !reaches(p, target))
-      .map((p) => ({ p, was: linkTarget(p) })),
-    done: typeof todo = [],
-    made: string[] = [];
-  const make = (to: string, p: string): void => fs.symlinkSync(to, p, "junction"); // a Windows symlink needs a privilege, a junction none
-  try {
-    for (const t of todo) {
-      const dir = path.dirname(t.p);
-      if (!isDir(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-        made.push(dir);
+  const todo = dirs.map((d) => linkPath(d, kind)).filter((p) => !reaches(p, target));
+  linkDirs(
+    todo.map((p) => [p, target] as const),
+    () => {
+      for (const d of dirs) {
+        const got = linkedRules(d, kind);
+        if (got.join("\n") !== want.join("\n")) throw new Error(`${linkPath(d, kind)}: verify failed: loads ${got.join(", ")}; want ${want.join(", ")}`);
       }
-      done.push(t);
-      if (t.was !== null) removeLink(t.p);
-      make(target, t.p);
-    }
-    for (const d of dirs) {
-      const got = linkedRules(d, kind);
-      if (got.join("\n") !== want.join("\n")) throw new Error(`${linkPath(d, kind)}: verify failed: loads ${got.join(", ")}; want ${want.join(", ")}`);
-    }
-  } catch (e) {
-    for (const { p, was } of done) {
-      if (linkTarget(p) !== null) removeLink(p);
-      if (was !== null) make(was, p);
-    }
-    for (const d of made) if (isDir(d) && !fs.readdirSync(d).length) fs.rmdirSync(d);
-    throw e;
-  }
-  return todo.map((t) => t.p);
+    },
+  );
+  return todo;
 }
 /** Our link goes from each group dir, never what it points to; a real dir or a foreign link stays and is listed. */
 export function unlink(cfg: string, kind: Kind): { removed: string[]; kept: Json[] } {

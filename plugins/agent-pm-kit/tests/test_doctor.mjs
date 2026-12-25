@@ -502,6 +502,16 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, unparseable", (
   assert.equal(missingOvr.status, "warn");
   assert.match(missingOvr.reason, /absent/);
 
+  const linked = (...skills) => classifyRulesCodex({ status: 0, stdout: JSON.stringify({ present: true, homes: [], skills, recorded: { choice: "import" } }), stderr: "" }, FAKE_CTX);
+  const at = (status, recorded = true) => ({ skill: "x", path: `/h/${status}`, status, recorded });
+  assert.equal(linked(at("linked"), at("adopt"), at("absent", false), at("foreign", false)).status, "pass");
+  const gone = linked(at("absent"), at("moved"));
+  assert.deepEqual([gone.status, gone.reason, gone.fix.kind], ["warn", "skill link(s) missing: /h/absent; skill link(s) not pointing at this plugin's skill: /h/moved", "offer"]);
+  assert.match(gone.fix.action, /^node ".*setup\.mjs" apply --platform codex --choice import$/);
+  const elsewhere = linked(at("foreign"));
+  assert.deepEqual([elsewhere.status, elsewhere.fix.kind], ["warn", "report"]);
+  assert.match(elsewhere.fix.action, /^Move \/h\/foreign aside .*apply --platform codex --choice import$/);
+
   const older = classifyRulesCodex(
     {
       status: 0,

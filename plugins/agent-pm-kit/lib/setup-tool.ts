@@ -29,7 +29,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   restore DIR        puts a backup back byte-identical, removes what did not exist; DIR of links apply undoes the links
   compare            one row per rule section: new | same | differs (both texts) | imported; the person's files in <state>/rules: foreign | shadowed. --platform: that platform's files and older_pm_kit sections
   apply              installs core rules + the chosen modules into <state>/rules/{shared,pm,worker}, records them; import links them (--platform: writes that platform's files) and creates the personal store, skip records "declined"
-  sync               installed copies, Codex overrides and Antigravity files follow this plugin's texts (run by the session-start hook)
+  sync               installed copies, Codex overrides and skill links, and Antigravity files follow this plugin's texts (run by the session-start hook)
   remove             takes out setup's own links and settings changes (--platform: its files); never <state>/personal
   drop-old           cuts older pm-kit sections from the platform's instruction files; backup first
   settings           merges settings/snippets.json into settings.json; a different scalar is a conflict. --platform codex: the deny list as rules/agent-pm-kit.rules
@@ -57,7 +57,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   --files a,b        memory delete: files memory list shows
 
 Reads: rules/, settings/snippets.json, .claude-plugin/plugin.json, every Claude config dir, Codex home and ~/.gemini, <state>/{setup.json,config-links.json,options.json,tools.json}, PATH
-Writes: <state>/{rules,personal,backup,setup.json,config-links.json,config-links.state,options.json,tools.json}, <config>/{settings.json,rules/agent-pm-kit*} and the linked items, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml,hooks.json}, ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json}, <T3 instance>/config/hooks.json, <project>/.agents/rules/agent-pm-kit-memory.md; drop-old: AGENTS.md, GEMINI.md
+Writes: <state>/{rules,personal,backup,setup.json,config-links.json,config-links.state,options.json,tools.json}, <config>/{settings.json,rules/agent-pm-kit*} and the linked items, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml,hooks.json}, ~/.agents/skills/<kit skill> (links), ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json}, <T3 instance>/config/hooks.json, <project>/.agents/rules/agent-pm-kit-memory.md; drop-old: AGENTS.md, GEMINI.md
 Default: mutating
 `;
 const text = { type: "string" } as const,

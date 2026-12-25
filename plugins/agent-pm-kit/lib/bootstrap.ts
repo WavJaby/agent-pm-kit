@@ -22,6 +22,7 @@ import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { t3Thread } from "./context-usage.ts";
 import { codexStale, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
+import { skillsDue } from "./skill-links.ts";
 import { callEvent } from "./platform/index.ts";
 import type { HookCall, HookResult, HookEvent } from "./platform/types.ts";
 import { PM, contextOutput, replyIsRead, role, sticky } from "./sticky.ts";
@@ -71,14 +72,14 @@ function nudge(state: string, root: string): Notice | null {
 }
 
 /** Installed rule copies follow this plugin root without a setup rerun: starts `setup.mjs sync` detached when a copy differs from root's file, a Codex override's inputs changed (the one generated
- *  copy; the other platforms load by reference), or the set is unchanged and an import record still holds an older rules_sha (a text-only manifest change). Copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM), a hard link breaks on replace.
+ *  copy; the other platforms load by reference), a recorded Codex skill link does not reach root (skill-links.ts), or the set is unchanged and an import record still holds an older rules_sha (a text-only manifest change). Copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM), a hard link breaks on replace.
  *  Detached (no hook waits on it): this session may load the old texts, the next one the new. A failing sync lands in hook-errors.log via the launcher. -> started. */
 function syncRules(state: string, root: string): boolean {
   const done = readJson(path.join(state, "setup.json"));
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const imports = [done.choice === "import" ? done.rules_sha : shipped, ...Object.keys(PLATFORM_NAME).map((p) => (done.platforms?.[p]?.choice === "import" ? done.platforms[p].rules_sha : shipped))];
-  const override = Array.isArray(done.installed) && codexStale(state, done).sync.length > 0; // setup.mjs sync does nothing without "installed"
-  if (!override && !staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
+  const codex = Array.isArray(done.installed) && (codexStale(state, done).sync.length > 0 || skillsDue(root, done.platforms?.codex)); // setup.mjs sync does nothing without "installed"
+  if (!codex && !staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
   startDetached(process.execPath, [path.join(root, "tools", "setup.mjs"), "sync"]);
   return true;
 }

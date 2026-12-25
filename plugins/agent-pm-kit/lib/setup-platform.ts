@@ -24,8 +24,10 @@ export interface PlatformSetup {
   compare(): Json;
   /** Before an import, nothing written yet: a Refusal, or the conflicts; report joins apply's output. */
   check(mods: readonly string[], keep: readonly string[]): { conflicts: Json[]; report?: Json };
-  /** Writes the rule files from the installed copies. rec = the platform's record when sync asks: then only what setup already keeps there. entry joins the record. */
-  deliver(delivered: readonly string[], rec: Json | null): { written: string[]; entry: Json };
+  /** Writes the rule files from the installed copies. rec = the platform's record when sync asks: then only what setup already keeps there. entry joins the record, report apply's output. Caller holds the record's lock. */
+  deliver(delivered: readonly string[], rec: Json | null): { written: string[]; entry: Json; report?: Json };
+  /** Takes out the links rec (the platform's record) holds: skip and remove. -> rec without them. */
+  unlink?(rec: Json): { rec: Json; removed: string[]; kept: Owned[] };
   owned(): Owned[];
   hookHomes(): string[];
   hookFile(home: string): string;
@@ -101,7 +103,7 @@ export const dropOld = (p: PlatformSetup, named: readonly string[]): Record<stri
 
 // ---- the rule files
 
-/** Installs the recorded set and writes the platform's files from it (import), or records "declined" and leaves every file (skip). keepNames null = as recorded. */
+/** Installs the recorded set and writes the platform's files from it (import), or records "declined", takes setup's links out and leaves every file (skip). keepNames null = as recorded. */
 export function applyPlatform(p: PlatformSetup, choice: "import" | "skip", keepNames: readonly string[] | null, roots: Readonly<Record<string, boolean>>): Json {
   const mods = recordedModules(),
     keep = pickKeep(keepNames, mods),
@@ -112,8 +114,13 @@ export function applyPlatform(p: PlatformSetup, choice: "import" | "skip", keepN
   };
   if (!importing) {
     keepAnswer();
-    updatePlatform(p.name, (now) => ({ ...now, ...head }));
-    return { written: [], ...head };
+    let links: Json = {};
+    updatePlatform(p.name, (now) => {
+      const { rec = now, ...out } = p.unlink?.(now) ?? {};
+      links = out;
+      return { ...rec, ...head };
+    });
+    return { written: [], ...links, ...head };
   }
   refuseOlder(p);
   const { conflicts, report } = p.check(mods, keep);
@@ -121,9 +128,14 @@ export function applyPlatform(p: PlatformSetup, choice: "import" | "skip", keepN
   copyRules(mods, keep);
   keepAnswer();
   const store_created = initStore(); // before the files: they carry or import its index
-  const { written, entry } = p.deliver(sharedDelivered(mods), null);
-  updatePlatform(p.name, (now) => ({ ...now, ...head, ...entry }));
-  return { written, store_created, ...report, ...head, ...p.grant?.(roots) };
+  const delivered = sharedDelivered(mods);
+  let done: Json = {};
+  updatePlatform(p.name, (now) => {
+    const { written, entry, report: more } = p.deliver(delivered, null);
+    done = { written, ...more };
+    return { ...now, ...head, ...entry };
+  });
+  return { ...done, store_created, ...report, ...head, ...p.grant?.(roots) };
 }
 
 /** Brings an imported platform's files up to date; a conflict is left for apply to name. Caller holds the record's lock. -> files written. */
@@ -136,11 +148,16 @@ export function syncPlatform(p: PlatformSetup, delivered: readonly string[]): st
   return written;
 }
 
-/** Deletes setup's own files; the person's under one of their names is listed as kept. */
+/** Deletes setup's own files and links; the person's under one of their names is listed as kept. */
 export function removePlatform(p: PlatformSetup): Json {
   const files = p.owned(),
     out = { removed: writeSet(files.filter((f) => f.status === "ours").map((f) => [f.path, null] as const)), kept: files.filter((f) => f.status === "conflict") };
-  updatePlatform(p.name, () => null);
+  updatePlatform(p.name, (now) => {
+    const links = p.unlink?.(now);
+    out.removed.push(...(links?.removed ?? []));
+    out.kept.push(...(links?.kept ?? []));
+    return null;
+  });
   return { ...out, ...p.undo?.() };
 }
 

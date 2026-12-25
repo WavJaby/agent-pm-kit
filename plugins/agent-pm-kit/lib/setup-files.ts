@@ -65,6 +65,39 @@ export function removeLink(p: string): void {
 export function linkTarget(p: string): string | null {
   return isLink(p) ? keyOf(path.resolve(path.dirname(p), fs.readlinkSync(p).replace(/^\\\\\?\\/, ""))) : null;
 }
+/** p is a link to target: by its text, resolving or not, or because both resolve to one place. */
+export function reaches(p: string, target: string): boolean {
+  const t = linkTarget(p);
+  return t !== null && (t === keyOf(target) || (fs.existsSync(p) && fs.existsSync(target) && canon(p) === canon(target)));
+}
+/** Makes each dir link [path, target], replacing a link under that name; anything else there makes it fail. verify runs last. A failure puts every link back and throws. -> undo, the same way back for a later step's failure. */
+export function linkDirs(links: readonly (readonly [p: string, target: string])[], verify?: () => void): () => void {
+  const done: { p: string; target: string; was: string | null }[] = [],
+    made: string[] = [];
+  const make = (to: string, p: string): void => fs.symlinkSync(to, p, "junction"); // a Windows symlink needs a privilege, a junction none
+  const undo = (): void => {
+    for (const { p, target, was } of done) {
+      if (reaches(p, target)) removeLink(p);
+      if (was !== null && !present(p)) make(was, p);
+    }
+    for (const d of made) if (isDir(d) && !fs.readdirSync(d).length) fs.rmdirSync(d);
+  };
+  try {
+    for (const [p, target] of links) {
+      const was = linkTarget(p);
+      for (let d = path.dirname(p); !isDir(d); d = path.dirname(d)) made.push(d);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      done.push({ p, target, was });
+      if (was !== null) removeLink(p);
+      make(target, p);
+    }
+    verify?.();
+  } catch (e) {
+    undo();
+    throw e;
+  }
+  return undo;
+}
 /** *.md of dir, sorted by path, dot names left out; deep = below it too, through links, each real directory once. */
 export function mdFiles(dir: string, { deep = false }: { deep?: boolean } = {}): string[] {
   const seen = new Set<string>(),

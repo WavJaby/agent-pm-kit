@@ -6,7 +6,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { NAME } from "../../lib/paths.ts";
-import { at, cases, CORE, exists, FRESH_RULES, normal, NT, omitKeys, PERSONAL_HEAD, readRule, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
+import { at, cases, CORE, dirLink, exists, FRESH_RULES, isLink, linkTarget, normal, NT, omitKeys, PERSONAL_HEAD, readRule, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
+import { PLUGIN } from "../harness.mjs";
 import { HOOKS as HANDLER_TABLE } from "../../lib/hook-handlers.ts";
 
 const run = (h, platform, mode, more = [], opt) => h.run([mode, "--platform", platform, ...more], opt);
@@ -154,6 +155,9 @@ const AGENTS = ".codex/AGENTS.md",
   OVERRIDE = ".codex/AGENTS.override.md",
   DENY = ".codex/rules/agent-pm-kit.rules",
   CONFIG = ".codex/config.toml";
+const SKILLS = ["delegation-orchestrator", "design-principles", "project-docs"];
+const skillLink = (h, name) => h.p(".agents/skills", name),
+  linksOf = (h) => SKILLS.map((n) => skillLink(h, n));
 const ours = async (h) => (await run(h, "codex", "compare")).homes[0];
 /** ~/.codex + a second home named by CODEX_HOME, the first one imported. */
 const twoHomes = async (h) => {
@@ -238,9 +242,156 @@ cases("Codex", {
     assert.deepEqual(paths((await codex(h, "import", [], { rc: 1, env })).conflicts), [second]);
     assert.deepEqual(h.tree(), before);
     const rm = await run(h, "codex", "remove", [], { env });
-    assert.deepEqual([rm.removed.sort(), rm.kept], [[h.p(OVERRIDE), h.p(DENY)].sort(), [{ path: second, status: "conflict" }]]);
+    assert.deepEqual([rm.removed.sort(), rm.kept], [[h.p(OVERRIDE), h.p(DENY), ...linksOf(h)].sort(), [{ path: second, status: "conflict" }]]);
     assert.deepEqual([h.bytes(AGENTS), h.bytes(second)], ["# Mine\n", "# hand written\n"]);
     assert.ok(!("platforms" in h.record()));
+  },
+});
+
+// ---- Codex: ~/.agents/skills/<name> -> <plugin root>/skills/<name>
+
+const shippedSkill = (name) => path.join(PLUGIN, "skills", name);
+const shippedTree = (h) => h.tree(path.join(PLUGIN, "skills"));
+const skillStatus = async (h) => (await run(h, "codex", "compare")).skills.map((r) => r.status);
+const pointAtKit = (h) => assert.deepEqual(linksOf(h).map(linkTarget), SKILLS.map(shippedSkill).map(normal));
+const recordedSkills = (h) => h.record().platforms.codex.skills;
+/** An imported home whose links setup made from an earlier plugin root. -> that root's skills dir. */
+const fromOldRoot = async (h) => {
+  h.mkdir(".codex");
+  await h.run(["apply", "--choice", "import"]); // sync follows a chosen set only
+  await codex(h);
+  const rec = h.record();
+  for (const n of SKILLS) {
+    h.write(`old-root/skills/${n}/SKILL.md`, `old ${n}\n`);
+    h.write(`old-root/skills/${n}/scripts/deep.mjs`, "// kept\n");
+    fs.unlinkSync(skillLink(h, n));
+    dirLink(h.p("old-root/skills", n), skillLink(h, n));
+    rec.platforms.codex.skills[n] = linkTarget(skillLink(h, n));
+  }
+  h.write(`${STATE}/setup.json`, rec);
+  return h.p("old-root/skills");
+};
+
+cases("Codex skill links", {
+  "import makes one link per skill, recorded; a rerun and a sync write nothing; skip and remove take only the links": async (h) => {
+    h.mkdir(".codex");
+    const kit = shippedTree(h);
+    await h.run(["apply", "--choice", "import"]);
+    assert.deepEqual((await codex(h)).skill_links, { made: linksOf(h), repointed: [], adopted: [] });
+    pointAtKit(h);
+    assert.ok(linksOf(h).every(isLink));
+    assert.deepEqual(h.names(".agents/skills"), SKILLS);
+    assert.deepEqual(recordedSkills(h), Object.fromEntries(SKILLS.map((n) => [n, normal(shippedSkill(n))])));
+    assert.deepEqual(await skillStatus(h), ["linked", "linked", "linked"]);
+    const before = h.tree();
+    assert.deepEqual((await codex(h)).skill_links, { made: [], repointed: [], adopted: [] });
+    await h.run(["sync"]);
+    assert.deepEqual(h.tree(), before);
+    const skip = await codex(h, "skip");
+    assert.deepEqual([skip.removed, skip.kept, h.names(".agents/skills")], [linksOf(h), [], []]);
+    assert.ok(!("skills" in h.record().platforms.codex));
+    await h.run(["sync"]);
+    assert.deepEqual(h.names(".agents/skills"), []); // declined: sync makes none
+    await codex(h);
+    assert.deepEqual((await run(h, "codex", "remove")).removed.sort(), [h.p(OVERRIDE), ...linksOf(h)].sort());
+    assert.deepEqual(h.names(".agents/skills"), []);
+    assert.deepEqual(shippedTree(h), kit);
+  },
+  "links made by hand are adopted, also through another link and by sync alone; the user's other skills stay": async (h) => {
+    h.mkdir(".codex");
+    await h.run(["apply", "--choice", "import"]);
+    dirLink(PLUGIN, h.p("alias"));
+    dirLink(h.p("alias/skills", SKILLS[0]), skillLink(h, SKILLS[0]));
+    for (const n of SKILLS.slice(1)) dirLink(shippedSkill(n), skillLink(h, n));
+    const mine = h.write(".agents/skills/mine/SKILL.md", "mine\n"),
+      links = h.tree(".agents");
+    assert.deepEqual((await codex(h)).skill_links, { made: [], repointed: [], adopted: linksOf(h) });
+    assert.deepEqual(h.tree(".agents"), links);
+    const rec = h.record(),
+      full = structuredClone(recordedSkills(h));
+    delete rec.platforms.codex.skills; // an import from before setup kept the links
+    h.write(`${STATE}/setup.json`, rec);
+    await h.run(["sync"]);
+    assert.deepEqual([recordedSkills(h), h.tree(".agents")], [full, links]);
+    await run(h, "codex", "remove");
+    assert.deepEqual([h.names(".agents/skills"), h.bytes(mine), exists(h.p("alias/skills", SKILLS[0], "SKILL.md"))], [["mine"], "mine\n", true]);
+  },
+  "an import from before the links: sync makes none, apply does": async (h) => {
+    h.mkdir(".codex");
+    await h.run(["apply", "--choice", "import"]);
+    await codex(h);
+    const rec = h.record();
+    delete rec.platforms.codex.skills;
+    h.write(`${STATE}/setup.json`, rec);
+    for (const p of linksOf(h)) fs.unlinkSync(p);
+    await h.run(["sync"]);
+    assert.deepEqual(h.names(".agents/skills"), []);
+    assert.deepEqual((await codex(h)).skill_links.made, linksOf(h));
+  },
+  "the plugin root moved: two syncs at once repoint, every file of both roots stays": async (h) => {
+    const old = await fromOldRoot(h),
+      trees = [h.tree(old), shippedTree(h)];
+    assert.deepEqual(await skillStatus(h), ["moved", "moved", "moved"]);
+    const runs = await Promise.all([h.spawn(["sync"]), h.spawn(["sync"]), h.spawn(["sync"])]);
+    assert.deepEqual(
+      runs.map((r) => [r.rc, r.err]),
+      runs.map(() => [0, ""]),
+    );
+    pointAtKit(h);
+    assert.deepEqual(await skillStatus(h), ["linked", "linked", "linked"]);
+    assert.deepEqual([h.tree(old), shippedTree(h)], trees);
+  },
+  "the earlier root is deleted: apply repoints the dead links; a deleted link comes back by sync; remove works on dead ones": async (h) => {
+    fs.rmSync(path.dirname(await fromOldRoot(h)), { recursive: true });
+    assert.deepEqual((await codex(h)).skill_links, { made: [], repointed: linksOf(h), adopted: [] });
+    pointAtKit(h);
+    fs.unlinkSync(skillLink(h, SKILLS[1]));
+    assert.deepEqual(await skillStatus(h), ["linked", "absent", "linked"]);
+    await h.run(["sync"]);
+    pointAtKit(h);
+    fs.rmSync(path.dirname(await fromOldRoot(h)), { recursive: true });
+    await run(h, "codex", "remove");
+    assert.deepEqual(h.names(".agents/skills"), []);
+  },
+  "a real directory, a file or a link elsewhere under a skill's name: conflicts, nothing written": async (h) => {
+    h.mkdir(".codex");
+    h.write(".agents/skills/design-principles/SKILL.md", "mine\n");
+    h.write(".agents/skills/project-docs", "a file\n");
+    dirLink(h.mkdir("elsewhere"), skillLink(h, SKILLS[0]));
+    const before = h.tree();
+    assert.deepEqual(paths((await codex(h, "import", [], { rc: 1 })).conflicts), linksOf(h));
+    assert.deepEqual(h.tree(), before);
+  },
+  "a recorded link the user pointed elsewhere or replaced: left by sync, kept by remove": async (h) => {
+    const old = await fromOldRoot(h),
+      [a, b, c] = linksOf(h);
+    fs.unlinkSync(a);
+    dirLink(h.mkdir("elsewhere"), a);
+    fs.unlinkSync(b);
+    h.write(".agents/skills/design-principles/SKILL.md", "mine\n");
+    await h.run(["sync"]);
+    assert.deepEqual([linkTarget(a), isLink(b), linkTarget(c)], [normal(h.p("elsewhere")), false, normal(shippedSkill(SKILLS[2]))]);
+    const rm = await run(h, "codex", "remove");
+    assert.deepEqual(
+      rm.kept,
+      [a, b].map((p) => ({ path: p, status: "conflict" })),
+    );
+    assert.deepEqual([isLink(a), h.bytes(".agents/skills/design-principles/SKILL.md"), exists(c), h.names(old).length], [true, "mine\n", false, 3]);
+  },
+  "the override fails: links made go again with their dirs, repointed ones point back": async (h) => {
+    h.mkdir(".codex");
+    const fail = ["--fail-write", h.p(OVERRIDE)];
+    const fresh = outside(h);
+    assert.match(await codex(h, "import", fail, { rc: 1 }), /put back/);
+    assert.deepEqual(outside(h), fresh);
+    await fromOldRoot(h);
+    const before = outside(h);
+    h.write(AGENTS, "# New\n");
+    assert.match(await codex(h, "import", fail, { rc: 1 }), /put back/);
+    assert.deepEqual(
+      omitKeys(outside(h), (k) => k === AGENTS),
+      before,
+    );
   },
 });
 

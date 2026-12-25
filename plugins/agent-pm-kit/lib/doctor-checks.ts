@@ -447,8 +447,13 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
     const list = Array.isArray(home?.older_pm_kit) ? (home.older_pm_kit as Array<Record<string, unknown>>) : [];
     return list.filter((row) => row?.match === "same").map((row) => ({ dir: String(home.dir ?? "unknown"), section: String(row.section ?? "") }));
   });
-  if (changed.length || absent.length || olderSame.length) {
+  const links = (Array.isArray(data.skills) ? (data.skills as Array<Record<string, unknown>>) : []).filter((row) => row?.recorded === true && ["absent", "foreign", "moved"].includes(String(row.status))),
+    linksAt = (...statuses: string[]): string[] => links.filter((row) => statuses.includes(String(row.status))).map((row) => String(row.path ?? "unknown")),
+    aside = linksAt("foreign");
+  if (changed.length || absent.length || olderSame.length || links.length) {
     const parts: string[] = [];
+    if (linksAt("absent").length) parts.push(`skill link(s) missing: ${linksAt("absent").join(", ")}`);
+    if (linksAt("foreign", "moved").length) parts.push(`skill link(s) not pointing at this plugin's skill: ${linksAt("foreign", "moved").join(", ")}`);
     if (changed.length) parts.push("AGENTS.override.md inputs changed since it was generated");
     if (absent.length) parts.push("AGENTS.override.md absent");
     if (olderSame.length)
@@ -458,8 +463,8 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
           .map((row) => row.section)
           .join(", ")}`,
       );
-    const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "codex"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "codex", "--choice", "import"])}`;
-    return { status: "warn", reason: parts.join("; "), detail: { changed, absent, olderSame: olderSame.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
+    const action = `${aside.length ? `Move ${aside.join(", ")} aside (not setup's, never replaced), then ` : ""}${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "codex"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "codex", "--choice", "import"])}`;
+    return { status: "warn", reason: parts.join("; "), detail: { changed, absent, olderSame: olderSame.slice(0, 10), links: links.map((row) => row.path) }, fix: aside.length ? { kind: "report", action, owner: "user" } : { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   return { status: "pass", reason: "Codex rules up to date", detail: { homes: homes.length } };
 }
