@@ -10,7 +10,7 @@ import { after, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadedMs } from "../plugins/agent-pm-kit/tests/harness.mjs";
-import { BUILT_SUITE, CiError, needsTurn, NODE_SETUP, oneTree, parse, plan, runSteps, SOURCE_SUITE, WORKFLOW } from "./ci_local.ts";
+import { bashExe, BUILT_SUITE, CiError, needsTurn, NODE_SETUP, oneTree, parse, plan, runSteps, SOURCE_SUITE, WORKFLOW } from "./ci_local.ts";
 import { ARTIFACT, checkDrift, driftTag, isLatest, PLUGIN_PREFIX, publish, RELEASE_REF, ReleaseError, snapshot } from "./release_branch.ts";
 import { suites } from "./test_plugin.mjs";
 import { CHANGELOG, changelog, check, forwardPorted, MANIFEST, notes, PLUGIN } from "./version_check.ts";
@@ -390,7 +390,7 @@ console.log(r.stdout + r.stderr);`;
 
 test("run_limits turn: a killed holder's PID that now names another process holds nothing", async () => {
   const home = tempDir();
-  write(home, { ".agent-pm-kit/test-run.lock": `${process.pid}\n1\n${home}` }); // this process lives, but did not start at 1
+  write(home, { ".agent-pm-kit/test-run.lock": `${process.pid}\n${home}\n${process.pid} 1\n` }); // this process lives, but did not start at 1
   const run = holder(home, home);
   try { assert.equal(await run.until(/\n/), "held\n"); } finally { await run.stop(); }
 });
@@ -432,6 +432,46 @@ test("test_plugin turn: a whole suite waits for the holder, named files run at o
     for (const p of [...whole, first]) await p.stop(); // the waiting ones first: a freed turn would start a suite
   }
 });
+
+// Windows ends a node child with its node parent (libuv's job object), not one started through bash, as ci_local starts its steps.
+for (const [outermost, nested, skip] of [["test_plugin itself", false, process.platform === "win32" && "its suite dies with it"], ["a runner that started test_plugin through bash", true, false]]) {
+  test(`test_plugin turn: ${outermost} is killed alone -> the next run starts its suite only when the old suite ended`, { skip }, async () => {
+    const home = tempDir(), root = tempDir(), T = "plugins/agent-pm-kit/tests";
+    for (const f of ["tools/test_plugin.mjs", "tools/run_limits.ts", "tools/repo_cli.ts", "plugins/agent-pm-kit/lib"]) fs.cpSync(path.join(TOOLS, "..", f), path.join(root, f), { recursive: true });
+    // Each suite logs its start, and its end once the file `stop` is there.
+    write(root, { [`${T}/cli/test_x.mjs`]: "", "tools/test_repo_tools.mjs": "", [`${T}/test_slow.mjs`]: `import fs from "node:fs";
+fs.appendFileSync("log", "start\\n");
+fs.writeFileSync("suite.pid", String(process.pid));
+const end = Date.now() + ${2 * TURN_MS};
+const timer = setInterval(() => { if (fs.existsSync("stop") || Date.now() > end) { clearInterval(timer); fs.appendFileSync("log", "end\\n"); } }, 50);\n` });
+    const log = () => fs.readFileSync(path.join(root, "log"), "utf8").trim().split("\n");
+    const run = path.join(root, "tools", "test_plugin.mjs");
+    const first = nested
+      ? holder(home, root, `import { spawn } from "node:child_process";\nspawn(${JSON.stringify(bashExe())}, ["-c", '"$NODE" "$RUN"; true'], { env: { ...process.env, NODE: process.execPath, RUN: ${JSON.stringify(run)} }, stdio: "ignore" });`)
+      : started([run], homeEnv(home));
+    let second;
+    try {
+      for (const end = Date.now() + TURN_MS; !fs.existsSync(path.join(root, "log")); await sleep(50)) assert.ok(Date.now() < end, "the first suite did not start");
+      const lock = path.join(home, ".agent-pm-kit", "test-run.lock");
+      const joined = () => fs.readFileSync(lock, "utf8").trim().split("\n").length;
+      for (const end = Date.now() + TURN_MS; joined() < (nested ? 7 : 5); await sleep(50)) assert.ok(Date.now() < end, "the suite did not join the turn");
+      await first.stop();
+      assert.ok(process.kill(Number(fs.readFileSync(path.join(root, "suite.pid"), "utf8")), 0), "the old suite outlives its runner");
+      second = started([run], homeEnv(home));
+      assert.match(await second.until(/\n/), /^waiting for the test run of pid /);
+      await sleep(1000); // twenty polls
+      assert.deepEqual(log(), ["start"]);
+      write(root, { stop: "" });
+      await second.ended;
+      assert.equal(second.child.exitCode, 0, second.out);
+      assert.deepEqual(log(), ["start", "end", "start", "end"]);
+    } finally {
+      write(root, { stop: "" });
+      await first.stop();
+      await second?.stop();
+    }
+  });
+}
 
 test("test_plugin suites: a file only one suite has is never left out of the split run", () => {
   const T = "plugins/agent-pm-kit/tests";

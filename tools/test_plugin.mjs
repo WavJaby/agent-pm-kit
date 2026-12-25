@@ -3,14 +3,15 @@
 // --source-only: the source suite without the files the built suite also runs (ci_local.ts, beside a --built run).
 // Whole suites run one at a time per OS user (run_limits.ts); named files start at once.
 // --impl forces the implementation tests/tool.mjs picks; name the ported tools' test files with it, since a tool that lacks the forced one fails.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isMain } from "./repo_cli.ts";
-import { limitLoad, takeTurn } from "./run_limits.ts";
+import { joinTurn, limitLoad, takeTurn } from "./run_limits.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TESTS = "plugins/agent-pm-kit/tests";
@@ -36,7 +37,7 @@ function artifactFiles() {
   return new Map(files.map((f) => [path.relative(ARTIFACT, f), createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
 }
 
-function main() {
+async function main() {
   const { values: { built, impl, "source-only": sourceOnly }, positionals } = parseArgs({ options: { built: { type: "boolean", default: false }, "source-only": { type: "boolean", default: false }, impl: { type: "string" } }, allowPositionals: true });
   if (impl !== undefined && !["py", "mjs"].includes(impl)) throw new Error(`--impl ${impl}: py or mjs`);
   if (sourceOnly && (built || positionals.length)) throw new Error("--source-only takes neither --built nor test files");
@@ -50,13 +51,14 @@ function main() {
   }
   if (impl) env.AGENT_PM_KIT_TEST_IMPL = impl;
   const files = positionals.length ? positionals : suites()[built ? "built" : sourceOnly ? "sourceOnly" : "source"];
-  const result = spawnSync(process.execPath, ["--test", "--test-concurrency", CONCURRENT_FILES, ...files], {
+  const runner = spawn(process.execPath, ["--test", "--test-concurrency", CONCURRENT_FILES, ...files], {
     cwd: ROOT,
     env,
     stdio: "inherit",
   });
-  if (result.error) console.error(result.error.message);
-  process.exitCode = result.status ?? 1;
+  const ended = once(runner, "exit"); // rejects when node cannot start
+  if (!positionals.length && runner.pid) joinTurn(runner.pid); // it outlives this process when that is killed
+  process.exitCode = (await ended)[0] ?? 1;
   if (before) {  // release publishes only the tree it tested: a test that writes into it must fail here, not at the tag
     const after = artifactFiles();
     const changed = [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f)).sort();
@@ -67,4 +69,4 @@ function main() {
   }
 }
 
-if (isMain(import.meta.url)) main();
+if (isMain(import.meta.url)) await main();

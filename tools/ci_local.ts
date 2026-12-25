@@ -173,7 +173,7 @@ function which(name: string): string | null {
   return exe ?? shim;
 }
 
-function bashExe(): string | null {
+export function bashExe(): string | null {
   const git = process.platform === "win32" ? which("git") : null; // Windows: PATH `bash` may be WSL's System32\bash.exe
   const beside = git && path.join(path.dirname(path.dirname(git)), "bin", "bash.exe");
   return beside && fs.existsSync(beside) ? beside : which("bash");
