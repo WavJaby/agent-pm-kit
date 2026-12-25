@@ -2,7 +2,7 @@
 // One model table per kind, then the pick from its rows. Pure: no file is read; callers bring config, log, benchmarks, fits and accounts.
 // P = (N0_PRIOR x p0 + pass) / (N0_PRIOR + pass + fail), p0 = sigmoid(logit(P_REF) + z - z of the kind's fallback cell), z = the benchmark prior on the common logit scale. An old done row counts OLD_DONE_PASS of a pass; of the misses only cause model counts.
 // Cost: accounts.ts costOf ($), times the plan's fitted weights (%). Room and closing reasons: accounts.ts accountRow.
-// Python twin route_pick.py stays until route.py is ported; tests/test_pick.mjs holds both equal.
+// Python twin route_pick.py stays while quota_fit.py does.
 import { HARNESS, accountRow, costOf, fuseLog, NO_RUN, type Account, type AccountRow, type Done, type Fits, type Running, type Task } from "./accounts.ts";
 import { EFFORTS, cellStr, costTable, group, logitTable, mean, type Cell, type Doc, type Listed, type Table, type Weighted } from "./bench.ts";
 import { HARNESSES, KINDS, currentAttempts, modelKey, type Row } from "./log.ts";

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-// lib/routing/pick.ts: the table's P, cost and states, TRY, the pick with its fallback, by hand; then random cases against the Python twin in one process (that section leaves with route_pick.py).
+// lib/routing/pick.ts: the table's P, cost and states, TRY, the pick with its fallback, by hand; then random cases against fixtures/pick.json, decisions an independent implementation of the same rules gave.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import path from "node:path";
+import fs from "node:fs";
 import { test } from "node:test";
 import { defaults } from "../lib/config.ts";
 import { Random } from "../lib/quota/numeric.ts";
 import * as p from "../lib/routing/pick.ts";
-import { SOURCE_PLUGIN } from "./harness.mjs";
 
 const NOW = 1_800_000_000, H = 3600, REL = 1e-9;
 const DEFAULTS = Object.fromEntries(Object.entries(defaults("delegation-orchestrator")).map(([k, v]) => [k, v.value]));
@@ -99,26 +97,10 @@ test("config text that names no cell or ladder is refused", () => {
   for (const bad of ["", "test / ", "test test", "test / nap"]) assert.throws(() => p.ladderOf(bad), /route\.ladder/);
 });
 
-// ---- the Python twin
+// ---- random cases
 
-const PY = `
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import route_pick as rp
-out = []
-for c in json.load(sys.stdin):
-    tup = lambda rows: {tuple(k): v for k, v in rows}
-    bench = {"kind_proxy": c["proxy"], "tabs": {s: tup(t) for s, t in c["tabs"].items()}, "scores": {s: tup(t) for s, t in c["scores"].items()}, "task_cost": {tuple(k): tuple(v) for k, v in c["costs"]}}
-    own = {(tuple(o["cell"]), o["kind"]): (o["pass"], o["fail"]) for o in c["own"]}
-    wall = (c["wall"], {(tuple(k), kd): (sum(v), len(v)) for k, kd, v in c["walls"]})
-    fits = rp.fits_view({**c["fits"], "spread": 1.5})
-    table = rp.build_table(c["kind"], c["cfg"], own, bench, fits, [(d["task"], d["kind"], (d["model"], d["effort"], "x")) for d in c["done"]], c["offer"], trial_states=c["trials"], wall=wall)
-    res = rp.pick(c["kind"], c["cfg"], table, fits, c["accounts"], {k: tuple(v) for k, v in c["running"].items()}, ${NOW}, providers=c["providers"], offer=c["offer"])
-    out.append([table["rows"], [r for r in table["by_cell"].values() if not r["visible"]], res])
-json.dump(out, sys.stdout)
-`;
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"], MODELS = ["opus", "sonnet", "haiku", "fable", "gpt-6-luna", "gpt-6.2-sol", "gemini-4-neon"], KIND_LIST = ["mechanical", "bounded", "unknown", "design", "review"];
-/** One random case, as plain data: both sides build their input from it. */
+/** One random case, as plain data. The fixture belongs to this generator with seed 5: another draw here needs new decisions. */
 function randomCase(r) {
   const u = (a, b) => a + ((b - a) * r.randrange(2 ** 31)) / 2 ** 31, chance = (n) => r.randrange(n) === 0, one = (v) => v[r.randrange(v.length)], some = (v, n) => v.filter(() => !chance(n)), cells = MODELS.flatMap((m) => EFFORTS.map((e) => cell(`${m} ${e}`)));
   const table = (lo, hi) => some(cells, 2).map(([m, e, h]) => [[m, e, chance(3) ? "any" : h], u(lo, hi)]), list = (ids) => ids.map((id) => ({ id, weight: 1 / ids.length })), used = () => (chance(12) ? 100 : u(0, 60));
@@ -143,19 +125,20 @@ function mine(c) {
   const accounts = c.accounts.map((a) => account({ ...a, left_h: (a.reset7 - NOW) / H, platform: "claude" })).map((a, i) => ({ ...a, week: { ...a.week, fable: c.accounts[i].scoped7 } }));
   return [table.rows, [...table.by_cell.values()].filter((r) => !r.visible), p.pick({ ...input, table, spread: 1.5, accounts, running: new Map(Object.entries(c.running).map(([k, [run7, run5, fable]]) => [k, { run7, run5, fable }])) })];
 }
-/** Every field the TypeScript side has, against Python's; its absent keys read as null. */
-function same(got, want, at) {
-  if (typeof got === "number" && typeof want === "number") return assert.ok(Math.abs(got - want) <= REL * Math.max(1, Math.abs(want)), `${at}: ${got} vs ${want}`);
-  if (got === null || typeof got !== "object") return assert.equal(got ?? null, want ?? null, at);
-  assert.ok(want, `${at}: ${JSON.stringify(want)}`);
-  if (Array.isArray(got)) assert.equal(got.length, want.length, at);
-  for (const k of Object.keys(got)) if (k !== "platform") same(got[k], want[k], `${at}.${k}`);
+const at = (c) => c && c.join(" "), num = (v) => v ?? null;
+/** A result in the fixture's shape; the first 20 cases also hold their table. */
+const summary = ([rows, hidden, r], i) => ({ pick: r.pick && [at(r.pick.cell), r.pick.acct], replaces: Boolean(r.pick?.replaces), fallback_used: r.fallback_used, quota_unknown: r.quota_unknown, surplus: r.surplus && r.surplus.basis, try: r.try && [at(r.try.cell), num(r.try.saving)],
+  accounts: r.accounts.map((a) => [at(a.cell), a.acct, num(a.room), num(a.usd), num(a.c7), num(a.closed)]), ...(i < 20 && { rows: [...rows, ...hidden].map((x) => [at(x.cell), num(x.P), num(x.usd), x.state]) }) });
+function same(got, want, where) {
+  if (typeof got === "number" && typeof want === "number") return assert.ok(Math.abs(got - want) <= REL * Math.max(1, Math.abs(want)), `${where}: ${got} vs ${want}`);
+  if (got === null || want === null || typeof got !== "object") return assert.equal(got, want, where);
+  assert.deepEqual(Object.keys(got), Object.keys(want), where);
+  for (const k of Object.keys(got)) same(got[k], want[k], `${where}.${k}`);
 }
-test("Python twin: 150 random cases, equal tables and rankings", () => {
-  const r = new Random(5), cases = Array.from({ length: 150 }, () => randomCase(r)), ran = spawnSync("uv", ["run", "--no-project", "--quiet", "python", "-c", PY, path.join(SOURCE_PLUGIN, "skills", "delegation-orchestrator", "scripts")], { input: JSON.stringify(cases), encoding: "utf8", maxBuffer: 1 << 30, env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" } });
-  assert.equal(ran.status, 0, ran.stderr);
-  const py = JSON.parse(ran.stdout), results = cases.map(mine), count = (f) => results.filter(([rows, hidden, res]) => f(res, rows, hidden)).length;
-  results.forEach((got, i) => same(got, py[i], `case ${i}`));
-  const reached = { pick: count((x) => x.pick && !x.fallback_used), fallback: count((x) => x.fallback_used && !x.quota_unknown), replaced: count((x) => x.pick?.replaces), none: count((x) => !x.pick), dark: count((x) => x.quota_unknown), surplus: count((x) => x.surplus), tried: count((x) => x.try), fable: count((x) => x.accounts.some((a) => a.cell?.[0] === "fable")) };
+test("150 random cases: pick, fallback, TRY, account lines and tables", () => {
+  const r = new Random(5), results = Array.from({ length: 150 }, () => mine(randomCase(r))), want = JSON.parse(fs.readFileSync(new URL("fixtures/pick.json", import.meta.url), "utf8")), count = (f) => want.filter(f).length;
+  assert.equal(want.length, results.length);
+  results.forEach((got, i) => same(summary(got, i), want[i], `case ${i}`));
+  const reached = { pick: count((x) => x.pick && !x.fallback_used), fallback: count((x) => x.fallback_used && !x.quota_unknown), replaced: count((x) => x.replaces), none: count((x) => !x.pick), dark: count((x) => x.quota_unknown), surplus: count((x) => x.surplus), tried: count((x) => x.try), fable: count((x) => x.accounts.some(([c]) => c?.startsWith("fable"))) };
   assert.deepEqual(Object.entries(reached).filter(([, n]) => n < 5), [], JSON.stringify(reached));
 });

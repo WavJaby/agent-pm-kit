@@ -1,6 +1,6 @@
 """Shared loaders + fit for the quota tools: quota samples, per-minute API-dollar spend per model family, interval regression.
 
-Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.mjs, antigravity window rows from quota_antigravity_sample.py (opt-in); written by usage_refresh.mjs --all-accounts: one series per acct, interleaved),
+Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.mjs, antigravity window rows from quota_antigravity_sample.mjs (opt-in); written by usage_refresh.mjs --all-accounts: one series per acct, interleaved),
 <config dir>/projects/**/*.jsonl for every _paths.config_dirs() (assistant message usage; a projects dir shared by junction is read once, so the path names no account),
 $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl (codex spend, plain files only; parsed by quota_parse_codex; read only for platform codex),
 ~/.t3/userdata/statev2.sqlite (antigravity tokens: the turns T3 ran; parsed by quota_parse_t3, opened mode=ro),
@@ -409,7 +409,7 @@ def row_platform(r):
 
 
 POLICY_FILE = _paths.ACCOUNTS  # "accounts": {budget_key: {plan, policy, policy_until, policy_end, reset_at, t3_provider, ...}}, owned by the orchestrator (SKILL.md §2.1)
-POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by route.build_accounts; unlisted budget = pace; tools/config.py accepts these
+POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by routing/accounts.ts buildAccounts; unlisted budget = pace; tools/config.mjs accepts these
 
 
 def policies():
@@ -430,7 +430,7 @@ def window_reset_since(ref_reset, latest_reset):
 
 def policy_of(pol, ac, now=None):
     """The one reader of an account's policy in force: stored policy; pace when unlisted or its override has expired. An unknown stored name is returned as stored (apply_policy keeps the table row). Time rule only: the ends at a 7 d window reset and stop's even rate are written into the file (end_at_window_reset, end_at_even_rate).
-    Read-only: config.py drops expired overrides on its next write."""
+    Read-only: config.mjs drops expired overrides on its next write."""
     e = pol.get(ac) or {}
     if policy_expired(e, now):
         return "pace"
@@ -443,7 +443,7 @@ def reset_at_of(pol, ac, now=None, rows=None, k=None):
 
 
 def reset_plan(pol, ac, now=None, rows=None, k=None):
-    """-> (reset_at, bank): the manager's reset_at (config.py accounts --reset-at) while in force wins, bank None; else bank_plan(rows, now, k) -> (its reset_at, it), or (None, None).
+    """-> (reset_at, bank): the manager's reset_at (config.mjs accounts --reset-at) while in force wins, bank None; else bank_plan(rows, now, k) -> (its reset_at, it), or (None, None).
     rows = the account's usage-log rows, oldest first (the newest is the reading; those since its banked_at show a spent bank); None or [] -> manual only. k = the 7d/5h ratio pace_projection takes, None = unknown.
     Derived at read time, never written: end_at_window_reset ends only the manual one."""
     at = (pol.get(ac) or {}).get("reset_at")
@@ -505,7 +505,7 @@ def bank_plan(rows, now, k=None):
 
 
 def bank_rows(row, log=LOG):
-    """Newest reading -> the rows bank_plan needs: the account's since its banked_at (read from the log), [row] without banks. For callers holding only the newest reading (sampler, config.py)."""
+    """Newest reading -> the rows bank_plan needs: the account's since its banked_at (read from the log), [row] without banks. For callers holding only the newest reading (sampler, config.mjs)."""
     if not row or not row.get("banked"):
         return [row] if row else []
     since = row.get("banked_at") or row["t"]
@@ -544,7 +544,7 @@ def end_at_window_reset(entries, latest):
 
 
 def stop_even(pol, ac):
-    """Stop that ends at the even rate: policy_end "even" (tools/config.py --policy stop alone). Readers: stop until policy_until or until the sampler drops it from the file (end_at_even_rate)."""
+    """Stop that ends at the even rate: policy_end "even" (tools/config.mjs --policy stop alone). Readers: stop until policy_until or until the sampler drops it from the file (end_at_even_rate)."""
     e = pol.get(ac) or {}
     return e.get("policy") == "stop" and e.get("policy_end") == "even"
 

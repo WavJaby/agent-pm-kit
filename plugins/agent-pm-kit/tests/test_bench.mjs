@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 // lib/routing/bench.ts + bench-fetch.ts: the shipped file, what a file or download may hold, the logit scale, parsing and refusal of every source, the refresh and its CLI, tools/bench_refresh.ts. Fixture replies: any other URL fails the test.
-// Last section: the same documents and replies through the Python twins, one process; leaves with them.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -258,62 +256,4 @@ test("httpGet: bytes, a refusal and a dead host by name", async () => {
   await assert.rejects(f.httpGet(`${gone}/ok`), (e) => e instanceof b.BenchError && /\/ok: fetch failed \(.*ECONN/.test(e.message));
   assert.deepEqual(seen, ["agent-pm-kit-bench-fetch", "agent-pm-kit-bench-fetch"]);
   await new Promise((r) => server.close(r));
-});
-
-// ---- the Python twins
-
-const PY = `
-import contextlib, datetime, io, json, os, sys
-sys.path.insert(0, sys.argv[1])
-import bench_fetch as bf, bench_lib as bl
-job = json.load(sys.stdin)
-def build(replies, optional):
-    def fetch(url):
-        return replies[url].encode()
-    try:
-        return bf.build(bl.read_doc(bl.SHIPPED), datetime.date.fromisoformat("${TODAY}"), fetch, optional)
-    except ValueError as e:
-        return str(e)
-def refresh(replies, benchlm):  # -> verdict, file as written or None, its staleness 60 and 61 days on, other files beside it
-    out, day = io.StringIO(), datetime.date.fromisoformat
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        rc = bf.main(["refresh", "--state", sys.argv[2], *benchlm], fetch=lambda url: replies[url].encode())
-    doc, path = bl.load(sys.argv[2])
-    fetched = day(doc["sources"][0]["fetched"])
-    return [rc, out.getvalue().splitlines()[-1], bl.read_doc(path), [len(bl.stale(doc, fetched + datetime.timedelta(days=n))) for n in (60, 61)], os.listdir(os.path.dirname(path))]
-base = bl.read_doc(bl.SHIPPED)
-def table(doc, sid):
-    return [[*k, v] for k, v in bl.logit_table(doc, sid).items()]
-json.dump({"shipped": [bl.problems(d, True) for d in job["shipped"]], "view": [bl.problems(d, False) for d in job["view"]], "local": [bl.local_problems(d, base) for d in job["local"]],
-    "merged": [bl.merge(base, d) for d in job["good"]], "tables": [table(d, s) for d, s in job["tables"]], "builds": [build(*b) for b in job["builds"]],
-    "refresh": [refresh(*b) for b in job["refresh"]]}, sys.stdout)
-`;
-test("Python twins: the same refusals, merges, logits and downloads", async () => {
-  const all = (list, good) => [good, ...list.map(([, edit]) => edited(good, edit))], view = b.merge(shipped(), LM);
-  const docs = { shipped: all(SHIPPED_BAD, shipped()), view: all(VIEW_BAD, b.merge(shipped(), PLAIN)), local: all(LOCAL_BAD, LM) }, tables = [...SCALED.map(([d, s]) => [d, s]), ...view.sources.map((s) => [view, s.id])];
-  const builds = [], mine = [];
-  for (const [over, families] of [[{}, []], [{}, ["benchlm"]], [without("search", "rating"), []], ...LM_BAD.map(([o]) => [o, ["benchlm"]])]) {
-    const got = {}, get = replies(over);
-    mine.push(await f.build(shipped(), TODAY, async (u) => { const r = await get(u); got[u] = r.toString(); return r; }, families).catch((e) => e));
-    builds.push([got, families]);
-  }
-  const r = spawnSync("uv", ["run", "--no-project", "--quiet", "python", "-c", PY, path.join(SOURCE_PLUGIN, "skills", "delegation-orchestrator", "scripts"), newState()], { input: JSON.stringify({ ...docs, good: [PLAIN, LM], tables, builds, refresh: [[builds[1][0], ["--benchlm", "yes"]], [builds[1][0], []], [builds[3][0], []]] }), encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" } });
-  assert.equal(r.status, 0, r.stderr);
-  const py = JSON.parse(r.stdout), at = (errs) => errs.map((e) => e.replaceAll("None", "null").split(/ from |['"({[](?!\d+\])/)[0]).sort(); // up to the first quoted value: each language quotes its own way
-  const check = { shipped: (d) => b.problems(d, true), view: (d) => b.problems(d, false), local: (d) => b.localProblems(d, shipped()) };
-  for (const [k, list] of Object.entries(docs)) list.forEach((d, i) => assert.deepEqual(at(check[k](d)), at(py[k][i]), `${k} ${i}`));
-  assert.deepEqual([PLAIN, LM].map((d) => JSON.stringify(b.merge(shipped(), d))), py.merged.map((d) => JSON.stringify(d)));
-  tables.forEach(([d, s], i) => {
-    const got = [...b.logitTable(d, s).values()];
-    assert.deepEqual(got.map((x) => x.cell), py.tables[i].map((x) => x.slice(0, 3)), s);
-    got.forEach((x, j) => assert.ok(Math.abs(x.v - py.tables[i][j][3]) <= 1e-12, `${s} ${x.cell} ${x.v} ${py.tables[i][j][3]}`));
-  });
-  mine.forEach((got, i) => {
-    if (got instanceof Error) return assert.deepEqual(at([got.message]), at([py.builds[i]]), `build ${i}`);
-    assert.equal(JSON.stringify(got.doc), JSON.stringify(py.builds[i][0]), `build ${i}`);
-    assert.deepEqual(got.lines, py.builds[i][1]);
-  });
-  const undated = (d) => ({ ...d, sources: d.sources.map(({ fetched, ...x }) => x), rows: d.rows, cost: { ...d.cost, fetched: 0 } }), epochToday = (d) => ({ ...d, sources: d.sources.map((x) => (x.id === "epoch-eci" ? { ...x, source_date: 0 } : x)) });
-  assert.deepEqual(py.refresh.map(([rc, verdict, , old, files]) => [rc, verdict, old, files]), [0, 0, 1].map((rc) => [rc, rc ? "verdict: FAIL (nothing written)" : "verdict: PASS", [0, 5], ["benchmarks.local.json"]]));
-  for (const [, , doc] of py.refresh) assert.deepEqual(epochToday(undated(doc)), epochToday(undated(LM))); // the CLI dates by the clock
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // quota_fit: %/$ per model family of each account and plan, cost per task, and fits.json, the weights every reader of a quota % uses.
 // Reads: as lib.ts, + <state>/routing/{log.jsonl,benchmarks.local.json}. Writes: the store; --write-fits: <state>/routing/fits.json.
-// Python twin quota_fit.py stays until its last importer is ported; tests/test_quota_parity.mjs holds both equal.
+// Python twin quota_fit.py stays for hand runs until its last use is decided.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";

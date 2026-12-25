@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // quota_antigravity_sample: one usage-log row per Antigravity quota bucket (group, window), from the unmodified agy CLI's own `/usage` (a slash command: no model turn, 0 tokens, ~2 s). agy's sign-in is never read, refreshed or sent; no Google endpoint is called from here.
 // argv is a list, never a shell line: an MSYS shell rewrites `/usage` into a Windows path, and agy then sends it as a prompt = a model turn.
-// Python twin quota_antigravity_sample.py stays until its last importer is ported; tests/test_quota_sample_platforms.mjs holds both equal.
 import { parseArgs } from "node:util";
 import { usageLog } from "../paths.ts";
 import { AGY_TIMEOUT_S, AgyError, runAgy } from "../platform/antigravity-cli.ts";

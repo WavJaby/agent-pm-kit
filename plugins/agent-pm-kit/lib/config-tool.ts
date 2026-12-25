@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Shows and changes per-skill config and per-budget quota overrides (entry: tools/config.mjs). The rules of a value (kind, choices, merge, temporary overrides) are lib/config.ts, those of a budget lib/quota/lib.ts; here: arguments, texts, the writes.
 // Every write is one read-modify-write under <file>.lock: two sessions, or this tool and the sampler, keep each other's keys.
-// Python twin tools/config.py stays for route.py; tests/cli/test_config_schedule_parity.mjs holds output and files equal.
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs, type ParseArgsConfig } from "node:util";

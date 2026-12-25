@@ -172,7 +172,7 @@ function logRow(rd: Reading, acct: string | null, log: string, every: number, no
   const w = rd.seven_day, f = rd.five_hour;
   if (!acct || !w?.resets_at) return;
   fs.mkdirSync(path.dirname(path.resolve(log)), { recursive: true });
-  locked(`${log}.lock`, () => { // a Python sampler appends to the same log
+  locked(`${log}.lock`, () => { // read, decide, append: two runs at once would both log the reading
     const last = lastRow(log, acct, now - every);
     if (last && now - last.t < every && last.reset === w.resets_at) return;
     const row: Sample = { t: now, used7: w.used_percentage ?? null, reset: w.resets_at, used5: f?.used_percentage ?? null, reset5: f?.resets_at ?? null, acct };

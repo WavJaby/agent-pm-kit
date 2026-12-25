@@ -3,7 +3,7 @@
 // Reads: <state>/usage-log.jsonl (one series per account, interleaved; no platform field = claude), <state>/session-acct.jsonl, <state>/accounts.json, <config dir>/{projects/**/*.jsonl,history.jsonl} of every account, <state>/quota-remote/<host>/ (export_usage output: transcripts with usage only),
 //   $CODEX_HOME rollouts and auth_mode, T3's state database. Writes: the store (store.ts); appendRows its file.
 // Accounts: every record carries the acct of its session; samples, intervals and fits are per account; a pooled fit joins accounts of one plan (byPlan), never across plans.
-// Python twin quota_lib.py stays until its last importer is ported; tests/test_quota_parity.mjs holds both equal on one fixture home.
+// Python twin quota_lib.py stays while quota_fit.py, route_log.py or context_usage.py does.
 import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "../account-core.ts";

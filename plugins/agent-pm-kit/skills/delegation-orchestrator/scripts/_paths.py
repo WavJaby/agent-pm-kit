@@ -19,7 +19,7 @@ HOME = os.path.expanduser("~")
 
 
 def state_root():
-    """-> <home>/.agent-pm-kit at call time: tools/schedule.py imports this; STATE is the import-time copy."""
+    """-> <home>/.agent-pm-kit at call time; STATE is the import-time copy."""
     return os.path.join(os.path.expanduser("~"), "." + NAME)
 
 
@@ -68,7 +68,7 @@ CACHE = os.path.join(STATE, "cache")
 TOOLS = os.path.join(STATE, "tools.json")  # {"claude", "node", "uv": abs path}, stored by tools/schedule.mjs install: launchd / systemd start with a minimal PATH
 OPTIONS = os.path.join(STATE, "options.json")  # {"reply_language"}: written by setup (tools/setup.mjs language); the one source of every hook and tool
 BCP47 = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")  # = lib/options.ts BCP47; tests/test_parity.py holds them equal
-PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".."))  # realpath: link-independent, see route.py
+PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".."))  # realpath: link-independent
 
 
 def read_json(path):
@@ -118,7 +118,7 @@ LOCK_POLL_S = 0.05  # = LOCK_POLL_MS
 
 @contextlib.contextmanager
 def locked(path, *, lock=None, wait=LOCK_WAIT_S):
-    """Exclusive read-modify-write of path between processes (tools/config.py and the sampler on accounts.json, every ledger writer via _project.ledger_lock): holds `lock` (default <path>.lock), created exclusively, removed on exit. TimeoutError after `wait` s. The node half is lib/lockfile.ts."""
+    """Exclusive read-modify-write of path between processes (route_log on the routing log, every ledger writer via _project.ledger_lock): holds `lock` (default <path>.lock), created exclusively, removed on exit. TimeoutError after `wait` s. The node half is lib/lockfile.ts."""
     lock, end = lock or path + ".lock", time.monotonic() + wait
     os.makedirs(os.path.dirname(path), exist_ok=True)
     while True:

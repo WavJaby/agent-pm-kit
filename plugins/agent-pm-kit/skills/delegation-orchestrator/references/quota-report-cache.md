@@ -5,7 +5,7 @@ How the cache of the quota tools is keyed, what each kind of write costs, and it
 ## Keys
 
 - `quota_report.mjs`, `quota_fit.mjs`, `quota_status.mjs` and `quota_series.mjs` share one store, `~/.agent-pm-kit/cache/quota-report/v3/` (`lib/quota/store.ts`): one file per transcript or rollout, one per fit or band result, keyed by the source or the exact arguments and `PARSER_VERSION` / `NUMERIC_VERSION`. Deleting it costs time only, so they have no `--no-cache`.
-- The rest of this file: the cache of the Python quota modules behind `route.py`, one file, `~/.agent-pm-kit/cache/quota-report/cache.bin`.
+- The rest of this file: the cache of the Python quota modules behind `quota_fit.py`, one file, `~/.agent-pm-kit/cache/quota-report/cache.bin`.
 - Transcript entries (`files` section): key = `PARSE_VER` = sha256 of `quota_parse.py`. `quota_parse.update(path, ent, size, mtime_ns)` returns the cached entry as is (same size and mtime), extends it by the appended complete lines (grown, mtime not moved back, 4 KiB head and tail fingerprints still match), or parses from byte 0. Entries hold $ priced per record, so the pricing table (`PRICE`, `PRICE_TIER`, `CACHE_WRITE_*_MULT`) lives in the same file.
 - Fit and band memo (`memo`): `fit`, `fit_by_hour` (hour-of-day factors), `boot_band` (LOWESS, time of day) and `ratio_band` (kernel ratio, hourly charts) are defined in `quota_numeric.py`; quota_lib wraps them with `memo(..., code=(quota_numeric.__file__,))`. Key = canonical exact arguments + sha256 of `quota_numeric.py` + numpy version. `code` is explicit: there is no implicit `__file__` of the decorating module.
 - Not in any key: `quota_lib.py` loaders, query and interval code; `quota_pool.py` (pools, fits, flags, hourly series). Edits there keep the cache warm.

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Installs, removes and reports the plugin's scheduled jobs (entry: tools/schedule.mjs).
-// Python twin tools/schedule.py stays for route.py; tests/cli/test_config_schedule_parity.mjs holds the job files equal.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

@@ -1,4 +1,4 @@
-"""Routing benchmark priors: shipped data/benchmarks.json (declarations, kind_proxy, anchor; no rows) plus the local download <state>/routing/benchmarks.local.json (fetch dates, rows, cost prior; bench_fetch.py).
+"""Routing benchmark priors: shipped data/benchmarks.json (declarations, kind_proxy, anchor; no rows) plus the local download <state>/routing/benchmarks.local.json (fetch dates, rows, cost prior; bench_fetch.mjs).
 Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale); rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
 unscored {model: reason}; anchor {high, low, logit_gap, basis}; cost (download only) {licence, attribution, fetched, source_date, basis, table [{model, effort, cost_p50_usd}]}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
 Download only, never merged: optional [family] (the opt-in record), task_cost [{model, effort, harness, source, usd, per}] (a source's own $ per task / trial; merged into the view, read by route_pick.build_table and prior_table).
@@ -10,8 +10,8 @@ One logit scale for every source (logit_table): zero = midpoint of the two ancho
 Shipped: no rows, fetched and source_date null, CC-BY-4.0 declarations only, no Artificial Analysis / Vals / Terminal-Bench source (D3). The mapping (kind_proxy, unscored, anchor) is in the shipped file only.
 Download: the shipped sources' declarations (drift-refused), their fetch dates, rows and cost; plus, per opted-in OPTIONAL family, that family's sources (declared here, drift-refused), rows and task_cost. Never AA or Vals (D3).
 OPTIONAL family (opt-in, local only, e.g. BenchLM CC BY-NC): declarations + a kind_proxy overlay held in this module, never in the shipped file; the overlay fills only kinds the shipped file leaves at quality none and applies only when the download lists the family.
-Written by bench_fetch.py only.
-Library: no CLI. Download: bench_fetch.py refresh. Maintainer check: tools/bench_refresh.ts check.
+Written by bench_fetch.mjs only.
+Library: no CLI. Download: bench_fetch.mjs refresh. Maintainer check: tools/bench_refresh.ts check.
 """
 import datetime, json, math, os, re
 import _paths

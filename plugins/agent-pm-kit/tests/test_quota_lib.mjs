@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/quota/lib.ts + lines-backward.ts: usage log, windows, banks, sessions, appends. Expected values are literals; tests/test_quota_parity.mjs compares with the Python twin.
+// lib/quota/lib.ts + lines-backward.ts: usage log, windows, banks, sessions, appends. Expected values are literals; tests/test_quota_pools.mjs holds the pools and fits.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
