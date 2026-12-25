@@ -155,7 +155,7 @@ export function replyIsRead(_env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /** Codex config dir: CODEX_HOME resolved, else ~/.codex. */
-// quota_lib.CODEX_ACCT (tests/test_parity.py): one Codex account per CODEX_HOME, no account id -> the budget key quota_status and route use.
+// One Codex account per CODEX_HOME, no account id -> the budget key quota_status and route use.
 export const CODEX_ACCT = "codex";
 
 export function sessionAccount(): { acct: string; cfg: string } {

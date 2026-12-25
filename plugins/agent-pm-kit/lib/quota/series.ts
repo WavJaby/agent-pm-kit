@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // quota_series: %/$ of the 5 h quota per interval and account; for Antigravity the readings of each quota group.
-// Python twin quota_series.py stays while quota_fit.py does.
 import { parseArgs } from "node:util";
 import { usageLog } from "../paths.ts";
 import { DEFAULT_PLATFORM, byPlan, fit, intervalsByAcct, loadSamples, loadSpend, loadWindows, parseSince, policies, stamp, type Platform, type WindowRow } from "./lib.ts";

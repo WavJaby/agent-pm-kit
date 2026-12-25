@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Exclusive-create lock file + atomic file replace, the JS half of _paths.locked and _paths.replace (scripts/_paths.py): `open(lock, "wx")` mode LOCK_MODE, a lock older than LOCK_STALE_MS is removed and retaken, polled every LOCK_POLL_MS.
-// tests/test_parity.py holds path, mode, stale age, poll and replace bound equal. Users: dispatch-log.ts (docs/.agent/.ledger.lock), worker-run.ts + worktree-set.ts (run and worktree locks).
+// Exclusive-create lock file + atomic file replace: `open(lock, "wx")` mode LOCK_MODE, a lock older than LOCK_STALE_MS is removed and retaken, polled every LOCK_POLL_MS.
+// Users: dispatch-log.ts (docs/.agent/.ledger.lock), worker-run.ts + worktree-set.ts (run and worktree locks).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { LOCK_STALE_MS } from "./paths.ts";
 
-export const LOCK_MODE = 0o600; // = _paths.LOCK_MODE
+export const LOCK_MODE = 0o600;
 export const LOCK_POLL_MS = 50;
-export const LOCK_WAIT_MS = 10_000; // = _paths.LOCK_WAIT_S * 1000: a holder does one read + one write (ms); 10 s rides out a stalled disk, then the caller fails loudly
+export const LOCK_WAIT_MS = 10_000; // a holder does one read + one write (ms); 10 s rides out a stalled disk, then the caller fails loudly
 
 const DELETE_PENDING = new Set(["EPERM", "EACCES"]); // libuv's codes for ERROR_ACCESS_DENIED
 
@@ -38,7 +38,7 @@ export function acquire(lock: string, waitMs = 0, ownerAlive?: (pid: number) => 
       return true;
     } catch (e) {
       // Windows: a lock another process just removed is delete-pending until its last handle closes -> exclusive create fails EPERM, not EEXIST.
-      // = held: poll; past waitMs a real denial throws as itself (= _paths.locked).
+      // = held: poll; past waitMs a real denial throws as itself.
       if (DELETE_PENDING.has((e as NodeJS.ErrnoException).code ?? "") && process.platform === "win32") {
         if (Date.now() >= end) throw e;
         pause(LOCK_POLL_MS);
@@ -74,7 +74,7 @@ export function alive(pid: number | null): boolean {
 }
 
 // Ends a hung start-time query; no performance gate. Windows: each query starts powershell.exe. Measured 2026-12-17, 20 cpus: alone 0.8 s median, slowest single read 2.25 s (host at 100 % cpu); with 40 / 80 starts in flight max 9.5 / 16.7 s (5 s bound failed there).
-// = slowest single read x 15 (_paths.TEST_LOAD_FACTOR, the loaded-host headroom).
+// = slowest single read x 15 (tests/harness.mjs TEST_LOAD_FACTOR, the loaded-host headroom).
 export const PROCESS_QUERY_MS = 2250 * 15;
 
 /** Start time as opaque text: PID + start time name one process, a bare PID does not (Windows reuses one at once). null = gone, or not readable. */
@@ -105,7 +105,7 @@ export function locked<T>(lock: string, body: () => T, waitMs = LOCK_WAIT_MS): T
 const REFUSED = new Set<string>(["EPERM", "EACCES", "EBUSY"]); // Windows refuses to rename over a file another process holds open
 
 /** renameSync(tmp, dest), retried while the target is held open (REFUSED), every LOCK_POLL_MS up to LOCK_WAIT_MS; then throws and removes tmp (dropTmp: false keeps it: a rename of a live file). Other errors throw at once.
- * Measured 2026-12-08 (Python side, see _paths.replace): 26 of 2000 replaces refused against a reader polling every 20 ms. rename / sleep: test seams. */
+ * Measured 2026-12-08: 26 of 2000 replaces refused against a reader polling every 20 ms. rename / sleep: test seams. */
 export function renameRetry(tmp: string, dest: string, { dropTmp = true, rename = fs.renameSync, sleep = pause }: RenameOptions = {}): void {
   for (let waited = 0; ; waited += LOCK_POLL_MS) {
     try {

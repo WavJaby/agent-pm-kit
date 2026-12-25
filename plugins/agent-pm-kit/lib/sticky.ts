@@ -19,7 +19,7 @@ export function sticky(hook: string, role: string, note: string, { oneline = fal
 // T3 thread id of a delegated task: the only role signal at SessionStart(startup), before the transcript holds any prompt.
 export const T3_DELEGATED_PREFIX = "thread:delegated-task:";
 // Brief signals = exactly what the kit's own dispatch paths write, never a bare prefix a person may type ("Act as the reviewer and ...", "Role: ..." in prose):
-// T3's delegate wrapper opens with the sentence below on its own paragraph (same pattern as quota_lib.T3_ROLE_PREAMBLE_RE); a brief sent without the wrapper opens with a `Role: <role>` line naming one of the five worker roles.
+// T3's delegate wrapper opens with the sentence below on its own paragraph; a brief sent without the wrapper opens with a `Role: <role>` line naming one of the five worker roles.
 const WRAPPER_HEAD = /^Act as the \S+ sub-agent for this task\.(\r?\n|$)/;
 
 export function isBrief(prompt: string): boolean {

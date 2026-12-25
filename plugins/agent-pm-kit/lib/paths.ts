@@ -1,5 +1,4 @@
-// Paths shared by every node entry point. NAME, the state root and the Codex homes exist a second time in scripts/_paths.py; tests/test_parity.py holds them equal.
-// The root walk (projectRoot, projectStateRoot) exists a second time in skills/project-docs/tools/_project.py; the same test holds it equal.
+// Paths shared by every entry point.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,21 +8,21 @@ export const home = (): string => os.homedir();
 // Per OS user, not per config dir: log, account policy and registrations describe all accounts together, and plugin data would be deleted on uninstall.
 export const stateRoot = (): string => path.join(home(), "." + NAME);
 export const accountsFile = (): string => path.join(stateRoot(), "accounts.json");
-// Same name as _paths.LOG (written by the usage-sample task); pace's silent-without-log gate depends on it.
+// Written by the usage-sample task; pace's silent-without-log gate depends on it.
 export const usageLog = (): string => path.join(stateRoot(), "usage-log.jsonl");
 // Hook failure rows (lib/hook-errors.ts) and the mark of the last SessionStart report; per OS user, like the log.
 export const hookErrorLog = (): string => path.join(stateRoot(), "hook-errors.log");
 export const hookErrorMark = (): string => path.join(stateRoot(), "cache", "hook-errors.mark");
 
-/** One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming; = _paths.dir_key). */
+/** One dir name per project: every char but [A-Za-z0-9] of the absolute root -> "-" (Claude Code's <config>/projects/ naming). */
 export const projectKey = (root: string): string => path.resolve(root).replace(/[^A-Za-z0-9]/g, "-");
 
-/** -> <state>/state-notes: worker state notes, outside every checkout (= _paths.state_notes_dir). */
+/** -> <state>/state-notes: worker state notes, outside every checkout. */
 export const stateNotesDir = (state?: string): string => path.join(state || stateRoot(), "state-notes");
 
 const BAD_TASK = /[\s\\/<>:"|?*]/;
 
-/** -> <state>/state-notes/<projectKey(root)>/<task>.md (= _paths.state_note_path). root = the project root (linked worktree = its main checkout via projectStateRoot). Throws when task is not a single filename token. */
+/** -> <state>/state-notes/<projectKey(root)>/<task>.md. root = the project root (linked worktree = its main checkout via projectStateRoot). Throws when task is not a single filename token. */
 export function stateNotePath(root: string, task: string, state?: string): string {
   if (task === "" || task === "." || task === ".." || BAD_TASK.test(task)) {
     throw new Error(`task ${JSON.stringify(task)}: want one token usable as a file name`);
@@ -54,7 +53,7 @@ export function pluginTools(root: string) {
 export const nodeRun = (script: string, args = ""): string => (args ? `node "${script}" ${args}` : `node "${script}"`);
 
 // Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json (another tool's dir on the prefix is no home);
-// existing dirs only, deduplicated. Twin: _paths.codex_homes; tests/test_parity.py holds them equal. Name match and dedup ignore case on Windows, as Python's glob / normcase do.
+// existing dirs only, deduplicated. Name match and dedup ignore case on Windows.
 export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
   const fold = (s: string): string => (process.platform === "win32" ? s.toLowerCase() : s);
   const is = (p: string, kind: "isFile" | "isDirectory"): boolean => { try { return statSync(p)[kind](); } catch { return false; } };
@@ -106,7 +105,7 @@ export const DOCS_TABLE = Object.freeze({
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
   LEDGER: `${PRIVATE}/.ledger.jsonl`, // append-only JSONL of machine-written state rows (dispatch, report, ...); tracked by the docs/.agent repo, the only home of manager requests
-  LEDGER_LOCK: `${PRIVATE}/.ledger.lock`, // lib/lockfile.ts lock of every ledger writer, = _paths.locked's protocol; ignored by the docs/.agent repo
+  LEDGER_LOCK: `${PRIVATE}/.ledger.lock`, // lib/lockfile.ts lock of every ledger writer; ignored by the docs/.agent repo
   CODE_ROOT: `${PRIVATE}/.code-root`, // the code checkout this corpus cites when it is not the project root; read by codeKey
   UNMANAGED: ["reports", NOTES],
   REFERENCE: `${PRIVATE}/reference`, // the module mirror (lib/project-docs/project.ts moduleOfDoc)
@@ -140,14 +139,14 @@ export function findRoot(cwd: string, markers: readonly string[], bound: string 
 }
 
 // One key for every tool, [corpus, repo, project] = ROOT_MARKERS. The nearest .git that is not the corpus's own is the repo; it bounds the corpus search:
-// the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Twin: _project.project_root.
+// the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml.
 // The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout, cwd mapped to the same relative dir there. Except a worktree
 // whose docs/.agent is a worktree of the main docs/.agent's repo: own content, so the worktree is the root (state: projectStateRoot). Any other docs/.agent in
 // a linked worktree is never read (project.ts requireRoot refuses it; a hook only skips it, it never blocks a session on layout). A linked worktree of the corpus repo
 // itself at any path (e.g. <proj>/.worktrees/<x>-docs): its main checkout is <proj>/docs/.agent, so the project is the one owning that corpus.
 export function projectRoot(cwd: string): string | null {
   const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
-  cwd = realPath(cwd); // the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var); = Path.resolve() in _project
+  cwd = realPath(cwd); // the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var)
   let git = findRoot(cwd, [repo]);
   let start = cwd;
   const main = git === null ? null : mainCheckout(git);
@@ -160,7 +159,7 @@ export function projectRoot(cwd: string): string | null {
   return findRoot(start, [corpus], git) ?? git ?? findRoot(cwd, [project]);
 }
 
-/** Where the PM state of the project at root (ledger, per-project identity) lives: the same dir in the main checkout; root itself outside a linked worktree. Twin: _project.project_state_root. */
+/** Where the PM state of the project at root (ledger, per-project identity) lives: the same dir in the main checkout; root itself outside a linked worktree. */
 export function projectStateRoot(root: string): string {
   const real = realPath(root);
   const git = findRoot(real, [DOCS_TABLE.ROOT_MARKERS[1]]);
@@ -169,13 +168,13 @@ export function projectStateRoot(root: string): string {
   return main === git ? root : path.join(main, path.relative(git, real));
 }
 
-// Both checkouts have one git common dir; false when either has none. Twin: _project.same_repo.
+// Both checkouts have one git common dir; false when either has none.
 export function sameRepo(a: string, b: string): boolean {
   const common = commonDir(canonPath(a));
   return common !== null && common === commonDir(canonPath(b));
 }
 
-/** Absolute, symlinks and 8.3 names resolved; of a missing path its existing prefix (= Python Path.resolve()). */
+/** Absolute, symlinks and 8.3 names resolved; of a missing path its existing prefix. */
 export function realPath(p: string): string {
   const abs = path.resolve(p);
   try {
@@ -187,7 +186,7 @@ export function realPath(p: string): string {
 }
 
 // The main worktree of the linked worktree at checkout (its .git file names <main>/.git/worktrees/<n>), native separators; else checkout itself.
-// Itself: a main checkout, a submodule, a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: _project.main_checkout.
+// Itself: a main checkout, a submodule, a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir.
 export function mainCheckout(checkout: string): string {
   const dotgit = path.join(checkout, ".git");
   if (!existsSync(dotgit) || isDir(dotgit)) return checkout;
@@ -231,7 +230,7 @@ export function migrationMode(root: string): string | null {
   return null;
 }
 
-// A lock this old outlived its holder. = _paths.LOCK_STALE_S (seconds) in skills/delegation-orchestrator/scripts/_paths.py; test_parity holds them equal.
+// A lock this old outlived its holder.
 export const LOCK_STALE_MS = 60_000;
 
 /** Absolute paths of the docs-layout files of the project at root. prefix "codex-" -> .codex-drift-state. */
@@ -245,7 +244,7 @@ export function docsPaths(root: string, prefix = "") {
     notesIndex: path.join(docs, DOCS_TABLE.NOTES_INDEX),
     notesHashes: path.join(docs, DOCS_TABLE.NOTES_HASHES),
     optIn: path.join(docs, DOCS_TABLE.OPT_IN),
-    // main checkout's, never a worktree's tracked copy (= _project.ledger_path); getters: only a ledger user pays the .git walk
+    // main checkout's, never a worktree's tracked copy; getters: only a ledger user pays the .git walk
     get ledger(): string { return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER); },
     get ledgerLock(): string { return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER_LOCK); },
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),

@@ -6,7 +6,7 @@
 // Attempt = (project, task, candidate) from its first dispatch to its outcome; a dispatch while it is open continues it.
 // State note (paths.ts stateNotePath): one per task, deleted here (dropNotes) and by `route.mjs note --remove`, once its last outcome is done or abandoned, no attempt of it is open and no dispatch of it runs.
 //   Tried after each write that can make the last of these true. fail keeps it: the task goes on and its continuation reads the note.
-// Python twin route_log.py stays until quota_fit.py is ported; both append under <log>.lock (lockfile.ts, _paths.locked). tests/cli/test_route_log.mjs runs on either.
+// Appends hold <log>.lock (lockfile.ts).
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
@@ -164,7 +164,7 @@ export function readLog(file = logFile()): { rows: Row[]; bad: number } {
 }
 export const readRows = (file?: string): Row[] => readLog(file).rows;
 
-/** waitMs: how long to wait for another writer (the Python tools append to this file too), then throws. */
+/** waitMs: how long to wait for another writer, then throws. */
 export function append(rows: readonly Row[], state = stateRoot(), waitMs = LOCK_WAIT_MS): void {
   appendLocked(logFile(state), rows, waitMs);
 }

@@ -7,7 +7,7 @@ description: PM rules for dispatching workers. Load before the first Agent, dele
 
 PM-side rules only. Role table: `rules/shared/roles.md`. Worker rules: `rules/worker/worker.md` and the project's rules (rule Project rules). The measurements behind the thresholds: `references/measurements.md`; read it only when a threshold is questioned.
 
-Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.py" [args]`; `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir).
+Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `node "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.mjs" [args]`; `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir).
 
 Config: thresholds, context bands, worker caps and the routing settings are keys (`context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `node "${CLAUDE_PLUGIN_ROOT}/tools/config.mjs" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets a budget's policy (§2.1). The session-start note names every non-default value and each budget's policy; the `pace` hook adds a `CHANGE config` line when either changes.
 

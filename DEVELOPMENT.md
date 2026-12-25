@@ -2,9 +2,9 @@
 
 ## CI and checks
 
-- `test` covers Python 3.11 and 3.13 on Ubuntu, 3.11 on Windows and 3.13 on macOS. `node-test` runs the source suite, including the tests of the repo tools (`tools/test_repo_tools.mjs`), on Node 22.18 and 26 on all three OSes. `typecheck` and `built-tree` run once on Ubuntu with Node 22.18. Each Node suite runs up to two test files at a time to give subprocesses time to finish within the hook deadlines.
-- `test-linux` runs the browser tests in English and zh-TW and the other single-run checks. `version` checks the full history and `validate` checks the marketplace and plugin with the Claude CLI.
-- `node tools/ci_local.ts` runs the CI steps for the local OS and interpreters, including one shared dependency install for the Node jobs, after its own cases of `tools/test_repo_tools.mjs`. It runs `validate` when `claude` is on PATH.
+- `node-test` runs the source suite, including the tests of the repo tools (`tools/test_repo_tools.mjs`), on Node 22.18 and 26 on all three OSes. `typecheck` and `built-tree` run once on Ubuntu with Node 22.18. Each Node suite runs up to two test files at a time to give subprocesses time to finish within the hook deadlines.
+- `test-linux` runs the browser tests of the quota report in English and zh-TW. `version` checks the full history and `validate` checks the marketplace and plugin with the Claude CLI.
+- `node tools/ci_local.ts` runs the CI steps for the local OS and Node, including one shared dependency install for the Node jobs, after its own cases of `tools/test_repo_tools.mjs`. It runs `validate` when `claude` is on PATH.
 - `ci` skips pushes to `main` and `0.1.x`: each moves only by fast-forward to a commit whose `ci` passed on a `ci/<name>` branch. `.github/workflows/ci-retry.yml` reruns a failed `ci` run (max 2 extra attempts) only when every failed job is a macOS job that never started (GitHub capacity cancel).
 - `node tools/lint_public.ts --history` scans every commit for personal content; `--denylist FILE` adds personal words, one JavaScript regex per line.
 - `node tools/version_check.ts` enforces release policy: the plugin version changes only at release, and the released commit is tagged `vX.Y.Z`. Between releases the version stays fixed and plugin notes go under `## [Unreleased]`; a version above the nearest tag passes as a release in preparation, while a lower version fails. `plugins/agent-pm-kit/CHANGELOG.md` needs a section for the manifest version with Added, Fixed and Action needed subsections, and a section for every `v0.1.*` tag, also one tagged on branch `0.1.x`.
@@ -20,9 +20,9 @@
 - Node >= 22.18 for development and CI (type stripping runs the `.ts` sources); users need Node >= 22 (`NODE_MIN` in `plugins/agent-pm-kit/lib/node-guard.ts`).
 - Install: `npm ci --ignore-scripts`; on a host without npm, `bunx npm@11 ci --ignore-scripts`. No install scripts run: esbuild's platform binary comes from its optional dependency.
 - `npm run typecheck` runs strict `tsc --noEmit`. `npm run build` writes `.build/plugin` with per-entry `.mjs` bundles, shared `chunks/`, source maps and release assets. `npm run build:test` builds that tree and runs the hook harness and CLI tests against it.
-- `npm run check` = typecheck + `build:test`. `build` and `build:test` exit 1 on any `FAIL` line of their checks (entry production, B1.3 path literals, B1.10 `import.meta.url` only in entries, `lib/plugin-root.ts` and bundled packages whose files `WASM_PACKAGES` vendors, `runInWorker` module literals, B1.11 entry imports, N1 guard order and `NODE_MIN` = build target).
+- `npm run check` = typecheck + `build:test`. `build` and `build:test` exit 1 on any `FAIL` line of their checks (no tracked `.py` outside the test fixtures, entry production, B1.3 path literals, B1.10 `import.meta.url` only in entries, `lib/plugin-root.ts` and bundled packages whose files `WASM_PACKAGES` vendors, `runInWorker` module literals, B1.11 entry imports, N1 guard order and `NODE_MIN` = build target).
 - A new entry: add its `.mjs` file; the build bundles every `.mjs` outside `tests/`, and a hook also needs its line in `hooks/hooks.json`. A library module reached through a computed `import()` needs a line in `COMPUTED_IMPORTS` (`tests/test_entries.mjs`).
-- Black-box tool tests live in `tests/cli/` and name a tool through `tests/tool.mjs#tool`, never a suffix. While a tool exists in both languages, `node tools/test_plugin.mjs --impl py|mjs <test files>` forces one; a forced implementation that is missing fails.
+- Black-box tool tests live in `tests/cli/` and name a tool through `tests/tool.mjs#tool`, never its directory.
 - WASM: `lib/plugin-root.ts#WASM_PACKAGES` lists the vendored tree-sitter files; the build copies them and their licences from the pinned dev dependencies to `vendor/tree-sitter/`. `lib/project-docs/lang/index.ts#backendFor` loads a grammar on the first file of its language.
 
 ## Release checklist

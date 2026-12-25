@@ -231,7 +231,7 @@ process.stdout.write(JSON.stringify({ prompt, asked: asked.slice(0, n), later, a
   assert.deepEqual([o.later, o.askedLater, o.same], ["", [], true]);
 }));
 
-test("pace hook: with an account in the log, the direct run reads the transcript's own band, with no uv or python to start and no swallowed error", () => withHome(({ home, state, run, write }) => {
+test("pace hook: with an account in the log, the direct run reads the transcript's own band, with no swallowed error", () => withHome(({ home, state, run, write }) => {
   const now = Math.floor(Date.now() / 1000);
   write(".agent-pm-kit/usage-log.jsonl", [0, 1800, 3600].map((ago) => JSON.stringify({ t: now - 3600 + ago, used5: 10 + ago / 600, reset5: now + 7200, used7: 20 + ago / 3600, reset: now + 86400, acct: "aaaa00000001" })).join("\n") + "\n");
   const input = { session_id: SID, cwd: home, transcript_path: write(`p/${SID}.jsonl`, usage(290_000) + "\n"), prompt: "hi" };

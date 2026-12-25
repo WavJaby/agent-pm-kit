@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { stateRoot } from "./paths.ts";
 
 export const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-export const T3_DELEGATED = "thread:delegated-task:"; // = quota_lib.T3_DELEGATED_PREFIX
+export const T3_DELEGATED = "thread:delegated-task:";
 
 type AcctRow = { session_id?: unknown; thread?: unknown; [key: string]: unknown };
 

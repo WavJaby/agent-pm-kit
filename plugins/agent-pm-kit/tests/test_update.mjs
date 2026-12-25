@@ -45,8 +45,7 @@ const NO_ACTION_0_1_5 = FIXTURE.replace("- Create an empty docs/.project-docs to
 /** Copy of the plugin tree at `version` with `changelog` as its CHANGELOG.md (null: none). The hook reads the root it runs from. */
 function fakePlugin(home, name, version, changelog, source = PLUGIN) {
   const root = path.join(home, name);
-  // no __pycache__: Python tests running in parallel rewrite it mid-copy (ENOENT)
-  fs.cpSync(source, root, { recursive: true, filter: (s) => path.basename(s) !== "__pycache__" });
+  fs.cpSync(source, root, { recursive: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8"));
   fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ ...manifest, version }) + "\n");
   fs.rmSync(path.join(root, "CHANGELOG.md"), { force: true });

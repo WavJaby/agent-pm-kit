@@ -3,9 +3,9 @@
 ## Requirements
 
 - Claude Code.
-- Node 22 or newer (hooks and the launcher).
-- Python 3.11 or newer and `uv` (tools are PEP 723 scripts run through `uv run`).
+- Node 22 or newer (hooks, launcher and tools).
 - git. On Windows, Git for Windows: its `sh` runs the pre-commit gate.
+- Only when you update from a 0.1.x layout: `uv`, once. The command that converts the layout runs the last 0.1.x release, whose tools are Python; `uv` fetches Python itself when none is installed.
 - Optional, a project whose code lives in WSL: `wsl.exe` on the host, `git` and `sh` inside the distro (see [Using project-docs in a project](#using-project-docs-in-a-project)).
 
 ## Install
@@ -14,7 +14,7 @@
 2. `claude plugin install agent-pm-kit@agent-pm-kit`
 3. Start a new Claude Code session; the hooks and launcher start with it.
 4. Run `/agent-pm-kit:setup`. Nothing is written without your yes. It:
-   1. checks node, uv, claude and git, and stops naming the install page of a missing one;
+   1. checks node, claude and git, and stops naming the install page of a missing one;
    2. backs up CLAUDE.md and settings.json to `~/.agent-pm-kit/backup/<time>/` (undo with `setup.mjs restore <dir>`), then checks for a 0.1.x layout, which this version does not read, and shows the one command that converts it for your approval;
    3. compares the plugin's core rules and every rule module with your CLAUDE.md, section by section (new / same / differs / imported), and marks contradictions;
    4. links shared rules from `~/.agent-pm-kit/rules/shared/` as `<config dir>/rules/agent-pm-kit` (a junction on Windows), whole or not at all, then asks one yes/no question per opt-in rule module in `rules/modules.json`. The selected modules are shared across configured platforms; PM and worker rules arrive at session start. CLAUDE.md is never written. When `~/.gemini` exists, setup can import each shared Antigravity rule from `~/.agent-pm-kit/rules/shared/`; T3 Code's Antigravity instances load them too. For Codex, setup generates `AGENTS.override.md` from your `AGENTS.md` and the shared rules; `AGENTS.md` is never written. Existing pm-kit text in Codex `AGENTS.md` or Antigravity `GEMINI.md` is shown and removed only with your approval;

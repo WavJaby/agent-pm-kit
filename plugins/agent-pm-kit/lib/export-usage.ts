@@ -42,7 +42,7 @@ options:
 /** Name hiding: 16 hex of SHA-256, the same in every export. */
 const hashName = (s: string): string => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
 
-// Python truthiness of a parsed JSON value: "", 0, null, false, [] and {} are false.
+// Truthiness of a parsed JSON value, empty containers false: "", 0, null, false, [] and {} are false.
 const truthy = (v: unknown): boolean => {
   if (Array.isArray(v)) return v.length > 0;
   if (typeof v === "object" && v !== null) return Object.keys(v).length > 0;

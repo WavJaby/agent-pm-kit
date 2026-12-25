@@ -9,7 +9,6 @@
 //   map:     least squares of the onto source's logits on this source's scores over their common models (>= MAP_MIN), applied to every row (a board without one anchor).
 //   One scale -> a kind's fallback values are comparable with its board values; pick.ts uses the fallback only for a model no board source scores.
 // The mapping (kind_proxy, unscored, anchor) is the shipped file's alone; an OPTIONAL family's overlay fills only kinds the shipped file leaves at quality none.
-// Python twin bench_lib.py stays while quota_fit.py does.
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Per-skill config as hooks see it: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json ({key: value}).
-// Same files, same rule as scripts/_config.py (tests/test_parity.py holds the effective values equal): a user key the defaults lack, or a value of another type, is ignored.
-// Temporary overrides: user key "_temp" {ADDR: {value, until}} applied while live(until), as _config.effective.
-// Account policy: policyOf is the node reader of an accounts.json entry's policy in force; its twin is quota_lib.policy_of (same rule, tests/test_config.mjs).
+// A user key the defaults lack, or a value of another type, is ignored.
+// Temporary overrides: user key "_temp" {ADDR: {value, until}} applied while live(until).
+// Account policy: policyOf is the one reader of an accounts.json entry's policy in force.
 import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account-core.ts";
@@ -28,7 +28,7 @@ export const skills = (): string[] => fs.readdirSync(SKILLS).filter((n) => fs.ex
 export const defaults = (skill: string): any => readJson(path.join(SKILLS, skill, DEFAULTS));
 export const userFile = (skill: string): string => path.join(stateRoot(), skill, "config.json");
 
-/** Type class = _config.kind: number | bool | str | ["list", kinds...] | ["dict", kind] (values share one kind, keys free); null otherwise. */
+/** Type class: number | bool | str | ["list", kinds...] | ["dict", kind] (values share one kind, keys free); null otherwise. */
 export function kind(v: any): any {
   if (typeof v === "boolean") return "bool";
   if (typeof v === "number") return "number";
@@ -41,7 +41,7 @@ export function kind(v: any): any {
   return null;
 }
 export const isDict = (v: any): v is Record<string, any> => v !== null && typeof v === "object" && !Array.isArray(v);
-// = _config.valid_for: v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry;
+// v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry;
 const same = (a: any, b: any): boolean => JSON.stringify(a) === JSON.stringify(b);
 // choices: each element of a list (any length), each dict value or the scalar must be one of them.
 export const valid = (e: any, v: any): boolean => {
@@ -51,15 +51,15 @@ export const valid = (e: any, v: any): boolean => {
     : kind(v) !== null && same(kind(v), kind(e.value));
   return typed && (!Array.isArray(e.choices) || (isDict(v) ? Object.values(v) : [v]).every((x) => e.choices.includes(x)));
 };
-// A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole. Same as _config.merge.
+// A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole.
 const merge = (d: any, v: any): any => (isDict(d) ? { ...d, ...v } : v);
 
 export const TEMP = "_temp"; // user-file key holding temporary overrides
 
-/** = _config.live: an end still ahead (a number after now); anything else reads expired. Also the account policy_until rule. */
+/** An end still ahead (a number after now); anything else reads expired. Also the account policy_until rule. */
 export const live = (until: any, now = nowS()): boolean => typeof until === "number" && until > now;
 
-/** ADDR -> [key, sub] (sub null for KEY itself; KEY.SUB = one entry of a dict-valued key); null when unknown. = _config.address. */
+/** ADDR -> [key, sub] (sub null for KEY itself; KEY.SUB = one entry of a dict-valued key); null when unknown. */
 export function address(d: Record<string, any>, addr: string): [string, string | null] | null {
   if (Object.hasOwn(d, addr)) return [addr, null];
   // longest key first: an entry name may hold dots (route.trust.gpt-6.2-sol)
@@ -68,7 +68,7 @@ export function address(d: Record<string, any>, addr: string): [string, string |
   return sub ? [key!, sub] : null;
 }
 
-/** eff with one temporary override applied -> [key, new value]; null when addr is unknown or the result loses the key's type. = _config.apply_temp. */
+/** eff with one temporary override applied -> [key, new value]; null when addr is unknown or the result loses the key's type. */
 export function applyTemp(d: Record<string, any>, eff: Record<string, any>, addr: string, value: any): [string, any] | null {
   const ks = address(d, addr);
   if (!ks) return null;
@@ -77,13 +77,13 @@ export function applyTemp(d: Record<string, any>, eff: Record<string, any>, addr
   return valid(d[key], cand) ? [key, cand] : null;
 }
 
-/** [{addr, value, until}] as stored under _temp (malformed rows skipped). = _config.temps. */
+/** [{addr, value, until}] as stored under _temp (malformed rows skipped). */
 export function temps(skill: string): { addr: string; value: any; until: any }[] {
   const t = readJson(userFile(skill))[TEMP];
   return isDict(t) ? Object.entries(t).filter(([, r]) => isDict(r) && "value" in r).map(([addr, r]) => ({ addr, value: r.value, until: r.until })) : [];
 }
 
-/** {key: value} with the user's valid permanent overrides applied (no temporary ones). = _config.permanent. */
+/** {key: value} with the user's valid permanent overrides applied (no temporary ones). */
 export function permanent(skill: string): Record<string, any> {
   const d: Record<string, any> = defaults(skill), u: Record<string, any> = readJson(userFile(skill));
   return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
@@ -104,7 +104,7 @@ export function activeTemps(now = nowS()): Record<string, { value: any; until: a
   return Object.fromEntries(skills().flatMap((s) => temps(s).filter((t) => live(t.until, now)).map((t) => [`${s}:${t.addr}`, { value: t.value, until: t.until }])));
 }
 
-/** Per-family value of a `default` + family-entries key = _config.for_family: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off".
+/** Per-family value of a `default` + family-entries key: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off".
  *  runtime (e.g. "native"): an entry `<fam>:<runtime>` goes first, its missing sub-keys from the family's value. */
 export function forFamily(v: Record<string, any>, fam: string | null, runtime?: string): any {
   const d = v.default;
@@ -130,7 +130,7 @@ export function accountPolicies(): any[] {
 
 /** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" or "even" when tools/config.mjs set it to the account's 7 d reset; the sampler removes it at an earlier window reset, or for "even" at stop's even rate). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
 export function policyOf(entry: any = {}, now = nowS()): any {
-  const policy = entry.policy || "pace"; // an unknown name is returned as stored (= quota_lib.policy_of)
+  const policy = entry.policy || "pace"; // an unknown name is returned as stored
   if (entry.policy_until === undefined || entry.policy_until === null) return { policy };
   const until = entry.policy_until;
   return live(until, now) ? { policy, until, ...(entry.policy_end ? { end: entry.policy_end } : {}) } : { policy: "pace" };
@@ -146,7 +146,7 @@ export function localWhen(ts: any, now = nowS()): string {
 }
 
 /** Live overrides at now: {name: {policy, until, end?}} + live early resets {"reset-at:name": {until}} (config.mjs --reset-at). One that has passed or was removed is absent, so two of these maps differ by its end.
- * Time rule only: the ends at a 7 d window reset or stop's even rate are written into accounts.json by the sampler (quota_lib.end_at_window_reset, end_at_even_rate). */
+ * Time rule only: the ends at a 7 d window reset or stop's even rate are written into accounts.json by the sampler. */
 export function activeOverrides(now = nowS()): Record<string, any> {
   const listed = readJson(accountsFile()).accounts ?? {};
   const out: Record<string, any> = {};

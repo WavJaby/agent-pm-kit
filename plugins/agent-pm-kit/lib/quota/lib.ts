@@ -3,7 +3,6 @@
 // Reads: <state>/usage-log.jsonl (one series per account, interleaved; no platform field = claude), <state>/session-acct.jsonl, <state>/accounts.json, <config dir>/{projects/**/*.jsonl,history.jsonl} of every account, <state>/quota-remote/<host>/ (export_usage output: transcripts with usage only),
 //   $CODEX_HOME rollouts and auth_mode, T3's state database. Writes: the store (store.ts); appendRows its file.
 // Accounts: every record carries the acct of its session; samples, intervals and fits are per account; a pooled fit joins accounts of one plan (byPlan), never across plans.
-// Python twin quota_lib.py stays while quota_fit.py, route_log.py or context_usage.py does.
 import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "../account-core.ts";
@@ -152,8 +151,8 @@ export function latest7d(accts: Iterable<string>, platform: Platform | null = DE
   return out;
 }
 
-/** Rows -> one JSON line each in one write. Node opens for append with FILE_APPEND_DATA (Windows) / O_APPEND: each write lands whole at the end, so concurrent TypeScript writers need no lock.
- *  Beside a Python writer of the same file, use appendLocked (its lock = _paths.locked): that append is seek + write and would overwrite a row.
+/** Rows -> one JSON line each in one write. Node opens for append with FILE_APPEND_DATA (Windows) / O_APPEND: each write lands whole at the end, so concurrent writers need no lock.
+ *  Beside a writer that rewrites the whole file, use appendLocked.
  *  A log whose last byte is not a newline (a writer died) gets one first, so no row joins another line. */
 export function appendRows(file: string, rows: readonly object[]): void {
   const fd = fs.openSync(file, "a+");
@@ -166,7 +165,7 @@ export function appendRows(file: string, rows: readonly object[]): void {
   }
 }
 
-/** appendRows under the log's lock, for a file Python tools append to as well; makes the directory. waitMs: how long to wait for another writer, then throws. */
+/** appendRows under the log's lock; makes the directory. waitMs: how long to wait for another writer, then throws. */
 export function appendLocked(file: string, rows: readonly object[], waitMs = LOCK_WAIT_MS): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   locked(`${file}.lock`, () => appendRows(file, rows), waitMs);

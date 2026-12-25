@@ -54,8 +54,8 @@ const outputs = async (since = 0) => (await claudeUsage(since)).recs.map((r) => 
 test("a parser, numeric or transcript analysis change moves its version", () => {
   const code = (f) => fs.readFileSync(lib(f), "utf8").replaceAll("\r\n", "\n"), sha = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
   const parsers = ["platform/claude-usage.ts", "platform/codex-usage.ts", "quota/parse.ts"], transcripts = ["quota/dispatch-cost.ts", "platform/claude-responses.ts", "brief.ts", "quota/parse.ts"];
-  // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here.
-  assert.deepEqual({ parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))], transcript: [TRANSCRIPT_VERSION, sha(transcripts.map(code).join(""))] }, { parser: [2, "e04207b7551d5349"], numeric: [2, "9e710690b4056ab1"], transcript: [1, "902611cd046e3c7b"] });
+  // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here. Comments only: the hash alone.
+  assert.deepEqual({ parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))], transcript: [TRANSCRIPT_VERSION, sha(transcripts.map(code).join(""))] }, { parser: [2, "e04207b7551d5349"], numeric: [2, "17cf46ce9ae422da"], transcript: [1, "957ef74aceda8aff"] });
 });
 
 test("since: only the entries of sources written since then are opened", () => withHome(async (_, projects) => {

@@ -190,13 +190,10 @@ cases("docs_drift", {
     fs.symlinkSync(r.at("proj/gone"), r.at("proj/scripts/broken"), "junction"); // the type counts on Windows only, where a junction needs no privilege
     fs.rmdirSync(r.at("proj/gone"));
     assert.ok(fs.lstatSync(r.at("proj/scripts/broken")).isSymbolicLink());
-    // Python 3.11 (the floor) raises on such a link, 3.13 skips it: the Python tool runs on its floor, in a throwaway env (its script env is shared with the other cases).
-    const [cmd, ...pre] = tool("docs_drift");
-    const words = cmd === "uv" ? ["run", "--isolated", "--no-project", "--python", "3.11", "python", pre.at(-1)] : pre;
-    const out = await r.exec(cmd, [...words, "--only", "orphan"], { cwd: "proj" });
+    const out = await r.run("docs_drift", "proj", "--only", "orphan");
     assert.ok(out.rc === 0 || out.rc === 1, out.all);
     has(out.all, "=== orphan: 1 ===");
-    lacks(out.err, "Traceback");
+    assert.equal(out.err, "");
   },
 
   "stale-date, paper-source, module-size, module-data, module-path, plan-path: one finding each, a clean neighbour silent; an unknown check is refused": async (r) => {

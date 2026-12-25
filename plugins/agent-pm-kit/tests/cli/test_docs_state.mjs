@@ -34,28 +34,27 @@ const rec = (r, dir, payload) => r.feed("docs_state", dir, payload, "rec");
 const head = async (r, dir, rev = "HEAD") => (await r.git(dir, "rev-parse", rev)).trim();
 const commit = async (r, dir, name, text = name) => { r.put(`${dir}/${name}`, text); await r.save(dir, name); return head(r, dir); };
 // The git tier of a code root on a WSL share. Windows only: elsewhere a share path is a relative file name.
-// Stand-in for wsl.exe: CreateProcess and Node both search the cwd first, and a venv's python.exe under that name reads `-d Fake --exec ...` as `python -d` + the script `Fake` in the cwd.
-// FAKE_WSL: live = Git's own sh, git printing worktrees as a distro does (/c/...); else the first frame (the probe) is answered, then the named fault.
-const FAKE_WSL = String.raw`import os, subprocess, sys, time
-argv, fault = sys.argv[2:], os.environ["FAKE_WSL"]
-with open("wsl.log", "a", newline="\n") as f:
-    f.write(argv[0] + "\n")
-if argv[0] == "sh" and fault != "live":
-    out = sys.stdout.buffer
-    def request():
-        for _ in range(int(sys.stdin.buffer.readline())):
-            sys.stdin.buffer.readline()
-    request()
-    out.write(b"0 12 0\ngit version\n")
-    out.flush()
-    request()
-    out.write({"header": b"W\0S\0L\0\n", "short": b"0 10 0\nabc"}.get(fault, b""))
-    out.flush()
-    if fault == "hang":
-        time.sleep(600)
-    sys.exit()
-wrap = r"""git() { [ "$1" = -C ] && { d=$(cygpath -m "$2"); shift 2; set -- -C "$d" "$@"; }; MSYS_NO_PATHCONV=1 command git "$@" | sed -E 's#(^|\x00)worktree ([A-Z]):/#\1worktree /\L\2/#g'; return "$PIPESTATUS"; }; export -f git; "$@" """
-sys.exit(subprocess.call([os.environ["FAKE_SH"], "-c", wrap, "sh", *argv]))
+// Stand-in for wsl.exe: CreateProcess and Node both search the cwd first, so an exe of that name there wins. No program at hand takes wsl's own arguments, so a few lines of C#, built by the compiler every Windows ships, pass them to a Node script.
+const LAUNCHER = 'class P { static int Main() { string s = System.Environment.CommandLine; int i = s[0] == \'"\' ? s.IndexOf(\'"\', 1) + 1 : s.IndexOf(\' \'); var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.GetEnvironmentVariable("FAKE_NODE"), "fake-wsl.mjs" + s.Substring(i)) { UseShellExecute = false }); p.WaitForExit(); return p.ExitCode; } }\n';
+// FAKE_WSL: live = Git's own sh, git printing worktrees as a distro does (/c/...); else the first frame (the probe) is answered, then the named fault. hang ends when its stdin does, so a killed launcher leaves nothing behind.
+const FAKE_WSL = String.raw`import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { createInterface } from "node:readline";
+const [, distro, , ...argv] = process.argv.slice(2), fault = process.env.FAKE_WSL;
+if (distro !== "Fake") { console.log("no such distro"); process.exit(1); }
+fs.appendFileSync("wsl.log", argv[0] + "\n");
+if (argv[0] === "sh" && fault !== "live") {
+  const input = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+  const request = async () => { for (let n = Number((await input.next()).value); n > 0; n--) await input.next(); };
+  await request();
+  fs.writeSync(1, "0 12 0\ngit version\n");
+  await request();
+  fs.writeSync(1, { header: "W\0S\0L\0\n", short: "0 10 0\nabc" }[fault] ?? "");
+  if (fault === "hang") while (!(await input.next()).done);
+  process.exit(0);
+}
+const wrap = 'git() { [ "$1" = -C ] && { d=$(cygpath -m "$2"); shift 2; set -- -C "$d" "$@"; }; MSYS_NO_PATHCONV=1 command git "$@" | sed -E "s#(^|\\x00)worktree ([A-Z]):/#\\1worktree /\\L\\2/#g"; return "$PIPESTATUS"; }; export -f git; "$@" ';
+process.exit(spawnSync(process.env.FAKE_SH, ["-c", wrap, "sh", ...argv], { stdio: "inherit" }).status ?? 1);
 `;
 const SHARE = (distro, posix, host = "wsl.localhost") => `\\\\${host}\\${distro}${posix.replaceAll("/", "\\")}`;
 const onWindows = {
@@ -73,15 +72,16 @@ const onWindows = {
     const odd = "0'$(x)`y`\"\\"; // reaches git on stdin
     const N = ".agent/plan/p.md";
     const posix = (rel) => r.at(rel).replace(/^([A-Z]):/, (_, d) => `/${d.toLowerCase()}`).replaceAll("\\", "/");
-    await r.exec("uv", ["venv", "-q", "venv"]);
+    r.put("wsl.cs", LAUNCHER);
+    const built = await r.exec(path.join(process.env.SystemRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"), ["/nologo", "/out:wsl.exe", "wsl.cs"]);
+    assert.equal(built.rc, 0, built.all);
     const variant = async (dir, fault, root) => {
       await project(r, dir, [OPTIN, { t: "commit", node: `${N}#S1`, sha: first }, state(`${N}#S1`, "queued", "2000-01-01T00:00:00.000Z"), { t: "commit", node: `${N}#S2`, sha: odd }], { "plan/p.md": planDoc(["S1 a", "S2 b"]), ".code-root": `${root}\n` }, { code });
       r.put(`${dir}/${PRIVATE}/.code-root`, `${root}\n`);
-      r.put(`${dir}/Fake`, FAKE_WSL);
-      fs.copyFileSync(r.at("venv/Scripts/python.exe"), r.at(`${dir}/wsl.exe`));
-      fs.copyFileSync(r.at("venv/pyvenv.cfg"), r.at(`${dir}/pyvenv.cfg`));
+      r.put(`${dir}/fake-wsl.mjs`, FAKE_WSL);
+      fs.copyFileSync(r.at("wsl.exe"), r.at(`${dir}/wsl.exe`));
       const [cmd, ...pre] = tool("docs_state");
-      const p = await r.exec(cmd, [...pre, "show"], { cwd: dir, extraEnv: { FAKE_WSL: fault, FAKE_SH: sh, PYTHONUTF8: "1", NoDefaultCurrentDirectoryInExePath: undefined } }); // that variable would turn the cwd search off
+      const p = await r.exec(cmd, [...pre, "show"], { cwd: dir, extraEnv: { FAKE_WSL: fault, FAKE_SH: sh, FAKE_NODE: process.execPath, NoDefaultCurrentDirectoryInExePath: undefined } }); // that variable would turn the cwd search off
       assert.equal(p.rc, 0, p.all);
       return { out: lines(p.out), err: p.err, started: r.exists(`${dir}/wsl.log`) ? lines(r.read(`${dir}/wsl.log`)) : [] };
     };

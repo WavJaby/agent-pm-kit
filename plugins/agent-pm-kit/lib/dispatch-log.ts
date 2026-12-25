@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Worker dispatch and completion rows in the project ledger (docs/.agent/.ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
-// pre-tool (PreToolUse, matcher Agent|mcp__t3-code__delegate_task): denies a dispatch whose Task: already has a running dispatch in the ledger: every session of a task writes one state note (_paths.state_note_path).
+// pre-tool (PreToolUse, matcher Agent|mcp__t3-code__delegate_task): denies a dispatch whose Task: already has a running dispatch in the ledger: every session of a task writes one state note (paths.ts stateNotePath).
 //   Running = runningDispatches over the ledger + the reports `stop` would write now: a completion reaches the PM before the turn's Stop records it, and its continuation goes out in that same turn. No ledger -> no completion is recorded anywhere, nothing to judge: allowed. worker_run start is no tool call: record() makes the same check.
 // post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
 // post-tool (matcher mcp__t3-code__task_cancel): a `report` row status `cancelled` {reason?} for a dispatched task still running when T3 accepted the cancel (`cancel_requested`):
@@ -533,7 +533,7 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[], costs: s
   const reportIds = rows.filter((r) => r.t === "report").map((r) => r.id);
   if (reportIds.length) notes.push(routingSink(() => routingReports(reportIds, root)));
   notes.push(...billingNotes(rows, [...ledger, ...rows]));
-  // ! rows first, tools after: the reminder runs a Python tool; run first, a slow pass got the hook killed at its 10 s budget and the row was lost, silently (6 dispatches, 2026-12-08)
+  // ! rows first, reminder after: run first, a slow pass of it got the hook killed at its 10 s budget and the row was lost, silently (6 dispatches, 2026-12-08)
   if (cancel && rows.length) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0]!.id)?.task;
     if (task) notes.push(routingSink(() => routingAbandon(task, p.cwd ?? process.cwd())));

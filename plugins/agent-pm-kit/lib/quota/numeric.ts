@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Numerics of the quota fits: interval regression (fit, huber, flag) and the trends: LOWESS with its bootstrap band (bootBand, time of day), kernel ratio with its band (ratioBand, hourly charts).
 // Pure functions of their arguments, no import: store.ts NUMERIC_VERSION stands for this file in the memo key, tests/test_quota_store.mjs fails when one moves without the other.
-// Python twin quota_numeric.py (numpy) stays while quota_fit.py does.
 
 /** Interval [t0, t1, {key: $}, quota rise in %]. */
 export type Interval = [t0: number, t1: number, x: Record<string, number>, du: number];
@@ -16,7 +15,7 @@ export type Band = { fit: (number | null)[]; lo: (number | null)[]; hi: (number 
 
 type Vec = ArrayLike<number>;
 
-// ---- random draws: MT19937 seeded as CPython's random.Random(seed), randrange as _randbelow_with_getrandbits -> the bootstrap draws the same rows as the Python fits
+// ---- random draws: MT19937 seeded as CPython's random.Random(seed), randrange as _randbelow_with_getrandbits -> the bootstrap draws the rows of the reference values in tests/fixtures/quota.json
 
 const MT_N = 624, MT_M = 397;
 

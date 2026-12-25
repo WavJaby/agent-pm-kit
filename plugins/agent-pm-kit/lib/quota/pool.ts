@@ -3,7 +3,6 @@
 // Every weight is one of today's limits: past spend is scaled by the level of its time (level.ts), as in fits.json, so an estimate says what the work would cost now. Readings, $ and the hours' own $/% stay as they were.
 // Each pool is computed once (poolOf); loadRun reads each source once, from the earliest plan start. No HTML and no page strings: a reason is a key with its numbers.
 // Reads: as lib.ts. Writes: the store, through loadUsage and fit.
-// Python twin quota_pool.py stays while quota_fit.py does.
 import { effective, policyOf } from "../config.ts";
 import { CODEX_FREE, type QuotaKey } from "../platform/codex-usage.ts";
 import { DEFAULT_PLATFORM, LOCAL, QUOTAS, bucket, byPlan, fit, intervalsByAcct, loadMeters, logByPlatform, loadSamples, loadUsage, planKey, policies, resetPlan, sameWindow, spendBuckets, splitPriced, tokenBuckets, type Buckets, type FreeRule, type Platform, type Policies, type Sample, type Scope, type Session, type UsageRecord } from "./lib.ts";

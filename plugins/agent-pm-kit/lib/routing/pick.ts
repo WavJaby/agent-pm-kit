@@ -2,7 +2,6 @@
 // One model table per kind, then the pick from its rows. Pure: no file is read; callers bring config, log, benchmarks, fits and accounts.
 // P = (N0_PRIOR x p0 + pass) / (N0_PRIOR + pass + fail), p0 = sigmoid(logit(P_REF) + z - z of the kind's fallback cell), z = the benchmark prior on the common logit scale. An old done row counts OLD_DONE_PASS of a pass; of the misses only cause model counts.
 // Cost: accounts.ts costOf ($), times the plan's fitted weights (%). Room and closing reasons: accounts.ts accountRow.
-// Python twin route_pick.py stays while quota_fit.py does.
 import { HARNESS, accountRow, costOf, fuseLog, NO_RUN, type Account, type AccountRow, type Done, type Fits, type Running, type Task } from "./accounts.ts";
 import { EFFORTS, cellStr, costTable, group, logitTable, mean, type Cell, type Doc, type Listed, type Table, type Weighted } from "./bench.ts";
 import { HARNESSES, KINDS, currentAttempts, modelKey, type Row } from "./log.ts";
@@ -16,7 +15,7 @@ const N0_WALL = 1; // within-pair log-wall variance / prior-error variance = 1.1
 const P_REF = 0.9; // assumed pass rate of the kind's fallback cell
 const OLD_DONE_PASS = 12 / 14; // 12 first-time passes among 14 regraded old done rows
 const TRY_MAX_RESULTS = 5, TRY_MAX_SHARE = 0.8; // TRY: a model with fewer own results, at most this share of the pick's cost
-export const OWN_MIN_N = 3; // timed own tasks before a wall time reads as measured (= quota_lib.OWN_MIN_N)
+export const OWN_MIN_N = 3; // timed own tasks before a wall time reads as measured
 const NOT_EVALUATED = "not open: not evaluated"; // a model not offered; a part of a running trial, which the TRIAL line offers
 export const LEVELS: readonly string[] = EFFORTS.filter((e) => e !== "default");
 

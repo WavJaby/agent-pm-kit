@@ -1,7 +1,7 @@
 // Surface a file's hidden notes at the moment they can still change what happens:
 // PreToolUse on Edit/Write (before the change is written) and PostToolUse on Read, Bash and PowerShell (their literal reads).
 //
-// Reads only docs/.agent/hidden-note/.notes-index.json -- no uv, no Python, no parser. This runs on every
+// Reads only docs/.agent/hidden-note/.notes-index.json -- no process start, no parser. This runs on every
 // Read and every Edit, so anything slower than a small JSON read would cost more than the
 // notes are worth. Its names are note keys, `<key path>#<symbol>`. The index is rebuilt by notes.mjs on every write, so it cannot go stale
 // relative to the .note files.

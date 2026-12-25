@@ -15,7 +15,7 @@ import { PM, sticky } from "./sticky.ts";
 import { effective } from "./config.ts";
 
 const TTL_S = 3600; // prompt-cache TTL
-export const POLL_S = 240; // tick interval; tools/schedule.mjs JOBS["keepalive"] holds the same value (tests/test_parity.py)
+export const POLL_S = 240; // tick interval; schedule.ts JOBS.keepalive uses it
 const MARGIN_S = 300; // t3 send + turn start + API latency
 // The wake lands <= IDLE_S + POLL_S + latency, under the TTL.
 export const IDLE_S = TTL_S - POLL_S - MARGIN_S;

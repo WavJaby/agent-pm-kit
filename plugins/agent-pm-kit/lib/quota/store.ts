@@ -103,8 +103,8 @@ function sourceOf(file: string): string | null {
     fs.closeSync(fd);
   }
 }
-/** Removes what no read uses again -> files removed: entries whose source is gone, results unused for MEMO_KEEP_S, and the one-file cache of the Python quota modules (cache.bin, its lock) beside the store once a day old.
- *  That age keeps the file of a run in progress; quota_fit.py builds it again when it needs it. A file in use or already gone is left to the next sweep. */
+/** Removes what no read uses again -> files removed: entries whose source is gone, results unused for MEMO_KEEP_S, and the one-file cache of 0.1 (cache.bin, its lock) beside the store once a day old.
+ *  That age keeps the file of a 0.1 run in progress. A file in use or already gone is left to the next sweep. */
 export function sweep(now = Date.now() / 1000): number {
   let removed = 0;
   const each = (dir: string, wanted: RegExp, stale: (file: string) => boolean): void => {

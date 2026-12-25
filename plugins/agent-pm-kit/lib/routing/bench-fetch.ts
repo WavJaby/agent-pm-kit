@@ -27,7 +27,7 @@ const IDLE_MS = 30_000; // no byte for this long ends a request
 const USER_AGENT = "agent-pm-kit-bench-fetch";
 const LICENCE = "CC-BY-4.0";
 const COST_ATTRIBUTION = "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset agent (cost_per_task_p50); CC BY 4.0";
-const COST_BASIS = "cost_per_task_p50 = $ per task of the agent config's (model, effort) cell; route_pick.build_table fuses own $ and applies quota weights";
+const COST_BASIS = "cost_per_task_p50 = $ per task of the agent config's (model, effort) cell; routing/pick.ts fuses own $ and applies quota weights";
 const ARENA_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** Display name -> model id, the ids the price tables use; Arena and Epoch spell the names alike. */
 const ARENA_IDS = new Map(Object.entries({

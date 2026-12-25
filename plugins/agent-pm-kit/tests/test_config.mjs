@@ -90,13 +90,13 @@ test("policyOf: a live override keeps its end; a passed, equal or non-number end
   assert.deepEqual(policyOf({ policy: "burn", policy_until: null }, now), { policy: "burn" });
   assert.deepEqual(policyOf({ policy: "burn", policy_until: "tomorrow" }, now), { policy: "pace" }); // fail-safe
   assert.deepEqual(policyOf({}, now), { policy: "pace" }); // unlisted
-  assert.deepEqual(policyOf({ policy: "nope" }, now), { policy: "nope" }); // unknown name: as stored, as quota_lib.policy_of
+  assert.deepEqual(policyOf({ policy: "nope" }, now), { policy: "nope" }); // unknown name: as stored
   assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now), { policy: "unlimited", until: now + 60 });
   assert.deepEqual(policyOf({ policy: "burn", policy_until: now + 60, policy_end: "7d_reset" }, now), { policy: "burn", until: now + 60, end: "7d_reset" }); // ends at the 7d reset
-  assert.deepEqual(policyOf({ policy: "burn", policy_until: now - 60, policy_end: "7d_reset" }, now), { policy: "pace" }); // reset passed: pace, as quota_lib.policy_of
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: now - 60, policy_end: "7d_reset" }, now), { policy: "pace" }); // reset passed: pace
   assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now + 61), { policy: "pace" });
   assert.deepEqual(policyOf({ policy: "stop", policy_until: now + 60, policy_end: "even" }, now), { policy: "stop", until: now + 60, end: "even" }); // the sampler drops it at ahead <= 0; readers keep it to policy_until
-  assert.deepEqual(policyOf({ policy: "stop", policy_until: now - 60, policy_end: "even" }, now), { policy: "pace" }); // the 7d reset passed, as quota_lib.policy_of
+  assert.deepEqual(policyOf({ policy: "stop", policy_until: now - 60, policy_end: "even" }, now), { policy: "pace" }); // the 7d reset passed
   assert.deepEqual(policyOf({ policy: "stop" }, now + 365 * 86400), { policy: "stop" }); // no end: in force until the file drops it (readers cannot compute ahead)
 });
 

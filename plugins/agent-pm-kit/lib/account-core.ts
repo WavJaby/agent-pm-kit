@@ -1,4 +1,4 @@
-// Account key + config dir discovery: the one implementation, Python calls the CLI below.
+// Account key + config dir discovery: the one implementation.
 // Config dir as the CLI resolves it: CLAUDE_CONFIG_DIR set -> that dir, state file <dir>/.claude.json. Unset -> ~/.claude, state file ~/.claude.json (outside the dir).
 // No '~' expansion: the CLI does none, a '~/x' value lands in <cwd>/~/x.
 // acct = first 12 hex of SHA-256 over the state file's oauthAccount.accountUuid: stable, not reversible; null without an OAuth login on record.

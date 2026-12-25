@@ -240,7 +240,7 @@ export function safeConfigState(now: number): any {
 export function diff(old: any, cur: any): string[] {
   const out: string[] = [];
   if (old.key !== undefined && cur.key !== undefined && old.key !== cur.key) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
-  // The stored state is the one truth (readers: time rule only). An override ends by its time, or -- tied to the 7 d window (burn / unlimited / stop set without an end, --reset-at) -- when the sampler removes it from accounts.json at a window reset, or for stop ("even") at its even rate (quota_lib.end_at_window_reset, end_at_even_rate).
+  // The stored state is the one truth (readers: time rule only). An override ends by its time, or -- tied to the 7 d window (burn / unlimited / stop set without an end, --reset-at) -- when the sampler removes it from accounts.json at a window reset, or for stop ("even") at its even rate.
   // ! a removal by config.mjs before the end reads the same as the sampler's; config.mjs's own output and the CHANGE config line name it.
   for (const [name, o] of Object.entries(old.ovr ?? {}) as [string, any][]) {
     const reset = name.startsWith("reset-at:");

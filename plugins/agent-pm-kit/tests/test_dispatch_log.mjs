@@ -250,7 +250,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
     const asked = [];
     const some = await migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
     const none = await migrationReminder(process.argv[2], rows, () => ({}));
-    const failed = await migrationReminder(process.argv[2], rows, () => { throw new Error("uv missing"); });
+    const failed = await migrationReminder(process.argv[2], rows, () => { throw new Error("node missing"); });
     console.log(JSON.stringify({ asked, some, none, failed }));`);
   const r = h.run(script, [p.proj]);
   assert.equal(r.rc, 0, r.err);
@@ -753,7 +753,7 @@ test("completions: a native notification and a T3 relay absorbed mid-turn (queue
   ]);
 }));
 
-// Ledger lock (lib/lockfile.ts, the protocol of _paths.locked): the hook waits <= 2 s for docs/.agent/.ledger.lock, then appends anyway.
+// Ledger lock (lib/lockfile.ts): the hook waits <= 2 s for docs/.agent/.ledger.lock, then appends anyway.
 const dispatchInput = (h, p) => {
   const base = payload("payload-post-tool-agent-background-1.json");
   return { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: locked\nNodes: plan/x.md#A1\n\nbody" }, cwd: p.proj };

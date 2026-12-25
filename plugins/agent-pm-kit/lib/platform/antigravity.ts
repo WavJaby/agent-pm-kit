@@ -267,7 +267,7 @@ export function configDir(_env: NodeJS.ProcessEnv = process.env): string {
   return path.join(home(), ".gemini", "config");
 }
 
-// Antigravity's /usage groups and the model-name words they hold (its own group descriptions, 2026-11-24). A group is the budget key (usage-log acct). Python twin: quota_lib.T3_GROUPS, NO_GROUP.
+// Antigravity's /usage groups and the model-name words they hold (its own group descriptions, 2026-11-24). A group is the budget key (usage-log acct).
 export const QUOTA_GROUPS: readonly (readonly [group: string, words: readonly string[]])[] = [["Gemini Models", ["gemini"]], ["Claude and GPT models", ["claude", "gpt"]]];
 
 /** The group whose windows a model draws on; a model no group names -> "(no group)": its tokens count, its window is unknown. */

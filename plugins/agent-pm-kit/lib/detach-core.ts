@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Background start that outlives the caller, never shows a console window, and logs a failed run: nobody reads its stdio.
-// Windows: `detached` = DETACHED_PROCESS (no console) -> a console grandchild (uv's python) allocates a NEW console, which Windows Terminal delegation shows (SW_HIDE ignored).
+// Windows: `detached` = DETACHED_PROCESS (no console) -> a console grandchild allocates a NEW console, which Windows Terminal delegation shows (SW_HIDE ignored).
 // Non-detached + windowsHide = CREATE_NO_WINDOW: a hidden console the whole subtree inherits, but libuv puts it in a kill-on-close job -> dies with the caller.
 // So: a detached node launcher (lib/detach.mjs, the entry, as main) spawns the command non-detached + windowsHide and waits for it. Do not drop the launcher for a direct detached spawn.
 // The launcher is also the one place that sees the exit code, so every platform goes through it: non-zero or no start -> one hook-errors.log row with the last output line.

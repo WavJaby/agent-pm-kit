@@ -73,7 +73,7 @@ export function runToFiles(argv: readonly string[], { cwd, timeoutMs, env, input
   });
 }
 
-/** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut, error}. Past the bound the whole tree dies: a child such as `uv run` spawns grandchildren, and a plain kill
+/** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut, error}. Past the bound the whole tree dies: a child may have started grandchildren, and a plain kill
  *  (spawnSync's timeout) leaves them running on Windows -- orphans holding cwd and spending the CPU the bound was meant to save. */
 export function runBounded(argv: readonly string[], { cwd, timeoutMs, env, signal, windowsVerbatimArguments }: BoundedOptions = {}): Promise<BoundedResult> {
   const [cmd, ...rest] = argv;

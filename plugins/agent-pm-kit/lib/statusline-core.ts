@@ -288,7 +288,7 @@ export function main() {
     raw = fs.readFileSync(0, "utf8");
   } catch {}
   const dir = claudeConfigDir();
-  // usage-now.json has a second writer, quota/sample-claude.ts (a whole-file replace per poll): render reads the file to merge and writeUsage replaces it, so both run under its lock (_paths.locked, same <file>.lock).
+  // usage-now.json has a second writer, quota/sample-claude.ts (a whole-file replace per poll): render reads the file to merge and writeUsage replaces it, so both run under its lock (<file>.lock).
   // Held by the poller (ms: one replace) -> this refresh is rendered without a write; the next refresh writes again.
   const file = path.join(dir, "usage-now.json");
   const lock = `${file}.lock`;

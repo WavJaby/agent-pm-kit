@@ -2,7 +2,7 @@
 
 Load when the PM runs on Codex under T3 Code: its T3 tools are `mcp__t3_code_direct__<tool>`, not Claude's `mcp__t3-code__<tool>`. Calls per `SKILL.md` §11 concept. Where a section says "as `references/t3.md`", its calls hold with the `mcp__t3_code_direct__` prefix. A tool missing from the tool list is missing, not renamed. Claude PM: `references/t3.md`.
 
-Sandbox: the PM's shell has no network, and plain `uv` and `git commit` are denied. Each needs a one-command escalation request (`sandbox_permissions: require_escalated` + one-line justification, `rules/worker/worker.md` *Reach*): the delegation scripts (`uv run --no-project ...`) and any network read. One request per command.
+Sandbox: the PM's shell has no network, and plain `uv` and `git commit` are denied. Each needs a one-command escalation request (`sandbox_permissions: require_escalated` + one-line justification, `rules/worker/worker.md` *Reach*): the delegation scripts that write `~/.agent-pm-kit/` and any network read. One request per command.
 
 ## Start a worker
 No native subagent on Codex: every worker is `mcp__t3_code_direct__delegate_task`, model and effort in `target` and `target.options` (`reasoningEffort` for a Codex model). `isolation: "worktree"` for repo-writing roles; async (no `mode: "wait"`), so the report arrives as a task notification. The native-`Agent` branch of `references/t3.md` does not apply.
