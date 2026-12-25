@@ -2,10 +2,10 @@
 //
 // Steps run in parallel (-j, default cpu count); per-step wall times -> <run dir>/times.txt, total in the verdict line.
 // One whole run at a time per OS user, below normal priority (run_limits.ts); it waits for its turn before the first step, outside every step timeout.
-// Steps come from `.github/workflows/ci.yml`. Each runs from the repo root through bash (Git Bash on Windows), with the workflow and job env. The local interpreter and OS stand in for each matrix. Validate uses the installed Claude CLI and is skipped if it is missing.
+// Steps come from `.github/workflows/ci.yml`. Each runs from the repo root through bash (Git Bash on Windows), with the workflow and job env. The local Node and OS stand in for each matrix. Validate uses the installed Claude CLI and is skipped if it is missing.
 // The Node jobs share one dependency install that runs before their commands, including under --only. If npm is absent, use bunx npm@11 when available.
 // Every run first runs this file's own tests (the `ci_local` cases of test_repo_tools.mjs: parser + runner, temp dirs only), stopping on failure: a broken parser or runner never reports a green local CI.
-// A step past STEP_TIMEOUT_S is killed with its process tree: its FAIL line ends `(timeout after N s)`. Steps run with PYTHONUNBUFFERED, so a log shows how far a killed step got.
+// A step past STEP_TIMEOUT_S is killed with its process tree: its FAIL line ends `(timeout after N s)`.
 // Each step's combined output goes to `.tmp/<task>/ci/<run>/<nn>.log` (<run> = `<yyyymmdd-hhmmss>-<random>`, fresh per run; numbers = position among all steps, stable under --only). Earlier run dirs are deleted first, best-effort: one an orphaned process still holds open stays and gets a `kept: <dir> (in use)` line.
 // stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then notes, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 // The YAML subset ci.yml uses is parsed by hand (no packages): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
@@ -27,7 +27,7 @@ import { suites } from "./test_plugin.mjs";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const WORKFLOW = path.join(ROOT, ".github", "workflows", "ci.yml");
 const NODE_JOBS = ["typecheck", "node-test", "built-tree"];
-const JOBS = ["test", "test-linux", "version", ...NODE_JOBS];
+const JOBS = ["test-linux", "version", ...NODE_JOBS];
 const OPTIONAL_JOB = "validate";
 const STEP_ALONE_S = 519; // slowest step (2026-12-25, Windows 11, 20 cpus): node tools/test_plugin.mjs, the slower of two runs alone, 484.9 and 519.4 s with 8 of 20 cpus busy
 const STEP_TIMEOUT_S = loadedMs(STEP_ALONE_S) / 1000; // ends a hang; no performance gate
@@ -229,7 +229,7 @@ function runStep(bash: string, cmd: string, env: Env, root: string, log: string,
   return new Promise((resolve, reject) => {
     const out = fs.openSync(log, "w");
     // POSIX: own process group, what killProcessTree signals
-    const child = spawn(bash, ["-c", cmd], { cwd: root, env: { ...process.env, PYTHONUNBUFFERED: "1", ...env }, stdio: ["ignore", out, out], detached: process.platform !== "win32", windowsHide: true });
+    const child = spawn(bash, ["-c", cmd], { cwd: root, env: { ...process.env, ...env }, stdio: ["ignore", out, out], detached: process.platform !== "win32", windowsHide: true });
     fs.closeSync(out);
     let timedOut = false;
     const timer = setTimeout(() => {

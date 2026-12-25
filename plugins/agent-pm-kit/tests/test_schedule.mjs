@@ -12,9 +12,9 @@ import { lib, loadedMs, withHome } from "./harness.mjs";
 const FIX = fileURLToPath(new URL("fixtures/schedule", import.meta.url));
 const names = Object.keys(JOBS);
 const CTX = {
-  windows: { tools: { node: "C:\\Program Files\\nodejs\\node.exe", uv: "C:\\Users\\runner\\.local\\bin\\uv.exe", claude: "C:\\Users\\runner\\.local\\bin\\claude.exe" }, launch: "C:\\Users\\runner\\.agent-pm-kit\\launch.mjs", windir: "C:\\Windows" },
-  darwin: { tools: { node: "/opt/homebrew/bin/node", uv: "/Users/runner/.local/bin/uv", claude: "/Users/runner/.local/bin/claude" }, launch: "/Users/runner/.agent-pm-kit/launch.mjs" },
-  linux: { tools: { node: "/usr/bin/node", uv: "/home/runner/.local/bin/uv", claude: "/home/runner/.local/bin/claude" }, launch: "/home/runner/.agent-pm-kit/launch.mjs" },
+  windows: { tools: { node: "C:\\Program Files\\nodejs\\node.exe", claude: "C:\\Users\\runner\\.local\\bin\\claude.exe" }, launch: "C:\\Users\\runner\\.agent-pm-kit\\launch.mjs", windir: "C:\\Windows" },
+  darwin: { tools: { node: "/opt/homebrew/bin/node", claude: "/Users/runner/.local/bin/claude" }, launch: "/Users/runner/.agent-pm-kit/launch.mjs" },
+  linux: { tools: { node: "/usr/bin/node", claude: "/home/runner/.local/bin/claude" }, launch: "/home/runner/.agent-pm-kit/launch.mjs" },
 };
 const fixture = (kind, name) => fs.readFileSync(path.join(FIX, kind, name), "utf8").replaceAll("\r\n", "\n"); // a CRLF checkout compares equal
 const done = (out = "", rc = 0, err = "") => ({ rc, out, err });
@@ -136,7 +136,7 @@ test("install --job sample installs that job only; a missing tool is named and n
     const err = t.mock.method(process.stderr, "write", () => true), host = fake(undefined, () => null);
     try {
       assert.equal(main(["install", "--job", "sample"], host), 1);
-      assert.match(err.mock.calls[0].arguments[0], /not on PATH: claude, node, uv/);
+      assert.match(err.mock.calls[0].arguments[0], /not on PATH: claude, node \(/);
     } finally {
       err.mock.restore();
     }

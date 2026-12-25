@@ -496,7 +496,7 @@ on:
 env:
   GREETING: "hi there"  # trailing comment
 jobs:
-  test:
+  test-linux:
     strategy:
       matrix:
         os: [a, b]
@@ -508,14 +508,12 @@ jobs:
       - run: echo "$GREETING # not a comment" && test "$GREETING" = "hi there"  # comment
       - name: named
         run: echo 'x # y'
-  test-linux:
+  version:
     env:
       JOBVAR: j
     steps:
       - run: test "$JOBVAR" = j
       - run: exit 3
-  version:
-    steps:
       - run: true
   typecheck:
     steps: []
@@ -533,9 +531,9 @@ const step = (nn, job, cmd, env = {}) => ({ nn, job, cmd, env });
 test("ci_local parse: env, comments, quotes, named steps", () => {
   const { env, jobs } = parse(FIXTURE);
   assert.deepEqual(env, { GREETING: "hi there" });
-  assert.deepEqual(["test", "test-linux", "version", "validate"].map((j) => jobs.get(j).steps.length), [3, 2, 1, 2]);
-  assert.equal(jobs.get("test").steps[1].run, 'echo "$GREETING # not a comment" && test "$GREETING" = "hi there"');
-  assert.equal(jobs.get("test").steps[2].run, "echo 'x # y'");
+  assert.deepEqual(["test-linux", "version", "validate"].map((j) => jobs.get(j).steps.length), [3, 3, 2]);
+  assert.equal(jobs.get("test-linux").steps[1].run, 'echo "$GREETING # not a comment" && test "$GREETING" = "hi there"');
+  assert.equal(jobs.get("test-linux").steps[2].run, "echo 'x # y'");
 });
 
 test("ci_local plan: validate only with claude, its installer dropped", () => {
@@ -549,13 +547,13 @@ test("ci_local plan: validate only with claude, its installer dropped", () => {
 });
 
 test("ci_local plan: what it cannot run is an error, never a silent skip", () => {
-  const one = (run) => `jobs:\n  test:\n    steps:\n      - ${run}\n`;
+  const one = (run) => `jobs:\n  test-linux:\n    steps:\n      - ${run}\n`;
   for (const [bad, why] of [
     [one("run: |\n          x"), /block scalar/],
     [one("run: echo ${{ matrix.os }}"), /expression/],
     [one("run: 'echo"), /unclosed quote/],
     [one("bogus line"), /not `key: value`/],
-    ["jobs:\n  test-linux:\n    steps: []\n  version:\n    steps: []\n", /job `test` not found/],
+    ["jobs:\n  version:\n    steps: []\n", /job `test-linux` not found/],
     [`${FIXTURE}  other:\n    steps: []\n`, /job `other` is neither run nor deliberately skipped/],
   ]) assert.throws(() => plan(bad, true), (e) => e instanceof CiError && why.test(e.message), String(why));
 });
@@ -570,7 +568,7 @@ test("ci_local plan: agrees with this repository's ci.yml", () => {
 });
 
 test("ci_local plan: the files both suites run stay on the built tree, only when that suite runs too", () => {
-  const steps = [step(1, "test", "true"), step(2, "node-test", SOURCE_SUITE), step(3, "built-tree", BUILT_SUITE)];
+  const steps = [step(1, "version", "true"), step(2, "node-test", SOURCE_SUITE), step(3, "built-tree", BUILT_SUITE)];
   const { steps: local, notes: [note, ...more] } = oneTree(steps);
   assert.deepEqual(local.map((s) => s.cmd), ["true", `${SOURCE_SUITE} --source-only`, BUILT_SUITE]);
   assert.deepEqual(more, []);
@@ -581,7 +579,7 @@ test("ci_local plan: the files both suites run stay on the built tree, only when
 });
 
 test("ci_local turn: the whole CI and a chosen whole suite wait, other --only runs do not", () => {
-  const steps = [step(1, "test", "true"), step(2, "node-test", `${SOURCE_SUITE} --source-only`), step(3, "built-tree", BUILT_SUITE)];
+  const steps = [step(1, "version", "true"), step(2, "node-test", `${SOURCE_SUITE} --source-only`), step(3, "built-tree", BUILT_SUITE)];
   assert.deepEqual([undefined, "true", "test_plugin", "build:test", "no such"].map((only) => needsTurn(steps, only)), [true, false, true, true, false]);
 });
 
@@ -624,7 +622,7 @@ test("ci_local run: verdict lines, logs, --only numbering, old run dirs pruned o
 test("ci_local run: a failed dependency install skips the Node jobs and says so", async () => {
   const root = write(tempDir(), { "shadow.sh": "npm() { exit 7; }\nbunx() { exit 7; }\n" });
   const env = { BASH_ENV: path.join(root, "shadow.sh") }; // sourced by bash -c: the functions shadow whatever npm or bunx the host has
-  const steps = [step(1, "test", "true"), step(2, "typecheck", NODE_SETUP, env), step(3, "typecheck", "echo never")];
+  const steps = [step(1, "version", "true"), step(2, "typecheck", NODE_SETUP, env), step(3, "typecheck", "echo never")];
   const { code, lines } = await runSteps(steps, [], root, "st");
   assert.equal(code, 1);
   assert.match(lines[0], /^FAIL 02 npm ci --ignore-scripts -> /);

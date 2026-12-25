@@ -23,7 +23,7 @@ export type Host = { run: (cmd: readonly string[], timeoutMs?: number) => Result
 export const WEEK_S = 7 * 86400;
 // intervalS: sample = the smallest cadence of quota/sample.ts (claude, 60 s). limitS: sample = the sample job's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive-core.ts).
 export const JOBS: Readonly<Record<JobName, Job>> = {
-  sample: { intervalS: 60, limitS: 180, args: ["sample", "--write"], tools: ["node", "uv", "claude"], optional: ["codex"], desc: "agent-pm-kit quota sampler: every platform at its own cadence" },
+  sample: { intervalS: 60, limitS: 180, args: ["sample", "--write"], tools: ["node", "claude"], optional: ["codex"], desc: "agent-pm-kit quota sampler: every platform at its own cadence" },
   keepalive: { intervalS: POLL_S, limitS: 60, args: ["keepalive", "tick"], tools: ["node"], desc: "agent-pm-kit cache keep-alive: wakes armed idle T3 sessions" },
   // runAtLoad false: a login does not start a network refresh; cron has no interval: its line is `cron` (minute hour dom month dow)
   weekly: { intervalS: WEEK_S, limitS: 600, args: ["route", "refresh"], tools: ["node"], optional: ["agy"], runAtLoad: false, cron: "17 4 * * 1", desc: "agent-pm-kit routing refresh: offered model list (agy) and benchmark values (when downloaded), weekly" },
@@ -32,7 +32,7 @@ const JOB_NAMES = Object.keys(JOBS) as JobName[];
 const POSIX_BASE_PATH = ["/usr/local/bin", "/usr/bin", "/bin"]; // appended after the tool dirs: sh, env, git
 const WIN_START = "2026-01-01T00:00:00"; // any past local time: repetition runs from it, aligned to the minute
 // Every job has a hard time limit -> it must not run demoted. Task Scheduler default = 7 (BelowNormal CPU class): on a host at 100 % CPU a starved
-// sampler start-up chain (node -> uv -> python -> child) took 200 s vs 15 s at 5 and hit the 3 min limit every run. 5 = Normal class, what a hand run gets.
+// sampler start-up chain of four processes took 200 s vs 15 s at 5 and hit the 3 min limit every run. 5 = Normal class, what a hand run gets.
 const WIN_PRIORITY = 5;
 const MAC_PROCESS_TYPE = "Standard"; // not Background: launchd's heavy CPU / I/O throttling, the macOS form of the same starvation. systemd / cron: nice 0 by default
 
@@ -47,9 +47,9 @@ Windows: Task Scheduler task from XML, action \`conhost.exe --headless node ...\
 macOS: LaunchAgent plist in ~/Library/LaunchAgents, loaded with launchctl bootstrap gui/<uid>.
 Linux: systemd user service + timer in $XDG_CONFIG_HOME/systemd/user; no systemd user manager -> prints the crontab lines and exits 1.
 Linux linger: user timers stop at logout unless linger is on; install and status print it, enabling it is the user's decision.
-launchd / systemd start jobs with a minimal PATH -> the job sets PATH to the directories of node, uv and claude; install also stores their absolute paths in <state>/tools.json.
+launchd / systemd start jobs with a minimal PATH -> the job sets PATH to the directories of node and claude; install also stores their absolute paths in <state>/tools.json.
 
-Reads: PATH (node, uv, claude), the OS scheduler, loginctl (linger, Linux)
+Reads: PATH (node, claude), the OS scheduler, loginctl (linger, Linux)
 Writes: install / uninstall change the OS scheduler, <state>/tools.json and the job files above; status and render are read-only
 
 options:
@@ -73,7 +73,7 @@ const winQuote = (s: string): string => {
 };
 
 function posixPath(ctx: Ctx): string {
-  const dirs = ["node", "uv", "claude"].flatMap((t) => {
+  const dirs = ["node", "claude"].flatMap((t) => {
     const f = ctx.tools[t], i = f?.lastIndexOf("/") ?? -1;
     return f ? [i === 0 ? "/" : f.slice(0, Math.max(i, 0))] : [];
   });
@@ -335,7 +335,7 @@ export function main(argv: string[], host: Host = HOST): number {
   if (mode === "install" && !values.job) return bad(`install needs --job ${JOB_NAMES.join(" or --job ")}: one per command`);
   const jobs = (values.job as JobName[] | undefined) ?? JOB_NAMES, kind = osKind();
   if (mode === "render") {
-    const ctx = ctxFor(Object.fromEntries(["node", "uv", "claude"].map((t) => [t, host.which(t) ?? t])));
+    const ctx = ctxFor(Object.fromEntries(["node", "claude"].map((t) => [t, host.which(t) ?? t])));
     const target = (values.os ?? kind) as Os | "cron";
     for (const j of jobs) process.stdout.write(target === "cron" ? `${cronLine(j, ctx)}\n` : Object.entries(render(target, j, ctx, prefix)).map(([f, text]) => `--- ${f}\n${text}`).join(""));
     return 0;

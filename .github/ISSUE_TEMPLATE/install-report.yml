@@ -21,18 +21,11 @@ body:
       description: "The `- os:` line: system, release, machine."
     validations:
       required: true
-  - type: input
-    id: python
-    attributes:
-      label: Python
-      description: "The `- python:` line."
-    validations:
-      required: true
   - type: textarea
     id: tools
     attributes:
       label: Tool versions
-      description: "The `- node:`, `- uv:`, `- claude:` and `- git:` lines; `missing` if the tool was not found."
+      description: "The `- node:`, `- claude:` and `- git:` lines; `missing` if the tool was not found."
       render: text
     validations:
       required: true

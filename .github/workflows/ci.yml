@@ -10,33 +10,6 @@ permissions:
 env:
   SCRIPTS: plugins/agent-pm-kit/skills/delegation-orchestrator/scripts
 jobs:
-  test:  # Python compatibility matrix; parity checks also invoke Node.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-latest, python: "3.11"}
-          - {os: ubuntu-latest, python: "3.13"}
-          - {os: windows-latest, python: "3.11"}
-          - {os: macos-latest, python: "3.13"}
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22.18"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: astral-sh/setup-uv@v6
-      - run: python -I -m compileall -q plugins  # every .py parses on this matrix Python (3.11 = the minimum): 3.12-only syntax (same-quote nested f-strings) fails here, not deep in a selftest
-      - run: uv run plugins/agent-pm-kit/tests/test_quota_sources.py  # usage log, transcripts, rollouts, titles; temp dirs only
-      - run: uv run plugins/agent-pm-kit/tests/test_quota_cache.py  # cached = cache-free results; temp cache only
-      - run: uv run plugins/agent-pm-kit/tests/test_quota_fits.py  # fits, estimates, plans kept apart; synthetic weights
-      - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # facts that exist once per runtime
   typecheck:
     runs-on: ubuntu-latest
     steps:
@@ -52,13 +25,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:  # The Node suite calls Python through uv; keep both Python versions covered on Ubuntu.
-          - {os: ubuntu-latest, node: "22.18", python: "3.11"}
-          - {os: ubuntu-latest, node: "26", python: "3.13"}
-          - {os: windows-latest, node: "22.18", python: "3.11"}
-          - {os: windows-latest, node: "26", python: "3.11"}
-          - {os: macos-latest, node: "22.18", python: "3.13"}
-          - {os: macos-latest, node: "26", python: "3.13"}
+        include:
+          - {os: ubuntu-latest, node: "22.18"}
+          - {os: ubuntu-latest, node: "26"}
+          - {os: windows-latest, node: "22.18"}
+          - {os: windows-latest, node: "26"}
+          - {os: macos-latest, node: "22.18"}
+          - {os: macos-latest, node: "26"}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -68,10 +41,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: astral-sh/setup-uv@v6
       - run: npm ci --ignore-scripts
       - run: node tools/test_plugin.mjs
   built-tree:
@@ -81,14 +50,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - uses: astral-sh/setup-uv@v6
       - run: npm ci --ignore-scripts
       - run: npm run build:test
       - run: node plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.mjs --check
-  test-linux:  # once, not per cell: the browser tests of the quota report and the Linux-only tests
+  test-linux:  # once, not per cell: the browser tests of the quota report
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -98,14 +63,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - uses: astral-sh/setup-uv@v6
       - run: HOME="$(mktemp -d)" node "$SCRIPTS/quota_report_check.mjs" --selftest  # one browser test per chart kind, English and zh-TW pages, pages broken on purpose
-      - run: python plugins/agent-pm-kit/tests/test_quota_fit_cache.py  # fits.json shape, plan keys, task pricing on fixtures; temp dir only
-      - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
-      - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects
   version:
     runs-on: ubuntu-latest
     steps:
