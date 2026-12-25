@@ -3,7 +3,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { owed, projectOf, refuseOld, type Owed } from "./legacy-state.ts";
 import { NODE_MIN } from "./node-guard.ts";
 import { NAME, antigravityHomes, codexHomes, docsPaths, findRoot, home, mainCheckout } from "./paths.ts";
 import { generate } from "./project-rules.ts";
@@ -50,7 +49,6 @@ const prereqFix: Fix = {
 };
 const validateFix: Fix = { kind: "report", action: "/plugin -> agent-pm-kit -> update, then restart Claude Code", owner: "agent-pm-kit" };
 const hookFix: Fix = { kind: "report", action: "File the rows with the doctor report.", owner: "agent-pm-kit" };
-const migrationsStaticFix: Fix = { kind: "offer", action: "On the user's yes, run the one command `node <plugin root>/tools/migrate.mjs check --project <cwd>` prints; it converts the old layout.", owner: "agent-pm-kit" };
 const rulesClaudeStaticFix: Fix = { kind: "offer", action: 'Run setup.mjs backup --config-dir "<cfg>", then setup.mjs apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
 const rulesCodexStaticFix: Fix = { kind: "offer", action: "Run setup.mjs backup --platform codex, then setup.mjs apply --platform codex --choice import.", owner: "agent-pm-kit" };
 const CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
@@ -357,18 +355,6 @@ function selftestCheck(spec: SelftestSpec): Check {
       };
     },
   };
-}
-
-export function classifyMigrations(list: readonly Owed[], refusal: string): Outcome {
-  const ids = list.map((o) => o.id);
-  if (!ids.length) return { status: "pass", reason: "no old 0.1.x layout", detail: { owed: ids } };
-  return { status: "warn", reason: `old 0.1.x layout: ${ids.join(", ")}`, detail: { owed: ids }, fix: { kind: "offer", action: `On the user's yes, run the command at the end. ${refusal}`, owner: "agent-pm-kit" } };
-}
-
-async function runMigrations(ctx: Ctx): Promise<Outcome> {
-  const project = projectOf(ctx.cwd);
-  const list = owed(project, { state: ctx.state });
-  return classifyMigrations(list, refuseOld(list, project, { state: ctx.state, root: ctx.root }));
 }
 
 export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, unknown> | null, ctx?: FixCtx): Outcome {
@@ -1134,15 +1120,6 @@ const CORE_CHECKS: Check[] = [
     symptoms: ["session-note-missing", "stop-loop-or-block", "slow-session", "language", "docs-state-wrong"],
     fix: hookFix,
     run: runHookErrors,
-  },
-  {
-    id: "migrations",
-    group: "base",
-    cost: "ro",
-    timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed", "docs-state-wrong", "memory-wrong"],
-    fix: migrationsStaticFix,
-    run: runMigrations,
   },
   {
     id: "worktree-sets",

@@ -5,7 +5,7 @@ import path from "node:path";
 import { DOCS_TABLE, docsPaths, LAYOUT_LINE, layoutOn, stateOn } from "../paths.ts";
 import { corpusIgnored, excludeFile, hooksOf, ignoreCorpus, install, planned } from "./git-hooks.ts";
 import { git, initPrivateRepo, isArchived, misplacedPrivate, Refusal, relPosix, walkTree, withLedgerLock } from "./project.ts";
-import { appendRows, refusal, refuseOldLayout } from "./record.ts";
+import { appendRows, refusal } from "./record.ts";
 import { OPT_IN, TOOL } from "./state.ts";
 
 const PRIVATE_DIR = `docs/${DOCS_TABLE.PRIVATE}`;
@@ -33,7 +33,6 @@ export async function init(root: string, { gate, off }: { gate: boolean; off: bo
     adopted = stateOn(root),
     full = layoutOn(root);
   if (off && gate) throw refusal("--layout off refuses --gate: the gate guards the docs corpus and hidden notes, which dispatch-only does not run");
-  if (adopted || !off) refuseOldLayout(root);
   const [misplaced] = off ? [] : misplacedPrivate(root);
   if (misplaced !== undefined) throw refusal(`docs/${misplaced}: a private-only name in public docs/: move it under ${PRIVATE_DIR}/, or declare it the project's own documentation in ${ROOTS}`);
   if (fs.existsSync(privateDir) && !fs.statSync(privateDir).isDirectory()) throw refusal(`${PRIVATE_DIR} exists and is not a directory`);

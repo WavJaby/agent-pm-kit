@@ -3,7 +3,6 @@
 import path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { candidates } from "./account-core.ts";
-import { owed, refuseOld } from "./legacy-state.ts";
 import { NAME } from "./paths.ts";
 import { setup as antigravity } from "./platform/antigravity-setup.ts";
 import { configDir } from "./platform/claude.ts";
@@ -12,7 +11,7 @@ import { applyAnswers } from "./own-rules-apply.ts";
 import { scan } from "./own-rules.ts";
 import type { PlatformName } from "./platform/types.ts";
 import { antigravity as recordAntigravity, isTag, language, recordT3 } from "./setup-answers.ts";
-import { Refusal, backupConfig, failWrite, message, readManifest, record, restore, type Json } from "./setup-files.ts";
+import { Refusal, backupConfig, failWrite, message, readManifest, restore, type Json } from "./setup-files.ts";
 import { DEFAULT_SHARE, SHAREABLE, applyLinks, fakeVolume, findDir, linkPlan, restoreLinks } from "./setup-links.ts";
 import { memoryDelete, memoryList, memoryOff, memoryRemove, memoryStatus } from "./setup-memory.ts";
 import { applyPlatform, backupPlatform, dropOld, platformHooks, removePlatform, syncPlatform, type PlatformSetup } from "./setup-platform.ts";
@@ -103,11 +102,6 @@ const split = (s: string): string[] =>
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
-/** Before a write: an old 0.1.x layout on this host stops it. */
-function refuseOldLayout(): void {
-  const why = refuseOld(owed(null, { scope: "global" }), null);
-  if (why) throw new Refusal(why);
-}
 const picked = (choice: string | undefined): "import" | "skip" => {
   if (choice !== "import" && choice !== "skip") throw new UsageError("apply needs --choice import or skip");
   return choice;
@@ -230,11 +224,9 @@ function run(argv: string[]): number {
           emit({ present: false });
           return 0;
         }
-        refuseOldLayout();
         return applying("file", () => applyPlatform(p, choice, names(v.keep), roots));
       }
       case "remove":
-        refuseOldLayout();
         emit(removePlatform(p));
         return 0;
       case "settings":
@@ -264,18 +256,15 @@ function run(argv: string[]): number {
       break;
     case "apply": {
       const choice = picked(v.choice);
-      refuseOldLayout();
       return applying("rules link", () => applyClaude(cfg, choice, names(v.modules), names(v.keep)));
     }
     case "remove":
-      refuseOldLayout();
       emit({ rules_link: unlink(cfg, "rules"), personal_link: unlink(cfg, "personal"), settings: revertSettings(cfg) });
       break;
     case "settings":
       emit(mergeSettings(cfg, split(v.keys ?? ""), split(v.take ?? "")));
       break;
     case "sync":
-      if (record().installed) refuseOldLayout(); // no rule set yet: sync does nothing, silently
       emit(
         syncRules((delivered) => {
           const overrides = syncPlatform(codex, delivered);
@@ -288,7 +277,6 @@ function run(argv: string[]): number {
       if (arg === "apply") {
         const { answers: file, write = false } = v;
         if (!file) throw new UsageError("own-rules apply needs --answers FILE");
-        if (write) refuseOldLayout();
         return applying("file", () => applyAnswers(file, write));
       }
       if (arg !== "scan") throw new UsageError("own-rules needs scan or apply");

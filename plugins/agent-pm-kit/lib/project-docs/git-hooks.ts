@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { DOCS_TABLE, nodeRun } from "../paths.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { exitCode, say } from "./cli.ts";
-import { classify, GATE_BEGIN, GATE_BLOCK, GATE_CHAINED, GATE_END, isOldShim, type GateStatus } from "./gate-block.ts";
+import { classify, GATE_BEGIN, GATE_BLOCK, GATE_END, type GateStatus } from "./gate-block.ts";
 import { gitCheckout, gitRun, Refusal, requireRoot, toHost } from "./project.ts";
 
 const HELP = `usage: git_hooks.mjs [--init | --uninstall | --check]
@@ -46,10 +46,10 @@ async function gitPath(repo: string, ...args: string[]): Promise<string> {
   return path.resolve(repo, toHost(repo, out));
 }
 
-type Hooks = { target: string; chained: string };
+type Hooks = { target: string };
 export async function hooksOf(repo: string): Promise<Hooks> {
   const dir = await gitPath(repo, "--git-path", "hooks"); // resolves core.hooksPath of any config scope, and worktrees
-  return { target: path.join(dir, "pre-commit"), chained: path.join(dir, GATE_CHAINED) };
+  return { target: path.join(dir, "pre-commit") };
 }
 
 /** Is the corpus kept out of git? A committed notes tree is the leak the gate exists for. Probes a file under it: a rule for a subdirectory does not cover it. */
@@ -93,13 +93,10 @@ function insertAt(text: string): number {
   return text.length;
 }
 
-/** The text pre-commit must hold and what changes; writes nothing. folded: the chained hook of the old layout, which ran first; the old shim itself is all ours and goes. */
-function compose(target: string, pre: string | null, folded: string | null): { text: string; notes: string[] } {
-  const shim = pre !== null && isOldShim(pre);
-  if (folded !== null && pre !== null && !shim) throw new Refusal(`${GATE_CHAINED} and pre-commit both hold a hook: merge them by hand, then delete ${GATE_CHAINED}`);
-  const base = folded ?? (shim ? "" : (pre ?? ""));
-  const notes = [...(shim ? [`old shim in ${target} replaced by the block`] : []), ...(folded !== null ? [`${GATE_CHAINED} folded in above the block; it runs first`] : [])];
-  if (BLANK.test(base)) return { text: `#!/bin/sh\n${GATE_BLOCK}`, notes: notes.length ? notes : [`created ${target}`] };
+/** The text pre-commit must hold and what changes; writes nothing. */
+function compose(target: string, pre: string | null): { text: string; notes: string[] } {
+  const base = pre ?? "";
+  if (BLANK.test(base)) return { text: `#!/bin/sh\n${GATE_BLOCK}`, notes: [`created ${target}`] };
   const first = base.split("\n", 1)[0]!;
   if (first.startsWith("#!") && !SHELL.test(first)) {
     throw new Refusal(`${target} is not a shell script (${first}), so the gate cannot be added to it: have that tool run \`${RUNS}\` itself, or leave the gate out of this repository`);
@@ -107,48 +104,40 @@ function compose(target: string, pre: string | null, folded: string | null): { t
   const found = span(base);
   if (!found) {
     const at = insertAt(base);
-    return { text: `${base.slice(0, at)}\n${GATE_BLOCK}${base.slice(at)}`, notes: [...notes, `block added to ${target}${at < base.length ? " above its trailing exit" : ""}`] };
+    return { text: `${base.slice(0, at)}\n${GATE_BLOCK}${base.slice(at)}`, notes: [`block added to ${target}${at < base.length ? " above its trailing exit" : ""}`] };
   }
   const text = base.slice(0, found[0]) + GATE_BLOCK + base.slice(found[1]);
-  return { text, notes: [...notes, `${target}: block ${text === base ? "already current" : "rewritten"}`] };
+  return { text, notes: [`${target}: block ${text === base ? "already current" : "rewritten"}`] };
 }
 
 /** What install would change; throws its refusal. */
-export const planned = ({ target, chained }: Hooks): string[] => compose(target, read(target), read(chained)).notes;
+export const planned = ({ target }: Hooks): string[] => compose(target, read(target)).notes;
 
 /** Adds or updates the gate -> what changed. A failed write or check is undone. */
-export function install({ target, chained }: Hooks): string[] {
-  const pre = read(target),
-    folded = read(chained);
-  const { text, notes } = compose(target, pre, folded);
-  if (text === pre && folded === null) return notes;
+export function install({ target }: Hooks): string[] {
+  const pre = read(target);
+  const { text, notes } = compose(target, pre);
+  if (text === pre) return notes;
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     write(target, text);
     fs.chmodSync(target, fs.statSync(target).mode | 0o111); // POSIX git skips a hook without the execute bit
-    if (folded !== null) fs.rmSync(chained);
-    const status = classify(read(target), fs.existsSync(chained));
+    const status = classify(read(target));
     if (status !== "ok") throw new Refusal(`verify failed: ${target} reads back as ${status}`);
   } catch (e) {
     if (pre === null) fs.rmSync(target, { force: true });
     else write(target, pre);
-    if (folded !== null) write(chained, folded);
     throw e;
   }
   return [...notes, `installed ${target} -> ${RUNS}`];
 }
 
 /** Removes the block and nothing else -> what changed. */
-function remove({ target, chained }: Hooks): string {
+function remove({ target }: Hooks): string {
   const text = read(target);
   if (text === null) return `no pre-commit in ${path.dirname(target)}: nothing to remove`;
-  if (fs.existsSync(chained)) throw new Refusal(`${GATE_CHAINED} is left over from the old layout: run --init first (it folds that hook into pre-commit), then --uninstall`);
   const found = span(text);
-  if (!found) {
-    if (!isOldShim(text)) throw new Refusal(`${target} has no project-docs block: not installed by this tool, nothing removed`);
-    fs.rmSync(target);
-    return `removed ${target} (old whole-file shim)`;
-  }
+  if (!found) throw new Refusal(`${target} has no project-docs block: not installed by this tool, nothing removed`);
   const head = text.slice(0, found[0]),
     tail = text.slice(found[1]),
     bare = head.replace(/\n$/, "");
@@ -163,14 +152,14 @@ function remove({ target, chained }: Hooks): string {
   return `removed the project-docs block from ${target}`;
 }
 
-async function state(repo: string, { target, chained }: Hooks): Promise<{ status: GateStatus | "leaky"; detail: string }> {
-  const status = classify(read(target), fs.existsSync(chained));
+async function state(repo: string, { target }: Hooks): Promise<{ status: GateStatus | "leaky"; detail: string }> {
+  const status = classify(read(target));
   if (status === "ok" && !(await corpusIgnored(repo))) return { status: "leaky", detail: `the gate is installed but ${CORPUS}/ is not gitignored` };
   const detail = {
     ok: `${target} -> ${RUNS}`,
     missing: `no pre-commit in ${path.dirname(target)}`,
     foreign: `${target} has no project-docs block (--init adds one)`,
-    stale: `${target} holds an older gate (old shim, other block text or leftover ${GATE_CHAINED}); re-run --init`,
+    stale: `${target} holds an older gate (other block text); re-run --init`,
   }[status];
   return { status, detail };
 }

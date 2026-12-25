@@ -7,7 +7,7 @@ import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 import { dumps } from "../config-tool.ts";
 import { isDict } from "../config.ts";
-import { NAME, codexHomes, stateNotesDir, stateRoot } from "../paths.ts";
+import { NAME, codexHomes, stateRoot } from "../paths.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { OVR_HEAD, codexInputsSha } from "../rules.ts";
 import { canon, isFile, readBytes, readText, writeIfChanged, writeSet, type Json } from "../setup-files.ts";
@@ -131,9 +131,8 @@ const TABLE = "sandbox_workspace_write",
   KEY = "writable_roots";
 const GRANTS = "codex-store-root"; // platforms.<key>: {config file: {created_key, added: [names]}}; no "added" = ["personal"], the only root there once was
 const ROOTS: Readonly<Record<string, () => string>> = { personal: personalStore };
-const RETIRED: Readonly<Record<string, () => string>> = { "state-notes": stateNotesDir }; // granted by an earlier setup: taken back at the next chance
 const ROOT_NAMES: readonly string[] = Object.keys(ROOTS);
-const dirOf = (name: string): string => (ROOTS[name] ?? RETIRED[name])!().replaceAll(path.sep, "/");
+const dirOf = (name: string): string => ROOTS[name]!().replaceAll(path.sep, "/");
 type Grant = { created_key: boolean; added?: string[] };
 
 /** Per name of ROOT_NAMES: true adds the dir to every home's list, false takes out what setup added, absent leaves it. The person's own entries stay; a list it cannot edit is a conflict. */
@@ -149,7 +148,7 @@ function writableRoots(want: Readonly<Record<string, boolean>>): { written: stri
         had = mine ? (mine.added ?? ["personal"]) : [];
       const listed = (roots ?? []).map(canon),
         add = ROOT_NAMES.filter((n) => want[n] === true && !listed.includes(canon(dirOf(n))));
-      const drop = [...ROOT_NAMES.filter((n) => want[n] === false), ...Object.keys(RETIRED)].filter((n) => had.includes(n));
+      const drop = ROOT_NAMES.filter((n) => want[n] === false && had.includes(n));
       if (!add.length && !drop.length) continue;
       if (roots === null) {
         out.conflicts.push({ path: file, detail: `[${TABLE}] ${KEY} is not a one-line list: ${[...add.map((n) => `add ${dirOf(n)}`), ...drop.map((n) => `remove ${dirOf(n)}`)].join(", ")} by hand` });

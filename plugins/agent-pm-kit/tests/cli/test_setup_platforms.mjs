@@ -109,14 +109,6 @@ cases("Antigravity", {
     assert.equal(h.bytes(file), "# Mine\n");
     await agy(h);
   },
-  "an older setup's T3 record: a write that would drop it refuses": async (h) => {
-    h.mkdir(".gemini");
-    h.write(`${STATE}/setup.json`, { platforms: { antigravity: { t3: { "rules.json": { created: true } } } } });
-    const before = h.tree();
-    assert.match(await run(h, "antigravity", "remove", [], { rc: 1 }), /0\.1\.36_t3_rules_entry/);
-    assert.match(await agy(h, "skip", [], { rc: 1 }), /0\.1\.36_t3_rules_entry/);
-    assert.deepEqual(h.tree(), before);
-  },
   "the user's own shared file: in the override and an import file; gone -> its import file goes": async (h) => {
     for (const d of [".claude", ".gemini", ".codex"]) h.mkdir(d);
     await h.run(["apply", "--choice", "import"]);
@@ -573,26 +565,6 @@ cases("personal store", {
     assert.deepEqual((await codex(h, "import", YES)).writable_roots.written, []);
     assert.deepEqual((await run(h, "codex", "remove")).writable_roots, wrote);
     assert.deepEqual([h.bytes(CONFIG), exists(h.p(STORE))], [ORIG, true]);
-  },
-  "Codex writable root: a recorded retired root goes at the next apply, alone or beside the store": async (h) => {
-    const file = h.write(CONFIG, ORIG),
-      { me, notes } = dirsOf(h),
-      wrote = { written: [file], conflicts: [] };
-    await codex(h, "import", YES);
-    const grant = (...added) =>
-      recorded(h, (r) => {
-        r[normal(file)] = { created_key: true, added };
-      });
-    grant("personal", "state-notes");
-    h.write(CONFIG, roots(me, notes));
-    assert.deepEqual((await codex(h)).writable_roots, wrote);
-    assert.equal(h.bytes(CONFIG), roots(me));
-    assert.deepEqual(h.record().platforms["codex-store-root"][normal(file)].added, ["personal"]);
-    grant("state-notes");
-    h.write(CONFIG, roots(notes));
-    assert.deepEqual((await codex(h)).writable_roots, wrote);
-    assert.equal(h.bytes(CONFIG), ORIG);
-    assert.ok(!("codex-store-root" in h.record().platforms));
   },
   "Codex writable root: the user's own roots stay through yes and no": async (h) => {
     const { me, notes } = dirsOf(h),

@@ -5,7 +5,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { owed, refuseOld } from "./legacy-state.ts";
 import { setup as codex } from "./platform/codex-setup.ts";
 import { Refusal, byText, isFile, message, present, readText, withRecordLock, writeIfChanged, type Json } from "./setup-files.ts";
 import { syncPlatform } from "./setup-platform.ts";
@@ -175,12 +174,6 @@ function importEntry(src: string, type: string, slugArg: string | undefined): Re
 
 // ---- command line
 
-/** Before a write: sync regenerates the Codex override from <state>/rules, which an old 0.1.x layout holds in another shape. */
-function refuseOldLayout(): void {
-  const why = refuseOld(owed(null, { scope: "global" }), null);
-  if (why) throw new Refusal(why);
-}
-
 function check(): Report {
   const { rows, problems } = load();
   return { ok: !problems.length, out: { entries: rows.length, problems } };
@@ -205,7 +198,6 @@ function run(argv: string[]): number {
   if (cmd === "import") {
     if (file === undefined || more.length) throw new UsageError("import takes one FILE");
     if (!v.type || !TYPES.includes(v.type)) throw new UsageError(`import needs --type ${TYPES.join(" | ")}`);
-    refuseOldLayout();
     done = importEntry(file, v.type, v.slug);
   } else {
     if (file !== undefined || v.type !== undefined || v.slug !== undefined) throw new UsageError(`${cmd} takes no arguments`);
@@ -217,7 +209,6 @@ function run(argv: string[]): number {
         done = { ok: true, out: bound(load().rows) };
         break;
       case "sync":
-        refuseOldLayout();
         done = sync();
         break;
       default:

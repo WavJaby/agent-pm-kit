@@ -151,7 +151,7 @@ const ENTRIES = new Set(
     const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]);
     // one file per handler: sessions that loaded a hooks.json naming them still start them
     const single = Object.keys(HANDLERS).map((n) => `${n.startsWith("notes-") ? "skills/project-docs/hooks" : "hooks"}/${n}.mjs`);
-    return [...fromHooks, ...launch, ...single, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
+    return [...fromHooks, ...launch, ...single, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "tools/worktree_set.mjs", "tools/project_rules.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
   })(),
 );
 

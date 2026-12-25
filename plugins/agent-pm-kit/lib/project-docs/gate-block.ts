@@ -13,16 +13,11 @@ pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commi
 node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
 # <<< project-docs pre-commit <<<
 `;
-export const GATE_CHAINED = "pre-commit.project-docs-chained"; // 0.1.17's renamed foreign hook; --init folds it back into pre-commit
-
-/** The whole-file shim of 0.1.17 and older. Its marker counts on the first three lines only: a foreign hook that quotes it further down is not ours. */
-export const isOldShim = (text: string): boolean => text.split("\n", 3).some((l) => l.startsWith("# project-docs:pre-commit-shim"));
-
 export type GateStatus = "ok" | "missing" | "foreign" | "stale";
 
-/** text: pre-commit, null = no file; chained: a GATE_CHAINED file lies beside it. */
-export function classify(text: string | null, chained: boolean): GateStatus {
-  if (text === null) return chained ? "stale" : "missing";
-  if (text.includes(GATE_BLOCK)) return chained ? "stale" : "ok";
-  return text.includes(GATE_BEGIN) || isOldShim(text) || chained ? "stale" : "foreign";
+/** text: pre-commit, null = no file. */
+export function classify(text: string | null): GateStatus {
+  if (text === null) return "missing";
+  if (text.includes(GATE_BLOCK)) return "ok";
+  return text.includes(GATE_BEGIN) ? "stale" : "foreign";
 }

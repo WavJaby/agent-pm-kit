@@ -4,7 +4,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isoSeconds } from "../iso-time.ts";
-import { owed as oldLayouts, projectOf as layoutProject, refuseOld } from "../legacy-state.ts";
 import { DOCS_TABLE, docsPaths, migrationMode, MIGRATION_LINE, optInAt, stateOn } from "../paths.ts";
 import { ownSession } from "../platform/index.ts";
 import type { ManagerMessage } from "../platform/types.ts";
@@ -426,13 +425,6 @@ async function finishMigration(g: Graph): Promise<string[]> {
   return [`migration ${INCREMENTAL} done: no legacy doc left and no module open; removed the \`migration:\` line from ${OPT_IN}`];
 }
 
-/** Refuses a write while the project holds a layout this version cannot read. */
-export function refuseOldLayout(root: string): void {
-  const project = layoutProject(root),
-    old = refuseOld(oldLayouts(project, { scope: "project" }), project).trim();
-  if (old) throw refusal(old);
-}
-
 /** The rows and doc lines of a judged plan, written under the lock -> the output lines and the nodes they touch. rows read under the lock win over what was judged. */
 function write(plan: Plan, g: Graph, now: Date): { out: string[]; touched: Set<string>; decided: Set<string> } {
   const { ledger } = docsPaths(g.root),
@@ -560,7 +552,6 @@ function write(plan: Plan, g: Graph, now: Date): { out: string[]; touched: Set<s
 /** `rec`: input judged, written, and what the turn still owes -> the output lines. */
 export async function record(root: string, input: unknown, now = new Date()): Promise<string[]> {
   if (!stateOn(root)) throw refusal(`project not opted in: no docs/${DOCS_TABLE.OPT_IN}; run \`${TOOL} init\` (after the manager's yes)`);
-  refuseOldLayout(root);
   const before = build(root),
     plan = await validate(input, before, readLedger(docsPaths(root).ledger)),
     { out, touched, decided } = write(plan, before, now);

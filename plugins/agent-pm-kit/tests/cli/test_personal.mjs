@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { withHome } from "../harness.mjs";
+import { PLUGIN, withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
 const HEAD =
@@ -116,8 +116,10 @@ test("bound: an index of 12,000 UTF-8 bytes passes, one byte more is refused; th
 
 test("sync: regenerates the Codex override setup wrote, with the index at its end; a foreign override and AGENTS.md stay", () =>
   withStore(({ home, entry, run, write, indexFile }) => {
+    const offered = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8")));
+    for (const f of fs.readdirSync(path.join(PLUGIN, "rules", "shared"))) write(`.agent-pm-kit/rules/shared/${f}`, "");
     write(".agent-pm-kit/rules/shared/git.md", "# Git\n\n- rule\n");
-    write(".agent-pm-kit/setup.json", { platforms: { codex: { choice: "import", rules: ["shared/git"] } } });
+    write(".agent-pm-kit/setup.json", { modules: [], offered, platforms: { codex: { choice: "import", rules: ["shared/git"] } } });
     for (const [dir, head] of [
       [".codex", OVERRIDE_HEAD],
       [".codex-b", "# my own override"],
@@ -145,8 +147,10 @@ for (const [what, spoil] of [
   test(`refused sync (${what}): index, Codex override, setup.json and git history stay byte for byte`, () =>
     withStore((h) => {
       const { home, store, entry, run, write, index, exec } = h,
-        read = (rel) => fs.readFileSync(path.join(home, rel), "utf8");
-      write(".agent-pm-kit/setup.json", { platforms: { codex: { choice: "import", rules: [] } } });
+        read = (rel) => fs.readFileSync(path.join(home, rel), "utf8"),
+        offered = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8")));
+      for (const f of fs.readdirSync(path.join(PLUGIN, "rules", "shared"))) write(`.agent-pm-kit/rules/shared/${f}`, "");
+      write(".agent-pm-kit/setup.json", { modules: [], offered, platforms: { codex: { choice: "import", rules: [] } } });
       write(".codex/config.toml", "");
       write(".codex/AGENTS.md", "my agents\n");
       write(".codex/AGENTS.override.md", `${OVERRIDE_HEAD}\nold\n`);

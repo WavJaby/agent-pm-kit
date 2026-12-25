@@ -3,8 +3,7 @@
 // Also: one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.mjs sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex override is stale.
 // Own rules: one nudge per set of sections in the person's own instruction files that setup.json own_rules holds no answer for (ownRulesNudge).
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
-// Old layouts (lib/legacy-state.ts): checked once per start. One on this host -> no sync and no setup nudge (setup refuses to write over it); a PM start shows the refusal text at every start until it is converted, no decline.
-// Notices: each is built under its own guard and marked as delivered only after it was emitted (the old-layout notice has no mark: owed until converted); one that throws costs that one only, and it comes back next start.
+// Notices: each is built under its own guard and marked as delivered only after it was emitted; one that throws costs that one only, and it comes back next start.
 // Personal store (lib/personal.ts): a PM session start runs `personal.mjs sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.ts): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root = PLUGIN_ROOT, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
@@ -14,8 +13,6 @@ import path from "node:path";
 import { actionSince } from "./changelog.ts";
 import { startDetached } from "./detach-core.ts";
 import { hookError } from "./hook-errors.ts";
-import { owed, projectOf, refuseOld } from "./legacy-state.ts";
-import type { Owed } from "./legacy-state.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { memoryNotice } from "./memory.ts";
 import { ownSections } from "./own-rules.ts";
@@ -159,12 +156,6 @@ function updateNotice(state: string, root: string): Notice | null {
   return { text, mark: () => sync(mark, Buffer.from(installed + "\n", "utf8")) };
 }
 
-/** The refusal text for the old layouts found, with the PM's part: ask first, the command writes to this host and the project. */
-function oldLayoutNotice(list: readonly Owed[], project: string | null): Notice | null {
-  const text = refuseOld(list, project);
-  return text ? { text: `${text}\nAsk the Manager in this turn's closing message whether to run it, naming what it converts; run it only after a yes. Until then setup and ledger writes for these layouts refuse.` } : null;
-}
-
 /** Memory notice for cwd's project when its docs layout is on (layoutOn; dispatch-only has no fact home in docs/.agent), else null. */
 function memory(state: string, cwd: string | null, root: string): Notice | null {
   const project = cwd ? projectRoot(path.resolve(cwd)) : null;
@@ -214,15 +205,12 @@ export function main(call: HookCall): HookResult {
     if (p?.event !== "SessionStart") return "";
     const { cwd } = p;
     const pm = replyIsRead(call.platform) && role(p) === PM;
-    const project = pm ? guarded(() => projectOf(cwd)) : null; // a worker is told nothing: the host's layouts decide its sync
-    const old = guarded(() => owed(project, { state })) ?? []; // a failed check logs; setup.mjs and personal.mjs run their own
-    const hostOld = old.some((o) => o.scope === "global");
-    if (!hostOld) guarded(() => syncRules(state, root));
+    guarded(() => syncRules(state, root));
     if (pm) {
-      const setupNudges = hostOld ? [] : [() => nudge(state, root), () => platformNudge(state, root), () => ownRulesNudge(state)];
-      const notices = [() => updateNotice(state, root), () => oldLayoutNotice(old, project), () => memory(state, cwd, root), ...setupNudges, () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
+      const setupNudges = [() => nudge(state, root), () => platformNudge(state, root), () => ownRulesNudge(state)];
+      const notices = [() => updateNotice(state, root), () => memory(state, cwd, root), ...setupNudges, () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
-      if (!hostOld) guarded(() => syncIfStale(state, root)); // detached; a stale index loads one session late at most
+      guarded(() => syncIfStale(state, root)); // detached; a stale index loads one session late at most
       return {
         out: texts.length ? contextOutput(p, texts.join("\n\n")) : "",
         delivered: () => {

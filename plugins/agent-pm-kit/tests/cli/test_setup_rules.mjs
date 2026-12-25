@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../../lib/paths.ts";
 import { PLUGIN_VERSION } from "../harness.mjs";
-import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, omitKeys, readRule, RULES, rulesSha, samePlace, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
+import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, readRule, RULES, rulesSha, samePlace, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
 
 const IMPORT = ["apply", "--choice", "import"],
   SKIP = ["apply", "--choice", "skip"];
@@ -134,13 +134,6 @@ cases("one Claude home", {
     const { reverted, kept } = (await h.run(["remove"])).settings;
     assert.deepEqual([h.json(file), kept], [{ attribution: { commit: "mine", pr: "" } }, ["attribution"]]);
     assert.ok(reverted.length);
-  },
-  "an old import block: apply refuses naming the owed migration, compare still reads, nothing written": async (h) => {
-    h.write(".claude/CLAUDE.md", `# Mine\n\n<!-- ${NAME}:begin -->\n@~/.${NAME}/rules/roles.md\n<!-- ${NAME}:end -->\n`);
-    const before = h.tree(".claude");
-    assert.match(await h.run(IMPORT, { rc: 1 }), /0\.1\.19_rules_dir/);
-    await h.run(["compare"]);
-    assert.deepEqual(h.tree(".claude"), before);
   },
   "the whole record of a skip": async (h) => {
     h.mkdir(".claude");
@@ -304,25 +297,6 @@ cases("rule modules", {
     await h.run([...on("antigravity", IMPORT), ...fake]);
     assert.deepEqual(h.names(AGY_RULES), agyNames([...CORE_SHARED, "personal"]));
   },
-  ...Object.fromEntries(
-    [
-      ["a per-rule merge", (r) => ({ ...r, choice: "merge", rules: ["git"] })],
-      ["a choice without a module set", (r) => omitKeys(r, (k) => k === "modules")],
-    ].map(([name, old]) => [
-      `an old record (${name}): every write refuses, compare reads, nothing written`,
-      async (h) => {
-        const fake = fixtureModules(h, ...TWO);
-        for (const d of [".claude", ".gemini", ".codex"]) h.mkdir(d);
-        await h.run([...SKIP, "--modules", "", ...fake]);
-        h.write(`${STATE}/setup.json`, old(h.record()));
-        const before = h.tree();
-        for (const args of [IMPORT, on("antigravity", IMPORT), ["sync"], ["remove"]]) assert.match(await h.run([...args, ...fake], { rc: 1 }), /0\.1\.19_rules_modules/, args.join(" "));
-        await h.run(["compare", ...fake]);
-        await h.run(["compare", "--platform", "codex", ...fake]);
-        assert.deepEqual(h.tree(), before);
-      },
-    ]),
-  ),
   ...Object.fromEntries(Object.entries(BROKEN).map(([name, args]) => [`a broken manifest, ${name}: refused, nothing written`, brokenManifest(...args)])),
 });
 
@@ -451,14 +425,6 @@ cases("kept and foreign files", {
     assert.ok(exists(h.p(SHARED, `${last}.md`)));
     await h.run([...IMPORT, "--modules", FRESH.slice(0, -1).join(",")]);
     assert.deepEqual([exists(h.p(SHARED, `${last}.md`)), exists(mine)], [false, true]);
-  },
-  "installed names without an audience: apply and sync refuse, compare reads, nothing written": async (h) => {
-    await everywhere(h);
-    h.write(`${STATE}/setup.json`, { ...h.record(), installed: ["git", "worker"] });
-    const before = h.tree();
-    for (const args of [IMPORT, ["sync"]]) assert.match(await h.run(args, { rc: 1 }), /0\.1\.25_rules_split/);
-    await h.run(["compare"]);
-    assert.deepEqual(h.tree(), before);
   },
   "the user's file under a kit name: every apply refuses naming it, --keep takes it": async (h) => {
     await everywhere(h);

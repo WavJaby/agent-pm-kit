@@ -27,7 +27,7 @@ import { ACTIVE_SECS, PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, nodeRun, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 import type { CheckName } from "../../../lib/project-docs/drift.ts";
-import { classify, GATE_CHAINED, type GateStatus } from "../../../lib/project-docs/gate-block.ts";
+import { classify, type GateStatus } from "../../../lib/project-docs/gate-block.ts";
 import { platformTools, callEvent, renderHookOutput } from "../../../lib/platform/index.ts";
 import type { HookCall } from "../../../lib/platform/types.ts";
 import { PLATFORM_NAMES, type HookEvent, type PlatformName } from "../../../lib/platform/types.ts";
@@ -123,7 +123,7 @@ function gateStatus(root: string): GateStatus | null {
   } catch {
     /* no hook */
   }
-  return classify(text, existsSync(join(dir, GATE_CHAINED)));
+  return classify(text);
 }
 
 function gateCheck(root: string): Outcome | undefined {

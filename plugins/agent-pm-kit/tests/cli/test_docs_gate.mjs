@@ -11,14 +11,6 @@ const BEGIN = "# >>> project-docs pre-commit >>>";
 const END = "# <<< project-docs pre-commit <<<";
 const LAUNCH = 'node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?';
 const HOOK = "proj/.git/hooks/pre-commit";
-const CHAINED = `${HOOK}.project-docs-chained`;
-// The whole-file shim of 0.1.17 and older, byte for byte.
-const OLD_SHIM = `#!/bin/sh
-# project-docs:pre-commit-shim -- installed by \`git_hooks.py --init\`; do not edit. \`git commit --no-verify\` skips the gate for one commit.
-c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "$@" || exit $?; fi
-[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: $HOME/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or delete .git/hooks/pre-commit' >&2; exit 1; }
-exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
-`;
 // The block up to 0.1.x and early 0.2, byte for byte: installed gates hold it until the next --init.
 const OLD_BLOCK = `${BEGIN}
 # do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
@@ -148,42 +140,6 @@ cases("docs gate", {
     putHook(r, PYTHON);
     refused(await run("git_hooks", "proj", "--init"), /refusing/);
     assert.equal(read(HOOK), PYTHON);
-  },
-
-  "the 0.1.17 shim: --check reports it stale and writes nothing, --init converts it": async (r) => {
-    const { repo, read, run, ok, bootstrap } = r;
-    await repo("proj", { "a.txt": "x\n" });
-    await bootstrap();
-    putHook(r, OLD_SHIM);
-    const check = await run("git_hooks", "proj", "--check");
-    assert.equal(check.rc, 1, check.all);
-    assert.match(check.out, /gate: stale/);
-    assert.equal(read(HOOK), OLD_SHIM);
-    await ok("git_hooks", "proj", "--init");
-    const text = read(HOOK);
-    assert.ok(text.startsWith(`#!/bin/sh\n${BEGIN}\n`) && !text.includes("pre-commit-shim") && !text.includes("exec"), text);
-    await ok("git_hooks", "proj", "--check");
-    lands(await commit(r));
-  },
-
-  "the 0.1.17 chained layout: the renamed hook is folded in above the block; a non-shell one is refused, both files stay": async (r) => {
-    const { repo, read, exists, run, ok, bootstrap } = r;
-    await repo("proj", { ".gitignore": "foreign.log\n" });
-    await bootstrap();
-    putHook(r, OLD_SHIM);
-    putHook(r, PYTHON, CHAINED);
-    const bad = await run("git_hooks", "proj", "--init");
-    assert.equal(bad.rc, 1, bad.all);
-    assert.match(bad.out, /not a shell script/);
-    assert.deepEqual([read(HOOK), read(CHAINED)], [OLD_SHIM, PYTHON]);
-    putHook(r, FOREIGN, CHAINED);
-    await ok("git_hooks", "proj", "--init");
-    const text = read(HOOK);
-    assert.ok(!exists(CHAINED) && text.includes("echo ran") && text.indexOf("echo ran") < text.indexOf(BEGIN), text);
-    refused(await commit(r, { rc: 3 }));
-    lands(await commit(r));
-    await ok("git_hooks", "proj", "--uninstall");
-    assert.equal(read(HOOK), FOREIGN);
   },
 
   "the block of an earlier version: it still refuses and passes commits, reads stale, and --init swaps it with the text around it untouched": async (r) => {

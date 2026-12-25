@@ -11,7 +11,6 @@ import {
   KG_NOTE,
   classifyConfigLinks,
   classifyHarnesses,
-  classifyMigrations,
   classifyPersonalStore,
   classifyReplyLanguage,
   classifyRoutingOffer,
@@ -298,13 +297,12 @@ test("doctor file-report: empty PATH emits a redacted GitHub URL", () =>
   }));
 
 const FAKE_CTX = { root: "/fake/plugin", state: "/fake/state", cfg: "/fake/cfg", cwd: "/fake/proj" };
-test("registry order: migrations follows hook-errors, the other checks follow in table order", () => {
+test("registry order: checks follow in table order", () => {
   const nonSelftest = CHECKS.filter((item) => item.group !== "selftests").map((item) => item.id);
   assert.deepEqual(nonSelftest, [
     "prereq",
     "plugin-validate",
     "hook-errors",
-    "migrations",
     "worktree-sets",
     "rules-claude",
     "rules-codex",
@@ -371,33 +369,6 @@ test("worktree-sets reports unlocked outers, unlanded members, stale rules, and 
     assert.match(row.detail.hookLogs[0], /error:index$/);
     assert.deepEqual(inspect(["--since", "2026-12-18"]).detail.hookLogs, []);
     assert.doesNotMatch(fs.readFileSync(path.join(wt, ".claude", "CLAUDE.md"), "utf8"), /new\.md/);
-  }));
-
-test("classifyMigrations: silent without an old layout, else a warning whose fix carries the refusal text", () => {
-  assert.deepEqual(classifyMigrations([], ""), { status: "pass", reason: "no old 0.1.x layout", detail: { owed: [] } });
-  const warn = classifyMigrations(
-    [
-      { id: "0.1.25_rules_split", scope: "global", what: "x" },
-      { id: "0.1.30_private_repos", scope: "project", what: "y" },
-    ],
-    "REFUSAL TEXT",
-  );
-  assert.equal(warn.status, "warn");
-  assert.equal(warn.reason, "old 0.1.x layout: 0.1.25_rules_split, 0.1.30_private_repos");
-  assert.deepEqual(warn.detail, { owed: ["0.1.25_rules_split", "0.1.30_private_repos"] });
-  assert.equal(warn.fix.kind, "offer");
-  assert.ok(warn.fix.action.startsWith("On the user's yes") && warn.fix.action.endsWith("REFUSAL TEXT"), warn.fix.action);
-});
-
-test("doctor CLI: migrations warns on a flat rules install and passes in a fresh home", () =>
-  withHome(({ home, run, write }) => {
-    const row = () => JSON.parse(run(ENTRY, ["--check", "migrations"], { cwd: home }).out).checks[0];
-    assert.equal(row().status, "pass");
-    write(".agent-pm-kit/setup.json", JSON.stringify({ choice: "import", modules: [], installed: ["git"] }));
-    const old = row();
-    assert.equal(old.status, "warn", JSON.stringify(old));
-    assert.deepEqual(old.detail, { owed: ["0.1.25_rules_split"] });
-    assert.match(old.fix.action, /git clone --quiet --depth 1 --branch 0\.1\.x/);
   }));
 
 test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, unparseable", () => {
@@ -919,11 +890,10 @@ test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
 
 test("doctor CLI: setup checks under empty fixture home (real tools)", () =>
   withHome(({ run }) => {
-    const ids = ["migrations", "rules-claude", "rules-codex", "rules-antigravity", "hooks-antigravity", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
+    const ids = ["rules-claude", "rules-codex", "rules-antigravity", "hooks-antigravity", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
     const result = run(ENTRY, ["--check", ids.join(",")]);
     assert.equal(result.rc, 0, result.err);
     const byId = new Map(JSON.parse(result.out).checks.map((row) => [row.id, row]));
-    assert.equal(byId.get("migrations").status, "pass");
     assert.equal(byId.get("rules-claude").status, "warn");
     assert.equal(byId.get("rules-claude").reason, "setup not run");
     assert.equal(byId.get("rules-codex").status, "not tested");
@@ -1159,7 +1129,7 @@ test("doctor CLI: --help lists --symptom and --since; --symptom validation and s
     const result = JSON.parse(quota.out);
     assert.deepEqual(
       result.checks.map((row) => row.id),
-      ["prereq", "plugin-validate", "hook-errors", "migrations", "scheduled-jobs", "poll-hooks", "sampler-rows"],
+      ["prereq", "plugin-validate", "hook-errors", "scheduled-jobs", "poll-hooks", "sampler-rows"],
     );
     assert.equal(result.checks.find((row) => row.id === "poll-hooks").status, "not tested");
     const md = fs.readFileSync(report, "utf8");
