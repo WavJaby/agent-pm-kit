@@ -45,6 +45,7 @@ function overrideText(home: string, delivered: readonly string[]): string {
 }
 /** The skill links go first: they are put back when an override fails. sync also reaches a recorded home this session does not see (CODEX_HOME unset), and only overrides that are ours. */
 function deliver(delivered: readonly string[], rec: Json | null): { written: string[]; entry: Json; report: Json } {
+  if (rec !== null && delivered.some((r) => !isFile(installedPath(`shared/${r}`)))) return { written: [], entry: {}, report: {} };
   const homes = rec ? [...new Map([...Object.keys(rec.homes ?? {}), ...codexHomes()].map((h) => [canon(h), h])).values()].filter((h) => headStatus(overrideFile(h), OVR_HEAD) === "ours") : codexHomes();
   const inputs = homes.map((h) => [canon(h), { inputs_sha: codexInputsSha(stateRoot(), h) }]); // before the reads: an edit in between leaves it stale, never wrongly fresh
   const { links, skills, undo } = linkSkills(PLUGIN_ROOT, rec ?? platformRecord("codex"), rec === null);

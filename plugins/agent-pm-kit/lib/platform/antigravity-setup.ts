@@ -59,7 +59,7 @@ function check(mods: readonly string[], keep: readonly string[]): { conflicts: J
   };
 }
 function deliver(delivered: readonly string[]): { written: string[]; entry: Json } {
-  if (!isDir(root())) return { written: [], entry: {} };
+  if (!isDir(root()) || delivered.some((r) => !isFile(installedPath(`shared/${r}`)))) return { written: [], entry: {} };
   const files = ruleFiles(delivered).filter((f) => f.status !== "conflict"),
     written = writeSet(files.map((f) => [f.path, f.want] as const));
   return { written, entry: { dir: root(), files: Object.fromEntries(files.flatMap((f) => (f.want === null ? [] : [[path.basename(f.path), sha(f.want)]]))) } };

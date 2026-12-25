@@ -545,6 +545,38 @@ cases("sync", {
     assert.ok(!exists(agy));
     assert.doesNotMatch(h.bytes(OVERRIDE), /my own shared line/);
   },
+  "write preconditions: copyRules keeps non-audience installed entries; syncRules and platform deliver skip without recording": async (h) => {
+    await everywhere(h);
+    await h.run(on("codex", IMPORT));
+    await h.run(on("antigravity", IMPORT));
+    const other = h.write(`${STATE}/rules/other/flat-old.md`, "# Flat\n");
+    h.write(`${STATE}/setup.json`, { ...h.record(), installed: [...h.record().installed, "other/flat-old"] });
+    const beforeSync = h.tree();
+    assert.deepEqual(await h.run(["sync"]), { written: [], codex: [], recorded: false });
+    assert.deepEqual(h.tree(), beforeSync);
+    await h.run(IMPORT);
+    assert.equal(h.bytes(other), "# Flat\n");
+    assert.ok(!h.record().installed.includes("other/flat-old"));
+
+    await h.run([...IMPORT, "--keep", "shared/git"]);
+    const ovrBefore = h.bytes(OVERRIDE),
+      agyFile = h.p(AGY_RULES, `${NAME}-git.md`),
+      agyBefore = h.bytes(agyFile),
+      gitPath = h.p(GIT),
+      gitBytes = fs.readFileSync(gitPath),
+      recBefore = h.record();
+    fs.rmSync(gitPath);
+    fs.rmSync(agyFile);
+    h.write(OVERRIDE, `${ovrBefore}<!-- stale -->\n`);
+    const staleOvr = h.bytes(OVERRIDE);
+    assert.deepEqual(await h.run(["sync"]), { written: [], codex: [], recorded: true });
+    assert.deepEqual([exists(agyFile), h.bytes(OVERRIDE)], [false, staleOvr]);
+    assert.deepEqual(h.record().platforms, recBefore.platforms);
+
+    fs.writeFileSync(gitPath, gitBytes);
+    await h.run(["sync"]);
+    assert.deepEqual([h.bytes(agyFile), h.bytes(OVERRIDE)], [agyBefore, ovrBefore]);
+  },
 });
 
 // ---- own-rules scan

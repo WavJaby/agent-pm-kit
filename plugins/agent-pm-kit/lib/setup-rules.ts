@@ -123,6 +123,8 @@ const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 /** The file at a kit rule's name is the person's: setup never installed it, it is not kept, and its bytes are not the shipped ones. */
 const isTheirs = (rule: string, installed: readonly string[], keep: readonly string[]): boolean => !keep.includes(rule) && !installed.includes(rule) && isFile(installedPath(rule)) && !readBytes(installedPath(rule))!.equals(readBytes(sourceFile(rule)) ?? Buffer.alloc(0));
 
+const VALID_INSTALLED = /^(?:shared|pm|worker)\/[^/]+$/;
+
 /** Installs core + mods into <state>/rules and records them. Removes only what an earlier setup installed and the set no longer holds; a kept file that exists stays.
  *  The person's file under a wanted name -> Refusal before any write. Files and record under one lock: a session start's sync rewrites the same copies. */
 export function copyRules(mods: readonly string[], keep: readonly string[]): void {
@@ -132,7 +134,7 @@ export function copyRules(mods: readonly string[], keep: readonly string[]): voi
       theirs = want.filter((r) => isTheirs(r, prev, keep));
     if (theirs.length) throw new Refusal(`${theirs.join(", ")} in ${installedDir()} is your own file under a plugin rule name: rename it, or keep it (apply --keep), then rerun`);
     for (const r of want) if (!keep.includes(r) || !isFile(installedPath(r))) writeIfChanged(installedPath(r), fs.readFileSync(sourceFile(r)));
-    for (const r of prev) if (!want.includes(r) && isFile(installedPath(r))) fs.unlinkSync(installedPath(r));
+    for (const r of prev) if (typeof r === "string" && VALID_INSTALLED.test(r) && !want.includes(r) && isFile(installedPath(r))) fs.unlinkSync(installedPath(r));
     return { ...rec, installed: want };
   });
 }
@@ -347,7 +349,7 @@ export function syncRules(deliver: (delivered: string[]) => string[]): { written
       keep = list(rec.keep),
       m = manifest(),
       mods = recordedModules();
-    if (!Array.isArray(rec.installed)) return nothing;
+    if (!Array.isArray(rec.installed) || rec.installed.some((r: unknown) => typeof r !== "string" || !VALID_INSTALLED.test(r))) return nothing;
     const fresh = Array.isArray(rec.modules) ? mods.map((n) => moduleName(n, m)).filter((n) => !rec.installed.includes(n) && !isTheirs(n, rec.installed, keep)) : [];
     const installed: string[] = [...rec.installed, ...fresh];
     if (fresh.length) writeRecord({ ...rec, installed });
