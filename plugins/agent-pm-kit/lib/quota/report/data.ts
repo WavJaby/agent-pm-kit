@@ -3,7 +3,7 @@
 // Input: the pools of ../pool.ts. No HTML; texts come from the Texts argument.
 import { effective } from "../../config.ts";
 import { CODEX_FREE, type QuotaKey } from "../../platform/codex-usage.ts";
-import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, QUOTAS, bootBand, planOf, ratioBand, sameWindow, type Platform, type Policies, type Sample, type UsageRecord } from "../lib.ts";
+import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, QUOTAS, bootBand, lowerBound, planOf, ratioBand, sameWindow, type Platform, type Policies, type Sample, type UsageRecord } from "../lib.ts";
 import type { Forecast } from "../meter.ts";
 import { OTHER_LOCAL_SHARE, OUTLIER_K, RATIO_MIN_DPCT, TREND_SPAN_S, type Flag, type FlagKind, type Weight } from "../numeric.ts";
 import { MIN_DOLLARS, estimate, group, modelSpend, ownerShares, termsOf, type Marked, type OwnerShare, type Pool, type PoolForecast, type Term } from "../pool.ts";
@@ -77,10 +77,11 @@ export function lineData(texts: Texts, rows: readonly Sample[], quota: QuotaKey,
   const { used, reset } = QUOTAS[quota], accts = [...new Set(rows.map((r) => r.acct ?? null))], own = new Map(accts.map((ac) => [ac, rows.filter((r) => (r.acct ?? null) === ac)]));
   const fable = quota === "7d" ? accts.map((a) => ({ a, win: steps(own.get(a)!, "fable7", reset) })).filter((f) => f.win.length) : [];
   const read = new Map(accts.filter((ac) => ac !== null).map((ac) => [ac as Acct, own.get(ac)!.filter((r) => r[used] != null).sort((a, b) => a.t - b.t)]));
+  const times = new Map([...read].map(([ac, rs]) => [ac, rs.map((r) => r.t)]));
   const flags = marked.flatMap(({ t0, t1, flag, acct }): Line["flags"] => {
     const mine = read.get(acct);
     if (!mine?.length) return [];
-    const near = mine.reduce((a, b) => (Math.abs(b.t - t1) < Math.abs(a.t - t1) ? b : a));
+    const next = lowerBound(times.get(acct)!, t1), before = mine[lowerBound(times.get(acct)!, mine[Math.max(next - 1, 0)]!.t)]!, near = next < mine.length && mine[next]!.t - t1 < Math.abs(before.t - t1) ? mine[next]! : before; // a tie goes to the earlier one
     return [[t1, near[used]!, flag.kind, acct, texts.t("flag_tip_k", { kind: flagName(texts, flag.kind), why: flagWhy(texts, flag) }), t0]];
   });
   return { ser: accts.map((a, i) => ({ a, cls: `s${i + 1}`, win: steps(own.get(a)!, used, reset) })), fable, caps: fable.length ? [[FABLE_ALLOWANCE_PCT, texts.t("fable_cap", { v: FABLE_ALLOWANCE_PCT })]] : [], flags };

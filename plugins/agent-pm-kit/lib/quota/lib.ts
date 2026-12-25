@@ -40,7 +40,7 @@ const nowS = (): number => Date.now() / 1000;
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const clamp = (v: number): number => Math.max(0, Math.min(100, v));
 /** First index of ascending v whose value is >= x. */
-function lowerBound(v: readonly number[], x: number): number {
+export function lowerBound(v: readonly number[], x: number): number {
   let lo = 0, hi = v.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (v[m]! < x) lo = m + 1; else hi = m; }
   return lo;
@@ -87,8 +87,17 @@ export function* logRows(log: string = usageLog()): Generator<Sample | WindowRow
   }
 }
 
+/** The whole log in one read, newest first per platform: for a caller that wants every platform. The rows are shared: loadSamples completes them in place. */
+export type LogByPlatform = ReadonlyMap<string, (Sample | WindowRow)[]>;
+export function logByPlatform(log: string = usageLog()): LogByPlatform {
+  const out = new Map<string, (Sample | WindowRow)[]>();
+  for (const r of logRows(log)) { const p = rowPlatform(r), mine = out.get(p); if (mine) mine.push(r); else out.set(p, [r]); }
+  return out;
+}
+
 /** Rows of one platform with t >= since, sorted by t (rows of one time in file order). */
-function rowsSince(platform: Platform, since: number, log: string): (Sample | WindowRow)[] {
+function rowsSince(platform: Platform, since: number, log: string | LogByPlatform): (Sample | WindowRow)[] {
+  if (typeof log !== "string") return (log.get(platform) ?? []).filter((r) => r.t >= since).reverse().sort((a, b) => a.t - b.t);
   const out: (Sample | WindowRow)[] = [];
   let old = 0;
   for (const r of logRows(log)) {
@@ -103,16 +112,16 @@ function rowsSince(platform: Platform, since: number, log: string): (Sample | Wi
 const fable7 = (r: Sample): number | null => { const u = r.scoped?.[SCOPED_FABLE]; return u == null ? null : (u * FABLE_ALLOWANCE_PCT) / 100; };
 
 /** Samples of claude or codex; every row gets acct (rows logged before the sampler recorded it take the first logged one: they belong to the original account) and fable7. */
-export function loadSamples(since = 0, platform: Platform = DEFAULT_PLATFORM, log: string = usageLog()): Sample[] {
+export function loadSamples(since = 0, platform: Platform = DEFAULT_PLATFORM, log: string | LogByPlatform = usageLog()): Sample[] {
   const rows = rowsSince(platform, since, log) as Sample[], first = rows.find((r) => r.acct)?.acct ?? null;
   for (const r of rows) { r.acct = r.acct || first; r.fable7 = fable7(r); }
   return rows;
 }
 
-export const loadWindows = (since = 0, log: string = usageLog()): WindowRow[] => rowsSince("antigravity", since, log) as WindowRow[];
+export const loadWindows = (since = 0, log: string | LogByPlatform = usageLog()): WindowRow[] => rowsSince("antigravity", since, log) as WindowRow[];
 
 /** Rows of any platform in loadSamples' shape, so intervals, forecast and charts have one input. Antigravity: acct = the group; the windows of one (t, group) merge into one row, a window without a reading is null. An unknown window name throws: it would otherwise vanish. */
-export function loadMeters(since = 0, platform: Platform = DEFAULT_PLATFORM, log: string = usageLog()): Sample[] {
+export function loadMeters(since = 0, platform: Platform = DEFAULT_PLATFORM, log: string | LogByPlatform = usageLog()): Sample[] {
   if (platform !== "antigravity") return loadSamples(since, platform, log);
   const out = new Map<string, Sample>();
   for (const r of loadWindows(since, log)) {
