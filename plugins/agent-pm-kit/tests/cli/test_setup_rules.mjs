@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// setup: the rule set. backup, compare, apply, restore, remove on Claude homes; the rules link; rule modules and groups; kept and foreign files; sync; the own-rules scan; the record's lock; the shipped rules tree.
+// setup: the rule set. backup, compare, apply, restore, remove on Claude homes; the rules link; rule modules and groups; kept and foreign files; sync; the own-rules scan and apply; the record's lock; the shipped rules tree.
 // Black-box through tests/tool.mjs on temp homes. Expected values are literals or worked out from the shipped files (setup_home.mjs), never a run of the tool.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../../lib/paths.ts";
 import { PLUGIN_VERSION } from "../harness.mjs";
-import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, omitKeys, readRule, RULES, rulesSha, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
+import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, omitKeys, readRule, RULES, rulesSha, samePlace, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
 
 const IMPORT = ["apply", "--choice", "import"],
   SKIP = ["apply", "--choice", "skip"];
@@ -598,6 +598,130 @@ cases("own-rules scan", {
       ],
     );
   },
+});
+
+// ---- own-rules apply
+
+const OWN = [".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/AGENTS.md"];
+/** Two Claude dirs on one hard-linked CLAUDE.md (CRLF, BOM), Codex and Antigravity, every platform imported. */
+async function ownHome(h, texts = ["\ufeff# Shell\r\n\r\n- use pwsh\r\n\r\n# Tone\r\n\r\n- short\r\n", "# Shell\n\n- use\n  pwsh\n", "# Shell\n\n- use bash\n"]) {
+  OWN.forEach((f, i) => h.write(f, texts[i]));
+  h.write(".claude-b/.claude.json", "{}");
+  fs.linkSync(h.p(OWN[0]), h.p(".claude-b/CLAUDE.md"));
+  h.write(`${STATE}/config-links.json`, { primary: h.p(".claude"), mirrors: [h.p(".claude-b")] });
+  for (const args of [IMPORT, on("codex", IMPORT), on("antigravity", IMPORT)]) await h.run(args);
+}
+const ownKey = (h, i, title) => `${["claude", "codex", "antigravity"][i]}:${normal(h.p(OWN[i]))}#${title}`;
+/** answers: {key: {answer, slug?, from?, sha?}}; the scan's sha unless given. */
+async function ownApply(h, answers, args = ["--write"], opts = {}) {
+  const shas = Object.fromEntries((await h.run(["own-rules", "scan"])).map((r) => [r.key, r.sha]));
+  h.write("answers.json", Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, { sha: shas[k] ?? "none", ...a }])));
+  return h.run(["own-rules", "apply", "--answers", h.p("answers.json"), ...args], opts);
+}
+const recorded = (h) => Object.fromEntries(Object.entries(h.record().own_rules).map(([k, r]) => [k, r.answer]));
+const AGY_SHELL = `${AGY_RULES}/${NAME}-shell.md`;
+
+cases("own-rules apply", {
+  "a section moves to shared/ and reaches every platform; only answered ones are cut; the hard link stays; restore and sync undo it": async (h) => {
+    await ownHome(h);
+    const [ca, cx, ag, tone] = [ownKey(h, 0, "shell"), ownKey(h, 1, "shell"), ownKey(h, 2, "shell"), ownKey(h, 0, "tone")];
+    const answers = { [ca]: { answer: "shared", slug: "shell" }, [cx]: { answer: "shared", slug: "shell" }, [tone]: { answer: "model" } };
+    const orig = OWN.map((f) => h.bytes(f));
+    h.write("answers.json", "{}");
+    const before = h.tree(".", { skip: ["answers.json"] }),
+      dry = await ownApply(h, answers, []);
+    assert.deepEqual(h.tree(".", { skip: ["answers.json"] }), before);
+    assert.deepEqual([dry.written, dry.moves[0].to, dry.moves[0].also_in, dry.stay], [false, h.p(SHARED, "shell.md"), [ag], [{ key: tone, answer: "model" }]]);
+
+    const out = await ownApply(h, answers);
+    assert.ok(out.written && out.agy_bytes > 0);
+    assert.equal(h.bytes(`${SHARED}/shell.md`), "# Shell\n\n- use pwsh\n");
+    assert.deepEqual(
+      OWN.map((f) => h.bytes(f)),
+      ["\ufeff# Tone\r\n\r\n- short\r\n", "", orig[2]],
+    ); // Codex's file is left empty, not deleted
+    assert.ok(samePlace(h.p(OWN[0]), h.p(".claude-b/CLAUDE.md")));
+    assert.match(h.bytes(OVERRIDE), /# Shell\n\n- use pwsh\n/);
+    assert.match(h.bytes(AGY_SHELL), /@\[shell\]/);
+    assert.deepEqual((await h.run(["sync"])).codex, []); // the record knows the inputs of the override just written
+    assert.deepEqual(recorded(h), { [tone]: "model" });
+    await h.run(IMPORT);
+    assert.deepEqual(recorded(h), { [tone]: "model" }); // a rules choice keeps the answers
+
+    await h.run(["restore", out.backup]);
+    await h.run(["sync"]);
+    assert.deepEqual(
+      OWN.map((f) => h.bytes(f)),
+      orig,
+    );
+    assert.ok(samePlace(h.p(OWN[0]), h.p(".claude-b/CLAUDE.md")));
+    assert.ok(!exists(h.p(SHARED, "shell.md")) && !exists(h.p(AGY_SHELL)));
+  },
+  "a contradiction settled with from: the winner's text moves, both sections go": async (h) => {
+    await ownHome(h);
+    const [ca, cx, ag] = [0, 1, 2].map((i) => ownKey(h, i, "shell"));
+    await ownApply(h, { [ag]: { answer: "shared", slug: "shell" }, [ca]: { answer: "shared", from: ag }, [cx]: { answer: "contradicts" } });
+    assert.equal(h.bytes(`${SHARED}/shell.md`), "# Shell\n\n- use bash\n");
+    assert.deepEqual([h.bytes(OWN[1]), h.bytes(OWN[2])], ["# Shell\n\n- use\n  pwsh\n", ""]);
+    assert.doesNotMatch(h.bytes(OWN[0]), /Shell/);
+    assert.deepEqual(recorded(h), { [cx]: "contradicts" });
+  },
+  "answers that stay only write the record; a cut renumbers equal titles; sections of one slug keep file order; a heading in a fence is text": async (h) => {
+    const fence = "# A\n\n~~~\n# no heading\n```\n~~~\n\n";
+    await ownHome(h, [`${fence}# B\n\n- one\n\n# B\n\n- two\n`, "", ""]);
+    const key = (t) => ownKey(h, 0, t),
+      files = h.tree(".", { skip: ["answers.json", `${STATE}/setup.json`] });
+    await ownApply(h, { [key("a")]: { answer: "platform" }, [key("b~2")]: { answer: "stays" } });
+    assert.deepEqual(h.tree(".", { skip: ["answers.json", `${STATE}/setup.json`] }), files);
+    assert.deepEqual(recorded(h), { [key("a")]: "platform", [key("b~2")]: "stays" });
+    await ownApply(h, { [key("b")]: { answer: "worker", slug: "b" } });
+    assert.deepEqual([h.bytes(`${STATE}/rules/worker/b.md`), h.bytes(OWN[0])], ["# B\n\n- one\n", `${fence}# B\n\n- two\n`]);
+    assert.deepEqual(recorded(h), { [key("a")]: "platform", [key("b")]: "stays" });
+    await ownApply(h, { [key("b")]: { answer: "shared", slug: "both" }, [key("a")]: { answer: "shared", slug: "both" } });
+    assert.deepEqual([h.bytes(`${SHARED}/both.md`), h.bytes(OWN[0]), recorded(h)], [`${fence}# B\n\n- two\n`, "", {}]);
+  },
+  "refused, nothing written: a kit name, a taken file, an old text, an unknown key, two texts, a rule file that would not load": async (h) => {
+    await ownHome(h);
+    h.write(`${SHARED}/mine.md`, "# Mine\n");
+    const [ca, cx, ag] = [0, 1, 2].map((i) => ownKey(h, i, "shell")),
+      to = (slug, more) => ({ answer: "shared", slug, ...more });
+    const refused = async (answers, why) => {
+      h.write("answers.json", "{}");
+      const before = h.tree(".", { skip: ["answers.json"] });
+      assert.match(await ownApply(h, answers, ["--write"], { rc: 1 }), why);
+      assert.deepEqual(h.tree(".", { skip: ["answers.json"] }), before);
+    };
+    await refused({ [ca]: to("git") }, /the kit uses this name/);
+    await refused({ [ca]: to("personal") }, /the kit uses this name/);
+    await refused({ [ca]: to("mine") }, /mine\.md exists/);
+    await refused({ [ca]: to("../x") }, /needs a slug/);
+    await refused({ [ca]: to("shell", { sha: "0" }) }, /not the text the answer was given for/);
+    await refused({ [ca]: to("shell"), "claude:gone#x": { answer: "stays" } }, /no such section now/);
+    await refused({ [ca]: { answer: "maybe" } }, /want one of/);
+    await refused({ [ca]: to("shell"), [ag]: to("shell") }, /two texts under the heading/);
+    await refused({ [ag]: { answer: "pm", slug: "shell" } }, /through the kit's hooks/);
+    h.write(AGY_SHELL, "the person's own\n");
+    await refused({ [ca]: to("shell") }, /not ours/);
+    await h.run(on("codex", ["remove"]));
+    await refused({ [cx]: to("shell") }, /not imported on codex/);
+    await h.run(["remove"]);
+    await refused({ [ca]: to("shell") }, /not linked into/);
+    await h.run(["own-rules", "apply"], { rc: 2 });
+  },
+  ...Object.fromEntries(
+    [[OWN[0]], [`${SHARED}/shell.md`], [OVERRIDE], [AGY_SHELL], [`${STATE}/setup.json`]].map(([file]) => [
+      `a failed write of ${file} puts every file back`,
+      async (h) => {
+        await ownHome(h);
+        h.write("answers.json", "{}");
+        const before = h.tree(".", { skip: ["answers.json"] });
+        const answers = { [ownKey(h, 0, "shell")]: { answer: "shared", slug: "shell" }, [ownKey(h, 1, "shell")]: { answer: "shared", slug: "shell" } };
+        assert.match(await ownApply(h, answers, ["--write", "--fail-write", h.p(file)], { rc: 1 }), /put back as it was: .*--fail-write/);
+        assert.deepEqual(h.tree(".", { skip: ["answers.json"] }), before);
+        assert.ok(samePlace(h.p(OWN[0]), h.p(".claude-b/CLAUDE.md")));
+      },
+    ]),
+  ),
 });
 
 // ---- the record's lock

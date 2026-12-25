@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // S2 hooks + stable launcher, driven as Claude Code drives them (payload on stdin, temp home: see harness.mjs).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -475,7 +476,18 @@ test("bootstrap: a Codex override behind its inputs -> setup.mjs sync (detached)
     const codex = process.platform === "win32" ? real.toLowerCase() : real; // the key setup records
     const setupJson = path.join(state, "setup.json");
     const read = () => JSON.parse(fs.readFileSync(setupJson, "utf8"));
-    const record = (rules_sha) => write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: offered, offered, installed, platforms: { codex: { version: PLUGIN_VERSION, rules_sha, choice: "import", rules: installed, homes: { [codex]: {} } } } });
+    const record = (rules_sha) =>
+      write(`.${NAME}/setup.json`, {
+        version: PLUGIN_VERSION,
+        rules_sha: shipped,
+        choice: "skip",
+        rules: "declined",
+        modules: offered,
+        offered,
+        installed,
+        platforms: { codex: { version: PLUGIN_VERSION, rules_sha, choice: "import", rules: installed, homes: { [codex]: {} } } },
+        own_rules: { [`codex:${path.join(codex, process.platform === "win32" ? "agents.md" : "AGENTS.md")}#`]: { sha: createHash("sha256").update("user rules").digest("hex"), answer: "stays" } },
+      });
     const regenerated = () => {
       // sync started -> wait for the record and its lock
       const end = Date.now() + CHILD_WAIT_MS;
@@ -573,6 +585,44 @@ test("bootstrap: recorded Antigravity hooks nudge for a T3 instance lacking the 
     assert.match(text, /Antigravity: T3 Code instance bbbb0000 does not have the agent-pm-kit hooks/);
     assert.doesNotMatch(text, /aaaa0000/);
     assert.equal(ctx(), ""); // once
+  }));
+
+test("bootstrap: own rules nudge: once for a record without answers, then once per new or changed section; PM only; a failure costs only this notice", () =>
+  withHome(({ home, state, run, write }) => {
+    const ctx = (extra) => {
+      const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup", extra) });
+      assert.equal(r.rc, 0, r.err);
+      return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+    };
+    const mine = write(".claude/CLAUDE.md", "# Shell\n\n- use pwsh\n\n# Tone\n\n- short\n");
+    const setup = (more) => write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: rulesSha(PLUGIN, []), choice: "skip", rules: "declined", modules: [], ...more });
+    assert.doesNotMatch(ctx(), /Own rules/); // before setup: its own nudge only
+    setup();
+    assert.equal(ctx({ agent_id: "a1" }), ""); // a worker neither gets nor uses it up
+    const first = ctx();
+    assert.ok(first.includes(`Own rules: 2 section(s) of the Manager's own instruction files new or changed since their last answer (${mine}).`), first);
+    assert.equal(ctx(), "");
+    fs.writeFileSync(mine, "# Shell\n\n- use bash\n");
+    assert.equal(ctx(), ""); // never answered: told once, whatever changes
+    const real = fs.realpathSync.native(mine),
+      key = `claude:${process.platform === "win32" ? real.toLowerCase() : real}#shell`;
+    const answered = (text) => setup({ own_rules: { [key]: { sha: createHash("sha256").update(text).digest("hex"), answer: "stays" } } });
+    answered("use bash");
+    assert.equal(ctx(), "");
+    fs.writeFileSync(mine, "# Shell\n\n- use\n  bash\n"); // re-wrapped
+    assert.equal(ctx(), "");
+    fs.writeFileSync(mine, "# Shell\n\n- use zsh\n");
+    assert.match(ctx(), /Own rules: 1 section/);
+    assert.equal(ctx(), "");
+    answered("use zsh");
+    assert.equal(ctx(), "");
+    fs.writeFileSync(mine, Buffer.from([0x23, 0xff, 0x0a])); // not UTF-8
+    fs.writeFileSync(path.join(state, "plugin-version"), "0.0.1\n");
+    assert.doesNotMatch(ctx(), /Own rules/);
+    assert.equal(fs.readFileSync(path.join(state, "plugin-version"), "utf8").trim(), PLUGIN_VERSION); // the other notices went on
+    const log = rows(path.join(state, "hook-errors.log"));
+    assert.equal(log.length, 1);
+    assert.match(JSON.stringify(log[0]), /bootstrap.*not UTF-8/);
   }));
 
 // A fake plugin root holding only what the launcher table reaches, so each runner is exercised without S3/S5/S10 files.

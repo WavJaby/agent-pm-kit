@@ -6,7 +6,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { isDict } from "./config.ts";
 import { stateRoot } from "./paths.ts";
 import type { PlatformName } from "./platform/types.ts";
-import { Refusal, backupFiles, isFile, message, norm, present, readBytes, readText, record, sections, updateRecord, writeIfChanged, writeRecord, writeSet, type Json } from "./setup-files.ts";
+import { Refusal, backupFiles, cutLines, isFile, message, norm, present, readText, record, sections, updateRecord, writeIfChanged, writeRecord, writeSet, type Json } from "./setup-files.ts";
 import { copyRules, initStore, installedNames, kitSections, pickKeep, recordedModules, saveKeep, sharedDelivered, sourceFile, versionAndSha } from "./setup-rules.ts";
 
 /** A file at a path setup writes: ours = setup wrote it; conflict = the person's, never replaced. */
@@ -85,11 +85,7 @@ function refuseOlder(p: PlatformSetup): void {
 function dropSections(file: string, named: readonly string[]): string[] {
   const hits = kitSections(file, { every: true }).filter((x) => x.match === "same" || named.map(norm).includes(norm(x.section)));
   if (!hits.length) return [];
-  const raw = readBytes(file)!.toString("utf8"),
-    lines = readText(file).split("\n"),
-    keep = lines.filter((_, i) => !hits.some((x) => i >= x.start && i < x.end));
-  if (lines.at(-1) === "" && keep.length && keep.at(-1) !== "") keep.push(""); // the cut took the final newline with the last section
-  writeSet([[file, (raw.startsWith("\uFEFF") ? "\uFEFF" : "") + keep.join(raw.includes("\r\n") ? "\r\n" : "\n")]]);
+  writeSet([[file, cutLines(file, hits)]]);
   return hits.map((x) => x.section);
 }
 export const dropOld = (p: PlatformSetup, named: readonly string[]): Record<string, string[]> =>

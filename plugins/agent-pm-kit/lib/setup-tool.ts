@@ -8,6 +8,7 @@ import { NAME } from "./paths.ts";
 import { setup as antigravity } from "./platform/antigravity-setup.ts";
 import { configDir } from "./platform/claude.ts";
 import { setup as codex } from "./platform/codex-setup.ts";
+import { applyAnswers } from "./own-rules-apply.ts";
 import { scan } from "./own-rules.ts";
 import type { PlatformName } from "./platform/types.ts";
 import { antigravity as recordAntigravity, isTag, language, recordT3 } from "./setup-answers.ts";
@@ -16,10 +17,10 @@ import { DEFAULT_SHARE, SHAREABLE, applyLinks, fakeVolume, findDir, linkPlan, re
 import { memoryDelete, memoryList, memoryOff, memoryRemove, memoryStatus } from "./setup-memory.ts";
 import { applyPlatform, backupPlatform, dropOld, platformHooks, removePlatform, syncPlatform, type PlatformSetup } from "./setup-platform.ts";
 import { applyClaude, compare, syncRules, unlink, useModules } from "./setup-rules.ts";
-import { mergeSettings, revertSettings } from "./setup-settings.ts";
+import { autoCompact, mergeSettings, revertSettings } from "./setup-settings.ts";
 
 class UsageError extends Error {}
-const MODES = ["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "hooks", "sync", "own-rules", "links", "memory", "language", "t3", "antigravity"];
+const MODES = ["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "hooks", "sync", "own-rules", "auto-compact", "links", "memory", "language", "t3", "antigravity"];
 const PLATFORMS: Readonly<Record<PlatformName, PlatformSetup | null>> = { claude: null, antigravity, codex }; // null: the verbs' own Claude side
 const HELP = `usage: setup.mjs {${MODES.join(",")}} [path] [options]
 
@@ -35,6 +36,8 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   settings           merges settings/snippets.json into settings.json; a different scalar is a conflict. --platform codex: the deny list as rules/agent-pm-kit.rules
   hooks              adds the kit's hooks to the hook files of --platform codex | antigravity
   own-rules scan     sections of the person's own instruction files on every platform; read-only
+  own-rules apply    moves the sections of --answers into <state>/rules/{shared,pm,worker} and records every answer; a dry run without --write, backup first with it
+  auto-compact       each Claude config dir's auto-compact windows beside the PM's context bands; read-only
   links plan|apply   one setup for several Claude config dirs: files as hard links, dirs as junctions to --primary. Without --primary plan lists the dirs
   memory status|list|off|delete|remove  platform memory of a project: show; its Claude store files; off for --platform (claude and codex: every project); delete --files; undo off where the file is unchanged
   language [TAG]     reply language, a BCP-47 tag or "" for none; no TAG shows it
@@ -53,11 +56,13 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   --take a.b,c       settings: dotted paths whose snippet value replaces a different one
   --primary DIR      links: the config dir that keeps the files
   --share a,b        links: items (default: ${DEFAULT_SHARE.join(",")}; projects shares session history)
+  --answers FILE     own-rules apply: JSON {"<scan key>": {"sha": <scan sha>, "answer": shared|pm|worker|platform|model|contradicts|stays, "slug": rule file name of a move, "from": instead of slug, the key whose text replaces this one}}
+  --write            own-rules apply: write it
   --project ROOT     memory: the main checkout (default: cwd)
   --files a,b        memory delete: files memory list shows
 
 Reads: rules/, settings/snippets.json, .claude-plugin/plugin.json, every Claude config dir, Codex home and ~/.gemini, <state>/{setup.json,config-links.json,options.json,tools.json}, PATH
-Writes: <state>/{rules,personal,backup,setup.json,config-links.json,config-links.state,options.json,tools.json}, <config>/{settings.json,rules/agent-pm-kit*} and the linked items, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml,hooks.json}, ~/.agents/skills/<kit skill> (links), ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json}, <T3 instance>/config/hooks.json, <project>/.agents/rules/agent-pm-kit-memory.md; drop-old: AGENTS.md, GEMINI.md
+Writes: <state>/{rules,personal,backup,setup.json,config-links.json,config-links.state,options.json,tools.json}, <config>/{settings.json,rules/agent-pm-kit*} and the linked items, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml,hooks.json}, ~/.agents/skills/<kit skill> (links), ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json}, <T3 instance>/config/hooks.json, <project>/.agents/rules/agent-pm-kit-memory.md; drop-old: AGENTS.md, GEMINI.md; own-rules apply: the person's instruction files of every platform
 Default: mutating
 `;
 const text = { type: "string" } as const,
@@ -78,6 +83,8 @@ const OPTIONS = {
   share: text,
   project: text,
   files: text,
+  answers: text,
+  write: { type: "boolean" },
   "fake-modules": text,
   "fake-volume": texts,
   "fail-write": texts,
@@ -200,6 +207,7 @@ function run(argv: string[]): number {
   for (const k of ["modules", "keep"] as const) if (v[k] !== undefined && mode !== "apply") throw new UsageError(`--${k} goes with apply`);
   if (v["fake-modules"]) useModules(v["fake-modules"]);
   v["fail-write"]?.forEach(failWrite);
+  if ((v.write || v.answers !== undefined) && !(mode === "own-rules" && arg === "apply")) throw new UsageError("--answers and --write go with own-rules apply");
   if (v.remove && mode !== "hooks") throw new UsageError("--remove goes with hooks");
   v["fake-volume"]?.forEach(fakeVolume);
   if (!isPlatform(v.platform ?? "claude")) throw new UsageError(`--platform takes ${Object.keys(PLATFORMS).join(", ")}`);
@@ -277,8 +285,17 @@ function run(argv: string[]): number {
       );
       break;
     case "own-rules":
-      if (arg !== "scan") throw new UsageError("own-rules needs scan");
+      if (arg === "apply") {
+        const { answers: file, write = false } = v;
+        if (!file) throw new UsageError("own-rules apply needs --answers FILE");
+        if (write) refuseOldLayout();
+        return applying("file", () => applyAnswers(file, write));
+      }
+      if (arg !== "scan") throw new UsageError("own-rules needs scan or apply");
       emit(scan());
+      break;
+    case "auto-compact":
+      emit(autoCompact());
       break;
     case "links":
       return links(arg, v);

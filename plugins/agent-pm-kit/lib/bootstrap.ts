@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
 // Also: one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.mjs sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex override is stale.
+// Own rules: one nudge per set of sections in the person's own instruction files that setup.json own_rules holds no answer for (ownRulesNudge).
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Old layouts (lib/legacy-state.ts): checked once per start. One on this host -> no sync and no setup nudge (setup refuses to write over it); a PM start shows the refusal text at every start until it is converted, no decline.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted (the old-layout notice has no mark: owed until converted); one that throws costs that one only, and it comes back next start.
@@ -17,6 +18,7 @@ import { owed, projectOf, refuseOld } from "./legacy-state.ts";
 import type { Owed } from "./legacy-state.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { memoryNotice } from "./memory.ts";
+import { ownSections } from "./own-rules.ts";
 import { NAME, findRoot, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot, t3AntigravityInstances } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
@@ -67,7 +69,7 @@ function nudge(state: string, root: string): Notice | null {
     : done.rules === "declined"
       ? `The rules shipped by agent-pm-kit (version ${version}) changed since the Manager reviewed and declined them.`
       : `The rules shipped by agent-pm-kit (version ${version}) changed since setup last recorded them.`;
-  const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and never writes CLAUDE.md). Do not run setup yourself.`;
+  const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and cuts from CLAUDE.md only sections they choose to move). Do not run setup yourself.`;
   return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
 }
 
@@ -96,11 +98,20 @@ function t3HooksLacking(instances: readonly { id: string; dir: string }[]): stri
     .map(({ id }) => id);
 }
 
+/** text once per basis: mark holds the digest of the last one told. basis "" = nothing to say, and the mark goes, so the same basis later is told again. */
+function oncePer(mark: string, basis: string, text: string): Notice {
+  const digest = basis ? createHash("sha256").update(basis).digest("hex") : "";
+  let last = "";
+  try {
+    last = fs.readFileSync(mark, "utf8").trim();
+  } catch {}
+  return { text: digest && last !== digest ? text : "", mark: () => (digest ? sync(mark, Buffer.from(digest, "utf8")) : fs.rmSync(mark, { force: true })) };
+}
+
 /** Platform rules or hooks stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, each Codex home whose override inputs changed but that sync cannot regenerate (codexStale blocked), and each T3 Antigravity instance lacking the hooks key. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
 function platformNudge(state: string, root: string): Notice | null {
   const done = readJson(path.join(state, "setup.json"));
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
-  const mark = path.join(state, "platform-nudged");
   const details = new Set<string>();
   for (const [p, name] of Object.entries(PLATFORM_NAME)) {
     const rec = done.platforms?.[p];
@@ -113,13 +124,17 @@ function platformNudge(state: string, root: string): Notice | null {
     for (const id of t3HooksLacking(t3AntigravityInstances())) details.add(`Antigravity: T3 Code instance ${id.slice(0, 8)} does not have the agent-pm-kit hooks`);
   }
   const list = [...details].join("; ");
-  const digest = list ? createHash("sha256").update(list).digest("hex") : "";
-  let last = "";
-  try {
-    last = fs.readFileSync(mark, "utf8").trim();
-  } catch {}
-  const text = list && last !== digest ? `The rules agent-pm-kit installed for Codex or Antigravity are stale: ${list}. Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to refresh them. Do not run setup yourself.` : "";
-  return { text, mark: () => (digest ? sync(mark, Buffer.from(digest, "utf8")) : fs.rmSync(mark, { force: true })) };
+  return oncePer(path.join(state, "platform-nudged"), list, `The rules agent-pm-kit installed for Codex or Antigravity are stale: ${list}. Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to refresh them. Do not run setup yourself.`);
+}
+
+/** Sections of the person's own instruction files, on every platform, that are new or changed since their last answer (setup.json own_rules). Never answered: once for all sections together, whatever changes later. Before setup ran its own nudge covers this step. */
+function ownRulesNudge(state: string): Notice | null {
+  const done = readJson(path.join(state, "setup.json"));
+  if (!done.rules_sha) return null;
+  const open = ownSections().filter((s) => s.state !== "answered"),
+    files = [...new Set(open.map((s) => s.target.paths[0]))].join(", ");
+  const basis = !open.length ? "" : done.own_rules ? open.map((s) => `${s.key} ${s.sha}`).join("\n") : "never answered";
+  return oncePer(path.join(state, "own-rules-nudged"), basis, `Own rules: ${open.length} section(s) of the Manager's own instruction files new or changed since their last answer (${files}). Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` (own rules step). Do not run setup yourself.`);
 }
 
 /** Action needed items since the version recorded at the last PM session start. mark records the installed version, items or not; nothing recorded (first install) -> no text. */
@@ -204,7 +219,7 @@ export function main(call: HookCall): HookResult {
     const hostOld = old.some((o) => o.scope === "global");
     if (!hostOld) guarded(() => syncRules(state, root));
     if (pm) {
-      const setupNudges = hostOld ? [] : [() => nudge(state, root), () => platformNudge(state, root)];
+      const setupNudges = hostOld ? [] : [() => nudge(state, root), () => platformNudge(state, root), () => ownRulesNudge(state)];
       const notices = [() => updateNotice(state, root), () => oldLayoutNotice(old, project), () => memory(state, cwd, root), ...setupNudges, () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
       if (!hostOld) guarded(() => syncIfStale(state, root)); // detached; a stale index loads one session late at most
