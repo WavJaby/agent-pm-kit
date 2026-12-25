@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Shared-resource lease between PM sessions: one holder per resource at a time (entry: skills/delegation-orchestrator/scripts/lease.mjs).
 // One file per resource: <dir>/<resource>.json = {resource, holder, since, until, note}; times ISO-8601 UTC. A lease past `until` is free.
-// take = first take links a complete temp file to the name (fails if it exists: no reader sees an empty file); another live holder -> busy (exit 1); the same holder renews.
+// take = another live holder -> busy (exit 1); the same holder renews.
 // release = holder only, or --force (the manager's call); show = list, expired ones marked EXPIRED.
-// Race: two takes of an expired lease can both read it expired; the second rename wins and the first's show reveals it. Accepted: leases change at human pace.
-import crypto from "node:crypto";
+// take and release read and write under one lock per resource (<resource>.json.lock): of two takers of a free or expired lease the second sees the first's.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { renameRetry, LOCK_MODE } from "./lockfile.ts";
+import { acquire, LOCK_WAIT_MS, release as unlock, writeFileAtomic } from "./lockfile.ts";
 import { stateRoot } from "./paths.ts";
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/; // a file name on every OS; resource and holder alike
@@ -67,45 +66,35 @@ export function read(file: string): Lease | null {
 
 const expired = (d: Lease, t: number): boolean => isoMs(d.until) <= t;
 
-/** -> [ok, lease]: ok false -> lease is the other holder's live one. */
-export function take(dir: string, resource: string, holder: string, lengthMs: number, note: string, t = now()): [boolean, Lease] {
+/** body(lease file) under the resource's lock. Freed by age, not by owner PID: --dir may be shared with another machine, whose PIDs mean nothing here. */
+function guarded<T>(dir: string, resource: string, body: (file: string) => T): T {
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${resource}.json`);
-  const cur = read(file);
-  if (cur && cur.holder !== holder && !expired(cur, t)) return [false, cur];
-  const renew = cur !== null && cur.holder === holder && !expired(cur, t);
-  const lease: Lease = { resource, holder, since: renew && typeof cur.since === "string" ? cur.since : iso(t), until: iso(t + lengthMs), note };
-  const tmp = path.join(dir, `${resource}.${crypto.randomBytes(6).toString("hex")}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(lease), { mode: LOCK_MODE });
-  if (cur === null) {
-    // nothing readable: the link appears whole and fails if the name exists, so no taker overwrites a lease another one just linked
-    try {
-      fs.linkSync(tmp, file);
-      fs.rmSync(tmp, { force: true });
-      return [true, lease];
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") {
-        fs.rmSync(tmp, { force: true });
-        throw e;
-      }
-      // the name exists: a live lease linked meanwhile -> take again and see it; unreadable (crashed write) -> free, replace below
-      if (read(file) !== null) {
-        fs.rmSync(tmp, { force: true });
-        return take(dir, resource, holder, lengthMs, note, t);
-      }
-    }
-  }
-  renameRetry(tmp, file);
-  return [true, lease];
+  const file = path.join(dir, `${resource}.json`), lock = `${file}.lock`;
+  if (!acquire(lock, LOCK_WAIT_MS)) throw new Error(`lock busy: ${lock}`);
+  try { return body(file); } finally { unlock(lock); }
+}
+
+/** -> [ok, lease]: ok false -> lease is the other holder's live one. */
+export function take(dir: string, resource: string, holder: string, lengthMs: number, note: string): [boolean, Lease] {
+  return guarded(dir, resource, (file) => {
+    const t = now(); // after the wait for the lock
+    const cur = read(file);
+    if (cur && cur.holder !== holder && !expired(cur, t)) return [false, cur];
+    const renew = cur !== null && cur.holder === holder && !expired(cur, t);
+    const lease: Lease = { resource, holder, since: renew && typeof cur.since === "string" ? cur.since : iso(t), until: iso(t + lengthMs), note };
+    writeFileAtomic(file, JSON.stringify(lease));
+    return [true, lease];
+  });
 }
 
 /** -> [ok, lease or null]: ok false -> another holder's lease, left in place. */
 export function release(dir: string, resource: string, holder: string, force = false): [boolean, Lease | null] {
-  const file = path.join(dir, `${resource}.json`);
-  const cur = read(file);
-  if (cur && cur.holder !== holder && !force && !expired(cur, now())) return [false, cur];
-  fs.rmSync(file, { force: true });
-  return [true, cur];
+  return guarded(dir, resource, (file) => {
+    const cur = read(file);
+    if (cur && cur.holder !== holder && !force && !expired(cur, now())) return [false, cur];
+    fs.rmSync(file, { force: true });
+    return [true, cur];
+  });
 }
 
 export function show(dir: string, t = now()): string[] {

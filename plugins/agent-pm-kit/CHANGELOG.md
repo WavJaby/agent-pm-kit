@@ -35,7 +35,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Fixed
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
-- Two sessions taking the same free lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1.
+- Two sessions taking the same free or expired lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1. Releasing an expired lease no longer removes one that another session takes at that moment.
 - `setup.py own-rules scan` names the right rule when two kit rules share a heading.
 - `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
 - `docs_state.py rec` and `notes.py --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.

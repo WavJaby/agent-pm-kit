@@ -147,6 +147,34 @@ test("usage: no command prints help and exits 0; --help too; missing --holder an
   assert.equal(lease(h, ["bogus"]).rc, 2);
 }));
 
+// Another session is between its read and its write (holds the lock); the command under test starts, then that session writes its lease and lets go.
+for (const [name, args, want] of [
+  ["take of a free name", ["take", "phone", "--holder", "ui-pm"], [1, "api-pm"]],
+  ["take of an expired lease", ["take", "phone", "--holder", "ui-pm"], [1, "api-pm"]],
+  ["release of an expired lease", ["release", "phone", "--holder", "ui-pm"], [1, "api-pm"]],
+]) {
+  const before = name.includes("expired");
+  test(`${name} beside another session's take: waits for it and sees its lease`, async () => {
+    const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lease-lock-")));
+    try {
+      const dir = path.join(home, "leases"), lock = `${file(dir, "phone")}.lock`;
+      fs.mkdirSync(dir, { recursive: true });
+      if (before) put(dir, "phone", { holder: "old-pm", since: "2020-01-01T00:00:00Z", until: "2020-01-01T01:00:00Z" });
+      fs.writeFileSync(lock, "");
+      const [cmd, ...pre] = tool("lease");
+      const child = spawn(cmd, [...pre, "--dir", dir, ...args], { env: { ...process.env, HOME: home, USERPROFILE: home } });
+      const done = new Promise((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+      await Promise.race([done, new Promise((r) => setTimeout(r, 1500))]);
+      put(dir, "phone", { holder: "api-pm", since: "2020-01-01T00:00:00Z", until: "2999-01-01T00:00:00Z" });
+      fs.rmSync(lock);
+      assert.deepEqual([await done, read(dir, "phone").holder], want);
+      assert.deepEqual(fs.readdirSync(dir), ["phone.json"]);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
+
 test("two processes take one lease at the same time: exactly one wins, the others are busy, one file left", async () => {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lease-race-")));
   try {
