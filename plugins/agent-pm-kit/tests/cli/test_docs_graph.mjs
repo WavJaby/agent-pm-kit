@@ -297,7 +297,7 @@ cases("docs_graph", {
     assert.ok(count[6][0] > 0);
     assert.deepEqual(count[30], count[6]);
   },
-});
+}, { forced: ["docs_graph"] });
 
 /** Code and corpus of the module cases: old/ moved to newdir/, one file per exclusion class; others.py is no part of other*. */
 const MODULE_CODE = {
@@ -347,6 +347,19 @@ cases("docs_graph modules and project roots", {
     assert.equal(uncited[0], "node newdir/thing.py#thing code L1-2");
     await r.ok("docs_move", "proj", ".agent/plan/topic", ".agent/plan/pkg/topic", "--write");
     assert.equal(r.read(`${A}/.project-docs`), "module-exclude: pkg/strings/\nowner: pm-a\n.agent/plan/pkg/topic/ pm-c  # topic area\ndocs/.agent/plan/pkg pm-b\n");
+  },
+
+  "legacy module and landed plan: `around` names the commit that moved a module doc's code; `modules` lists a plan doc whose only request has landed as closed": async (r) => {
+    await modules(r);
+    r.put(`${A}/.project-docs`, "migration: incremental\n");
+    r.put(`${A}/plan/pkg/asked.md`, plan("asked"));
+    r.put(`${A}/plan/pkg/waiting.md`, plan("waiting"));
+    const sha = (await r.git("proj", "rev-parse", "HEAD")).trim(), ts = "2026-12-01T00:00:00.000Z";
+    r.append("proj", { t: "req", id: "req:1", text: "landed", at: ".agent/plan/pkg/asked.md", ts }, { t: "req", id: "req:2", text: "not landed", at: ".agent/plan/pkg/waiting.md", ts }, { t: "commit", node: "req:1", sha, ts });
+    const [moved, out] = await Promise.all([around(r, "reference/old/README.md"), r.ok("docs_graph", "proj", "modules", "--no-candidates")]);
+    has(moved[0], ` legacy (code \`old/\` moved to \`newdir/\` in ${sha.slice(0, 7)}`);
+    has(out, "closed plan/pkg/asked.md\n");
+    lacks(out, "closed plan/pkg/waiting.md");
   },
 
   "modules: exclusions by class, a git attribute over the name rule, stem groups, the section map; stubs for absent docs only; module-stem-min folds small groups": async (r) => {
@@ -425,4 +438,4 @@ cases("docs_graph modules and project roots", {
     assert.notEqual(stray.rc, 0);
     has(stray.err, "is in a linked worktree");
   },
-});
+}, { forced: ["docs_graph"] });
