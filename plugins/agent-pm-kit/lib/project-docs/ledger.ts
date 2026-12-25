@@ -8,8 +8,8 @@ type Written = { ts: string; session: string | null };
 export type OptinRow = Written & { t: "optin" };
 /** One manager message. reqs null: it opened and decided nothing; records: request -> the decision it made. A later row of a key adds links. */
 export type MsgRow = Written & { t: "msg"; key: string; reqs: string[] | null; records?: Record<string, string> };
-/** A manager request; a row with an existing id rewords it. at: a section; from: the request a split part came from. */
-export type ReqRow = Written & { t: "req"; id: string; msg: string; text: string; at?: string; from?: string };
+/** A manager request; a row with an existing id rewords it. at: a section; from: the request a split part came from; new: why no earlier request covers it; msg: absent in a reword. */
+export type ReqRow = Written & { t: "req"; id: string; msg?: string; text: string; at?: string; from?: string; new?: string };
 /** Ends a request. into: the request it folds into, or the parts it was split into. */
 export type CloseRow = Written & { t: "close"; node: string; reason: string; into?: string | string[] };
 /** Item state, the latest row of a node wins; null = none. */

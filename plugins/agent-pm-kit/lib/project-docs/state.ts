@@ -1,43 +1,41 @@
 // SPDX-License-Identifier: MIT
-// The project state, derived from the docs graph, the ledger and git on every call; nothing is stored (entry: skills/project-docs/tools/docs_state.mjs). HELP says what each group lists.
-// Read half only: `rec` and `init` still run in tools/docs_state.py, whose `show` prints the same text.
+// The project state, derived from the docs graph, the ledger and git on every call; nothing is stored (command line and what each group lists: state-tool.ts; the writes: record.ts, init.ts).
 import fs from "node:fs";
 import path from "node:path";
 import { DOCS_TABLE, docsPaths, migrationMode, optInAt, stateOn } from "../paths.ts";
 import { isoSeconds } from "../iso-time.ts";
 import { leftoverNotes, openAttempts, projectOf, readRows, type Attempt } from "../routing/log.ts";
-import { exitCode, parseCommand, say, UsageError, type Command } from "./cli.ts";
 import { branchesOf, inProgress, landedAt, sameDirKey, unpushed, worktreeSets, type Worktree } from "./git-state.ts";
-import { build, ITEM_MARK_TYPES, lookup, short, splitId, UNKNOWN_REQUEST, type Graph, type Node } from "./graph.ts";
+import { ITEM_MARK_TYPES, lookup, short, splitId, UNKNOWN_REQUEST, type Graph, type Node } from "./graph.ts";
 import { loadState, planCandidates, trunkOf, type State } from "./items.ts";
 import { Layout } from "./layout.ts";
 import { commitsOf, handedBack, resolved, rowsOf, running, type DispatchRow } from "./ledger.ts";
 import { closest } from "./links.ts";
 import { DRAIN_DAYS, drainNext, type Drain } from "./modules.ts";
-import { dispatchNodes, drainMode, gitRunner, isArchived, moduleLabel, readLedger, requireRoot, stateProblem, type LedgerRow } from "./project.ts";
+import { dispatchNodes, drainMode, gitRunner, isArchived, moduleLabel, readLedger, stateProblem, type LedgerRow } from "./project.ts";
 
-const TOOL = "docs_state.py"; // the file the printed commands name: the callers' one until `rec` is ported
-const OPT_IN = `docs/${DOCS_TABLE.OPT_IN}`;
-const INCREMENTAL = "incremental";
-const MAX_CHARS = 6000; // with context_usage --state it stays under the 10,000 characters a hook may inject
+export const TOOL = "docs_state.py"; // the file the printed commands name
+export const OPT_IN = `docs/${DOCS_TABLE.OPT_IN}`;
+export const INCREMENTAL = "incremental";
+export const MAX_CHARS = 6000; // with context_usage --state it stays under the 10,000 characters a hook may inject
 const TEXT_MAX = 100; // a line is a pointer, the node holds the text
-const NEXT_PER_PLAN = 3;
-const CAPS: Partial<Record<Group, number>> = { next: 8, report: 5, git: 8 }; // the groups that grow without anyone owing an action; every line of the others is one
+export const NEXT_PER_PLAN = 3;
+export const CAPS: Partial<Record<Group, number>> = { next: 8, report: 5, git: 8 }; // the groups that grow without anyone owing an action; every line of the others is one
 const ROUTING_OLDEST = 3;
 
 const chars = (s: string): number => [...s].length;
-function clip(text: unknown): string {
+export function clip(text: unknown, max = TEXT_MAX): string {
   const all = [...String(text ?? "").split(/\s+/).filter(Boolean).join(" ")];
-  return all.length <= TEXT_MAX ? all.join("") : `${all.slice(0, TEXT_MAX - 3).join("")}...`;
+  return all.length <= max ? all.join("") : `${all.slice(0, max - 3).join("")}...`;
 }
 const cutWord = (s: string): [string, string] => { const i = s.indexOf(" "); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1).trim()]; };
 const keyword = (n: Node | undefined): string => cutWord(n?.item_state ?? "")[0];
 /** NaN: absent or malformed. */
 const epoch = (iso: unknown): number => (typeof iso === "string" ? isoSeconds(iso) : NaN);
-const nodeOf = (g: Graph, name: string): string => lookup(g, name) ?? name;
+export const nodeOf = (g: Graph, name: string): string => lookup(g, name) ?? name;
 /** The item a dispatch works on: its first node. */
-const itemOf = (g: Graph, d: DispatchRow): string | null => { const [first] = dispatchNodes(d); return first === undefined ? null : nodeOf(g, first); };
-const isItem = (g: Graph, name: string): boolean => { const id = lookup(g, name); return g.is(id, "section") || g.is(id, "request"); };
+export const itemOf = (g: Graph, d: DispatchRow): string | null => { const [first] = dispatchNodes(d); return first === undefined ? null : nodeOf(g, first); };
+export const isItem = (g: Graph, name: string): boolean => { const id = lookup(g, name); return g.is(id, "section") || g.is(id, "request"); };
 
 /** What the groups of one `show` read. */
 type View = {
@@ -64,9 +62,10 @@ const queued = (n: Node): boolean => n.item_state === "queued";
 
 // --- anomalies ---
 
+type Judged = Pick<View, "g" | "state">;
 const OPEN_STATES = ["queued", "held", "ask", "manager"];
 /** Open states whose commit has landed. One written after the landing was looked at again (a manager action that follows it) and passes; a time that is not known flags. */
-async function landedButOpen({ g, state }: View): Promise<string[]> {
+async function landedButOpen({ g, state }: Judged): Promise<string[]> {
   const flagged = byId(state.landings).filter(([id, l]) => l === "landed" && OPEN_STATES.includes(keyword(g.nodes.get(id)))).map(([id]) => ({ id, sha: state.commits.get(id)! }));
   if (!flagged.length) return [];
   const { ref } = (await trunkOf(g.code))!, times = await landedAt(g.code, flagged.map((f) => f.sha), ref);
@@ -74,14 +73,14 @@ async function landedButOpen({ g, state }: View): Promise<string[]> {
 }
 
 /** `; did you mean ...` for a `doc#Section` whose doc exists, in the doc name as typed; "" when nothing is close. */
-function sectionNear(g: Graph, id: string): string {
+export function sectionNear(g: Graph, id: string): string {
   const [head, anchor] = splitId(id), doc = lookup(g, head);
   const near = doc === null ? [] : closest(anchor, g.ofType("section").filter((n) => n.id.startsWith(`${doc}#`)).map((n) => splitId(n.id)[1]));
   return near.length ? `; did you mean ${near.map((s) => `${head}#${s}`).join(", ")}` : "";
 }
 
 /** Why a context id of a brief names nothing, judged by its form: `doc.md#ID` and `req:<n>` in the graph, another path in the graph or the code, its symbol where a language backend exists. null: it does, or it is a plain word. */
-async function contextProblem(g: Graph, id: string): Promise<string | null> {
+export async function contextProblem(g: Graph, id: string): Promise<string | null> {
   const [head, symbol] = splitId(id);
   if (/^req:\d+$/.test(id) || (symbol && head.endsWith(".md"))) return isItem(g, id) ? null : `names no id'd section or request${symbol ? sectionNear(g, id) : ""}`;
   if (!/[/.]/.test(head) || (!symbol && lookup(g, head) !== null)) return null;
@@ -91,7 +90,7 @@ async function contextProblem(g: Graph, id: string): Promise<string | null> {
 }
 
 /** Dispatches of a broken brief or without a recorded commit, one line each. Judged from the opt-in on: an append-only ledger could never clear older ones. Context ids only while it runs: a later rename is drift. */
-async function dispatchProblems({ g, state: { ledger, commits } }: View): Promise<string[]> {
+async function dispatchProblems({ g, state: { ledger, commits } }: Judged): Promise<string[]> {
   const since = optInAt(ledger), out: string[] = [];
   if (since === null) return out;
   const committed = new Set([...commits.keys()].map((n) => nodeOf(g, n))), back = handedBack(ledger), done = resolved(ledger), ended = new Set(rowsOf(ledger, "report").map((r) => r.id));
@@ -112,7 +111,7 @@ async function dispatchProblems({ g, state: { ledger, commits } }: View): Promis
 }
 
 /** Current `state` and `away` rows that name nothing (a section renamed by hand), and states outside the grammar. */
-function markProblems({ g, state: { ledger } }: View): string[] {
+function markProblems({ g, state: { ledger } }: Judged): string[] {
   const current = new Map<string, { kind: "state" | "away"; node: string; value: string | null }>();
   for (const r of ledger) {
     if ((r.t !== "state" && r.t !== "away") || typeof r.node !== "string") continue;
@@ -138,13 +137,16 @@ function strayQueued({ g, sections }: View): string[] {
   });
 }
 
-async function anomaly(v: View): Promise<string[]> {
-  const { g, state, plan } = v;
-  const all = [
+/** What the ledger, git and the graph say against each other. */
+export async function contradictions(g: Graph, state: State): Promise<string[]> {
+  return [
     ...(await trunkOf(g.code) ? [] : ["no default branch (origin/HEAD, main, master all absent): landing not judged"]),
     ...byId(state.landings).filter(([, l]) => l === "gone").map(([id]) => `${id}: recorded commit ${state.commits.get(id)} is not in the repository`),
-    ...await landedButOpen(v), ...await dispatchProblems(v), ...markProblems(v), ...g.findings.filter((f) => f.endsWith(UNKNOWN_REQUEST)), ...strayQueued(v),
+    ...await landedButOpen({ g, state }), ...await dispatchProblems({ g, state }), ...markProblems({ g, state }),
   ];
+}
+async function anomaly(v: View): Promise<string[]> {
+  const { g, state, plan } = v, all = [...await contradictions(g, state), ...g.findings.filter((f) => f.endsWith(UNKNOWN_REQUEST)), ...strayQueued(v)];
   return [...new Set(all)].filter((a) => plan === null || a.startsWith(`${plan}#`) || a.startsWith(`${plan}:`)).map((a) => `! ${a}`);
 }
 
@@ -292,14 +294,14 @@ const GROUPS = {
   manager: (v) => inState(v, "manager").map(([id, text]) => `manager ${name(v, id)} ${clip(text)}`),
   away, next, report, git: gitLines,
 } satisfies Record<string, (v: View) => Lines | Promise<Lines>>;
-type Group = keyof typeof GROUPS;
-const NAMES = Object.keys(GROUPS) as Group[];
+export type Group = keyof typeof GROUPS;
+export const NAMES = Object.keys(GROUPS) as Group[];
 
 type Shown = { group: Group; lines: string[]; hidden: number };
-const more = ({ group, hidden }: Shown): string[] => (hidden ? [`(+${hidden}: ${TOOL} show --filter ${group})`] : []);
+export const more = ({ group, hidden }: Shown): string[] => (hidden ? [`(+${hidden}: ${TOOL} show --filter ${group})`] : []);
 
 /** The asked groups (none named: all, capped), cut from the tail until they print in maxChars (0: no bound). A line left out is counted, never dropped silently. */
-async function show(g: Graph, asked: readonly Group[], maxChars: number, plan: string | null): Promise<Shown[]> {
+export async function show(g: Graph, asked: readonly Group[], maxChars: number, plan: string | null): Promise<Shown[]> {
   const state = await loadState(g);
   const reviewed = async (): ReturnType<View["review"]> => {
     const pending = byId(state.landings).filter(([, l]) => l === "review").map(([id]) => ({ id, sha: state.commits.get(id)! })), on = await branchesOf(g.code, pending.map((p) => p.sha));
@@ -367,81 +369,8 @@ function dispatchReasons(g: Graph, rows: readonly LedgerRow[], session: string):
   ];
 }
 
-// --- command line ---
-
-const HELP = `usage: docs_state.mjs COMMAND ...
-
-The state of the project, derived from the docs graph, git and the ledger (docs/${DOCS_TABLE.PRIVATE}/.ledger.jsonl) on every call.
-
-  show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json]  one line per item, \`<group> <node> <detail>\`
-  show --clean --session ID                                       is this a clean point to compact: \`clean\`, exit 0; or the reasons, exit 1
-  context [--work ID] [ID...]                                     the ids of a brief's \`Nodes:\` line that name nothing, one \`<id>: <why>\` line each, \`work <id>: <why>\` for the first; no line when all resolve
-
-Groups, in print order:
-  anomaly    \`! <text>\`: an open state on a landed commit and not rewritten since; a \`state\` or \`away\` row that names no item, or a state outside the grammar; a recorded commit git does not have;
-             a dispatch without a \`Nodes:\` line, one that names nothing, or an implementer's hand-back without a commit (cleared by a \`resolve\`); an unknown \`req:<n>\`; a queued section no live plan holds
-  migration  while \`migration: incremental\` is on: the count of legacy docs, each with its reason under --filter; with \`migration-drain: on\` the module to migrate next. An item of a legacy doc is marked \` legacy\` in every group
-  running    dispatches without a report: \`<item> <role> <id> <task> [model]\`
-  routing    this project's open routing attempts, and state notes no live task needs
-  review     items whose recorded commit is on an unmerged branch: \`<node> <sha7> <branches>\`
-  owed       an open request a landed section cites, until a row names the request; live plans with nothing open, anchored or running on them or below (a reader decides)
-  request    open requests without an item state; \`decided\` when a message of it recorded a decision
-  held, ask, manager   items in that state, with its text
-  away       decisions taken while the manager was away, to be reviewed
-  next       queued items not running, in review or landed: live plans (\`relations: {type: after}\` first), then reports, then requests
-  report     live reports without an item state, newest first
-  git        operations in progress, worktree sets (in use, dirty, unknown, removable, unmerged) with their private members, unlanded private branches, unpushed branches
-Landed = the commit an item's \`commit\` row records is on the default branch; without a row nothing is judged.
-Capped: next ${NEXT_PER_PLAN} per plan and ${CAPS.next} in all, report ${CAPS.report}, git ${CAPS.git}. What a cap or --max-chars leaves out is counted: \`(+N: ... --filter <group>)\`.
-
---clean, the reasons: a git operation in progress in the code root; of this session's own dispatches, an ended one with an open routing attempt or an implementer's hand-back without a commit row, unless a later one of the same task runs;
-its manager messages since the opt-in without a \`msg\` row. A check that could not be made is a reason.
-
-Reads: docs/, the ledger, git of the code root, the routing log and state notes under ~/.agent-pm-kit; --clean also the session's local transcript
-Default: read-only
-
-  --filter GROUP  only this group, uncapped; repeatable
-  --plan DOC      only the items of one doc
-  --max-chars N   output bound, default ${MAX_CHARS}; 0 = none
-  --json          {groups: {group: [line]}, hidden: {group: N}, git_runner}
-  --session ID    the full id of the calling PM session
-  --work ID       the item a brief works on: must be an id'd section or a request
-`;
-
-const flag = { type: "boolean" } as const, text = { type: "string" } as const;
-const COMMANDS = {
-  show: { usage: "docs_state.mjs show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] | --clean --session ID", options: { filter: { type: "string", multiple: true }, plan: text, "max-chars": text, json: flag, clean: flag, session: text } },
-  context: { usage: "docs_state.mjs context [--work ID] [ID...]", args: [0, Infinity], options: { work: text } },
-} satisfies Record<string, Command>;
-
-export const main = (argv: readonly string[]): Promise<number> => exitCode(async () => {
-  if (argv[0] === "rec" || argv[0] === "init") throw new UsageError(`${argv[0]}: not in this file yet, run ${TOOL} ${argv[0]}`);
-  const parsed = parseCommand(argv, COMMANDS);
-  if (!parsed) {
-    process.stdout.write(HELP);
-    return 0;
-  }
-  const { command, args, values: v } = parsed;
-  if (command === "context") {
-    const g = build(requireRoot()), work = v.work as string | undefined;
-    if (work && !isItem(g, work)) say(`work ${work}: names no id'd section or request${work.includes("#") ? sectionNear(g, work) : ""}`);
-    for (const id of args) { const why = await contextProblem(g, id); if (why) say(`${id}: ${why}`); }
-    return 0;
-  }
-  const session = v.session as string | undefined, asked = (v.filter ?? []) as unknown as Group[], bound = String(v["max-chars"] ?? MAX_CHARS), unknown = asked.filter((n) => !NAMES.includes(n));
-  if (v.clean && !session) throw new UsageError("--clean needs --session <this PM session's full id> (the SessionStart injection names it)");
-  if (unknown.length) throw new UsageError(`--filter ${unknown.join(", ")}: one of ${NAMES.join(", ")}`);
-  if (!/^\d+$/.test(bound)) throw new UsageError(`--max-chars ${bound}: a number of characters, 0 = no bound`);
-  const g = build(requireRoot());
-  if (v.clean) {
-    const rows = readLedger(docsPaths(g.root).ledger), [git, messages] = await Promise.all([gitReasons(g.code), messageReasons(g.root, rows, session!)]), reasons = [...git, ...dispatchReasons(g, rows, session!), ...messages];
-    say(reasons.join("\n") || "clean");
-    return reasons.length ? 1 : 0;
-  }
-  const plan = v.plan ? lookup(g, v.plan as string) : null;
-  if (v.plan && !g.is(plan, "doc")) throw new UsageError(`--plan ${v.plan}: not a doc of the graph`);
-  const shown = await show(g, asked, Number(bound), plan);
-  if (v.json) say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name }, null, 1));
-  else say(shown.flatMap((s) => [...s.lines, ...more(s)]).join("\n") || "no open state");
-  return 0;
-});
+/** Why this is no clean point for session to compact at; none: it is one. */
+export async function cleanReasons(g: Graph, session: string): Promise<string[]> {
+  const rows = readLedger(docsPaths(g.root).ledger), [git, messages] = await Promise.all([gitReasons(g.code), messageReasons(g.root, rows, session)]);
+  return [...git, ...dispatchReasons(g, rows, session), ...messages];
+}

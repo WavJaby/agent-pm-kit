@@ -5,7 +5,7 @@ import path from "node:path";
 import { PLUGIN } from "./harness.mjs";
 
 // Commands of a half ported tool that run in Python under every --impl; a command leaves the list with its port.
-const PYTHON_ONLY = { docs_state: ["rec", "init"] };
+const PYTHON_ONLY = { docs_state: ["init"] };
 const RUN = { mjs: [process.execPath], py: ["uv", "run", "--no-project", "--quiet"] };
 
 /** Command words that start tool `name` of the plugin at root: `const [cmd, ...pre] = tool("lease")`. Looks in tools/ and each skill's scripts/ and tools/; <name>.mjs before <name>.py.

@@ -192,6 +192,21 @@ cases("docs requests", {
     assert.deepEqual(r.ledger("proj").filter((x) => x.t === "req").map((x) => x.id), [7, 8, 9, 10, 11, 12].map((n) => `req:${n}`));
   },
 
+  "rec waits while a live process holds the lock, however old it is, and sees the rows that process wrote": async (r) => {
+    await seed(r, ask(7, "before"));
+    r.put(`${A}/.ledger.lock`, String(process.pid));
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(r.at(`${A}/.ledger.lock`), old, old);
+    let done = false;
+    const waiting = said(r, "waiting0", { text: "after the holder", new: "its own need" }).finally(() => { done = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 4000); }); // a rec without a holder takes about 1 s
+    const early = done;
+    r.append("proj", ask(8, "written by the holder"));
+    fs.rmSync(r.at(`${A}/.ledger.lock`));
+    has(await waiting, '+ req:9 waiting0.00000001 "after the holder" open');
+    assert.equal(early, false);
+  },
+
   "reword: a further `req` row, the last text wins and the graph keeps the replaced one; refused: unknown request, the same text, twice in one call": async (r) => {
     await seed(r, ask(1, "first wording"), linked(1));
     const item = (...x) => ({ msgs: { [key("reword00")]: x } });
