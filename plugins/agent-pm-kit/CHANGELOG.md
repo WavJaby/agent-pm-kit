@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-25
 
 The whole plugin now runs on Node.js: no Python and no `uv`. Read "Action needed" before updating.
 
