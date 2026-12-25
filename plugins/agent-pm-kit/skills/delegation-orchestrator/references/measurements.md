@@ -100,7 +100,7 @@ Code keeps the derivation; each entry names its site.
 
 - `lib/platform/claude-context.ts` `WINDOW` (auto-compact at ~97 % of the window): 2026-11-15, Opus 5.5 T3 session auto-compacted at preTokens 969,996 (~97 % of 1M).
 - `context.warn_k` (compact cost): derivation = its `doc` in `config.defaults.json` (cost-based: ~50 further requests at 300K cost more than a compact on Opus 5.5); post-compact sizes measured 2026-11-15: 16-36K.
-- quota_codex_sample.py `backfill_rows` (file order is not time order): 2026-11-24, 80 backward steps across 318 files.
+- `lib/quota/sample-codex.ts` `backfillRows` (file order is not time order): 2026-11-24, 80 backward steps across 318 files.
 - quota_lib.py `RESET_JITTER_S` (reset timestamp flips): 2026-11-14, 34 flips in reset5, 42 in reset, 1 real reset5 change.
 - quota_parse.py cache-write pricing (1-hour TTL share): 2026-11-14, 12:08 interval, 1h writes = 44 % of its $.
 - quota_parse_codex.py cache (cold parse cost): 2026-11-24, 1.7 s for 318 files, 468 MB.

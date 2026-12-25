@@ -102,7 +102,8 @@ export type Reading = { t: number; windows: Windows };
 
 const tokenCount = (d: any): Record<string, any> | null => (d?.type === "event_msg" && isObj(d.payload) && d.payload.type === "token_count" ? d.payload : null);
 
-function readingOf(d: any): Reading | null {
+/** Parsed rollout line -> its codex quota reading; null for any other event or limit id. */
+export function readingOf(d: any): Reading | null {
   const limits = tokenCount(d)?.rate_limits, t = epoch(d?.timestamp);
   if (!isObj(limits) || limits.limit_id !== CODEX_LIMIT_ID || t === null) return null;
   const windows = readingWindows(limits);

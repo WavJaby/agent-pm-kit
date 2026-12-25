@@ -12,13 +12,13 @@ import path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { parseBrief } from "../brief.ts";
 import { isDict, readJson } from "../config.ts";
-import { LOCK_WAIT_MS, locked } from "../lockfile.ts";
+import { LOCK_WAIT_MS } from "../lockfile.ts";
 import { docsPaths, projectRoot, projectStateRoot, stateNotePath, stateNotesDir, projectKey as dirKey, stateRoot } from "../paths.ts";
 import { quotaGroup } from "../platform/antigravity.ts";
 import { CODEX_ACCT } from "../platform/codex.ts";
 import { readHookStdin } from "../platform/index.ts";
 import { Refusal, readLedger, requireRoot, runningDispatches } from "../project-docs/project.ts";
-import { appendRows, loadUsage } from "../quota/lib.ts";
+import { appendLocked, loadUsage } from "../quota/lib.ts";
 import { FAMILIES, family, isObj, parseJson } from "../quota/parse.ts";
 
 export const KINDS = ["mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan"] as const; // the one kind list; a brief's Kind: line is checked against it here
@@ -166,9 +166,7 @@ export const readRows = (file?: string): Row[] => readLog(file).rows;
 
 /** waitMs: how long to wait for another writer (the Python tools append to this file too), then throws. */
 export function append(rows: readonly Row[], state = stateRoot(), waitMs = LOCK_WAIT_MS): void {
-  const file = logFile(state);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  locked(`${file}.lock`, () => appendRows(file, rows), waitMs);
+  appendLocked(logFile(state), rows, waitMs);
 }
 
 // ---- attempts
