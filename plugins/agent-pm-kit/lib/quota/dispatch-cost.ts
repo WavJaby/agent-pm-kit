@@ -242,10 +242,14 @@ export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usa
 
 const METRICS = ["A", "B_tok", "C1", "I", "D", "share"] as const;
 export type Median = { n: number; median: number; min: number; max: number } | { n: 0 };
+export function medianOf(values: readonly number[]): Median {
+  const v = [...values].sort((a, b) => a - b), n = v.length;
+  return n ? { n, median: (v[(n - 1) >> 1]! + v[n >> 1]!) / 2, min: v[0]!, max: v[n - 1]! } : { n: 0 };
+}
 /** Of the known values; D from finished workers only. */
 export function medians(ds: readonly Dispatched[]): Record<(typeof METRICS)[number], Median> {
-  const of = (k: (typeof METRICS)[number]): number[] => ds.flatMap((d) => (k === "D" && d.running) || d[k] === null ? [] : typeof d[k] === "number" ? d[k] : d[k].tok).sort((a, b) => a - b);
-  return Object.fromEntries(METRICS.map((k) => { const v = of(k), n = v.length; return [k, n ? { n, median: (v[(n - 1) >> 1]! + v[n >> 1]!) / 2, min: v[0]!, max: v[n - 1]! } : { n: 0 }]; })) as Record<(typeof METRICS)[number], Median>;
+  const of = (k: (typeof METRICS)[number]): number[] => ds.flatMap((d) => (k === "D" && d.running) || d[k] === null ? [] : typeof d[k] === "number" ? d[k] : d[k].tok);
+  return Object.fromEntries(METRICS.map((k) => [k, medianOf(of(k))])) as Record<(typeof METRICS)[number], Median>;
 }
 
 // ---- CLI

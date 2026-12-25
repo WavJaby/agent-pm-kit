@@ -326,7 +326,7 @@ for(const r of document.querySelectorAll('#qm-est,#qm-usd'))r.addEventListener('
 document.addEventListener('toggle',e=>{if(e.target.tagName==='DETAILS'&&e.target.open)renderAll()},true);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',renderAll);
 document.addEventListener('mousemove',e=>{if(e.target.closest&&e.target.closest('.uplot'))return;const h=e.target.closest&&e.target.closest('[data-tip]');if(!h){tip.style.display='none';return}
- tip.innerHTML=h.dataset.tip;tip.style.display='block';tip.style.left=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px'});
+ tip.textContent=h.dataset.tip;tip.style.display='block';tip.style.left=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px'});
 document.addEventListener('mouseleave',()=>{tip.style.display='none'});
 renderAll();
 // #selftest: synthetic pointer 3 px off a chosen series at a chosen time -> the lead row of the tooltip must be that series (results in <pre id=selftest> for --dump-dom)

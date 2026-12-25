@@ -14,11 +14,12 @@ import { TOKEN_TYPES } from "./parse.ts";
 
 export const MIN_DOLLARS = 3; // $ of an interval below which one whole-% step dominates its %/$
 const XCHK_TOL = 1; // % of seven_day: scoped_w is an integer of the same share and fable7 has 0.5 steps, so |diff| <= 1 allows either rounding
-const FREE_COL = "(free MTok)", UNPRICED_COL = "(unpriced)"; // fit columns of the checks; never a model name
+const FREE_COL = "(free MTok)"; // fit columns of the checks; never a model name
+export const UNPRICED_COL = "(unpriced)";
 export const WEIGHT_DP = 3; // weights and bands are judged and shown at 3 decimals, so every estimate can be re-derived from the page's own digits
-const EST_BAND_MAX = 2; // a judgement, not measured: a weight whose p90 is more than 2 x its p10 is not used
-const COND_MAX = 30; // condition number of the column-normalised design above which a fit's columns are not separately identified
-const FABLE = "fable";
+export const EST_BAND_MAX = 2; // a judgement, not measured: a weight whose p90 is more than 2 x its p10 is not used
+export const COND_MAX = 30; // condition number of the column-normalised design above which a fit's columns are not separately identified
+export const FABLE = "fable";
 const WINDOWS = Object.keys(QUOTAS) as QuotaKey[];
 
 type Acct = string | null;
@@ -128,7 +129,8 @@ export type WindowFits = { all: number; ivs: Interval[]; accts: Acct[]; by: Map<
 export type FableFits = { direct: Interval[]; accts: Acct[]; rest: Interval[]; directFit: Fit; restFit: Fit };
 export type PoolFits = Per<WindowFits> & { spend: Buckets; fable: FableFits };
 
-const holding = (ivs: readonly Interval[], models: readonly string[]): Record<string, number> => Object.fromEntries(models.map((m) => [m, ivs.filter((iv) => (iv[2][m] ?? 0) > 0).length]));
+/** Per model, how many intervals hold its spend. */
+export const holding = (ivs: readonly Interval[], models: readonly string[]): Record<string, number> => Object.fromEntries(models.map((m) => [m, ivs.filter((iv) => (iv[2][m] ?? 0) > 0).length]));
 const byStart = (a: { iv: Interval }, b: { iv: Interval }): number => a.iv[0] - b.iv[0];
 
 export function fableIntervals(by7: Map<Acct, Interval[]>, rows: readonly Sample[]): Pick<FableFits, "direct" | "accts" | "rest"> {
