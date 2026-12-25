@@ -28,7 +28,7 @@ export const WORKFLOW = path.join(ROOT, ".github", "workflows", "ci.yml");
 const NODE_JOBS = ["typecheck", "node-test", "built-tree"];
 const JOBS = ["test", "test-linux", "version", ...NODE_JOBS];
 const OPTIONAL_JOB = "validate";
-const STEP_ALONE_S = 706; // slowest step (2026-12-25, Windows 11, 20 cpus): node tools/test_plugin.mjs, 705.8 s with other work on the host, so an upper bound of alone
+const STEP_ALONE_S = 519; // slowest step (2026-12-25, Windows 11, 20 cpus): node tools/test_plugin.mjs, the slower of two runs alone, 484.9 and 519.4 s with 8 of 20 cpus busy
 const STEP_TIMEOUT_S = loadedMs(STEP_ALONE_S) / 1000; // ends a hang; no performance gate
 const SETUP_PREFIX = "npm install -g"; // validate's installer step: skipped, claude is already on PATH
 export const NODE_SETUP = "npm ci --ignore-scripts";
@@ -326,7 +326,7 @@ Run the repo's CI steps (from .github/workflows/ci.yml) locally; verdict lines o
 options:
   --task TASK      scratch name: logs go to .tmp/<task>/ci/<run>/ (default ci)
   --only SUBSTR    run only steps whose command contains SUBSTR
-  -j, --jobs JOBS  steps run in parallel (default cpu count: measured 2026-12-08, 20 cpus, whole CI: -j 5 11m33s, -j 10 8m36s, -j 20 7m21s; throughput-bound, more workers still won); per-step times go to <logdir>/times.txt
+  -j, --jobs JOBS  steps run in parallel (default cpu count: measured 2026-12-25, 20 cpus, whole CI, one run each: -j 4 11m21s with 233 processes at once, -j 20 8m57s with 216; the peak comes from inside the built suite, fewer steps do not lower it); per-step times go to <logdir>/times.txt
   --both-trees     also run the test files shared by the source and the built suite on the source tree; without it they run on the built tree only
   --list           print the steps (\`<nn> <cmd>\`) and exit
 `;
