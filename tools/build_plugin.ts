@@ -15,13 +15,13 @@ const GUARD = path.join(PLUGIN, "lib", "node-guard.ts");
 const TOOL_NAMES = "lib/platform/tools.json";
 const TARGET = "node22";
 // Entries not named by hooks.json: the stable launcher (settings/snippets.json, copied to the state root), the CLIs Python or a detached child runs by path.
-const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "skills/delegation-orchestrator/scripts/lease.mjs", "skills/delegation-orchestrator/scripts/quota_status.mjs", "skills/delegation-orchestrator/scripts/quota_series.mjs", "skills/delegation-orchestrator/scripts/export_usage.mjs", "skills/doctor/scripts/doctor.mjs", "tools/config.mjs", "tools/schedule.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"];
+const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "skills/delegation-orchestrator/scripts/lease.mjs", "skills/delegation-orchestrator/scripts/quota_status.mjs", "skills/delegation-orchestrator/scripts/quota_series.mjs", "skills/delegation-orchestrator/scripts/export_usage.mjs", "skills/doctor/scripts/doctor.mjs", "skills/project-docs/tools/notes.mjs", "tools/config.mjs", "tools/schedule.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"];
 // Path-loaded: lib/launch.mjs starts lib/run-tool.mjs of the current plugin root by a computed path, so the file must exist as a standalone bundle.
 // A library (7 modules import it), so it is built alone with no splitting and never imported through the graph.
 const PATH_LOADED = ["lib/run-tool.mjs"];
 // Standalone entries: one file with no chunks: launch.mjs is copied alone to <state>/launch.mjs (bootstrap); export_usage.mjs is piped to a remote node on stdin (its help text).
 const STANDALONE = ["lib/launch.mjs", "skills/delegation-orchestrator/scripts/export_usage.mjs"];
-// Libraries built as files of their own: no entry imports them yet, so without this line the release would lack them and the built-tree tests could not reach them.
+// Libraries built as files of their own: the built-tree tests (test_lang.mjs) load them by path.
 const LIBRARIES = ["lib/project-docs/lang/index.ts"];
 // B1.10: the one non-entry module that may read import.meta.url (its marker walk holds from any location). Elsewhere the code sits in a chunk, so the URL is the chunk's.
 const ROOT_MODULE = "plugins/agent-pm-kit/lib/plugin-root.ts";
