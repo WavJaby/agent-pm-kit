@@ -322,8 +322,6 @@ async function runHookErrors(ctx: Ctx): Promise<Outcome> {
 type SelftestSpec = { label: string; id: string; script?: string; args?: string[]; nodeTests?: boolean; fakePath?: string };
 
 const SHIPPED_SELFTESTS: SelftestSpec[] = [
-  { label: "quota_sample", id: "quota-sample", script: "skills/delegation-orchestrator/scripts/quota_sample.py", args: ["--selftest"] },
-  { label: "usage_refresh", id: "usage-refresh", script: "skills/delegation-orchestrator/scripts/usage_refresh.py", args: ["--selftest"] },
   { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.py", args: ["--selftest"] },
   { label: "test_parity", id: "test-parity", script: "tests/test_parity.py" },
   { label: "node tests", id: "node-tests", nodeTests: true },
@@ -857,14 +855,13 @@ function countFileLines(file: string): number {
 
 async function runPollHooks(ctx: Ctx): Promise<Outcome> {
   if (!ctx.probePoll) return { status: "not tested", reason: "needs --probe-poll: one quota poll of this account, no model call" };
-  if (!ctx.uv) return { status: "not tested", reason: "uv not found" };
   const acctLog = path.join(ctx.state, "session-acct.jsonl");
   const before = countFileLines(acctLog);
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "agent-pm-kit-poll-"));
   let result: RunOutput;
   try {
-    const script = path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "usage_refresh.py");
-    result = await runBounded(toolArgv(script, ["--force", "--log", path.join(tmpDir, "log.jsonl")]), { timeoutMs: POLL_TIMEOUT_MS, signal: ctx.signal });
+    const script = path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "usage_refresh.mjs");
+    result = await runBounded([process.execPath, script, "--force", "--log", path.join(tmpDir, "log.jsonl")], { timeoutMs: POLL_TIMEOUT_MS, signal: ctx.signal });
   } finally {
     await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }
@@ -925,7 +922,7 @@ export function classifySamplerRows(
   };
 }
 
-const runSamplerRows = needsUv(async (ctx) => {
+async function runSamplerRows(ctx: Ctx): Promise<Outcome> {
   const logFile = path.join(ctx.state, "usage-log.jsonl");
   let text: string;
   try {
@@ -934,7 +931,7 @@ const runSamplerRows = needsUv(async (ctx) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "not tested", reason: "no samples yet" };
     throw error;
   }
-  const acctsOut = await runBounded(toolArgv(path.join(ctx.root, "tools", "accounts.py"), ["list"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const acctsOut = await runBounded([process.execPath, path.join(ctx.root, "tools", "accounts.mjs"), "list"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   if (acctsOut.timedOut || (acctsOut.status !== 0 && acctsOut.status !== 1)) return failOutput(acctsOut);
   const accounts = acctsOut.status === 0 ? parseAccountsList(acctsOut.stdout) : [];
   const loggedIn = accounts.filter((entry) => entry.acct && entry.acct !== "-");
@@ -951,7 +948,7 @@ const runSamplerRows = needsUv(async (ctx) => {
     }
   }
   return classifySamplerRows(text, accounts, { scheduleWarn, ctx });
-});
+}
 
 function isDirectoryPath(target: string): boolean {
   try { return fs.statSync(target).isDirectory(); } catch { return false; }

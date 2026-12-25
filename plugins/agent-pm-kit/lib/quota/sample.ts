@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: MIT
+// The scheduled sample job (entry: scripts/quota_sample.mjs): runs each platform's sampler at its own cadence, starts the %/$ fit, then writes the policy ends a reading or the date brings into accounts.json.
+// Each sampler is a child process with its own timeout: one that hangs or crashes never stops the others.
+import fs from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { stopBudget } from "../config-tool.ts";
+import { effective, localDate, readJson } from "../config.ts";
+import { startDetached } from "../detach-core.ts";
+import { alive, locked, writeFileAtomic } from "../lockfile.ts";
+import { accountsFile, stateRoot, usageLog } from "../paths.ts";
+import { PLUGIN_ROOT } from "../plugin-root.ts";
+import { runToFiles } from "../run-tool-core.ts";
+import { findExecutable } from "../which.ts";
+import { bankRows, endAtEvenRate, endAtWindowReset, latest7d, logRows, nameOf, rowPlatform, stopEven, windowBound, type Platform, type Policies, type Sample } from "./lib.ts";
+import { isObj } from "./parse.ts";
+import { run as antigravity } from "./sample-antigravity.ts";
+import { run as claude } from "./sample-claude.ts";
+import { run as codex } from "./sample-codex.ts";
+
+const SCRIPTS = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts");
+const ENTRY = path.join(SCRIPTS, "quota_sample.mjs");
+
+/** Platform -> its sampler: run(argv) -> exit code. */
+const RUNNERS: Readonly<Record<Platform, (argv: string[]) => Promise<number>>> = { claude, codex, antigravity };
+/** Command of a platform's sampler: this entry again, as a child. */
+const command = (p: Platform, args: string[], log: string | null): string[] => [process.execPath, ENTRY, "--sampler", p, ...args, ...(log ? ["--log", log] : [])];
+
+/** timeoutS = the sampler's own bound + start-up. on: absent = always; false = the platform is skipped. */
+export type Sampler = { cadenceS: number; timeoutS: number; on?: () => boolean; argv: (log: string | null) => string[] };
+export const SAMPLERS: Readonly<Record<Platform, Sampler>> = {
+  // per-minute readings, to fit quota use against token counts; 40 s poll bound, accounts in parallel
+  claude: { cadenceS: 60, timeoutS: 50, argv: (log) => command("claude", ["--force", "--log-every", "50", "--all-accounts"], log) },
+  // account/rateLimits/read of the codex app-server (no model call), 20 s exchange bound; its request limit is unknown, 300 s is what other clients poll at. Only with the codex CLI: a Claude-only host gets no failure every 5 min
+  codex: { cadenceS: 300, timeoutS: 30, on: () => { const { exe, shim } = findExecutable("codex", { toolsJson: true }); return (exe ?? shim) !== null; }, argv: (log) => command("codex", ["--write"], log) },
+  // agy's /usage (slash command, 0 tokens, ~2 s), 40 s bound, opt-in. 60 readings per 5 h window suffice for the fit at a fifth of the starts of 60 s; cost: a reset shows up to 5 min late
+  antigravity: { cadenceS: 300, timeoutS: 50, on: () => readJson(path.join(stateRoot(), "setup.json")).antigravity === true, argv: (log) => command("antigravity", ["--write"], log) },
+};
+export const DUE_SLACK_S = 15; // minute-trigger jitter: a row written 50-59 s ago at a 60 s cadence is due (the Claude sampler writes at --log-every 50)
+export const LOCK_STALE_S = 600; // > the 3 min schedule limit: a lock this old belongs to a killed run even if its pid was reused
+export const OVERRUN_KEEP = 100; // ~100 B a row; a run killed every minute fills it in 100 min, the newest rows hold the current streak
+const FIT_REASON_CHARS = 200; // it lands in a one-line note in the PM's context
+export const FIT_TIMEOUT_S = 340; // 2 x a cold fit (167 s, 7 GB of transcripts beside two other full parses): a timeout a cold run hits never writes fits.json. ! below LOCK_STALE_S, else a live fit loses its lock
+
+const HELP = `usage: quota_sample [--write] [--platform P]... [--log FILE] [--state-dir DIR]
+
+Runs every platform's quota sampler that is due: one scheduled task for all platforms. Samples only; the verdict is quota_status.mjs.
+
+Claude: every account, each ${SAMPLERS.claude.cadenceS} s (usage_refresh.mjs --all-accounts). Codex: each ${SAMPLERS.codex.cadenceS} s, only with \`codex\` installed; one login, its home $CODEX_HOME else ~/.codex. Antigravity: each ${SAMPLERS.antigravity.cadenceS} s, only when setup recorded your yes.
+Rows -> <state>/usage-log.jsonl: t, used7, reset, used5, reset5, acct (12 hex of SHA-256 of the account uuid); codex and antigravity rows add platform.
+Due: now - max(newest row of the platform in the log, its last attempt) >= cadence - ${DUE_SLACK_S} s. The log survives a lost state file; the attempt keeps a failing sampler at its own cadence.
+Due samplers run in parallel, each with its own timeout (its process tree is killed); one failure never stops the others. Only platform, exit code and last stderr line print: a sampler's stdout carries account keys. Exit 1 if any due sampler failed.
+Overlap: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than ${LOCK_STALE_S} s, is taken over = that run was killed at the task limit or crashed -> one row in overruns.jsonl + a printed line.
+Fit: \`quota_fit.mjs --write-fits\` is due every fit.refresh_h, starts detached, one at a time, ${FIT_TIMEOUT_S} s limit, never in the exit code. Its result is fit.log; a failed one is shown by route.py rank, quota_status and the pace hook.
+After any sampling, accounts.json is rewritten when an override ended at a budget's 7 d reset or at stop's even rate, and when a subscription's last day (\`config.mjs accounts NAME ends DATE\`) has passed: that budget goes to policy stop, once per date, with one printed line.
+Scheduled each minute by tools/schedule.mjs: \`node <state>/launch.mjs sample --write\`, 3 min limit, only while the user is logged on (Linux: linger).
+
+Options:
+  --write          run the due samplers (default: print what is due, run nothing)
+  --platform P     only this platform (repeatable): ${Object.keys(SAMPLERS).join(", ")}
+  --log FILE       usage log the samplers append to and due is read from (default <state>/usage-log.jsonl)
+  --state-dir DIR  lock, attempts, overruns.jsonl, fit.lock, fit.log (default <state>/cache/quota-sample)
+Internal: --sampler P ARGS = one platform's sampler, as its child process; --fit-job = the detached fit
+Reads: the usage log, the state directory, <state>/{accounts,setup,tools}.json, <state>/routing/fits.json
+Writes: with --write the above; default nothing
+Default: dry-run
+`;
+
+const nowS = (): number => Date.now() / 1000;
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const reason = (e: unknown): string => (e as Error)?.message ?? String(e);
+const lastLine = (s: string): string => s.trim().split(/\r?\n/).at(-1)!;
+type Say = (line: string) => void;
+
+// ---- state: epoch s of each platform's last attempt and of the last fit start; ended = {budget: the end date it was stopped for}
+
+type State = { fit?: number; ended?: Record<string, string> } & Partial<Record<string, unknown>>;
+const stateFile = (dir: string): string => path.join(dir, "state.json");
+const writeJson = (file: string, v: object): void => writeFileAtomic(file, `${JSON.stringify(v, null, 2)}\n`);
+const updateState = (dir: string, change: State): void => writeJson(stateFile(dir), { ...readJson(stateFile(dir)), ...change });
+const time = (v: unknown): number => (isNum(v) ? v : 0);
+
+/** Platform -> newest row time; the log is read back only until every platform is found. */
+function newestRows(log: string, platforms: readonly string[]): Record<string, number> {
+  const want = new Set(platforms), out: Record<string, number> = {};
+  if (want.size) for (const r of logRows(log)) {
+    const p = rowPlatform(r);
+    if (want.delete(p)) out[p] = r.t;
+    if (!want.size) break;
+  }
+  return out;
+}
+
+export type Due = { age: number | null; due: boolean };
+/** last = newest row or attempt, 0 = never -> due. */
+export const dueAt = (now: number, last: number, everyS: number): Due => (last ? { age: now - last, due: now - last >= everyS - DUE_SLACK_S } : { age: null, due: true });
+const ageText = (age: number | null): string => (age === null ? "never" : `${age.toFixed(0)} s`);
+
+// ---- lock
+
+type Held = { pid?: unknown; t?: unknown; due?: unknown };
+/** held = this process has the lock now. prev = the record of a stale lock it replaced (dead pid, or older than LOCK_STALE_S): a run that never reached its end. due = what this run does, kept in the record. */
+export function takeLock(file: string, now: number, due: readonly string[]): { held: boolean; prev: Held | null } {
+  let prev: Held | null = null;
+  for (let i = 0; i < 2; i++) {
+    try {
+      fs.writeFileSync(file, JSON.stringify({ pid: process.pid, t: Math.trunc(now), due }), { flag: "wx" });
+      return { held: true, prev };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    const rec: Held = readJson(file), pid = time(rec.pid); // {} = half-written by a killed run
+    if (pid > 0 && alive(pid) && now - time(rec.t) < LOCK_STALE_S) return { held: false, prev: null };
+    prev = rec;
+    fs.rmSync(file, { force: true });
+  }
+  return { held: false, prev };
+}
+
+/** Appends the stale lock's run to overruns.jsonl (newest OVERRUN_KEEP rows) -> the one-line message. Never fails a sampling. */
+export function recordOverrun(dir: string, prev: Held, now: number): string {
+  const file = path.join(dir, "overruns.jsonl"), started = isNum(prev.t) ? prev.t : null, row = { t: Math.trunc(now), pid: prev.pid ?? null, started, due: prev.due ?? null };
+  const msg = `previous run did not finish (pid ${row.pid}, started ${started ? `${(now - started).toFixed(0)} s ago` : "unknown"}, due ${JSON.stringify(row.due)}): killed at the task time limit or crashed`;
+  try {
+    const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).slice(-(OVERRUN_KEEP - 1)) : [];
+    fs.writeFileSync(file, [...old, JSON.stringify(row)].map((l) => `${l}\n`).join(""));
+    return msg;
+  } catch (e) {
+    return `${msg}; overruns.jsonl not written: ${reason(e)}`;
+  }
+}
+
+// ---- policy ends
+
+/** Ends window-bound overrides with each budget's newest reading (lib.ts endAtWindowReset, endAtEvenRate) -> whether accounts.json changed. The log is read before the lock: the readings do not depend on the file. */
+export function endWindowOverrides(log: string, now: number): boolean {
+  const file = accountsFile(), entries: unknown = readJson(file).accounts, pending = isObj(entries) ? Object.keys(entries).filter((a) => windowBound(entries[a])) : [];
+  const latest = latest7d(pending, null, log);
+  if (!Object.keys(latest).length) return false;
+  const bank = Object.fromEntries(Object.keys(latest).filter((a) => stopEven(entries as Policies, a)).map((a) => [a, bankRows(latest[a]!.row as Sample, log)])); // a bank-derived reset moves the even share
+  return locked(`${file}.lock`, () => {
+    const obj = readJson(file);
+    if (!isObj(obj.accounts)) return false;
+    const pol = obj.accounts as Policies, reset = endAtWindowReset(pol, latest), even = endAtEvenRate(pol, latest, now, bank); // both run: each rule ends its own overrides
+    if (reset || even) writeJson(file, obj);
+    return reset || even;
+  });
+}
+
+/** Budgets past their subscription's last day -> policy stop, one line each. Once per date: a policy the manager sets after that stays. A stop with an end is left alone until it ends. */
+export function stopEnded(dir: string, now: number, out: Say): void {
+  const entries: unknown = readJson(accountsFile()).accounts, today = localDate(now), done = readJson(stateFile(dir)).ended ?? {};
+  for (const [budget, e] of Object.entries(isObj(entries) ? entries : {})) {
+    const ends: unknown = isObj(e) ? e.ends : null;
+    if (typeof ends !== "string" || ends >= today || done[budget] === ends || !stopBudget(budget, undefined, now)) continue;
+    done[budget] = ends;
+    updateState(dir, { ended: done });
+    out(`accounts: ${nameOf(budget) ?? budget}: subscription ended ${ends} -> policy stop`);
+  }
+}
+
+// ---- fit
+
+const fitsFile = (): string => path.join(stateRoot(), "routing", "fits.json");
+const fitDetached = (dir: string): void => { startDetached(process.execPath, [ENTRY, "--fit-job", "--state-dir", path.resolve(dir)]); };
+
+/** One quota_fit --write-fits under fit.lock (a live holder -> 0, nothing run) and FIT_TIMEOUT_S; its result -> fit.log {t, rc, msg}, overwritten per run (reader: routing/accounts.ts fitNote). */
+export async function fitJob(dir: string, { now = nowS(), argv = [process.execPath, path.join(SCRIPTS, "quota_fit.mjs"), "--write-fits"], timeoutS = FIT_TIMEOUT_S }: { now?: number; argv?: string[]; timeoutS?: number } = {}): Promise<number> {
+  fs.mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, "fit.lock"), { held, prev } = takeLock(lock, now, ["fit"]);
+  if (!held) return 0;
+  const msgs = prev ? [recordOverrun(dir, prev, now)] : [];
+  try {
+    const r = await runToFiles(argv, { timeoutMs: timeoutS * 1000 }), rc = r.status ?? 1, tail = lastLine(r.stderr);
+    msgs.push(r.timedOut ? `timeout after ${timeoutS} s` : r.error ? `start failed: ${r.error}` : `rc ${rc}`);
+    if (rc && tail) msgs.push(tail);
+    writeJson(path.join(dir, "fit.log"), { t: Math.trunc(now), rc, msg: msgs.join("; ").slice(0, FIT_REASON_CHARS) });
+    return rc;
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+// ---- one pass
+
+export type Pass = { platforms?: readonly string[]; log?: string | null; dir: string; write: boolean; now?: number; out?: Say; samplers?: Readonly<Record<string, Sampler>>; startFit?: (dir: string) => void };
+/** One pass -> exit code. log null = the default one, passed to the samplers only when given. samplers, startFit: injected by tests. The fit is not in the exit code. */
+export async function sample({ platforms, log = null, dir, write, now = nowS(), out = (l) => { process.stdout.write(`${l}\n`); }, samplers = SAMPLERS, startFit = fitDetached }: Pass): Promise<number> {
+  const wanted = platforms ?? Object.keys(samplers), on = wanted.filter((p) => samplers[p]!.on?.() ?? true), logFile = log ?? usageLog();
+  for (const p of wanted) if (!on.includes(p)) out(`${p}: off (not installed, or no yes recorded by setup)`);
+  const state: State = readJson(stateFile(dir)), newest = newestRows(logFile, on);
+  const names = on.filter((p) => {
+    const every = samplers[p]!.cadenceS, { age, due } = dueAt(now, Math.max(newest[p] ?? 0, time(state[p])), every);
+    out(`${p}: ${due ? "due" : "not due"} (age ${ageText(age)}, cadence ${every} s)`);
+    return due;
+  });
+  const refreshH: number = effective("delegation-orchestrator")["fit.refresh_h"], fit = dueAt(now, Math.max(time(state.fit), time(readJson(fitsFile()).written)), refreshH * 3600);
+  out(`fit: ${fit.due ? "due" : "not due"} (age ${ageText(fit.age)}, refresh ${refreshH} h)`);
+  if (!write) {
+    out("dry-run: nothing run (add --write)");
+    return 0;
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  if (fit.due && fs.existsSync(logFile)) { // a new host's first pass has no log: the fit would fail; the next pass starts it
+    try {
+      updateState(dir, { fit: Math.trunc(now) });
+      startFit(dir);
+      out("fit: started (detached)");
+    } catch (e) {
+      out(`fit: start failed: ${reason(e)}`);
+    }
+  }
+  if (!names.length) return 0;
+  const lock = path.join(dir, "lock"), { held, prev } = takeLock(lock, now, names);
+  if (prev) out(recordOverrun(dir, prev, now));
+  if (!held) {
+    out("another run holds the lock: exit 0");
+    return 0;
+  }
+  try {
+    updateState(dir, Object.fromEntries(names.map((p) => [p, Math.trunc(now)]))); // before the run: one the task limit kills still counts as an attempt
+    let rc = 0;
+    const results = await Promise.all(names.map((p) => runToFiles(samplers[p]!.argv(log), { timeoutMs: samplers[p]!.timeoutS * 1000 })));
+    for (const [i, r] of results.entries()) {
+      const p = names[i]!, tail = lastLine(r.stderr), code = r.status ?? 1;
+      const why = r.timedOut ? `timeout after ${samplers[p]!.timeoutS} s${tail ? `: ${tail}` : ""}` : r.error ? `start failed: ${r.error}` : tail;
+      out(`${p}: rc ${code}${code && why ? ` (${why})` : ""}`);
+      if (code) rc = 1;
+    }
+    for (const [what, step] of [["window-reset end", () => { if (endWindowOverrides(logFile, now)) out("accounts: 7d window reset -> ended overrides / reset-at written"); }], ["subscription end", () => stopEnded(dir, now, out)]] as const) {
+      try { step(); } catch (e) {
+        out(`accounts: ${what} not written: ${reason(e)}`);
+        rc = 1;
+      }
+    }
+    return rc;
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+/** CLI body: argv after the script -> exit code. */
+export async function main(argv: readonly string[]): Promise<number> {
+  if (argv[0] === "--sampler") {
+    const runner = RUNNERS[argv[1] as Platform];
+    return runner ? runner(argv.slice(2)) : 2;
+  }
+  let v;
+  try {
+    v = parseArgs({ args: [...argv], options: { write: { type: "boolean" }, platform: { type: "string", multiple: true }, log: { type: "string" }, "state-dir": { type: "string" }, "fit-job": { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values;
+    const unknown = (v.platform ?? []).filter((p) => !Object.hasOwn(SAMPLERS, p));
+    if (unknown.length) throw new Error(`unknown platform ${unknown.join(", ")}; known: ${Object.keys(SAMPLERS).join(", ")}`);
+  } catch (e) {
+    process.stderr.write(`quota_sample: ${reason(e)}\n`);
+    return 2;
+  }
+  if (v.help) { process.stdout.write(HELP); return 0; }
+  const dir = v["state-dir"] ?? path.join(stateRoot(), "cache", "quota-sample");
+  if (v["fit-job"]) { await fitJob(dir); return 0; } // fit.log tells a failure; a non-zero exit would add a hook-errors row for the same one
+  return sample({ ...(v.platform ? { platforms: v.platform } : {}), log: v.log ?? null, dir, write: v.write ?? false });
+}

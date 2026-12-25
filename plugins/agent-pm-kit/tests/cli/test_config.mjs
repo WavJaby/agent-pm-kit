@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // config: merge, validation, show, temporary overrides, budget names, policy ends, subscription end, error exits, writers at the same moment. Black-box through tests/tool.mjs on a temp home.
-// Expected values come from config.defaults.json and the test's own clock readings, never from a run of the tool. The sampler's half (ends at a window reset) is tests/test_quota_sample_fit.py.
+// Expected values come from config.defaults.json and the test's own clock readings, never from a run of the tool. The sampler's half (ends at a window reset) is tests/test_quota_sample.mjs.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";

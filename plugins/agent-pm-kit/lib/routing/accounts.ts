@@ -17,7 +17,7 @@ import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type 
 
 export const PLATFORMS = ["claude", "codex", "antigravity"] as const;
 export const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
-/** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, the others 5: quota_sample.py PLATFORMS) + 2, at least 5. */
+/** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, the others 5: quota/sample.ts SAMPLERS) + 2, at least 5. */
 const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7 };
 const FREE_POLICIES = ["burn", "unlimited"]; // filled first
 const RUN_MAX_H = 3; // an older open dispatch is lost, not running

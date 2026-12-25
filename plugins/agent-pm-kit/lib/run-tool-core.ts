@@ -2,7 +2,9 @@
 // The one way node starts a tool. Python: `uv run`, so PEP 723 headers carry each tool's dependencies. No fallback runner: setup checks uv. TypeScript: runInWorker, a bounded call in this process.
 // uv = <state>/tools.json "uv" while that file exists (scheduled jobs start with a minimal PATH), else PATH lookup: same rule as scripts/_paths.tool().
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -32,10 +34,63 @@ export function runTool(script: string, args: readonly string[] = [], opts: Spaw
   return spawnSync(cmd, rest, opts);
 }
 
+/** POSIX: process groups of root and its live descendants, this process's own left out. A descendant that is itself a bounded runner starts its children in groups of their own. */
+function groupsUnder(root: number): number[] {
+  const out = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], { encoding: "utf8", timeout: 20_000 }).stdout ?? "";
+  const table = out.trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number)), family = new Set([root]);
+  for (let size = 0; size !== family.size;) {
+    size = family.size;
+    for (const [pid, ppid] of table) if (family.has(ppid!)) family.add(pid!);
+  }
+  const own = table.find(([pid]) => pid === process.pid)?.[2];
+  return [...new Set([root, ...table.filter(([pid]) => family.has(pid!)).map((r) => r[2]!)])].filter((g) => g > 1 && g !== own);
+}
+
 /** Ends the process tree rooted at pid. POSIX callers spawn a detached process group with that id. */
 export function killProcessTree(pid: number): void {
   if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true });
-  else try { process.kill(-pid, "SIGKILL"); } catch { }
+  else for (const group of groupsUnder(pid)) try { process.kill(-group, "SIGKILL"); } catch { } // listed before the first kill: a dead parent's children are re-parented
+}
+
+/** Bounded run whose output goes to temp files, not pipes: ends when the child ends or at timeoutMs (tree killed, output so far kept), also while a grandchild still holds the child's stdio. Never rejects. */
+export function runToFiles(argv: readonly string[], { cwd, timeoutMs, env, input, windowsVerbatimArguments }: Omit<BoundedOptions, "signal"> & { input?: string } = {}): Promise<BoundedResult> {
+  const [cmd, ...rest] = argv;
+  const temp = (): number => { // no name left behind: the open handle is the file
+    const file = path.join(os.tmpdir(), `agent-pm-kit-${randomUUID()}`), fd = fs.openSync(file, "wx+", 0o600);
+    fs.rmSync(file, { force: true });
+    return fd;
+  };
+  const read = (fd: number): string => {
+    const buf = Buffer.alloc(fs.fstatSync(fd).size);
+    return buf.toString("utf8", 0, buf.length && fs.readSync(fd, buf, 0, buf.length, 0));
+  };
+  return new Promise((resolve) => {
+    const out = temp(), err = temp();
+    let timedOut = false, settled = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (status: number | null, error: string | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const result = { status: timedOut ? null : status, stdout: read(out), stderr: read(err), timedOut, error };
+      fs.closeSync(out);
+      fs.closeSync(err);
+      resolve(result);
+    };
+    try {
+      const child = spawn(cmd!, rest, { cwd, env, windowsHide: true, detached: process.platform !== "win32", windowsVerbatimArguments, stdio: [input === undefined ? "ignore" : "pipe", out, err] });
+      child.on("error", (e) => done(null, e.message));
+      child.on("exit", (code) => done(code ?? 1, null));
+      child.stdin?.on("error", () => { }); // the child ended before it read: its output still counts
+      child.stdin?.end(input);
+      if (timeoutMs !== undefined) timer = setTimeout(() => {
+        timedOut = true;
+        if (child.pid) killProcessTree(child.pid);
+        child.kill("SIGKILL");
+      }, timeoutMs);
+    } catch (e) {
+      done(null, (e as Error).message);
+    }
+  });
 }
 
 /** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut, error}. Past the bound the whole tree dies: a child such as `uv run` spawns grandchildren, and a plain kill

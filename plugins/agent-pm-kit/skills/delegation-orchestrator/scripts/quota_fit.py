@@ -37,7 +37,7 @@ from quota_lib import OWN_MIN_N
 
 EXCLUDE_KINDS = {"none": (), "other": ("other",), "both": ("other", "outlier")}  # --exclude -> flag kinds dropped before the refit
 MIX_ORDER = ["opus-only", "haiku-only", "plan+haiku", "haiku->opus escalation", "mixed"]  # --by-task summary rows; <family>-only rows follow when present
-FITS = "fits.json"  # <state>/routing/: --write-fits output; route.py reads it, quota_sample.py's fit clock reads its "written"
+FITS = "fits.json"  # <state>/routing/: --write-fits output; route.py reads it, the sample job's fit clock reads its "written"
 AGY_BORROW = {"gemini-4-hydrogen": "gemini-4-neon"}  # model -> weight source when unfitted (no own spend to fit yet); marked "borrowed"
 
 

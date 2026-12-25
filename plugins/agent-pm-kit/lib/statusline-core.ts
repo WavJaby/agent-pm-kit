@@ -3,7 +3,7 @@
 // Laptop row: ⚡ before the directory when an ancestor runs with --dangerously-skip-permissions (POSIX only: no cheap read on Windows).
 // Not implemented: extra-usage row and its API/OAuth fallback; Waybar quota-graph file.
 // Entry: launch.mjs `statusline` (state root) or `node lib/statusline.mjs`. Output has no trailing newline.
-// usage-now.json keeps KEPT from usage_refresh.py: without scoped* per-model limits vanish until the next poll; without the bank keys the hourly bank read reruns each poll (the endpoint answers 429).
+// usage-now.json keeps KEPT from quota/sample-claude.ts: without scoped* per-model limits vanish until the next poll; without the bank keys the hourly bank read reruns each poll (the endpoint answers 429).
 // Fixtures: tests/fixtures/statusline/cases.json (recorded with the clock pinned); tests/test_statusline.mjs compares.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -11,7 +11,7 @@ import path from "node:path";
 import { acquire, release, writeFileAtomic } from "./lockfile.ts";
 import { configDir as claudeConfigDir } from "./platform/claude.ts";
 
-const KEPT = ["scoped", "scoped_weekly", "banked", "banked_at", "bank_tried_at"]; // usage_refresh.py fields the statusLine has no source for
+const KEPT = ["scoped", "scoped_weekly", "banked", "banked_at", "bank_tried_at"]; // quota/sample-claude.ts fields the statusLine has no source for
 
 const ESC = "\u001b";
 type GitState = { branch: string; dirty: string };
@@ -30,7 +30,7 @@ const C = {
 };
 const SEP = ` ${C.dim}│${C.reset} `;
 const CONTEXT_DEFAULT = 200000;
-const STALE_AFTER_S = 300; // = usage_refresh.py --max-age default (seconds)
+const STALE_AFTER_S = 300; // = quota/sample-claude.ts --max-age default (seconds)
 const SKIP_PERMS = "--dangerously-skip-permissions";
 const NO_GIT: GitState = { branch: "", dirty: "" };
 
@@ -288,7 +288,7 @@ export function main() {
     raw = fs.readFileSync(0, "utf8");
   } catch {}
   const dir = claudeConfigDir();
-  // usage-now.json has a second writer, usage_refresh.py (a whole-file replace per poll): render reads the file to merge and writeUsage replaces it, so both run under its lock (_paths.locked, same <file>.lock).
+  // usage-now.json has a second writer, quota/sample-claude.ts (a whole-file replace per poll): render reads the file to merge and writeUsage replaces it, so both run under its lock (_paths.locked, same <file>.lock).
   // Held by the poller (ms: one replace) -> this refresh is rendered without a write; the next refresh writes again.
   const file = path.join(dir, "usage-now.json");
   const lock = `${file}.lock`;

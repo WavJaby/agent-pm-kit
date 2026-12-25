@@ -91,7 +91,7 @@ Haiku max n=12, 146 calls, 266k output tokens; Haiku xhigh n=16, 83 calls, 135k;
 ## Usage meter mechanics (2026-11-06)
 
 - The status line (`lib/statusline.mjs`) writes `<config dir>/usage-now.json` {five_hour, seven_day, written_at, session_id} from Claude Code's `rate_limits` input (claude.ai subscriptions only, after a session's first API response).
-- `usage_refresh.py` returns that cache if under 5 min old, else polls account-level `get_usage` through `claude -p` (no model call). `quota_sample.py` passes `--force`: the sampler polls every minute and never reads the cache. Measured: T3 and Agent SDK sessions and `claude -p` never refresh the status-line cache, only an interactive TUI does; hence the poll.
+- `usage_refresh.mjs` returns that cache if under 5 min old, else polls account-level `get_usage` through `claude -p` (no model call). `quota_sample.mjs` passes `--force`: the sampler polls every minute and never reads the cache. Measured: T3 and Agent SDK sessions and `claude -p` never refresh the status-line cache, only an interactive TUI does; hence the poll.
 - Trust a reading only if `written_at` is recent and `resets_at` is in the future.
 
 ## Derivations behind code constants

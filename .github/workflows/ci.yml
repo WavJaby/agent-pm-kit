@@ -33,15 +33,12 @@ jobs:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@v6
       - run: python -I -m compileall -q plugins tools  # every .py parses on this matrix Python (3.11 = the minimum): 3.12-only syntax (same-quote nested f-strings) fails here, not deep in a selftest
-      - run: python -I "$SCRIPTS/quota_sample.py" --selftest
-      - run: python -I "$SCRIPTS/usage_refresh.py" --selftest
       - run: python plugins/agent-pm-kit/tests/test_skill_link.py  # skill scripts through a dir link (Codex ~/.agents/skills); temp dirs only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_sources.py  # usage log, transcripts, rollouts, dispatch cost, titles; temp dirs only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_cache.py  # cached = cache-free results; temp cache only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fits.py  # fits, estimates, plans kept apart; synthetic weights
       - run: uv run plugins/agent-pm-kit/tests/test_quota_report.py  # report page against hand-worked values, no browser; the drawn charts are in test-linux
       - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # shared facts, docs layout, code-root resolver, S1 suffix list; backend deps via its PEP 723 header
-      - run: python plugins/agent-pm-kit/tests/test_quota_sample_fit.py  # fit clock, detached start, fit.lock, failure isolation; fake samplers and fit commands
       - run: python plugins/agent-pm-kit/tests/test_docs_state.py  # archive candidates: busy descendants hold a plan; synthetic graphs only
   typecheck:
     runs-on: ubuntu-latest

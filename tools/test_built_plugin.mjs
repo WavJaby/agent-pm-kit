@@ -29,12 +29,12 @@ for (const [event, groups] of Object.entries(hooks)) {
   }
 }
 
-test("distribution: installed launcher finds the bundled Python runner", () => withHome(({ home, state, run }) => {
+test("distribution: installed launcher runs the sample job", () => withHome(({ home, state, run }) => {
   const bootstrap = run(hook("bootstrap.mjs"), [], { cwd: home, input: startPayload(home, "startup", worker), extraEnv });
   assert.equal(bootstrap.rc, 0, bootstrap.err);
   const sample = run(path.join(state, "launch.mjs"), ["sample", "--help"], { cwd: home });
   assert.equal(sample.rc, 0, sample.err);
-  assert.match(sample.out, /usage: quota_sample\.py/);
+  assert.match(sample.out, /^usage: quota_sample /);
 }));
 
 test("distribution: own-rules scan knows the platforms' tool names", () => withHome(({ exec, write }) => {

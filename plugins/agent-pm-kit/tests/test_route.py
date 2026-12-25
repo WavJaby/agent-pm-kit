@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -1956,6 +1957,28 @@ def git_repo(d, name):
     os.makedirs(p)
     subprocess.run(["git", "init", "-q", p], check=True)
     return p
+
+
+class FailedFitNote(unittest.TestCase):
+    """fit.log of the sample job -> one line, the same from rank (fits_note) and from quota_status and the pace hook (lib/routing/accounts.ts fitNote)."""
+
+    def test_both_sides_say_the_same(self):
+        now, url = 1_800_000_000, pathlib.Path(ROOT, "lib", "routing", "accounts.ts").as_uri()
+        refresh_s = float(_config.get("delegation-orchestrator", "fit.refresh_h")) * 3600
+        for run, written, said in (({"t": now - 60, "rc": 1, "msg": "rc 1; broken"}, now - 160 * 3600, "written 160 h ago (older than fit.refresh_h)"), ({"t": now, "rc": 3, "msg": "rc 3"}, None, "missing (no cost fit)"),
+                                   ({"t": now - 60, "rc": 1, "msg": "rc 1"}, now - 30, None), ({"t": now, "rc": 0, "msg": "rc 0"}, now - 3600, None), (None, None, None)):
+            with self.subTest(run=run, written=written), tempfile.TemporaryDirectory() as home:
+                state = os.path.join(home, ".agent-pm-kit")
+                for rel, v in (("cache/quota-sample/fit.log", run), ("routing/fits.json", written and {"written": written})):
+                    if v:
+                        os.makedirs(os.path.dirname(os.path.join(state, rel)), exist_ok=True)
+                        pathlib.Path(state, rel).write_text(json.dumps(v), encoding="utf-8")
+                failure, age = rt.fit_failure(state, written), None if written is None else (now - written) / 3600
+                py = rt.fits_note(age, age is not None and age * 3600 > refresh_s, failure) if failure else None
+                r = subprocess.run([shutil.which("node"), "--input-type=module", "-e", f"import {{ fitNote }} from {json.dumps(url)}; process.stdout.write(JSON.stringify(fitNote({now})));"],
+                                   env={**os.environ, "HOME": home, "USERPROFILE": home}, capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(json.loads(r.stdout or "0"), py, r.stderr)
+                self.assertEqual(said, py and next((x for x in [said] if x and x in py), py))
 
 
 class StateNotes(unittest.TestCase):

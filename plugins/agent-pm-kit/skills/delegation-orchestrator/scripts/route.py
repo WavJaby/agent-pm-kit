@@ -29,7 +29,6 @@ import offer_lib  # noqa: E402
 import schedule as schedule_tool  # noqa: E402  tools/schedule.py: the weekly job's interval, install state, command
 import quota_lib as ql  # noqa: E402
 import quota_pool as qp  # noqa: E402
-import quota_sample  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_pick as rp  # noqa: E402
 
@@ -269,8 +268,11 @@ def trial_line(kind, table, states, runnable=None):
     return {"model": model, "cell": cells, "state": "running", "line": line}
 
 
+CADENCE_S = {"claude": 60, "codex": 300, "antigravity": 300}  # = lib/quota/sample.ts SAMPLERS
+
+
 def _stale_min(platform):
-    return max(5.0, quota_sample.PLATFORMS.get(platform, {}).get("cadence_s", 60) / 60 + 2)
+    return max(5.0, CADENCE_S.get(platform, 60) / 60 + 2)
 
 
 def read_fits(state=None):
@@ -285,8 +287,12 @@ def read_fits(state=None):
 
 
 def fit_failure(state, written):
-    """-> quota_sample.last_fit_failure of this state root: the sample job's last fit failed and fits.json (written epoch) is no newer; else None."""
-    return quota_sample.last_fit_failure(os.path.join(state or _paths.state_root(), "cache", "quota-sample"), written)
+    """-> {t, msg} of the sample job's last fit when it failed and fits.json (written epoch or None) is no newer; else None, also without a fit.log (the job never ran a fit)."""
+    row = _paths.read_json(os.path.join(state or _paths.state_root(), "cache", "quota-sample", "fit.log"))
+    t, rc = row.get("t"), row.get("rc")
+    if not isinstance(t, (int, float)) or not rc or (written is not None and written >= t):
+        return None
+    return {"t": t, "msg": str(row.get("msg", ""))}
 
 
 def _latest_at(series, t):
@@ -553,7 +559,7 @@ def run_rank(a, now=None):
     keys = dict.fromkeys(rp.model_key(model) for model in models)
     res["notes"] = [note for key in keys if (note := model_note(key, a.state))]
     fits_age_h = None if i["fwritten"] is None else (i["now"] - i["fwritten"]) / 3600.0
-    return {"res": res, "now": i["now"], "bad": i["bad"], "fits_age_h": fits_age_h, "fit_failure": fit_failure(a.state, i["fwritten"]), "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
+    return {"res": res, "now": i["now"], "bad": i["bad"], "fits_age_h": fits_age_h, "fit_failure": fit_failure(a.state, i["fwritten"]), "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > float(_config.get("delegation-orchestrator", "fit.refresh_h")) * 3600,
             "bench_local": i["bench_local"], "offer_missing": i["missing"], "bench_stale": bench_lib.stale(i["doc"], datetime.date.today())}
 
 

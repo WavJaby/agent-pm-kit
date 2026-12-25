@@ -53,7 +53,7 @@ Pipeline: plan -> brief -> implement. A `plan` worker turns 2-3 queued items int
 
 ### 2.1 Accounts
 
-Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`, `Claude and GPT models`) each have their own 5 h and 7 d quota; `quota_status.mjs --platform` prints current budgets. `tools/accounts.py list` prints Claude names, keys and config dirs (`tools/accounts.py run NAME -- ARGS` starts claude under one). `tools/config.mjs accounts NAME ...` accepts those Claude names, `codex`, or either Antigravity group; each override is stored under the budget key used by `quota_status.mjs` and `route.py`.
+Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`, `Claude and GPT models`) each have their own 5 h and 7 d quota; `quota_status.mjs --platform` prints current budgets. `tools/accounts.mjs list` prints Claude names, keys and config dirs (`tools/accounts.mjs run NAME -- ARGS` starts claude under one). `tools/config.mjs accounts NAME ...` accepts those Claude names, `codex`, or either Antigravity group; each override is stored under the budget key used by `quota_status.mjs` and `route.py`.
 
 | Override | Effect | Ends |
 |---|---|---|
@@ -176,7 +176,7 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 
 ## 10. Tools
 
-- Sampler: the `sample` job (`tools/schedule.mjs install --job sample`, setup step 7) runs `scripts/quota_sample.py --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.mjs` (§1).
+- Sampler: the `sample` job (`tools/schedule.mjs install --job sample`, setup step 7) runs `scripts/quota_sample.mjs --write` each minute (`--help`: rows, platforms, limits); the verdict is `quota_status.mjs` (§1).
 - `scripts/` (read-only unless noted; flags: `--help`): `quota_fit.mjs` (cost per task from the brief's `Task:` line, one report per plan; else per-model %/$ per account, pooled per `plan`, never across plans; a change of the limits is found in the log and named in one line, the weights follow), `quota_series.mjs` (per-interval %/$ per account), `context_usage.mjs` (§7), `dispatch_cost.py` (per ledger dispatch row: PM lookup, brief, worker turn 1, worker intake I (before its first work write), worker total; medians; `--id` = one worker's stages E/T/G/W, anomalies, top results).
 - Report: `/agent-pm-kit:quota-report`, or `quota_report.py [--lang TAG] [--since DATE] [--out PATH] [--no-cache] [--ledger PATH]` (`--help`: defaults, attribution; cache: `references/quota-report-cache.md`). Check: `quota_report_check.py [REPORT]` renders every tab in a headless browser (script errors, charts neither drawn nor explained); it does not compare figures with the log.
 - Hook output carrying a sticky-note header: follow its text.

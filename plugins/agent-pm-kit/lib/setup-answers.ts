@@ -19,7 +19,7 @@ export function language(tag: string | undefined): Json {
   return { reply_language: tag };
 }
 
-/** yes: quota_sample runs agy's /usage; agy's path is stored, since a scheduled job starts with a minimal PATH. undefined = detect only. */
+/** yes: the sample job runs agy's /usage; agy's path is stored, since a scheduled job starts with a minimal PATH. undefined = detect only. */
 export function antigravity(yes: boolean | undefined): Json {
   const agy = agyPath();
   if (yes === undefined) return { agy };
