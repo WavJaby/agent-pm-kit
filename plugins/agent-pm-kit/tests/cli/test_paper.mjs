@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { PLUGIN } from "../harness.mjs";
 import { cases, has, lacks, PRIVATE } from "../repo.mjs";
@@ -50,8 +49,8 @@ const pax = (key, value) => {
 async function get(r, payload, args = ["2606.22417"], { status = 200 } = {}) {
   r.put("reply.bin", payload);
   r.put("net.mjs", `import fs from "node:fs";\nglobalThis.fetch = async (url, init) => { fs.writeFileSync(${JSON.stringify(r.at("asked"))}, url + " " + init.headers["User-Agent"]); return new Response(fs.readFileSync(${JSON.stringify(r.at("reply.bin"))}), { status: ${status} }); };\n`);
-  const [cmd, ...pre] = tool("paper");
-  return r.exec(cmd, [...pre, "fetch", ...args], { cwd: "proj", extraEnv: { NODE_OPTIONS: `--import=${pathToFileURL(r.at("net.mjs")).href}` } });
+  const [cmd, ...pre] = tool("paper", PLUGIN, { preload: r.at("net.mjs") });
+  return r.exec(cmd, [...pre, "fetch", ...args], { cwd: "proj" });
 }
 /** run with PATH = git's directory + dir. */
 const runOn = (r, dir, ...args) => {

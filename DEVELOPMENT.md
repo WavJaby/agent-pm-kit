@@ -2,7 +2,7 @@
 
 ## CI and checks
 
-- `node-test` runs the source suite, including the tests of the repo tools (`tools/test_repo_tools.mjs`), on Node 22.18 and 26 on all three OSes. `typecheck` and `built-tree` run once on Ubuntu with Node 22.18. Each Node suite runs up to two test files at a time to give subprocesses time to finish within the hook deadlines.
+- `node-test` runs the source suite, including the tests of the repo tools (`tools/test_repo_tools.mjs`), on Node 22.18 and 26 on all three OSes. `typecheck` and `built-tree` run once on Ubuntu with Node 22.18. `bun-test` builds the plugin and runs the CLI suites under Bun 1.4.3 (`node tools/test_plugin.mjs --built --runtime bun`) on all three OSes. Each Node suite runs up to two test files at a time to give subprocesses time to finish within the hook deadlines.
 - `test-linux` runs the browser tests of the quota report in English and zh-TW. `version` checks the full history and `validate` checks the marketplace and plugin with the Claude CLI.
 - `node tools/ci_local.ts` runs the CI steps for the local OS and Node, including one shared dependency install for the Node jobs, after its own cases of `tools/test_repo_tools.mjs`. It runs `validate` when `claude` is on PATH.
 - `ci` skips pushes to `main` and `0.1.x`: each moves only by fast-forward to a commit whose `ci` passed on a `ci/<name>` branch. `.github/workflows/ci-retry.yml` reruns a failed `ci` run (max 2 extra attempts) only when every failed job is a macOS job that never started (GitHub capacity cancel).

@@ -54,6 +54,24 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build:test
       - run: node plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.mjs --check
+  bun-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+      - run: npm ci --ignore-scripts
+      - run: npm install -g bun@1.4.3
+      - run: npm run build
+      - run: node tools/test_plugin.mjs --built --runtime bun
   test-linux: # once, not per cell: the browser tests of the quota report
     runs-on: ubuntu-latest
     defaults:

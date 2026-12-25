@@ -4,7 +4,7 @@
 export const NODE_MIN = 22;
 
 const major = Number(process.versions.node.split(".")[0]);
-if (major < NODE_MIN) {
+if (!process.versions.bun && major < NODE_MIN) {
   process.stderr.write(`agent-pm-kit: Node ${NODE_MIN} or newer is required (found v${process.versions.node}); hooks are off until Node is updated: https://nodejs.org\n`);
   process.exit(1);
 }

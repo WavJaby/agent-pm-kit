@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- Built command-line tools are supported and tested under Bun (1.4.3) as well as Node; hooks still run on Node.
 - A PM that has made 4 edits over 2 or more source files by itself is told once, with the model and account to hand the rest to. `pace.own_edits` changes the limit or turns it off.
 
 ### Changed

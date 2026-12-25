@@ -97,8 +97,9 @@ const withRoute = (body) =>
       repo,
       project,
       env,
+      preload: undefined,
       run(...args) {
-        const [cmd, ...pre] = tool("route"),
+        const [cmd, ...pre] = tool("route", PLUGIN, { preload: r.preload }),
           got = h.exec(cmd, [...pre, ...args], { extraEnv: env, cwd: repo });
         return { ...got, out: got.out.replaceAll("\r\n", "\n"), err: got.err.replaceAll("\r\n", "\n") };
       },
@@ -590,7 +591,7 @@ globalThis.fetch = async (url) => {
 };
 `,
     );
-  h.env.NODE_OPTIONS = `--import ${pathToFileURL(hook).href}`;
+  h.preload = hook;
   return () => [...new Set(fs.readFileSync(log, "utf8").trim().split("\n"))].sort();
 }
 

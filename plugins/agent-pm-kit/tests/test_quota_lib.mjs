@@ -274,7 +274,7 @@ test("antigravity usage on a Node without node:sqlite: no rows and one reason, n
         fs.writeFileSync(db, "");
         const { recs, sessions, left, unread } = q.t3Usage(0, { db });
         assert.deepEqual([recs, sessions.size, left], [[], 0, {}]);
-        assert.equal(unread, `T3 usage not read: needs Node 22.13 or newer (node:sqlite), this is ${process.versions.node}`);
+        assert.equal(unread, `T3 usage not read: needs Node 22.13+ or bun with node:sqlite, this is Node ${process.versions.node}`);
       }
     } finally {
       process.getBuiltinModule = real;
