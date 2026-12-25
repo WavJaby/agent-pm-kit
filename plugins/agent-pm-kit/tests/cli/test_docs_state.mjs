@@ -460,6 +460,7 @@ cases("docs_state", {
     plain("nothing1", () => {}, [0, "clean"]); // others' open attempts and hand-backs never block
     plain("running1", (s) => { route.push(attempt(1, "busy", { ...key, session: s, id: "b-1" })); worker("b-1", s, "busy", "01:00"); }, [0, "clean"]);
     plain("notask11", (s) => { worker("n-1", s, null, "01:00"); ledger.push(report("n-1")); worker("n-2", s, null, "02:00"); }, [1, handBack("n-1")]);
+    plain("closed11", (s) => { worker("x-1", s, null, "01:00"); ledger.push(report("x-1", "closed"), report("x-1")); }, [0, "clean"]); // a completion read after the PM closed it is no hand-back
     plain("resolved", (s) => {
       for (const id of ["r-1", "r-2"]) { worker(id, s, null, "01:00", { nodes: id === "r-1" ? [NODE] : [] }); ledger.push(report(id), { t: "resolve", id, reason: "checked by hand" }); }
       worker("r-3", s, null, "01:00", { nodes: [] });

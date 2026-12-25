@@ -29,17 +29,18 @@ const byOwner = <T>(accts: readonly Acct[], f: (acct: Acct) => T): Record<string
 
 // ---- constants of the page
 
-const FAMILIES = ["opus", "fable", "haiku", "sonnet"]; // Claude's hue slots 1-4, never by rank
+export const FAMILIES = ["opus", "fable", "haiku", "sonnet"]; // Claude's hue slots 1-4, never by rank
 const HUES = Array.from({ length: 7 }, (_, i) => `--d${i + 1}`); // slots of any other model, in order of first appearance
 const OTHER_HUE = "--mu";
-const TREND_MIN_PTS = 3; // per run (hourly) or unflagged hours (time of day); fewer: no trend line, the legend says why
+export const TREND_MIN_PTS = 3; // per run (hourly) or unflagged hours (time of day); fewer: no trend line, the legend says why
+export const QUOTA_MIN_PTS = 2; // readings a quota line needs
 const TREND_GRID = 60; // points per run: enough for a smooth 720 px path
 const TOD_GRID = 97; // 0..24 h every 15 min; the first and the last are the same instant, so the closed wrap is checkable
 const DAY_H = 24;
 export const GEOMETRY = { H: 220, PAD_L: 52, PAD_R: 16, PAD_T: 14, PAD_B: 34, MIN_W: 420 }; // px; under MIN_W an hour bar or a time label no longer fits
 /** HOURLY_YMAX_Q: the hourly axis ends at this quantile of the drawn values, those above it are marked at the top edge: one near-zero trend spike set the axis to $10000 (a 7 d row had q95 35.8, max 4711).
  *  PCT_HEADROOM: air above the highest value. RESET_PAD: share of the span right of the latest point, so a reset stays off the border. TOD_DAYS: days with a hue of their own (+ "older" = 8 entries). EST_FLOOR: estimates below it show as "<0.01 %". */
-const rules = () => ({ TREND_MIN_PTS, QUOTA_MIN_PTS: 2, PCT_HEADROOM: 0.1, HOURLY_YMAX_Q: 0.95, RESET_PAD: 0.02, TOD_DAYS: 7, TZ_DEFAULT: ZONES[0], MIN_ACCT_INTERVALS: effective("delegation-orchestrator")["fit.min_intervals"] as number, EST_FLOOR });
+const rules = () => ({ TREND_MIN_PTS, QUOTA_MIN_PTS, PCT_HEADROOM: 0.1, HOURLY_YMAX_Q: 0.95, RESET_PAD: 0.02, TOD_DAYS: 7, TZ_DEFAULT: ZONES[0], MIN_ACCT_INTERVALS: effective("delegation-orchestrator")["fit.min_intervals"] as number, EST_FLOOR });
 const EST_FLOOR = 0.01;
 export const RANGE_PRESETS: readonly (readonly [key: string, seconds: number | null])[] = [["24h", 86400], ["3d", 3 * 86400], ["7d", 7 * 86400], ["30d", 30 * 86400], ["all", null]];
 const defaultRange = (): Per<string> => effective("delegation-orchestrator")["report.default_range"];
@@ -215,7 +216,7 @@ export function shareText(texts: Texts, { value, why, few }: OwnerShare): string
   return lacking.length ? t("conv_few", { items: lacking.map(([m, n]) => t("conv_few_m", { m, n, k })).join(t("sep")) }) : t("conv_band");
 }
 /** Every owner's share as plain characters, never summed across owners. */
-const sharesText = (texts: Texts, c: Conversation, quota: QuotaKey): string => c.shares[quota].map((s) => (c.multi ? fill(plain(texts.t(`${c.seg}_seg`)), { a: String(s.acct) }) : "") + plain(shareText(texts, s))).join(plain(texts.t("seg_sep")));
+export const sharesText = (texts: Texts, c: Conversation, quota: QuotaKey): string => c.shares[quota].map((s) => (c.multi ? fill(plain(texts.t(`${c.seg}_seg`)), { a: String(s.acct) }) : "") + plain(shareText(texts, s))).join(plain(texts.t("seg_sep")));
 /** Most $ first, then most MTok: the order of every conversation list. */
 export const bySpend = (a: { usd: number; mtok: number }, b: { usd: number; mtok: number }): number => b.usd - a.usd || b.mtok - a.mtok;
 const conversationData = (texts: Texts, rows: readonly Conversation[]) => [...rows].sort(bySpend).map((c) => ({

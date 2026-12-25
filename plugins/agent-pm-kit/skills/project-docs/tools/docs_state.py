@@ -213,8 +213,16 @@ ENDED = ("cancelled", "killed", "closed")  # report statuses that end a dispatch
 
 
 def hand_backs(rows: list[dict]) -> set:
-    """Dispatch ids with a `report` row that hands work back (status not in ENDED): judged for review and for a missing commit."""
-    return {r.get("id") for r in rows if r.get("t") == "report" and r.get("status") not in ENDED}
+    """Dispatch ids with a `report` row that hands work back (status not in ENDED): judged for review and for a missing commit. A row after the PM's `closed` is none: the close was final."""
+    out, closed = set(), set()
+    for r in rows:
+        if r.get("t") != "report":
+            continue
+        if r.get("status") == "closed":
+            closed.add(r.get("id"))
+        elif r.get("status") not in ENDED and r.get("id") not in closed:
+            out.add(r.get("id"))
+    return out
 
 
 def dispatch_hits(key: str, ids: list[str]) -> list[str]:

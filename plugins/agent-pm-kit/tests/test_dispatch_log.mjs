@@ -886,6 +886,7 @@ test("dispatch-log stopRows: a relay that names only the child thread reports th
   assert.deepEqual(stopRows(p(h.write("a.jsonl", jsonl(asked))), ledger, ts), []);
   const f = h.write("b.jsonl", jsonl(asked, threadRelay('say "x" [a] (b)', "completed", THREAD_ID, "report"), threadRelay("other", "failed", "thread:b", "report"), threadRelay("other", "completed", "thread:none", "report")));
   assert.deepEqual(stopRows(p(f), ledger, ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }, { t: "report", ts, session: "s1", id: "task-b", status: "failed" }]);
+  assert.deepEqual(stopRows(p(f), [...ledger, { t: "report", ts, session: "s0", id: TASK_ID, status: "closed", reason: "replaced" }], ts).map((r) => r.id), ["task-b"]); // closed by the PM: final
 }));
 
 test("dispatch-log stopRows: workers that end together arrive in one message: each relay reports its dispatch; a relay line quoted inside a report's paragraph does not", () => withHome((h) => {

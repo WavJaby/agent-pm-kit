@@ -4,7 +4,7 @@
 import { QUOTAS, WINDOW_S, lastSpan, refilled, sameSpan, sameWindow, type Platform, type Sample, type UsageRecord } from "./lib.ts";
 import type { QuotaKey } from "../platform/codex-usage.ts";
 
-const MIN_RATE_SPAN_S = 600; // below 10 min of samples in the current window (just reset) one rounding step dominates the rate: no forecast
+export const MIN_RATE_SPAN_S = 600; // below 10 min of samples in the current window (just reset) one rounding step dominates the rate: no forecast
 /** Forecast rate windows. 5h: used5 moves ~5-20 %/h under load, so 1 h gathers enough integer steps that +-1 % rounding is <= ~20 % of the rate, and still follows a change of pace.
  *  7d: used7 moves ~0-2 %/h, so 24 h gathers ~10-30 steps and spans one daily load cycle (a shorter window swings with time of day). */
 export const RATE_S: Readonly<Record<QuotaKey, number>> = { "5h": 3600, "7d": 86400 };

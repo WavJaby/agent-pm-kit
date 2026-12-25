@@ -14,11 +14,12 @@ import { TOKEN_TYPES } from "./parse.ts";
 
 export const MIN_DOLLARS = 3; // $ of an interval below which one whole-% step dominates its %/$
 const XCHK_TOL = 1; // % of seven_day: scoped_w is an integer of the same share and fable7 has 0.5 steps, so |diff| <= 1 allows either rounding
-const FREE_COL = "(free MTok)", UNPRICED_COL = "(unpriced)"; // fit columns of the checks; never a model name
+const FREE_COL = "(free MTok)"; // fit columns of the checks; never a model name
+export const UNPRICED_COL = "(unpriced)";
 export const WEIGHT_DP = 3; // weights and bands are judged and shown at 3 decimals, so every estimate can be re-derived from the page's own digits
-const EST_BAND_MAX = 2; // a judgement, not measured: a weight whose p90 is more than 2 x its p10 is not used
-const COND_MAX = 30; // condition number of the column-normalised design above which a fit's columns are not separately identified
-const FABLE = "fable";
+export const EST_BAND_MAX = 2; // a judgement, not measured: a weight whose p90 is more than 2 x its p10 is not used
+export const COND_MAX = 30; // condition number of the column-normalised design above which a fit's columns are not separately identified
+export const FABLE = "fable";
 const WINDOWS = Object.keys(QUOTAS) as QuotaKey[];
 
 type Acct = string | null;
@@ -128,7 +129,8 @@ export type WindowFits = { all: number; ivs: Interval[]; accts: Acct[]; by: Map<
 export type FableFits = { direct: Interval[]; accts: Acct[]; rest: Interval[]; directFit: Fit; restFit: Fit };
 export type PoolFits = Per<WindowFits> & { spend: Buckets; fable: FableFits };
 
-const holding = (ivs: readonly Interval[], models: readonly string[]): Record<string, number> => Object.fromEntries(models.map((m) => [m, ivs.filter((iv) => (iv[2][m] ?? 0) > 0).length]));
+/** Per model, how many intervals hold its spend. */
+export const holding = (ivs: readonly Interval[], models: readonly string[]): Record<string, number> => Object.fromEntries(models.map((m) => [m, ivs.filter((iv) => (iv[2][m] ?? 0) > 0).length]));
 const byStart = (a: { iv: Interval }, b: { iv: Interval }): number => a.iv[0] - b.iv[0];
 
 export function fableIntervals(by7: Map<Acct, Interval[]>, rows: readonly Sample[]): Pick<FableFits, "direct" | "accts" | "rest"> {
@@ -288,14 +290,14 @@ export function freeCheck(rows: readonly Sample[], recs: readonly UsageRecord[],
   return { n: ivs.length, used: n, cond, rms, w, rule: w && w[1] <= 0 && w[2] >= 0 ? "keep" : "exclude" };
 }
 
-/** Could the unpriced MTok be a fitted unknown, so that no interval is left out? clean: each priced model's weight from the intervals without unpriced responses, and how many hold it. why: reasons it cannot; empty = it could. */
+/** Could the unpriced MTok be a fitted unknown, so that no interval is left out? clean: each priced model's weight from the intervals without unpriced responses, and how many hold it. n: every interval, as in FreeCheck. why: reasons it cannot; empty = it could. */
 export type UnpricedCheck = { n: number; cond: number | null; rms: number | null; fit: Record<string, Weight>; clean: Record<string, { row: Weight; n: number }>; why: Reason[] };
 /** Required together: the columns are separately identified (cond), the unpriced weight is usable (band), no priced weight reaches 0 (neg), and each priced weight agrees with its clean measurement (differs), with enough samples for at least one (few). null without unpriced or without priced records. */
 export function unpricedCheck(rows: readonly Sample[], recs: readonly UsageRecord[], quota: QuotaKey, window: number, min: number, levels: Levels = new Map()): UnpricedCheck | null {
   const paid = priced(recs);
   if (!paid.length || !recs.some((r) => r.usd === null)) return null;
   const cut = (spend: Buckets): Interval[] => pooledNow(intervalsByAcct(rows, spend, { quota, window }).by, levels);
-  const cleanIvs = splitPriced(cut(spendBuckets(paid)), recs).kept, all = fit(cut(withColumn(recs, "unpriced", UNPRICED_COL))), { [UNPRICED_COL]: unknown, ...models } = all.res;
+  const cleanIvs = splitPriced(cut(spendBuckets(paid)), recs).kept, ivs = cut(withColumn(recs, "unpriced", UNPRICED_COL)), all = fit(ivs), { [UNPRICED_COL]: unknown, ...models } = all.res;
   const clean = Object.fromEntries(Object.entries(fit(cleanIvs).res).map(([m, row]) => [m, { row, n: holding(cleanIvs, [m])[m]! }])), why: Reason[] = [];
   if (!unknown || all.cond === null) why.push(["none"]);
   else {
@@ -307,7 +309,7 @@ export function unpricedCheck(rows: readonly Sample[], recs: readonly UsageRecor
     for (const [m, { row }] of compared) if (row[1] > models[m]![2] || models[m]![1] > row[2]) why.push(["differs", m, row[1], row[2], models[m]![1], models[m]![2]]);
     if (!compared.length) why.push(["few", Math.max(0, ...Object.values(clean).map((c) => c.n))]);
   }
-  return { n: all.n, cond: all.cond, rms: all.rms, fit: all.res, clean, why };
+  return { n: ivs.length, cond: all.cond, rms: all.rms, fit: all.res, clean, why };
 }
 
 export type PairRate = { pairs: number; rise: number; mtok: number };
