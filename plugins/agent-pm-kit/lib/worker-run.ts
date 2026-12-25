@@ -77,6 +77,7 @@ type Result = {
   escalations: string[] | null;
   denials: string[];
   consult: string | null;
+  notice: string | null; // what recording this end has to tell the PM (dispatch-log record)
   started: string;
   ended: string;
 };
@@ -294,17 +295,16 @@ async function finalize(dir: string, run: Run, termination: Termination, lost = 
       id: run.id, status, exit: termination.exit, session: observed.session, ...commit(run), error,
       report: reportFile(dir), escalations: observed.escalations, denials: observed.denials,
       consult: status === "completed" ? question(readText(reportFile(dir)) ?? "") : null,
-      started: run.started, ended: new Date().toISOString(),
+      notice: null, started: run.started, ended: new Date().toISOString(),
     };
-    writeJson(completion(dir), result);
     const recordId = run.attempt_of ?? run.id;
-    // A question is no report: the dispatch stays open until the answered attempt ends.
+    // Before the completion file: its readers print the notice. A question is no report: the dispatch stays open until the answered attempt ends.
     if (!result.consult) try {
-      const notice = status === "cancelled"
+      result.notice = (status === "cancelled"
         ? await record("cancel", { id: recordId, cwd: run.project, session: run.dispatch_session }, result.ended)
-        : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status }, result.ended);
-      if (notice) hookError("worker_run record", notice);
+        : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status, error: outcomeError }, result.ended)) || null;
     } catch (e) { hookError("worker_run record", e); }
+    writeJson(completion(dir), result);
     return result;
   } finally { release(lock); }
 }
@@ -548,6 +548,7 @@ function printResult(result: Result): number {
   const denialsPart = result.denials?.length ? ` denials=${result.denials.length}` : "";
   console.log(`${result.id} ${result.status} commit=${result.commit?.slice(0, 7) ?? "none"} escalations=${esc}${denialsPart}`);
   if (result.error) console.log(`error: ${result.error}`);
+  if (result.notice) console.log(`notice: ${result.notice}`);
   if (result.commit_error) console.log(`commit_error: ${result.commit_error}`);
   for (const cmd of result.escalations ?? []) console.log(`escalation: ${cmd}`);
   for (const line of result.denials ?? []) console.log(`denial: ${line}`);

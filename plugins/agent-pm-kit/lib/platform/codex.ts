@@ -253,8 +253,17 @@ export function transcriptAt(ref: string): Transcript {
   return codexTranscript(ref);
 }
 
+// Whole messages of openai/codex codex-rs/protocol/src/error.rs: `UsageNotIncluded` (backend error `usage_not_included`), and `UnexpectedStatusError` with HTTP 402.
+// Not here, each also covers a limit that resets: "Quota exceeded. ..." (`organization_usage_limit_exceeded` too), "Your workspace is out of credits. ..." (a full window with no credits left), "You’ve hit your usage limit. Upgrade to Plus ..." (the free plan's window).
+const BILLING_ERRORS = [
+  /^To use Codex with your ChatGPT plan, upgrade to Plus: https:\/\/chatgpt\.com\/explore\/plus\.?$/,
+  /^unexpected status 402 Payment Required: /,
+];
+
+export const billingError = (error: string): boolean => BILLING_ERRORS.some((re) => re.test(error));
+
 /** Codex reads no .agents rule file and its AGENTS.md path holds only the public ones: project rules arrive by SessionStart hook. */
 export const projectRulesByHook = true;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { projectRulesByHook, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, sessionAccount };
+export const adapter: DispatchedPlatform = { projectRulesByHook, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, billingError, sessionAccount };

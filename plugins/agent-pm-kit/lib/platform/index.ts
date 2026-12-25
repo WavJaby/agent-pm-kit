@@ -25,6 +25,9 @@ export function platformAdapter(platform: PlatformName): Platform {
   return adapters[platform]!;
 }
 
+/** Platform.billingError of any platform: a dispatch without a routing row does not say which one its worker ran on, and each platform's messages are its own. */
+export const isBillingError = (error: string | null | undefined): boolean => Boolean(error) && PLATFORM_NAMES.some((p) => adapters[p].billingError?.(error!) === true);
+
 export function dispatchedPlatform(platform: PlatformName): DispatchedPlatform | null {
   const a = adapters[platform];
   if (!a || !("merge" in a) || !("eventOf" in a)) return null;
