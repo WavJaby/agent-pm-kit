@@ -68,6 +68,10 @@ test("pick: quota left over takes the fastest timed cell; without readings the c
   const { pick, surplus } = run({ walls, accounts: [account({ surplus: true })] }).got;
   assert.deepEqual([pick.cell, surplus.basis, surplus.cheapest_cell], [cell("opus low"), "wall", cell("haiku high")]);
   near(pick.wall_min, 30 ** 0.25 * 5 ** 0.75);
+  const left = (o, w = walls) => { const { got } = run({ walls: w, accounts: [account({ surplus: true, ...o })] }); return [got.pick.cell.join(" "), got.surplus?.basis]; }, cheap = "haiku high claude-code";
+  assert.deepEqual(left({ used5: 80 }), [cheap, "prior"]); // opus low would end at 80 + 8 x 2 x 1.5 = 104 % of the 5 h window
+  assert.deepEqual(left({ bind5: true }), [cheap, undefined]);
+  assert.deepEqual(left({}, { prior: 30, own: new Map() }), [cheap, "prior"]); // equal times: the cheapest
   const dark = run({ accounts: [] }).got;
   assert.deepEqual([dark.quota_unknown, dark.pick.cell, dark.pick.name, dark.accounts.map((r) => r.harness).sort()], [true, cell("haiku high"), "claude-code quota unknown", ["antigravity", "claude-code", "codex"]]);
 });
@@ -77,6 +81,16 @@ test("TRY: a cheaper cell that a shared source scores no lower", () => {
   assert.equal(run(i).got.try.line, "TRY haiku low claude-code instead of opus low claude-code: eci 150 vs 150, 0.40 vs 1.60 %7d, own results 0 vs 0 (not trusted: ask the manager)");
   assert.equal(run({ ...i, bench: bench(Z, { ...USD, "haiku low": 3.3 }, scores) }).got.try, null); // 82 % of the cost
   assert.match(run({ ...i, bench: bench(Z, USD, scores) }).got.try.line, /eci 150 vs 150, cost unknown,/); // unpriced: strictly higher
+});
+
+test("TRY: equal savings, the higher score first", () => {
+  const scores = { "epoch-eci": { "opus low": 150, "haiku low": 151, "gpt-6-luna low": 152 } }, plans = { max5x: { ...FITS.plans.max5x, "gpt-6-luna": w(2, 0.2) } };
+  assert.deepEqual(run({ cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, fits: { ...FITS, plans }, bench: bench(Z, { "opus low": 4, "haiku low": 1, "gpt-6-luna low": 1 }, scores) }).got.try.cell, cell("gpt-6-luna low"));
+});
+
+test("prior: the weights are shared among the sources that have the model", () => {
+  const sources = [{ id: "a", weight: 0.5 }, { id: "b", weight: 0.5 }], b = { ...bench({}, {}), kind_proxy: { bounded: { sources, fallback: [] } }, tabs: new Map([["a", tab({ "opus max": 0.4, "haiku max": -0.4 })], ["b", tab({ "opus max": 0 })]]) };
+  assert.deepEqual([p.prior(b, "bounded", cell("opus max")), p.prior(b, "bounded", cell("haiku max"))], [{ z: 0.2, from: "a+b" }, { z: -0.4, from: "a" }]);
 });
 
 test("config text that names no cell or ladder is refused", () => {
