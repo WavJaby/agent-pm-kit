@@ -11,6 +11,7 @@ import { KIND_LINE, TASK_LINE } from "../brief.ts";
 import { live } from "../config.ts";
 import { filesUnder } from "../files-under.ts";
 import { linesBackward } from "../lines-backward.ts";
+import { LOCK_WAIT_MS, locked } from "../lockfile.ts";
 import { accountsFile, home, stateRoot, usageLog } from "../paths.ts";
 import { QUOTA_GROUPS, quotaGroup } from "../platform/antigravity.ts";
 import { transcriptParser } from "../platform/claude-usage.ts";
@@ -143,7 +144,7 @@ export function latest7d(accts: Iterable<string>, platform: Platform | null = DE
 }
 
 /** Rows -> one JSON line each in one write. Node opens for append with FILE_APPEND_DATA (Windows) / O_APPEND: each write lands whole at the end, so concurrent TypeScript writers need no lock.
- *  Beside a Python writer of the same file, call it under <file>.lock (lockfile.ts locked = _paths.locked): that append is seek + write and would overwrite a row.
+ *  Beside a Python writer of the same file, use appendLocked (its lock = _paths.locked): that append is seek + write and would overwrite a row.
  *  A log whose last byte is not a newline (a writer died) gets one first, so no row joins another line. */
 export function appendRows(file: string, rows: readonly object[]): void {
   const fd = fs.openSync(file, "a+");
@@ -154,6 +155,12 @@ export function appendRows(file: string, rows: readonly object[]): void {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** appendRows under the log's lock, for a file Python tools append to as well; makes the directory. waitMs: how long to wait for another writer, then throws. */
+export function appendLocked(file: string, rows: readonly object[], waitMs = LOCK_WAIT_MS): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  locked(`${file}.lock`, () => appendRows(file, rows), waitMs);
 }
 
 // ---- windows and spans
@@ -304,12 +311,18 @@ export function endAtEvenRate(entries: Policies, latest: Record<string, Pick<Lat
 /** Plan label -> pooling key: case, spaces, _ and - dropped ("Max 5x" = "max-5x" = "max5x"); null for a non-string or blank value. */
 const canonPlan = (v: unknown): string | null => (typeof v === "string" ? v.replace(/[\s_-]+/g, "").toLowerCase() || null : null);
 
-/** The one plan resolver: accounts.json "plan" when set, else the tier the account's CLI recorded; null = neither, so the account is never pooled. */
-export const planOf = (pol: Policies, acct: string | null): string | null =>
-  acct === null ? null : (canonPlan(pol[acct]?.plan) ?? canonPlan(candidates().find((c) => c.acct === acct && c.tier)?.tier));
+/** The plan an account's own CLI reports: Codex in its newest reading (the sampler records it), Claude in the tier of its config dir; null = none. */
+export const detectedPlan = (acct: string): string | null =>
+  canonPlan(acct === CODEX_ACCT ? (latest7d([acct], "codex")[acct]?.row as Sample | undefined)?.plan : candidates().find((c) => c.acct === acct && c.tier)?.tier);
 
-/** Pooling key of one account; an unknown plan keys on the account itself. */
-export const planKey = (pol: Policies, acct: string | null): string => planOf(pol, acct) ?? `unknown-${acct}`;
+/** The one plan resolver: accounts.json "plan" when set, else the detected one; null = neither, so the account is never pooled. */
+export const planOf = (pol: Policies, acct: string | null): string | null => (acct === null ? null : (canonPlan(pol[acct]?.plan) ?? detectedPlan(acct)));
+
+/** Pooling key of one account; an unknown plan keys on the account itself. Codex's plans carry its name: Claude sells a "pro" too, and one key would merge two different quotas. */
+export function planKey(pol: Policies, acct: string | null): string {
+  const plan = planOf(pol, acct);
+  return plan === null ? `unknown-${acct}` : acct === CODEX_ACCT ? `${CODEX_ACCT}-${plan}` : plan;
+}
 
 /** Rows or records by planKey, keys in order of first appearance. Anything pooled across accounts takes one value of this. */
 export function byPlan<T extends { acct?: string | null }>(items: Iterable<T>, pol: Policies): Map<string, T[]> {

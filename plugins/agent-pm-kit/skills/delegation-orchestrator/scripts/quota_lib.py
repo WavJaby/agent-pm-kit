@@ -621,8 +621,10 @@ def canon_plan(v):
 
 @functools.lru_cache(maxsize=None)  # the detected tiers, read once per process (account_entries spawns node)
 def detected_plans():
-    """-> {acct: canon_plan(tier)} of the tier each account's CLI recorded (lib/account.mjs candidates: "max 5x", "pro"); accounts without a tier are absent."""
-    return {c["acct"]: canon_plan(c["tier"]) for c in _paths.account_entries() if c.get("acct") and c.get("tier")}
+    """-> {acct: canon_plan(plan)} each account's own CLI reports: Claude's tier (lib/account.mjs candidates: "max 5x", "pro"), Codex's plan in its newest reading (lib/quota/sample-codex.ts); accounts without one are absent."""
+    out = {c["acct"]: canon_plan(c["tier"]) for c in _paths.account_entries() if c.get("acct") and c.get("tier")}
+    codex = canon_plan(latest_7d([CODEX_ACCT], LOG, "codex").get(CODEX_ACCT, {}).get("row", {}).get("plan"))
+    return {**out, CODEX_ACCT: codex} if codex else out
 
 
 def name_of(ac):
@@ -645,8 +647,9 @@ def plan_of(pol, ac):
 
 
 def plan_key(pol, ac):
-    """Pooling key of one account: its plan; an unknown plan keys on the account itself, so it is never pooled with another."""
-    return plan_of(pol, ac) or f"unknown-{ac}"
+    """Pooling key of one account: its plan; an unknown plan keys on the account itself, so it is never pooled with another. Codex's plans carry its name: Claude sells a "pro" too."""
+    plan = plan_of(pol, ac)
+    return f"unknown-{ac}" if not plan else f"{CODEX_ACCT}-{plan}" if ac == CODEX_ACCT else plan
 
 
 def by_plan(items, pol, acct=lambda r: r.get("acct")):

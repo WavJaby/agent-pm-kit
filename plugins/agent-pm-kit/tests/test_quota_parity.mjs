@@ -94,7 +94,7 @@ for (const [acct, models] of [["aaa", ["claude-opus-5-5", "claude-fable-5-2"]], 
 const turns = { sol: "gpt-6.2-sol", free: "codex-auto-review", odd: "gpt-0-none" };
 put(".codex/sessions/2027/01/rollout-3.jsonl", rollout("c3", {}, "hello", [...Object.entries(turns).map(([id, model]) => at(T, "turn_context", { turn_id: id, model })), ...load(60, 500, (t, i) => spent(t, i % 9 === 4 ? "free" : i % 23 === 7 ? "odd" : "sol", `y${i}`, 200_000 + 1000 * own.randrange(900), 90_000, 100 * own.randrange(90)))]), NOW);
 const weight = (w5, w7) => ({ w5, w7 });
-put(".agent-pm-kit/routing/fits.json", JSON.stringify({ plans: { max5x: { opus: weight(0.9, 0.15), sonnet: weight(0.5, 0.08), fable: weight(1.1, 0.3) }, pro: { sol: weight(0.4, 0.06) } }, k75: { max5x: { value: 0.16, lo: 0.1, hi: 0.2, n: 9 }, pro: { value: 0.15, lo: 0.1, hi: 0.2, n: 5 } }, tasks: [{ task: "old", kind: "bounded", usd: { opus: 12 } }], ratio: 2, spread: 1.7 }));
+put(".agent-pm-kit/routing/fits.json", JSON.stringify({ plans: { max5x: { opus: weight(0.9, 0.15), sonnet: weight(0.5, 0.08), fable: weight(1.1, 0.3) }, "codex-pro": { sol: weight(0.4, 0.06) } }, k75: { max5x: { value: 0.16, lo: 0.1, hi: 0.2, n: 9 }, "codex-pro": { value: 0.15, lo: 0.1, hi: 0.2, n: 5 } }, tasks: [{ task: "old", kind: "bounded", usd: { opus: 12 } }], ratio: 2, spread: 1.7 }));
 const cand = { model: "opus", effort: "high", harness: "claude-code", budget: "aaa" }, sent = (t, task, id) => ({ v: 1, type: "dispatch", t, task, kind: "bounded", candidate: cand, chain: [cand], session: null, id });
 put(".agent-pm-kit/routing/log.jsonl", [sent(NOW - 9 * H, "old", "d0"), { v: 1, type: "outcome", t: NOW - 8 * H, task: "old", candidate: cand, outcome: "done", first: true }, sent(NOW - 2 * H, "new", "d1")]);
 
