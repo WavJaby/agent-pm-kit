@@ -63,7 +63,7 @@ const GATE_TOOL = join(TOOLS, "git_hooks.mjs");
 const DRIFT_CHECKS: readonly CheckName[] = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
                       "stale-date", "generated-stale", "data-table", "module-size", "module-data"];
 
-// Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
+// Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as project.ts requireRoot.
 
 // A plain substring sweep, no parser: a false hit (`@@` in a string, a pasted diff) only names one file too many; notes.mjs decides what is really a marker.
 // Where annotated code lives. `src/` is the package; `scripts/` is the agent tooling, which
@@ -75,7 +75,7 @@ const DRIFT_CHECKS: readonly CheckName[] = ["dangling", "orphan", "uncovered", "
 // exclude, and dropping the dot rule outright would walk all of it on every Stop. It can
 // enumerate what to *include*: `.agent` is the house location for agent tools, not a project
 // quirk. Skipping it silently is the same defect ripgrep and ruff hit.
-// Same rule as `_project.code_files` (codeFiles below), and it has to stay the same: two walkers disagreeing
+// Same rule as `project.ts codeFiles` (codeFiles below), and it has to stay the same: two walkers disagreeing
 // about which files are annotatable is how a marker gets written in a place nothing sweeps.
 // Subtractive by design -- no tree is named, because naming `src/` is what made the agent
 // tooling invisible. `docs/` is pruned because the notes tree lives inside it.
@@ -158,11 +158,11 @@ function walkFiles(root: string, dir: string, out: string[]): void {
   }
 }
 
-// Same rule as _project.code_files, which carries the reasoning: in a git work tree, what git considers the project plus
+// Same rule as project.ts codeFiles, which carries the reasoning: in a git work tree, what git considers the project plus
 // ignored trees with a kept dot-dir in their own path (`.agents/`); gitignored data (`private/`) is never source.
 // Measured on one repo: name rules alone swept 5,484 .py, 5,441 of them under `private/`. ~0.05 s per git call.
 // `safe.directory` per call: a UNC checkout is owned by the distro user, and git refuses it without its own path listed.
-// A .git that git cannot read throws instead of walking (_project._checkout_fault): the walk would sweep what git excludes.
+// A .git that git cannot read throws instead of walking (project.ts): the walk would sweep what git excludes.
 function gitLs(root: string, args: string[]): string[] | null {
   const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "ls-files", "-z", ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   if (done.status === 0) return done.stdout.split("\0").filter(Boolean);
@@ -490,7 +490,7 @@ function docsFingerprint(root: string): string | null {
   return createHash("sha1").update(parts.sort().join("\n")).digest("hex").slice(0, 16);
 }
 
-// = _project.instruction_files: root CLAUDE.md / AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md.
+// = project.ts instructionFiles: root CLAUDE.md / AGENTS.md, .agents/AGENTS.md, .agents/rules/*.md.
 function instructionFiles(root: string): string[] {
   const rules = join(root, ".agents", "rules");
   let names: string[] = [];
@@ -502,7 +502,7 @@ function instructionFiles(root: string): string[] {
 // DOCS_TABLE.PAPER_SOURCE as a match on the `source` directory itself, docs-relative posix.
 const PAPER_SOURCE_DIR = new RegExp(`^${DOCS_TABLE.PAPER_SOURCE.replace("/**", "").replaceAll(".", "\\.").replace("*", "[^/]+")}$`);
 
-// Every docs/**/*.md (docs/.agent included, other dot-dirs and paper sources skipped, as _project.corpus_docs) with its stat signature `size:mtime`.
+// Every docs/**/*.md (docs/.agent included, other dot-dirs and paper sources skipped, as project.ts corpusDocs) with its stat signature `size:mtime`.
 function docsStats(root: string): DocStat[] {
   const out: DocStat[] = [];
   const { docs } = docsPaths(root);
@@ -820,7 +820,7 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
 
 // Called by notes-stop.mjs: hook event -> one outcome -> one rendered response.
 // `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: tests/cli/test_docs_gate.mjs
-// holds it and _project.code_files to one list, so "the two walkers agree" is a gate instead of a comment.
+// holds it and project.ts codeFiles to one list, so "the two walkers agree" is a gate instead of a comment.
 // Not called at import: a test that imports this module must not wait on stdin.
 export async function main(platform: PlatformName): Promise<void> {
   if (process.argv[2] === "--code-files") {

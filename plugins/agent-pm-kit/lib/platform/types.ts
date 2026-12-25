@@ -2,14 +2,14 @@ export const PLATFORM_NAMES = ["claude", "codex", "antigravity"] as const;
 
 export type PlatformName = (typeof PLATFORM_NAMES)[number];
 
-/** Per-platform shell session env var name (held equal to `_project.SESSION_ENVS` by `tests/test_parity.py`). */
+/** Per-platform shell session env var name. */
 export const PLATFORM_SESSION_ENV: Readonly<Record<PlatformName, string>> = {
   claude: "CLAUDE_CODE_SESSION_ID", // set by Claude Code in the Bash tool environment
   codex: "CODEX_THREAD_ID", // injected by Codex into shell tool env (openai/codex codex-rs/core/src/exec_env.rs `CODEX_THREAD_ID_ENV_VAR`; matches hook `session_id: ThreadId`)
   antigravity: "ANTIGRAVITY_CONVERSATION_ID", // set by Antigravity in `run_command` env to the full UUIDv4 `conversationId`
 };
 
-/** Ordered per-platform shell session env vars (= `_project.SESSION_ENVS`, held equal by `tests/test_parity.py`). */
+/** Ordered per-platform shell session env vars. */
 export const SESSION_ENVS: readonly string[] = PLATFORM_NAMES.map((p) => PLATFORM_SESSION_ENV[p]);
 
 export const HOOK_EVENT_NAMES = ["SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"] as const;

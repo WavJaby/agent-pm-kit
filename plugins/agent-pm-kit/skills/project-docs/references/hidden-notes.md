@@ -64,7 +64,7 @@ private static final int MAX_RETRIES = 3;
 ### Code root and `@code/`
 
 - `docs/.agent/.code-root` names a checkout the corpus cites: first non-comment line, absolute or relative to the project root. No file: the project is its own code root, and keys stay project-relative.
-- Key rule (`_project.index_key`, `indexKey` in `plugins/agent-pm-kit/lib/paths.ts`; test_parity holds them equal). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
+- Key rule (`indexKey` in `plugins/agent-pm-kit/lib/paths.ts`). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
   - File of the code root or of a worktree of it: key path `@code/<rel>`, note file `docs/.agent/hidden-note/@code/<rel>.note`.
   - Every other file: project-relative key, worktrees of the project included. The project's own checkout stays project-relative even when the code root is another worktree of the same repo; that code-root worktree keeps `@code/`.
 - A project file or directory named `@code` is refused when a code root is declared.
@@ -80,7 +80,7 @@ private static final int MAX_RETRIES = 3;
 - On a name collision, tag keys gain `[struct]` or `[enum]` when they share another namespace. A forward declaration sharing a definition gains `[decl]`. Conditional variants include the enclosing directives, e.g. `run[ifdef=FAST]` and `run[ifdef=FAST,else]`. Definitions still sharing a key raise an error naming both lines.
 - A function with a body syntax error or an unrecognized attribute word keeps its key when its declarator identifies it and a lexical brace check confirms the end. `stale` reports `PARTIAL` only for skipped ranges, whose markers stay in source. Function-pointer variables, locals and macro definitions have no keys.
 
-### Rust (`tools/_lang_rust.py`; full table in its module docstring)
+### Rust (`lib/project-docs/lang/rust.ts`; full table in its header)
 
 | item | key |
 |---|---|
@@ -100,9 +100,9 @@ private static final int MAX_RETRIES = 3;
 - Collision: generic arguments are added to the colliding members (`Foo<u32>.new`); then each `cfg` is appended (`Type.name[cfg(unix)]`; several: `[cfg(all(a,b))]`). Still equal: refused, naming both lines. Never an ordinal.
 - Not keyed: macro invocations, `use`, items inside a function body, tuple-struct fields, fields of a struct-like variant, bodiless `mod m;`, anything inside an ERROR range.
 - Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <path>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
-- Every key shape of every backend is citable (`_project._SYMBOL`; `tests/cli/test_languages.mjs`, citations): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
+- Every key shape of every backend is citable (`project.ts`; `tests/cli/test_languages.mjs`, citations): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
 
-### JavaScript (`.js`, `.mjs`, `.cjs`; `tools/_lang_js.py`, full rules in its module docstring)
+### JavaScript (`.js`, `.mjs`, `.cjs`; `lib/project-docs/lang/js.ts`, full rules in its header)
 
 - Doc block: a `/** */` block (`/**/` is not one) immediately before a declaration. Before `import` or a directive string at file head it is the file's note.
 - Keys: `name` for functions, classes, `const f = () =>`, `let` / `var`; `Class.method`, `Class.field`, `Class.#private`, `Class.[expr]` for a computed name; `default` for an anonymous `export default`.
@@ -111,9 +111,9 @@ private static final int MAX_RETRIES = 3;
 - Not keyed: statements inside bodies, destructured bindings, values wrapped in a call (`Object.freeze({...})`), IIFEs, `exports[expr]`, assignments to targets other than `exports`, `module.exports`, `X.prototype`.
 - Damaged declaration: keyed only when its body braces close on their own and its header is error-free. Otherwise its lines are `PARTIAL` in `stale` and its marker stays in source. A damaged `export { x as null }` declares no key: only its line is partial.
 
-### TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`; `tools/_lang_ts.py`)
+### TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`; `lib/project-docs/lang/ts.ts`)
 
-- Subclasses `JsBackend` (`_lang_js.py`) using `tree-sitter-typescript` (`language_typescript` for `.ts`/`.mts`/`.cts`, `language_tsx` for `.tsx`); shares JSDoc, CommonJS, collision and `PARTIAL` rules.
+- Extends the JavaScript backend (`lang/js.ts`) with the `tree-sitter-typescript` grammars; shares JSDoc, CommonJS, collision and `PARTIAL` rules.
 - TS-only declarations keyed: `interface` (`Interface.prop`, `Interface.method`), `type` alias, `enum` (`Enum.Member`), `namespace`/`module` (`Ns.member`), `abstract` classes and members, `public_field_definition`, and `.d.ts` ambient (`declare ...`) declarations.
 - Overload signatures (`function_signature`, `method_signature`) are dropped when an implementation with the same `(owner, name, tags)` exists (inheriting the first overload's JSDoc when the implementation has none), and keyed normally when bodiless (interfaces, `.d.ts`).
 
@@ -206,4 +206,4 @@ Everything is read-only without `--write`. `--package` (top level: a repo-relati
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.
 - `skip(path)`, `default_package(repo)`, `declared` (trailing `Key:` lines another tool owns).
 
-A new language: `lib/project-docs/lang/<name>.ts` and its row in `LANGUAGES` (`lang/index.ts`); the same for `docs_links.py` and `docs_graph.py`, which parse through `tools/_lang_<name>.py` and its row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a case in `plugins/agent-pm-kit/tests/cli/test_languages.mjs`.
+A new language: `lib/project-docs/lang/<name>.ts` and its row in `LANGUAGES` (`lang/index.ts`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `tests/test_paths.mjs` holds the two equal); a case in `plugins/agent-pm-kit/tests/cli/test_languages.mjs`.

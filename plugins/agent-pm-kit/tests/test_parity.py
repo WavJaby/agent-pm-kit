@@ -1,10 +1,10 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*", "tree-sitter-c==0.24.*", "tree-sitter-javascript>=0.23", "tree-sitter-typescript>=0.23"]
+# dependencies = []
 # ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval.
 
-Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/config.py, tools/schedule.py, scripts/_paths.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
+Reads: lib/paths.ts, lib/platform/index.ts, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/config.py, tools/schedule.py, scripts/_paths.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.ts, settings/snippets.json
 Default: read-only
 """
 import contextlib, glob, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
@@ -139,10 +139,10 @@ class Parity(unittest.TestCase):
             with open(log, "w", encoding="utf-8") as f:
                 for sid, acct, cfg, thread in ((claude, "7bc0261905eb", ".claude", ""), (codex, node, ".codex", "thread-1")):
                     f.write(json.dumps({"t": 1, "session_id": sid, "acct": acct, "cfg": cfg, "source": "startup", "thread": thread}) + "\n")
-            code = (f"import sys, json; sys.path[:0] = [{SCRIPTS!r}, {PROJECT_DOCS_TOOLS!r}]; import quota_lib as q, _project as p; "
+            code = (f"import sys, json; sys.path[:0] = [{SCRIPTS!r}]; import quota_lib as q; "
                     f"resolve, default = q.account_map(log={log!r}, home={d!r}, samples={os.path.join(d, 'none.jsonl')!r}); "
-                    f"print(json.dumps([q.CODEX_ACCT, resolve({codex!r}, 2), resolve({claude!r}, 2), default, p.seat({codex!r}, {log!r})]))")
-            self.assertEqual(run([sys.executable, "-c", code], d), [node, node, "7bc0261905eb", "7bc0261905eb", "thread-1"])
+                    f"print(json.dumps([q.CODEX_ACCT, resolve({codex!r}, 2), resolve({claude!r}, 2), default]))")
+            self.assertEqual(run([sys.executable, "-c", code], d), [node, node, "7bc0261905eb", "7bc0261905eb"])
 
     def test_lock_protocol_equal(self):
         # lib/lockfile.ts and _paths.locked are one exclusive-create protocol: same file mode, poll interval, stale age (test_paths_equal) and the ledger lock path of both runtimes
@@ -255,116 +255,6 @@ class Parity(unittest.TestCase):
         self.assertEqual([quota_parse_codex.T3_SENDER_RE.match(s) is not None for s in samples], hit)
         self.assertEqual(hit, [True, True, True, False, False, False, False, False, False])
 
-    def test_message_key_equal(self):
-        # hooks (lib/sticky.ts MESSAGE_KEY, the key the Stop gate and the prompt hint name) and tools (_project.MSG_KEY, what `docs_state.py rec` accepts) take one key shape: same verdict on every sample
-        samples = ["a1b2c3d4.9f3e21aa", "de5340d9.6f77006c", "a1b2c3d4.m7", "a1b2c3d4.9F3E21AA", "a1b2c3d4.9f3e21a", "a1b2c3d4.9f3e21aab", "a1b2c3d.9f3e21aa", "a1b2c3d45.9f3e21aa", "a1b2c3d4", "a1b2c3d4.9f3e21aa\n", "a1b2-3d4.9f3e21aa", ""]
-        url = "file:///" + os.path.join(ROOT, "lib", "sticky.ts").replace("\\", "/").lstrip("/")
-        node = run([shutil.which("node"), "--input-type=module", "-e",
-                    f"import {{ MESSAGE_KEY }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => MESSAGE_KEY.test(s))))"], ROOT)
-        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
-        import _project
-        self.assertEqual(node, [_project.MSG_KEY.fullmatch(s) is not None for s in samples])
-        self.assertEqual(node, [True, True, False, False, False, False, False, False, False, False, True, False])
-
-    def test_migration_line_equal(self):
-        # hooks (lib/paths.ts MIGRATION_LINE, dispatch reminder) and tools (_project.MIGRATION_LINE, docs_state show) read one `migration:` line rule
-        samples = ["migration: incremental", "migration:incremental", "Migration: Incremental", "migration:", "migration: a b", " migration: x", "migrations: x", "owner: x", ""]
-        url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
-        node = run([shutil.which("node"), "--input-type=module", "-e",
-                    f"import {{ MIGRATION_LINE }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => MIGRATION_LINE.exec(s)?.[1] ?? null)))"], ROOT)
-        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
-        import _project
-        self.assertEqual(node, [(m.group(1) if (m := _project.MIGRATION_LINE.match(s)) else None) for s in samples])
-        self.assertEqual(node, ["incremental", "incremental", "Incremental", None, None, None, None, None, None])
-
-    def test_seat_equal(self):
-        # the seat (_project.seat, lib/seat.ts) on one session-acct fixture: a resumed session = its thread; outside T3, in a delegated child's thread or with no row = its own id; a legacy or absent id = no seat
-        PLAIN, PM, RESUMED = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
-        CHILD, BLANK_FIRST, NO_ROWS = "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"
-        THREAD, CHILD_THREAD = "t3-thread-pm", "thread:delegated-task:command%3Amcp%3Aaaaaaaa%3Adelegate-task%3Abbbbbbbb"
-        rows = [{"t": 1, "session_id": PLAIN, "acct": "a", "cfg": "c", "source": "startup", "thread": ""},
-                {"t": 2, "session_id": PM, "acct": "a", "cfg": "c", "source": "startup", "thread": THREAD},
-                {"t": 3, "session_id": RESUMED, "acct": "a", "cfg": "c", "source": "resume", "thread": THREAD},
-                {"t": 4, "session_id": CHILD, "acct": "a", "cfg": "c", "source": "startup", "thread": CHILD_THREAD},
-                {"t": 5, "session_id": BLANK_FIRST, "acct": "a", "cfg": "c", "source": "startup", "thread": ""},
-                {"t": 6, "session_id": BLANK_FIRST, "acct": "a", "cfg": "c", "source": "compact", "thread": THREAD}]
-        sessions = [PLAIN, PM, RESUMED, CHILD, BLANK_FIRST, NO_ROWS, "a1b2c3d4", None]
-        want = [PLAIN, THREAD, THREAD, CHILD, THREAD, NO_ROWS, None, None, PLAIN]  # last: a session against a missing file
-        with tempfile.TemporaryDirectory() as d:
-            log, absent = os.path.join(d, "session-acct.jsonl"), os.path.join(d, "absent.jsonl")
-            with open(log, "w", encoding="utf-8") as f:
-                f.write("".join(json.dumps(r) + "\n" for r in rows) + "not json\n")
-            url = "file:///" + os.path.join(ROOT, "lib", "seat.ts").replace("\\", "/").lstrip("/")
-            node = run([shutil.which("node"), "--input-type=module", "-e",
-                        f"import {{ seat }} from {json.dumps(url)}; const ss = {json.dumps(sessions)}; console.log(JSON.stringify([...ss.map((s) => seat(s, {json.dumps(log)})), seat({json.dumps(PLAIN)}, {json.dumps(absent)})]))"], d)
-            sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
-            import _project
-            got = [_project.seat(s, log) for s in sessions] + [_project.seat(PLAIN, absent)]
-        self.assertEqual(got, want)
-        self.assertEqual(node, want)
-
-    def test_session_envs_equal(self):
-        # lib/platform/index.ts SESSION_ENVS / ownSession and _project.py SESSION_ENVS / own_session share one ordered list of per-platform shell session env vars
-        url = "file:///" + os.path.join(ROOT, "lib", "platform", "index.ts").replace("\\", "/").lstrip("/")
-        cases = [
-            {},
-            {"CLAUDE_CODE_SESSION_ID": "0e69b4ff-1111-4222-8333-444455556666"},
-            {"CODEX_THREAD_ID": "22222222-2222-4222-8222-222222222222"},
-            {"ANTIGRAVITY_CONVERSATION_ID": "11111111-1111-4111-8111-111111111111"},
-            {"CLAUDE_CODE_SESSION_ID": "", "ANTIGRAVITY_CONVERSATION_ID": "11111111-1111-4111-8111-111111111111"},
-            {"CODEX_THREAD_ID": "22222222-2222-4222-8222-222222222222", "ANTIGRAVITY_CONVERSATION_ID": "11111111-1111-4111-8111-111111111111"},
-            {"CLAUDE_CODE_SESSION_ID": "0e69b4ff-1111-4222-8333-444455556666", "CODEX_THREAD_ID": "22222222-2222-4222-8222-222222222222"},
-        ]
-        node = run([shutil.which("node"), "--input-type=module", "-e",
-                    f"import {{ SESSION_ENVS, ownSession }} from {json.dumps(url)}; const cs = {json.dumps(cases)}; console.log(JSON.stringify([SESSION_ENVS, cs.map((e) => ownSession(e))]))"], ROOT)
-        sys.path.insert(0, PROJECT_DOCS_TOOLS)
-        import _project
-        self.assertEqual(node, [list(_project.SESSION_ENVS), [_project.own_session(e) for e in cases]])
-
-    def test_layer_gates_equal(self):
-        # dispatch-only I1: hooks (lib/paths.ts stateOn, layoutOn, LAYOUT_LINE) and tools (_project.state_on, layout_on, LAYOUT_LINE) read one marker + one key.
-        # Rows (marker text or None = no marker, [state_on, layout_on]); a bare docs/.agent is off for both; own_roots implies [""] only where layout is off.
-        rows = [(None, [False, False]), ("", [True, True]), ("layout: off\n", [True, False]), ("Layout: OFF # dispatch-only\r\n", [True, False]),
-                ("# layout: off\n", [True, True]), ("layout: on\n", [True, True]), ("layout:off\nowner: pm-a\n", [True, False]), ("layouts: off\n", [True, True])]
-        url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
-        sys.path.insert(0, PROJECT_DOCS_TOOLS)
-        import _project
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as d:
-            roots = []
-            for i, (marker, _) in enumerate(rows):
-                priv = os.path.join(d, f"p{i}", "docs", ".agent")
-                os.makedirs(priv)
-                if marker is not None:
-                    with open(os.path.join(priv, ".project-docs"), "w", encoding="utf-8", newline="") as f:
-                        f.write(marker)
-                roots.append(os.path.join(d, f"p{i}"))
-            node = run([shutil.which("node"), "--input-type=module", "-e",
-                        f"import {{ stateOn, layoutOn }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(roots)}.map((r) => [stateOn(r), layoutOn(r)])))"], ROOT)
-            py = [[_project.state_on(Path(r) / "docs"), _project.layout_on(Path(r) / "docs")] for r in roots]
-            own = [_project.own_roots(Path(r) / "docs") for r in roots]
-        want = [w for _, w in rows]
-        self.assertEqual(node, want)
-        self.assertEqual(py, want)
-        self.assertEqual(own, [[""] if s and not l else [] for s, l in want])
-        samples = ["layout: off", "layout:off", "Layout: Off", "layout:", "layout: a b", " layout: off", "layouts: off", ""]
-        js = run([shutil.which("node"), "--input-type=module", "-e",
-                  f"import {{ LAYOUT_LINE }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => LAYOUT_LINE.exec(s)?.[1] ?? null)))"], ROOT)
-        self.assertEqual(js, [(m.group(1) if (m := _project.LAYOUT_LINE.match(s)) else None) for s in samples])
-        self.assertEqual(js, ["off", "off", "Off", None, None, None, None, None])
-
-    def test_brief_nodes_equal(self):
-        # hooks (lib/brief.ts parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
-        samples = ["Role: implementer\nTask: x\nNodes: G3c D5 Q8\n\nbody", "Nodes:G3c", "Nodes:\tG3c \t D5  ", "Nodes: G3c\r\nbody", "Nodes:", "Nodes: A\nNodes: B",
-                   "  Nodes: A", "nodes: A", "no line", "", "Nodes: a.md#V8b, b.md#L11", "Nodes: A,B ,, C"]
-        url = "file:///" + os.path.join(ROOT, "lib", "brief.ts").replace("\\", "/").lstrip("/")
-        node = run([shutil.which("node"), "--input-type=module", "-e",
-                    f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).nodes)))"], ROOT)
-        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
-        import _project
-        self.assertEqual(node, [_project.brief_nodes(s) for s in samples])
-        self.assertEqual(node, [["G3c", "D5", "Q8"], ["G3c"], ["G3c", "D5"], ["G3c"], [], ["A"], [], [], [], [], ["a.md#V8b", "b.md#L11"], ["A", "B", "C"]])
-
     def test_brief_task_equal(self):
         # the dispatch hook (lib/brief.ts parseBrief, the ledger task) and quota_lib.TASK_LINE_RE (routing, quota_fit, transcripts) read the brief's `Task:` line by one rule: same name on every sample
         samples = ["Role: implementer\nTask: x-1\nNodes: A", "Task: x\r\nbody", "Task: <task>", "Task: what can be turned off", "Task:x", "Task: x  ", "  Task: x",
@@ -378,7 +268,7 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, ["x-1", "x", None, None, None, "x", None, None, "a", None, "a/b#c", None])
 
     def test_brief_header_equal(self):
-        # lib/brief.ts parseBrief (every TS reader: dispatch-log, pace, worker-run) and the quota_lib / _project line regexes read one brief header by one rule: same role, task, kind, nodes, effort on every sample
+        # lib/brief.ts parseBrief (every TS reader: dispatch-log, pace, worker-run) and the quota_lib line regexes read one brief header by one rule: same role, task, kind, nodes, effort on every sample
         samples = ["Role: researcher\nTask: x\nKind: research\nNodes: A B\nEffort: high\n\nbody", "Role: of the work is prose\nTask: x", "Task: x\nKind: bounded", "Role: tester  \r\nTask: t\r\nEffort: low\r\n",
                    "Role: researcher and more", "Role: Researcher", "Role: boss", "Role:reviewer", "  Role: designer", "role: designer", "Role: <role>", "x\nRole: reviewer\ny", "Role: reviewer\nRole: tester",
                    "Effort: <effort>x", "Effort: high max", "Effort: xhigh\n", "Effort:", "Task: <task>\nKind: <kind>", ""]
@@ -387,12 +277,12 @@ class Parity(unittest.TestCase):
                     f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map(parseBrief)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
-        import quota_lib, _project
+        import quota_lib
 
         def py(s):
             t, k, e = quota_lib.TASK_LINE_RE.search(s), quota_lib.KIND_LINE_RE.search(s), quota_lib.EFFORT_LINE_RE.search(s)
-            return {"role": quota_lib.role_of(s), "task": t.group(1) if t else None, "kind": k.group(1) if k else None, "nodes": _project.brief_nodes(s), "effort": e.group(1) if e else None}
-        self.assertEqual(node, [py(s) for s in samples])
+            return {"role": quota_lib.role_of(s), "task": t.group(1) if t else None, "kind": k.group(1) if k else None, "effort": e.group(1) if e else None}
+        self.assertEqual([{k: v for k, v in n.items() if k != "nodes"} for n in node], [py(s) for s in samples])
         self.assertEqual([n["role"] for n in node], ["researcher", "implementer", "implementer", "tester", "implementer", "implementer", "implementer", "implementer", "implementer", "implementer",
                                                       "implementer", "reviewer", "reviewer", "implementer", "implementer", "implementer", "implementer", "implementer", "implementer"])
         self.assertEqual([n["effort"] for n in node], ["high", None, None, "low", None, None, None, None, None, None, None, None, None, "<effort>x", None, "xhigh", None, None, None])
@@ -658,17 +548,6 @@ class PyConfig(unittest.TestCase):
                         self.assertEqual(later["gpt-6.2-sol"], "max")
 
 
-class GateBlock(unittest.TestCase):
-    def test_block_text_equal(self):
-        # docs_state.py init --gate writes git_hooks.BLOCK; git_hooks.mjs and the Stop check read GATE_BLOCK. Two texts = a gate one installs reads stale to the other.
-        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
-        import git_hooks
-        with open(os.path.join(ROOT, "lib", "project-docs", "gate-block.ts"), encoding="utf-8") as f:
-            m = re.search(r"^export const GATE_BLOCK = `([^`]*)`;", f.read(), re.M)
-        self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), git_hooks.BLOCK)
-
-
 class SkillText(unittest.TestCase):
     """delegation-orchestrator ships generic: every file it names exists (its own, or a project-docs tool it tells the PM to run); no host history, account hash or CJK outside the zh string table."""
     SKILL = os.path.join(ROOT, "skills", "delegation-orchestrator")
@@ -752,27 +631,14 @@ class ScriptHeaders(unittest.TestCase):
 
 
 class DocsLayout(unittest.TestCase):
-    """docs layout: lib/paths.ts (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
+    """lib/paths.ts projectRoot and _project.project_root agree on one fixture tree."""
     TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
-    # _project.py's docs-layout names; lib/paths.ts DOCS_TABLE must have exactly these keys
-    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "PAPER_SOURCE", "OPT_IN", "DRIFT_STATE", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "LEDGER_LOCK", "CODE_ROOT", "UNMANAGED", "REFERENCE", "ARCHIVE", "LEGACY", "ROOT_MARKERS"}
 
     @staticmethod
     def node(expr):
         url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
         code = f"import * as p from {json.dumps(url)}; console.log(JSON.stringify({expr}))"
         return json.loads(subprocess.run([shutil.which("node"), "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
-
-    def test_table_equal(self):
-        sys.path.insert(0, self.TOOLS)
-        import _project
-
-        def plain(v):
-            return sorted(v) if isinstance(v, frozenset) else list(v) if isinstance(v, tuple) else v
-
-        js = self.node("p.DOCS_TABLE")
-        self.assertEqual(set(js), self.NAMES)
-        self.assertEqual(js, {k: plain(getattr(_project, k)) for k in self.NAMES})
 
     def test_root_finders_equal(self):
         # each case: fixture dirs/files, the root both finders reach from every cwd; a corpus (docs/.agent, its own .git) is never a root
@@ -805,7 +671,7 @@ class DocsLayout(unittest.TestCase):
                 try:
                     for c in cwds:
                         os.chdir(os.path.join(d, c))
-                        py.append(str(_project.repo_root()))
+                        py.append(str(_project.project_root()))
                 finally:
                     os.chdir(prev)
                 want = [norm(os.path.join(d, root))] * len(cwds)
@@ -839,7 +705,7 @@ class DocsLayout(unittest.TestCase):
             try:
                 for c, _ in cases:
                     os.chdir(os.path.join(d, c))
-                    py.append(str(_project.repo_root()))
+                    py.append(str(_project.project_root()))
             finally:
                 os.chdir(prev)
             want = [norm(os.path.join(d, r)) for _, r in cases]
@@ -891,9 +757,6 @@ class DocsLayout(unittest.TestCase):
                 self.assertEqual(norm(_project.project_root(cwd)), norm(main), cwd)
             docs = _project.Path(wt) / "docs"
             self.assertEqual(norm(_project.ledger_path(docs)), want_ledger)
-            with _project.ledger_lock(docs):
-                self.assertTrue(os.path.exists(want_lock))
-                self.assertFalse(os.path.exists(os.path.join(wt, "docs", ".agent", ".ledger.lock")))
             self.assertEqual(norm(_project.project_state_root(_project.Path(wt))), norm(main))
             self.assertEqual(norm(_project.project_state_root(_project.Path(main))), norm(main))
             for tree in (plain, foreign):
@@ -906,198 +769,6 @@ class DocsLayout(unittest.TestCase):
             w = json.dumps(wt)
             got = self.node(f"[p.projectStateRoot({w}), p.projectStateRoot({json.dumps(main)}), p.docsPaths({w}).ledger, p.docsPaths({w}).ledgerLock, p.docsPaths({w}).optIn]")
             self.assertEqual([norm(p) for p in got], [norm(main), norm(main), want_ledger, want_lock, norm(os.path.join(wt, "docs", ".agent", ".project-docs"))])
-
-
-class CodeRoot(unittest.TestCase):
-    """S3 code-root resolver and S5b notes key: canonPath, gitdirTarget, codeKey, indexKey (lib/paths.ts) answer like canon_path, gitdir_target, code_key, index_key (_project.py) on every row.
-    Rows are literal: expected values are written here, never taken from the code under test. Disk rows run on temp fixtures (fake .git files), so no WSL is needed in CI;
-    UNC spellings are pure rows (canon, gitdir), because a real WSL share cannot be read here. SOURCE_SUFFIXES (the hooks' list) equals every backend's suffixes (S1)."""
-
-    @staticmethod
-    def fixture(d: str) -> str:
-        """Fake checkouts under d (a realpath). code = repo; wt (gitdir with slashes) and wtb (gitdir with backslashes) = its worktrees;
-        other = foreign repo; broken = gitdir missing; broken2 = no gitdir line; proj* = projects."""
-        T = d.replace("\\", "/")
-        if T[1:2] == ":":
-            T = T[0].upper() + T[1:]
-
-        def put(rel: str, text: str | None = None) -> None:
-            p = os.path.join(d, *rel.split("/"))
-            if text is None:
-                os.makedirs(p, exist_ok=True)
-                return
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-
-        for rel in ("code/.git/worktrees/wt", "code/.git/worktrees/wtb", "other/.git", "proj3/docs/.agent", "proj4/.git", "proj4/docs/.agent",
-                    "proj4/.git/worktrees/w4", "proj4/.git/worktrees/w5", "proj6/.git/worktrees/w6", "proj6/docs/.agent",
-                    "proj7/.git/worktrees/w7", "proj7/docs/.agent", "proj8/.git/worktrees/w8", "proj8/docs/.agent"):
-            put(rel)
-        for rel in ("code/src/a.py", "code/README.md", "wt/src/a.py", "wtb/src/a.py", "other/src/x.py", "proj/src/host.py", "proj3/src/x.py", "proj4/src/own.py",
-                    "broken/src/a.py", "broken2/src/a.py", "nochk/src/a.py", "proj5/src/own.py", "proj/nested/src/a.py",
-                    "proj4wt/src/own.py", "proj4/wt5/src/own.py", "proj6/src/own.py", "proj6wt/src/own.py",
-                    "proj7/src/own.py", "proj7wt/src/own.py", "proj8/src/own.py", "proj8wt/src/a.py"):
-            put(rel, "")
-        put("wt/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")
-        put("wtb/.git", f"gitdir: {T}\\code\\.git\\worktrees\\wtb\n")
-        put("broken/.git", f"gitdir: {T}/nowhere/.git/worktrees/x\n")
-        put("broken2/.git", "not a gitdir line\n")
-        put("proj/docs/.agent/.code-root", f"# code checkout\n{T}/code\n")
-        put("proj2/docs/.agent/.code-root", "../code\n")
-        put("proj5/docs/.agent/.code-root", f"{T}/broken\n")
-        put("proj/nested/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")  # a worktree of the code root, nested in the project tree
-        put("proj4wt/.git", f"gitdir: {T}/proj4/.git/worktrees/w4\n")  # a worktree of a project without .code-root (its own repo)
-        put("proj4/wt5/.git", f"gitdir: {T}/proj4/.git/worktrees/w5\n")  # the same, nested in the project tree
-        put("proj6/docs/.agent/.code-root", f"{T}/code\n")  # a project with its own repo and a code root
-        put("proj6wt/.git", f"gitdir: {T}/proj6/.git/worktrees/w6\n")  # a worktree of that project's own repo, not of the code root
-        put("proj7/docs/.agent/.code-root", f"{T}/gone\n")  # git checkout whose code root is missing: nothing exists at {T}/gone
-        put("proj7wt/.git", f"gitdir: {T}/proj7/.git/worktrees/w7\n")  # a worktree of proj7's own repo
-        put("proj8/docs/.agent/.code-root", f"{T}/proj8wt\n")  # the code root is a worktree of the project's own repo
-        put("proj8wt/.git", f"gitdir: {T}/proj8/.git/worktrees/w8\n")
-        return T
-
-    @staticmethod
-    def rows(T: str) -> list[tuple[str, str, list, object]]:
-        """(lib/paths.ts name, _project.py name, args, expected)."""
-        code, proj, proj2, proj3, proj4, proj5, proj6, proj7, proj8 = (f"{T}/code", f"{T}/proj", f"{T}/proj2", f"{T}/proj3", f"{T}/proj4", f"{T}/proj5", f"{T}/proj6",
-                                                                      f"{T}/proj7", f"{T}/proj8")
-        at_code = {"checkout": code, "rel": "src/a.py"}
-        at_wt = {"checkout": f"{T}/wt", "rel": "src/a.py"}
-        C = ("canonPath", "canon_path")
-        G = ("gitdirTarget", "gitdir_target")
-        K = ("codeKey", "code_key")
-        I = ("indexKey", "index_key")
-        return [
-            # canonical spellings: wsl$ = wsl.localhost, / or \, host and distro case, dot segments, drive letter, POSIX, a non-WSL UNC share
-            (*C, ["\\\\wsl$\\Distro\\u\\code\\repo"], "//wsl.localhost/distro/u/code/repo"),
-            (*C, ["//wsl.localhost/Distro/u/code/repo/"], "//wsl.localhost/distro/u/code/repo"),
-            (*C, ["//WSL.LOCALHOST/Distro/u/Dev"], "//wsl.localhost/distro/u/Dev"),
-            (*C, ["\\\\wsl.localhost\\Distro\\u\\.\\x\\..\\y"], "//wsl.localhost/distro/u/y"),
-            (*C, ["\\\\wsl$\\Distro\\..\\..\\etc"], "//wsl.localhost/distro/etc"),
-            (*C, ["e:\\proj\\agent-pm-kit\\"], "E:/proj/agent-pm-kit"),
-            (*C, ["E:/x//y"], "E:/x/y"),
-            (*C, ["/srv/u/repo/.git/worktrees/x"], "/srv/u/repo/.git/worktrees/x"),
-            (*C, ["\\\\SERVER\\Share\\Dir"], "//server/Share/Dir"),
-            (*C, ["../code/./src"], "../code/src"),
-            # gitdir of a worktree: POSIX under a WSL checkout maps to its distro; native POSIX as is; drive gitdir as is; relative to the .git file; POSIX under a drive: unmappable
-            (*G, ["/srv/u/code/.git/worktrees/land", "//wsl.localhost/distro/u/code/wt/land"], "//wsl.localhost/distro/srv/u/code/.git/worktrees/land"),
-            (*G, ["/srv/u/repo/.git/worktrees/x", "/srv/u/wt"], "/srv/u/repo/.git/worktrees/x"),
-            (*G, ["E:\\proj\\repo\\.git\\worktrees\\x", "//wsl.localhost/distro/x"], "E:/proj/repo/.git/worktrees/x"),
-            (*G, ["../.git/modules/sub", "E:/super/sub"], "E:/super/.git/modules/sub"),
-            (*G, ["/srv/u/repo/.git/worktrees/x", "E:/proj/wt"], None),
-            # disk, temp fixtures: repo file, worktree file, both slash styles, relative .code-root, host project file, foreign repo, no checkout above
-            # not a source, no .code-root, missing gitdir, no gitdir line, unreadable code root
-            (*K, [proj, f"{T}/code/src/a.py"], at_code),
-            (*K, [proj, f"{T}\\code\\src\\a.py"], at_code),
-            (*K, [proj, f"{T}/code/src/../src/a.py"], at_code),
-            (*K, [proj, f"{T}/wt/src/a.py"], at_wt),
-            (*K, [proj, f"{T}\\wt\\src\\a.py"], at_wt),
-            (*K, [proj, f"{T}/wtb/src/a.py"], {"checkout": f"{T}/wtb", "rel": "src/a.py"}),
-            (*K, [proj2, f"{T}/wt/src/a.py"], at_wt),
-            (*K, [proj, f"{T}/proj/src/host.py"], "foreign"),
-            (*K, [proj, f"{T}/other/src/x.py"], "foreign"),
-            (*K, [proj, f"{T}/nochk/src/a.py"], "foreign"),
-            (*K, [proj, f"{T}/code/README.md"], "not-a-source"),
-            (*K, [proj3, f"{T}/proj3/src/x.py"], "no-code-root"),
-            (*K, [proj4, f"{T}/proj4/src/own.py"], {"checkout": f"{T}/proj4", "rel": "src/own.py"}),
-            (*K, [proj4, f"{T}/proj4wt/src/own.py"], {"checkout": f"{T}/proj4wt", "rel": "src/own.py"}),
-            (*K, [proj6, f"{T}/proj6wt/src/own.py"], "foreign"),
-            (*K, [proj, f"{T}/broken/src/a.py"], "unreadable-gitdir"),
-            (*K, [proj, f"{T}/broken2/src/a.py"], "unreadable-gitdir"),
-            # in-tree: judged by the checkouts inside the project only. proj5 has none: "foreign", no code-root gitdir read (its code root is unreadable).
-            # proj's code root has a worktree nested in proj: that worktree is the code root's (S5b; was "foreign")
-            (*K, [proj5, f"{T}/proj5/src/own.py"], "foreign"),
-            (*K, [proj, f"{T}/proj/nested/src/a.py"], {"checkout": f"{T}/proj/nested", "rel": "src/a.py"}),
-            (*K, [proj5, f"{T}/code/src/a.py"], "unreadable-gitdir"),
-            # notes key (S5b): @code/ only for the declared code root's checkouts (primary, worktree, nested); the project's own checkouts and worktrees, and its tree, keep project-relative keys
-            (*I, [proj, f"{T}/code/src/a.py"], {"key": "@code/src/a.py", "checkout": code}),
-            (*I, [proj, f"{T}/wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/wt"}),
-            (*I, [proj, f"{T}/wtb/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/wtb"}),
-            (*I, [proj2, f"{T}/wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/wt"}),
-            (*I, [proj, f"{T}/proj/nested/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/proj/nested"}),
-            (*I, [proj, f"{T}/proj/src/host.py"], {"key": "src/host.py", "checkout": proj}),
-            (*I, [proj3, f"{T}/proj3/src/x.py"], {"key": "src/x.py", "checkout": f"{T}/proj3"}),
-            (*I, [proj4, f"{T}/proj4/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj4"}),
-            (*I, [proj4, f"{T}/proj4wt/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj4wt"}),
-            (*I, [proj4, f"{T}/proj4/wt5/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj4/wt5"}),
-            (*I, [proj6, f"{T}/proj6/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj6"}),
-            (*I, [proj6, f"{T}/proj6wt/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj6wt"}),
-            (*I, [proj5, f"{T}/proj5/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj5"}),
-            (*I, [proj, f"{T}/other/src/x.py"], "unmapped"),
-            (*I, [proj, f"{T}/nochk/src/a.py"], "unmapped"),
-            (*I, [proj, f"{T}/broken/src/a.py"], "unreadable-gitdir"),
-            (*I, [proj5, f"{T}/code/src/a.py"], "unreadable-gitdir"),
-            (*I, [proj, f"{T}/code/README.md"], "not-a-source"),
-            # S5c: git-checkout project, .code-root missing (gone). Its own checkout and its worktrees keep project-relative keys without reading the code root;
-            # a file under the missing root has no checkout in reach and is unreadable-gitdir (was foreign / unmapped)
-            (*K, [proj7, f"{T}/proj7/src/own.py"], "foreign"),
-            (*I, [proj7, f"{T}/proj7/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj7"}),
-            (*K, [proj7, f"{T}/proj7wt/src/own.py"], "foreign"),
-            (*I, [proj7, f"{T}/proj7wt/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj7wt"}),
-            (*K, [proj7, f"{T}/gone/src/a.py"], "unreadable-gitdir"),
-            (*I, [proj7, f"{T}/gone/src/a.py"], "unreadable-gitdir"),
-            # S5c: the code root is a worktree of the project's own repo (proj8wt of proj8). The project's checkout keeps its key; the code root's worktree stays @code/ (S5b)
-            (*K, [proj8, f"{T}/proj8/src/own.py"], "foreign"),
-            (*I, [proj8, f"{T}/proj8/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj8"}),
-            (*K, [proj8, f"{T}/proj8wt/src/a.py"], {"checkout": f"{T}/proj8wt", "rel": "src/a.py"}),
-            (*I, [proj8, f"{T}/proj8wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/proj8wt"}),
-        ]
-
-    def test_rows_equal(self):
-        with tempfile.TemporaryDirectory() as d:
-            T = self.fixture(os.path.realpath(d))
-            rows = self.rows(T)
-            self.assertGreaterEqual(len(rows), 10)
-            js = DocsLayout.node("[" + ",".join(f"p.{j}({', '.join(json.dumps(a) for a in args)})" for j, _, args, _ in rows) + "]")
-            sys.path.insert(0, DocsLayout.TOOLS)
-            import _project
-            py = [getattr(_project, k)(*args) for _, k, args, _ in rows]
-        for (j, _, args, want), a, b in zip(rows, js, py):
-            with self.subTest(fn=j, args=args):
-                self.assertEqual(a, want, "lib/paths.ts")
-                self.assertEqual(b, want, "_project.py")
-
-    def test_rows_equal_through_an_alias(self):
-        # project and file named through a dir alias (POSIX symlink, Windows junction), gitdir lines in the real form git writes: the repo identity is the
-        # realpath'd common dir, so a worktree stays the code root's. CI hosts hit this as /var -> /private/var (macOS) and RUNNER~1 (Windows 8.3)
-        with tempfile.TemporaryDirectory() as d:
-            d = os.path.realpath(d)
-            real, alias = os.path.join(d, "real"), os.path.join(d, "alias")
-            os.makedirs(real)
-            self.fixture(real)
-            if os.name == "nt":
-                import _winapi
-                _winapi.CreateJunction(real, alias)
-            else:
-                os.symlink(real, alias)
-            A = alias.replace("\\", "/")
-            if A[1:2] == ":":
-                A = A[0].upper() + A[1:]
-            rows = [
-                ("codeKey", "code_key", [f"{A}/proj2", f"{A}/wt/src/a.py"], {"checkout": f"{A}/wt", "rel": "src/a.py"}),
-                ("indexKey", "index_key", [f"{A}/proj2", f"{A}/wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{A}/wt"}),
-                ("codeKey", "code_key", [f"{A}/proj4", f"{A}/proj4wt/src/own.py"], {"checkout": f"{A}/proj4wt", "rel": "src/own.py"}),
-                ("codeKey", "code_key", [f"{A}/proj6", f"{A}/proj6wt/src/own.py"], "foreign"),
-            ]
-            js = DocsLayout.node("[" + ",".join(f"p.{j}({', '.join(json.dumps(a) for a in args)})" for j, _, args, _ in rows) + "]")
-            sys.path.insert(0, DocsLayout.TOOLS)
-            import _project
-            py = [getattr(_project, k)(*args) for _, k, args, _ in rows]
-            if os.name == "nt":
-                os.rmdir(alias)  # the junction itself first: rmtree before 3.12 may descend into a junction
-        for (j, _, args, want), a, b in zip(rows, js, py):
-            with self.subTest(fn=j, args=args):
-                self.assertEqual(a, want, "lib/paths.ts")
-                self.assertEqual(b, want, "_project.py")
-
-    def test_source_suffixes_equal(self):
-        # S1: the hooks' list (lib/paths.ts SOURCE_SUFFIXES) = every language backend's (_lang.source_suffixes()): a suffix added or dropped on one side turns this red
-        sys.path.insert(0, DocsLayout.TOOLS)
-        import _lang
-        js = DocsLayout.node("p.SOURCE_SUFFIXES")
-        self.assertTrue(js)
-        self.assertEqual(sorted(js), sorted(_lang.source_suffixes()))
 
 
 if __name__ == "__main__":

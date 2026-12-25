@@ -44,9 +44,9 @@ Specific to the hidden-notes mechanism (`notes.mjs`, code in `lib/project-docs/n
 
 **One key, the citation's.** `<key path>#<symbol>` (`noteKey`), the form a doc cites code in: a second spelling of the same symbol (a dotted module name) is lossy (`.agents/x` and `agents/x` meet), cannot tell `a.py` from `a.java`, and needs its own grammar. Paths move; the answer is a rename signal that survives a commit (`#renames`), not an id: a stable id would have to live in source, and a content hash changes with every edit.
 
-**`@code/` keeps two trees apart, by repo identity.** A declared code root's checkouts and their worktrees take the reserved prefix; the project's own files keep project-relative keys (`_project.index_key`, `indexKey`). Identity is the git common dir, so a worktree of the code root counts and a clone of it does not. When the code root is another worktree of the project's own repo, that worktree keeps the prefix and the project's checkout stays project-relative.
+**`@code/` keeps two trees apart, by repo identity.** A declared code root's checkouts and their worktrees take the reserved prefix; the project's own files keep project-relative keys (`indexKey`). Identity is the git common dir, so a worktree of the code root counts and a clone of it does not. When the code root is another worktree of the project's own repo, that worktree keeps the prefix and the project's checkout stays project-relative.
 
-**An unreachable code root costs only the files that need it.** A missing `.code-root` target used to fail every file of a git-checkout project: the key decision read the code root's gitdir first. Now the project's own checkout never reads it, and the project's worktrees resolve by common dir, so only files under the code root or in another checkout fail. Those still fail visibly (`error:gitdir`), not as `unmapped`: a silent miss would hide a file the code root may own. One resolver, `placeOf` in `lib/paths.ts` and `_place` in `_project.py`, decides both keys.
+**An unreachable code root costs only the files that need it.** A missing `.code-root` target used to fail every file of a git-checkout project: the key decision read the code root's gitdir first. Now the project's own checkout never reads it, and the project's worktrees resolve by common dir, so only files under the code root or in another checkout fail. Those still fail visibly (`error:gitdir`), not as `unmapped`: a silent miss would hide a file the code root may own. One resolver, `placeOf` in `lib/paths.ts` and `_place` in `project.ts`, decides both keys.
 
 **The read hooks answer from a JSON index.** `.notes-index.json` is rebuilt wholesale by every write, so it cannot hold a stale entry, and the read hooks start no process and load no parser (`notes-context-core.ts` header).
 
@@ -99,7 +99,7 @@ The tools have black-box tests in `plugins/agent-pm-kit/tests/cli/`: `test_notes
 
 ## Hidden notes: languages
 
-`lib/project-docs/notes.ts` is a language-neutral core over one `Backend` per language. `lang/symbol.ts` is the contract (what each method owes the core); `LANGUAGES` in `lang/index.ts` lists the implementations. `docs_links.py` and `docs_graph.py` read code through the same contract in Python (`tools/_lang.py`, `_LANGUAGES`). The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition and a doc block.
+`lib/project-docs/notes.ts` is a language-neutral core over one `Backend` per language. `lang/symbol.ts` is the contract (what each method owes the core); `LANGUAGES` in `lang/index.ts` lists the implementations. The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition and a doc block.
 
 Parsers: tree-sitter grammars as WebAssembly, shipped in `vendor/`, loaded when a file of the language is first read. The Python symbol model is written out in the `lang/python.ts` header.
 

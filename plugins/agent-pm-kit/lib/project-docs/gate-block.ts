@@ -5,7 +5,7 @@
 
 export const GATE_BEGIN = "# >>> project-docs pre-commit >>>";
 export const GATE_END = "# <<< project-docs pre-commit <<<";
-// Template literal: no backticks, no `${`. Twin until docs_state.mjs is ported: tools/git_hooks.py BLOCK (tests/test_parity.py).
+// Template literal: no backticks, no `${`.
 export const GATE_BLOCK = `# >>> project-docs pre-commit >>>
 # do not edit: git_hooks --init rewrites this block; git commit --no-verify skips the gate for one commit
 pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status

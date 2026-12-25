@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Context size of a session from its transcript, the PM's pacing band, extensions, and the PM's derived session state (parent / child / worker / quota lines). Grammar and rules: HELP.
 // T3 and SDK sessions run no statusline, so the transcript is the one source that works everywhere. Context = the prompt of the last main-thread request: input + cache read + cache writes.
-// Python twin context_usage.py stays as a library until docs_state.mjs and docs_graph.py are ported; tests/cli/test_context_usage.mjs holds both equal, the quota lines apart.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";

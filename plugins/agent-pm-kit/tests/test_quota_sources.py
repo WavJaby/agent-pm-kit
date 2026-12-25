@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
 sys.path.insert(0, SCRIPTS)
-import context_usage as cu  # noqa: E402
 import quota_fit as qf  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse_codex as qc  # noqa: E402
@@ -148,7 +147,7 @@ class Sources(unittest.TestCase):
 
     def test_task_parse_and_rollup(self):
         """Worker task parse and the --by-task rollup on temp transcripts. Expected values are written out here by hand, not taken from quota_lib or quota_fit.
-        Parse: line, placeholder, older patterns (task `x`, state path) untaskable, prose none; context_usage.child_name agrees (one parser). Rollup, task qtc-fixture: three worker sessions with the T3 role preamble:
+        Parse: line, placeholder, older patterns (task `x`, state path) untaskable, prose none. Rollup, task qtc-fixture: three worker sessions with the T3 role preamble:
         s1 Phase: plan on opus (1000 in, 500 out: (1000 x 4 + 500 x 20) / 1e6 = 0.014 $), s2 haiku (2000 in, 1000 out: (2000 x 0.10 + 1000 x 0.50) / 1e6 = 0.0007 $),
         s3 haiku (3000 in, 1000 out: (3000 x 0.10 + 1000 x 0.50) / 1e6 = 0.0008 $). Total 0.0155 $, plan share 0.014 / 0.0155, mix plan+haiku, first 10:00Z, last 10:20Z.
         Weights set by the test: 5h opus 2.0, haiku 0.5 %/$; 7d opus 0.5, haiku 0.1 %/$ -> est 5h 0.014 x 2.0 + 0.0015 x 0.5 = 0.02875 %, est 7d 0.014 x 0.5 + 0.0015 x 0.1 = 0.00715 %.
@@ -164,9 +163,7 @@ class Sources(unittest.TestCase):
             ("Owner note.\r\nTask: crlf-name\r\nPhase: plan\r\n", ("crlf-name", "plan")),  # task_of reads any prompt; load_usage gates to workers
         ]
         ok_parse = all(tuple(q.task_of(p)[k] for k in ("task", "phase")) == want for p, want in cases)
-        child = [cu.child_name(cases[i][0]) for i in (0, 1, 2, 4)]
-        ok_child = child == ["qtc-fixture", "?", "?", None]
-        self.assertTrue(ok_parse and ok_child, f"task parse: {len(cases)} prompt cases; child_name {child} (expect ['qtc-fixture', '?', '?', None])")
+        self.assertTrue(ok_parse, f"task parse: {len(cases)} prompt cases")
         pre = "Act as the implementer sub-agent for this task.\n\n"
         head = lambda text, ts: {"type": "user", "timestamp": ts, "message": {"role": "user", "content": text}}
         use = lambda mid, model, i, o, ts: {"type": "assistant", "timestamp": ts, "requestId": "req-" + mid,

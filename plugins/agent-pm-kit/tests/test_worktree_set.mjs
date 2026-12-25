@@ -162,7 +162,7 @@ test("create: the corpus member leaves paper sources out; commit stages no delet
     assert.deepEqual(JSON.parse(ok(["commit", wt, "fetch"])).errors, {});
     assert.deepEqual(changed(git, member), ["A\tpapers/p3/source/new.tex"]);
 
-    git(member, "sparse-checkout", "add", "/papers/p1/source/**"); // what _project.materialize runs
+    git(member, "sparse-checkout", "add", "/papers/p1/source/**"); // what project.ts materialize runs
     edit(member, "papers/p1/source/main.tex", "\\section{p1 edited}\n"); // P5: plain `add -A` drops it silently
     ok(["commit", wt, "edit source"]);
     assert.deepEqual(changed(git, member), ["M\tpapers/p1/source/main.tex"]);

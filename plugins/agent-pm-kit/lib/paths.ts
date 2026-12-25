@@ -1,5 +1,5 @@
 // Paths shared by every node entry point. NAME, the state root and the Codex homes exist a second time in scripts/_paths.py; tests/test_parity.py holds them equal.
-// The docs table (DOCS_TABLE, projectRoot, docsPaths) exists a second time in skills/project-docs/tools/_project.py; the same test holds it equal.
+// The root walk (projectRoot, projectStateRoot) exists a second time in skills/project-docs/tools/_project.py; the same test holds it equal.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -91,8 +91,7 @@ export function antigravityHomes(): string[] {
   return [...(hasDir(global) ? [global] : []), ...t3AntigravityInstances().map((i) => i.dir)];
 }
 
-// Docs layout, the JS half of _project.py's table. Values are docs-relative posix paths: docs/ is the corpus root, docs/.agent/ the private half (its own local git repo).
-// test_parity.py compares the whole object: a key added here needs its Python name in _project.py. PUBLIC_KINDS is sorted for that comparison.
+// Docs layout. Values are docs-relative posix paths: docs/ is the corpus root, docs/.agent/ the private half (its own local git repo).
 const PRIVATE = ".agent";
 const NOTES = `${PRIVATE}/hidden-note`;
 const ARCHIVE = `${PRIVATE}/archive`;
@@ -104,7 +103,7 @@ export const DOCS_TABLE = Object.freeze({
   NOTES_INDEX: `${NOTES}/.notes-index.json`,
   NOTES_HASHES: `${NOTES}/.notes-hashes.json`,
   PAPERS: `${PRIVATE}/papers`,
-  PAPER_SOURCE: `${PRIVATE}/papers/*/source/**`, // fetched e-prints verbatim: not corpus (_project.is_paper_source); a worktree set's corpus member leaves them out (worktree-set.ts create)
+  PAPER_SOURCE: `${PRIVATE}/papers/*/source/**`, // fetched e-prints verbatim: not corpus (project.ts isPaperSource); a worktree set's corpus member leaves them out (worktree-set.ts create)
   OPT_IN: `${PRIVATE}/.project-docs`,
   DRIFT_STATE: `${PRIVATE}/.drift-state`,
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
@@ -119,13 +118,12 @@ export const DOCS_TABLE = Object.freeze({
   ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd
 } as const);
 
-// Private project-rules repo of a checkout, root-relative (= _project.AGENTS_*).
+// Private project-rules repo of a checkout, root-relative.
 export const AGENTS_MD = ".agents/AGENTS.md";
 export const RULES_DIR = ".agents/rules";
 export const SKILLS_DIR = ".agents/skills";
 
-// Suffixes of every language backend (tools/_lang.py). The hooks cannot import Python: this is their mirror of _lang.source_suffixes().
-// Not a DOCS_TABLE key: that table mirrors _project.py key for key.
+// Suffixes of every language backend (= project-docs/lang/index.ts sourceSuffixes, held equal by tests/test_paths.mjs): a hook does not load the backends for a list.
 export const SOURCE_SUFFIXES = Object.freeze([".py", ".java", ".rs", ".c", ".h", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx"]);
 
 // The candidate docs/.agent holds the private corpus's own .git: it never marks a project root. Nor does anything at or below docs/.agent.
@@ -145,10 +143,10 @@ export function findRoot(cwd: string, markers: readonly string[], bound: string 
 }
 
 // One key for every tool, [corpus, repo, project] = ROOT_MARKERS. The nearest .git that is not the corpus's own is the repo; it bounds the corpus search:
-// the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Mirror of _project.repo_root.
+// the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Twin: _project.project_root.
 // The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout, cwd mapped to the same relative dir there. Except a worktree
 // whose docs/.agent is a worktree of the main docs/.agent's repo: own content, so the worktree is the root (state: projectStateRoot). Any other docs/.agent in
-// a linked worktree is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout). A linked worktree of the corpus repo
+// a linked worktree is never read (project.ts requireRoot refuses it; a hook only skips it, it never blocks a session on layout). A linked worktree of the corpus repo
 // itself at any path (e.g. <proj>/.worktrees/<x>-docs): its main checkout is <proj>/docs/.agent, so the project is the one owning that corpus.
 export function projectRoot(cwd: string): string | null {
   const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
@@ -202,22 +200,22 @@ export function mainCheckout(checkout: string): string {
 
 // docs/.agent/.project-docs lines, `#` comments stripped: a keyed line `<key>: <value>` is a setting (owner, migration), every other line an area `<prefix> <owner>`.
 export const KEYED_LINE = /^[A-Za-z][\w-]*:/;
-export const MIGRATION_LINE = /^migration:\s*(\S+)$/i; // = _project.MIGRATION_LINE (test_parity.py); `incremental` = L11 incremental docs migration
+export const MIGRATION_LINE = /^migration:\s*(\S+)$/i; // `incremental` = L11 incremental docs migration
 export const optInLines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
 
-export const LAYOUT_LINE = /^layout:\s*(\S+)$/i; // = _project.LAYOUT_LINE (test_parity.py); `off` = dispatch-only, absent = on
+export const LAYOUT_LINE = /^layout:\s*(\S+)$/i; // `off` = dispatch-only, absent = on
 
-/** PM state store on (ledger, requests, Stop gate): the .project-docs marker exists (= _project.state_on). The one state gate; a bare docs/.agent dir gates nothing. */
+/** PM state store on (ledger, requests, Stop gate): the .project-docs marker exists. The one state gate; a bare docs/.agent dir gates nothing. */
 export function stateOn(root: string): boolean {
   try { return statSync(docsPaths(root).optIn).isFile(); } catch { return false; }
 }
 
-/** Opt-in instant: ts of the last `optin` row of the ledger rows (= _project.opted_in_at): where the Stop gate starts checking manager messages; null = no row (a pre-0.1.22 project). */
+/** Opt-in instant: ts of the last `optin` row of the ledger rows: where the Stop gate starts checking manager messages; null = no row (a pre-0.1.22 project). */
 export function optInAt(rows: readonly { t?: unknown; ts?: unknown }[]): string | null {
   return rows.findLast((r): r is { t?: unknown; ts: string } => r.t === "optin" && typeof r.ts === "string")?.ts ?? null;
 }
 
-/** Docs layout on (corpus, drift, hidden notes): stateOn and no `layout: off` line (= _project.layout_on). */
+/** Docs layout on (corpus, drift, hidden notes): stateOn and no `layout: off` line. */
 export function layoutOn(root: string): boolean {
   if (!stateOn(root)) return false;
   let text;
@@ -225,7 +223,7 @@ export function layoutOn(root: string): boolean {
   return !optInLines(text).some((l) => LAYOUT_LINE.exec(l)?.[1]!.toLowerCase() === "off");
 }
 
-/** Value of the `migration:` line of the project's .project-docs, lower-cased (= _project.migration_mode); null = none or no file. */
+/** Value of the `migration:` line of the project's .project-docs, lower-cased; null = none or no file. */
 export function migrationMode(root: string): string | null {
   let text;
   try { text = readFileSync(docsPaths(root).optIn, "utf8"); } catch { return null; }
@@ -264,7 +262,7 @@ export function docsPaths(root: string, prefix = "") {
 // C = project: role "code" iff root is the project itself, else role "project" with no read of root's gitdir (a project file never fails on the code root).
 // C other: gitdir unreadable -> "unreadable-gitdir"; common dir = root's -> "code"; = project's -> "project"; else "foreign" (root unreadable -> "unreadable-gitdir").
 // codeKey(project, file) -> {checkout, rel} for role "code" (a file in the code root or a worktree of it); else "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
-// Python twin: _project._place, code_key, index_key; test_parity.py holds both equal. The code root is the checkout .code-root names, else the project itself, and must be a checkout (.git dir or file).
+// The code root is the checkout .code-root names, else the project itself, and must be a checkout (.git dir or file).
 // canonPath: forward slashes, no `.`/`..`/empty segments, no trailing slash.
 // UNC host lower-cased, wsl$ = wsl.localhost, WSL distro lower-cased (measured: //wsl.localhost/debian resolves like /Debian), rest case-sensitive; drive letter upper-cased.
 // Split by hand: node's path.posix.normalize collapses a leading //, so UNC cannot go through it.
@@ -372,7 +370,7 @@ function codeRootOf(base: string): string | null {
 }
 
 const relOf = (f: string, d: string): string => f.slice(d.endsWith("/") ? d.length : d.length + 1); // canonical f below canonical dir d
-export const CODE_KEY = "@code/"; // notes-key prefix of a file in the code root (Python: _project.CODE_PREFIX without the slash)
+export const CODE_KEY = "@code/"; // notes-key prefix of a file in the code root
 
 type Place = { role: "code" | "project"; checkout: string } | "unreadable-gitdir" | "foreign";
 
@@ -404,7 +402,7 @@ export function codeKey(project: string | null | undefined, file: unknown): "not
   return { checkout: p.checkout, rel: relOf(f, p.checkout) };
 }
 
-// Notes key of a source file (S5b): {key, checkout}, else "unreadable-gitdir" | "unmapped" | "not-a-source". Python twin: _project.index_key; test_parity.py holds both equal.
+// Notes key of a source file (S5b): {key, checkout}, else "unreadable-gitdir" | "unmapped" | "not-a-source".
 // key = `@code/<rel>` iff the project declares a code root other than itself and the file's checkout is that root or a worktree of it.
 // Else project-relative: rel to the file's checkout when that is a checkout of the project's own repo (primary or worktree, nested or not); else rel to the project, for a file in its tree.
 export function indexKey(project: string | null | undefined, file: unknown): "not-a-source" | "unmapped" | "unreadable-gitdir" | { key: string; checkout: string } {

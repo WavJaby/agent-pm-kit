@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // What every docs tool agrees on beyond lib/paths.ts (roots, layout table, notes keys): the corpus and its grammar, the module mirror, the ledger, and git run where the files live.
-// root = the project root (paths.ts projectRoot); rel = docs-relative posix path. Python twin until its last importer is ported: tools/_project.py; tests/test_project_core.mjs compares both.
+// root = the project root (paths.ts projectRoot); rel = docs-relative posix path.
 import { spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
 import fs from "node:fs";

@@ -64,7 +64,7 @@ export const T3_OTHER_HEADER = /^\s*\[T3 Code: [^\n]*\]\r?\n/;
 export const T3_INJECTED = ["Delegated task ", "Note: Stop on this thread", "Context handoff (", "<task-notification>", STICKY_HEAD];
 // Under T3 an image-only message carries this boilerplate line before the attachment line (P0b Item 3a); the request text keeps the path.
 export const ATTACH_BOILERPLATE = /^\[User attached one or more files without additional text\.[^\]\n]*\]\r?\n+/;
-/** `<session id first 8>.<record id first 8 hex>`; = _project.MSG_KEY (tests/test_parity.py). */
+/** `<session id first 8>.<record id first 8 hex>`. */
 export const MESSAGE_KEY = /^[0-9A-Za-z-]{8}\.[0-9a-f]{8}$/;
 
 // T3 appends a citation block when the manager quotes the assistant: a JSON list of {citation: {text, comment, ...}} between these tags.

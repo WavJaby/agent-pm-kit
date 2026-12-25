@@ -141,7 +141,7 @@ const answerLine = (answers: Answer[]): string => answers.map((a) => `${a.header
 
 /**
  * The words of a manager message: {text, quotes, answers}. text = the typed text (T3 header, attach boilerplate and citation blocks dropped); quotes = citationParts; answers = [{question, answer[, notes]}] of an option answer (text is then "": the answers hold the words).
- * asked as answersOf. Read by docs_graph.py around at query time (tools/_transcripts.py).
+ * asked as answersOf. Read by docs_graph around at query time (lib/transcripts-scan.ts).
  */
 export function messageParts(o: TranscriptRecord, asked: Map<string, any> = new Map<string, any>()): MessageParts {
   const answers = answersOf(o, asked);

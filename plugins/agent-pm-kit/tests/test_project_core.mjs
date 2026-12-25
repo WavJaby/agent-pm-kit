@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // lib/project-docs/project.ts: corpus layout, worktrees and code root, git transport, module mirror, ledger, grammar, on temp repositories.
-// CASES hold one literal per row; the row's Python expression gives the same literal from tools/_project.py (P), so both implementations are held to one table.
+// CASES: name, answer, the literal expected.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -69,106 +69,73 @@ const PUBLIC = "見.agent/plan/x.md .agent/plan/a.md [l](../.agent/report/R1.md)
 const after1 = (file, anchor) => (file === "docs/.agent/plan/a.md" ? (anchor === "V8b" ? "docs/.agent/plan/a/V8b.md" : "docs/new/a.md") : file);
 const CASES = [
   // layout
-  ["instruction files", () => names(p.instructionFiles(app), app), "rel(P.instruction_files(app), app)", ["CLAUDE.md", ".agents/AGENTS.md", ".agents/rules/a.md", ".agents/rules/b.md"]],
-  ["isInstructionFile", () => ["AGENTS.md", ".agents/rules/a.md", ".agents/rules/d/a.md", ".claude/CLAUDE.md", "docs/a.md"].map(p.isInstructionFile),
-    "[P.is_instruction_file(x) for x in ['AGENTS.md', '.agents/rules/a.md', '.agents/rules/d/a.md', '.claude/CLAUDE.md', 'docs/a.md']]", [true, true, false, false, false]],
+  ["instruction files", () => names(p.instructionFiles(app), app), ["CLAUDE.md", ".agents/AGENTS.md", ".agents/rules/a.md", ".agents/rules/b.md"]],
+  ["isInstructionFile", () => ["AGENTS.md", ".agents/rules/a.md", ".agents/rules/d/a.md", ".claude/CLAUDE.md", "docs/a.md"].map(p.isInstructionFile), [true, true, false, false, false]],
   ...[[".agent/report/R1.md", "unscheduled-finding"], [".agent/archive/report/R1.md", "unscheduled-finding"], [".agent/archive/legacy/report/R1.md", null], [".agent/reference/a/b.md", "reference"], [".agent/reference/a/evidence/b.md", null],
     [".agent/papers/p/README.md", "paper-study"], [".agent/papers/p/notes.md", null], [".agent/plan/README.md", "index"], [".agent/README.md", "index"], [".agent/plan/x/README.md", null], ["README.md", null], ["reference/a.md", null]]
-    .map(([rel, kind]) => [`kind of ${rel}`, () => p.locationKind(rel, p.INDEX_BEGIN + p.INDEX_END), `P.location_kind(${JSON.stringify(rel)}, P.INDEX_BEGIN + P.INDEX_END)`, kind]),
-  ["docKind: location, written, none", () => [p.docKind(".agent/report/a.md", "", "plan"), p.docKind("a.md", "", "plan"), p.docKind("a.md", "", "")], "[P.doc_kind('.agent/report/a.md', '', 'plan'), P.doc_kind('a.md', '', 'plan'), P.doc_kind('a.md', '', '')]", ["unscheduled-finding", "plan", null]],
-  ["archived, private, unmanaged", () => [p.isArchived(".agent/archive"), p.isArchived(".agent/archived/x"), p.isPrivate(".agent"), p.isPrivate(".agents/x"), p.isUnmanaged("reports/x"), p.isUnmanaged(".agent/hidden-note/a"), p.isUnmanaged("reports2")],
-    "[P.is_archived('.agent/archive'), P.is_archived('.agent/archived/x'), P.is_private('.agent'), P.is_private('.agents/x'), P.is_unmanaged('reports/x'), P.is_unmanaged('.agent/hidden-note/a'), P.is_unmanaged('reports2')]", [true, false, true, false, true, true, false]],
-  ["external roots as written", () => p.externalRoots(app, ["x"]).map((r) => r.entry), "[e for e, _ in P.external_roots(docs, ['x'])]", ["docs/site", "../other#1", "docs/.agent/plan", "x"]],
-  ["own roots; dispatch-only owns all", () => [p.ownRoots(app), p.ownRoots(at("solo"))], "[P.own_roots(docs), P.own_roots(home / 'solo/docs')]", [["site"], [""]]],
-  ["isOwn", () => [p.isOwn("site/a.md", ["site"]), p.isOwn("site2/a.md", ["site"]), p.isOwn("a.md", [""]), p.isOwn(".agent/a.md", [""])], "[P.is_own('site/a.md', ['site']), P.is_own('site2/a.md', ['site']), P.is_own('a.md', ['']), P.is_own('.agent/a.md', [''])]", [true, false, true, false]],
-  ["corpus: no e-print, no own docs, path order", () => names(p.corpusDocs(app), docs), "rel(P.corpus_docs(docs), docs)",
+    .map(([rel, kind]) => [`kind of ${rel}`, () => p.locationKind(rel, p.INDEX_BEGIN + p.INDEX_END), kind]),
+  ["docKind: location, written, none", () => [p.docKind(".agent/report/a.md", "", "plan"), p.docKind("a.md", "", "plan"), p.docKind("a.md", "", "")], ["unscheduled-finding", "plan", null]],
+  ["archived, private, unmanaged", () => [p.isArchived(".agent/archive"), p.isArchived(".agent/archived/x"), p.isPrivate(".agent"), p.isPrivate(".agents/x"), p.isUnmanaged("reports/x"), p.isUnmanaged(".agent/hidden-note/a"), p.isUnmanaged("reports2")], [true, false, true, false, true, true, false]],
+  ["external roots as written", () => p.externalRoots(app, ["x"]).map((r) => r.entry), ["docs/site", "../other#1", "docs/.agent/plan", "x"]],
+  ["own roots; dispatch-only owns all", () => [p.ownRoots(app), p.ownRoots(at("solo"))], [["site"], [""]]],
+  ["isOwn", () => [p.isOwn("site/a.md", ["site"]), p.isOwn("site2/a.md", ["site"]), p.isOwn("a.md", [""]), p.isOwn(".agent/a.md", [""])], [true, false, true, false]],
+  ["corpus: no e-print, no own docs, path order", () => names(p.corpusDocs(app), docs),
     [".agent/crlf.md", ".agent/mostly-lf.md", ".agent/papers/p1/README.md", ".agent/plan/a-b.md", ".agent/plan/a.md", "memory/m.md", "README.md"].sort((a, b) => (process.platform === "win32" ? 0 : a.startsWith("R") ? (b.startsWith("m") ? -1 : 1) : b.startsWith("R") && a.startsWith("m") ? 1 : 0))],
-  ["walked directories", () => names(p.walkTree(at("app/docs/.agent/papers")).dirs, corpus), "rel(P.walk_tree(docs / '.agent/papers')[1], docs / '.agent')", ["papers/p1", "papers/p1/source", "papers/p1/source/x", "papers/p[2]", "papers/p[2]/source"]],
-  ["misplaced private entries", () => p.misplacedPrivate(app), "P.misplaced_private(docs)", ["memory", "plan"]],
+  ["walked directories", () => names(p.walkTree(at("app/docs/.agent/papers")).dirs, corpus), ["papers/p1", "papers/p1/source", "papers/p1/source/x", "papers/p[2]", "papers/p[2]/source"]],
+  ["misplaced private entries", () => p.misplacedPrivate(app), ["memory", "plan"]],
   // worktrees and code root
-  ["linked worktree", () => [p.linkedWorktree(at("wt/src")), p.linkedWorktree(at("app/src"))], "[P.linked_worktree(home / 'wt/src'), P.linked_worktree(home / 'app/src')]", [at("wt"), null]],
-  ["root of a worktree with its own corpus member", () => p.requireRoot(at("own/src")), "P.project_root(home / 'own/src')", at("own")],
-  ["a foreign docs/.agent in a worktree is refused", () => refused(() => p.requireRoot(at("wt/src"))), "refused(lambda: P.project_root(home / 'wt/src'))", "refused"],
-  ["code root: declared, flag, none", () => [p.codeRoot(at("solo")), p.codeRoot(app, at("wt")), p.codeRoot(app)], "[P.code_root(home / 'solo', None), P.code_root(app, str(home / 'wt')), P.code_root(app, None)]", [app, at("wt"), app]],
-  ["repo top", () => [p.repoTop(at("app/docs/.agent/plan")), p.repoTop(at("app/src")), p.repoTop(at("wt/src"))], "[P.repo_top(home / x) for x in ['app/docs/.agent/plan', 'app/src', 'wt/src']]", [corpus, app, at("wt")]],
-  ["left-out paper sources", () => p.materialize(at("own"), [".agent"], { write: false }), "P.materialize(home / 'own/docs', ['.agent'], write=False)", ["p1", "p[2]"]],
-  ["full checkout: nothing left out", () => p.materialize(app, [".agent"]), "P.materialize(docs, ['.agent'])", []],
+  ["linked worktree", () => [p.linkedWorktree(at("wt/src")), p.linkedWorktree(at("app/src"))], [at("wt"), null]],
+  ["root of a worktree with its own corpus member", () => p.requireRoot(at("own/src")), at("own")],
+  ["a foreign docs/.agent in a worktree is refused", () => refused(() => p.requireRoot(at("wt/src"))), "refused"],
+  ["code root: declared, flag, none", () => [p.codeRoot(at("solo")), p.codeRoot(app, at("wt")), p.codeRoot(app)], [app, at("wt"), app]],
+  ["repo top", () => [p.repoTop(at("app/docs/.agent/plan")), p.repoTop(at("app/src")), p.repoTop(at("wt/src"))], [corpus, app, at("wt")]],
+  ["left-out paper sources", () => p.materialize(at("own"), [".agent"], { write: false }), ["p1", "p[2]"]],
+  ["full checkout: nothing left out", () => p.materialize(app, [".agent"]), []],
   // git
   ["to_host", () => [["\\\\wsl$\\D\\r", "/srv/x"], ["//wsl.localhost/D/r", "/srv/x"], ["\\\\wsl$\\D\\r", "//host/s"], ["C:\\r", "/srv/x"], ["\\\\wsl$\\D\\r", "rel/x"]].map(([r, f]) => p.toHost(r, f)),
-    String.raw`[P.to_host(r, f) for r, f in [(r'\\wsl$\D\r', '/srv/x'), ('//wsl.localhost/D/r', '/srv/x'), (r'\\wsl$\D\r', '//host/s'), (r'C:\r', '/srv/x'), (r'\\wsl$\D\r', 'rel/x')]]`,
     ["\\\\wsl$\\D\\srv\\x", "//wsl.localhost/D/srv/x", "//host/s", "/srv/x", "rel/x"]],
-  ["host runner", async () => Object.values(await p.gitRunner(app)), "list(P.git_runner(app))", ["host", null]],
-  ["host argv", () => p.gitArgv("/r", ["status"]), "P._git_argv('/r', 'status')", ["git", "-C", "/r", "-c", "safe.directory=/r", "--no-optional-locks", "status"]],
-  ["git: input, failure", async () => [await p.git(app, ["cat-file", "--batch-check=%(objecttype)"], "HEAD\n"), await p.git(app, ["rev-parse", "-q", "--verify", "nope"]), await p.git(at("bare"), ["status"])],
-    "[P.git(app, 'cat-file', '--batch-check=%(objecttype)', stdin='HEAD\\n'), P.git(app, 'rev-parse', '-q', '--verify', 'nope'), P.git(home / 'bare', 'status')]", ["commit\n", null, null]],
-  ["git records", () => p.gitRecords(app, ["ls-files", "-z", "src"]), "P.git_batch(app, 'ls-files', '-z', 'src').decode().split('\\0')[:-1]", ["src/__init__.py", "src/a.py", "src/a_two.py", "src/deep/c.c"]],
+  ["host runner", async () => Object.values(await p.gitRunner(app)), ["host", null]],
+  ["host argv", () => p.gitArgv("/r", ["status"]), ["git", "-C", "/r", "-c", "safe.directory=/r", "--no-optional-locks", "status"]],
+  ["git: input, failure", async () => [await p.git(app, ["cat-file", "--batch-check=%(objecttype)"], "HEAD\n"), await p.git(app, ["rev-parse", "-q", "--verify", "nope"]), await p.git(at("bare"), ["status"])], ["commit\n", null, null]],
+  ["git records", () => p.gitRecords(app, ["ls-files", "-z", "src"]), ["src/__init__.py", "src/a.py", "src/a_two.py", "src/deep/c.c"]],
   // module mirror
-  ["project files: ignored out, .agents in, by path", async () => names(await p.codeFiles(app, [".py", ".c"]), app).filter((f) => !f.endsWith("__init__.py")), "rel(P.code_files(app, suffixes=('.py', '.c')), app)",
+  ["project files: ignored out, .agents in, by path", async () => names(await p.codeFiles(app, [".py", ".c"]), app).filter((f) => !f.endsWith("__init__.py")),
     [".agents/tool.py", "gen.c", "made.c", "skip/s.c", "src/a.py", "src/a_two.py", "src/deep/c.c", "src-b/z.py", "tests/t.py", "vendor/kept.c", "vendor/lib.c"]],
-  ["project files outside git", async () => names(await p.projectFiles(at("solo")), at("solo")), "rel(P.project_files(home / 'solo'), home / 'solo')", ["pkg/m.py", "pyproject.toml"]],
+  ["project files outside git", async () => names(await p.projectFiles(at("solo")), at("solo")), ["pkg/m.py", "pyproject.toml"]],
   ["module code: size in code points, why not counted", async () => (await p.moduleCode(app, app)).filter((f) => !/^\.|__init__/.test(f.rel)).map((f) => [f.rel, f.chars, f.excluded]).sort(),
-    "sorted([f.rel, f.chars, f.excluded] for f in P.module_code(app, docs) if f.rel[0] != '.' and '__init__' not in f.rel)",
     [["CLAUDE.md", 0, null], ["SKILL.md", 3, null], ["gen.c", 0, "generated"], ["made.c", 14, "generated"], ["skip/s.c", 0, "setting skip/"], ["src-b/z.py", 0, null], ["src/a.py", 9, null], ["src/a_two.py", 0, null], ["src/deep/c.c", 7, null], ["tests/t.py", 0, "test"], ["vendor/kept.c", 1, null], ["vendor/lib.c", 0, "vendored"]]],
-  ["module size", async () => { const files = await p.moduleCode(app, app); return [{ dir: "src", stem: null }, { dir: "src", stem: "a" }, { dir: "", stem: "SKILL" }].map((m) => p.moduleChars(m, files)); },
-    "[P.module_chars(m, P.module_code(app, docs)) for m in [P.Module('src'), P.Module('src', 'a'), P.Module('', 'SKILL')]]", [16, 9, 0]],
-  ["module-exclude globs", () => ["a/*.py", "a?b.py", "[!x]*.py", "[ab]/x.py", "a[.py"].map((g) => p.moduleExclusion("a/b.py", "", {}, [g])), "[P.module_exclusion('a/b.py', '', {}, [g]) for g in ['a/*.py', 'a?b.py', '[!x]*.py', '[ab]/x.py', 'a[.py']]", ["setting a/*.py", "setting a?b.py", "setting [!x]*.py", null, null]],
-  ["stem floor", () => p.moduleStemMin(app), "P.module_stem_min(docs)", 12],
+  ["module size", async () => { const files = await p.moduleCode(app, app); return [{ dir: "src", stem: null }, { dir: "src", stem: "a" }, { dir: "", stem: "SKILL" }].map((m) => p.moduleChars(m, files)); }, [16, 9, 0]],
+  ["module-exclude globs", () => ["a/*.py", "a?b.py", "[!x]*.py", "[ab]/x.py", "a[.py"].map((g) => p.moduleExclusion("a/b.py", "", {}, [g])), ["setting a/*.py", "setting a?b.py", "setting [!x]*.py", null, null]],
+  ["stem floor", () => p.moduleStemMin(app), 12],
   ["doc -> module, label, doc", () => ["reference/README.md", "reference/a/b.md", "reference/r.md", "reference/a/evidence/b.md", "plan/a.md"].map((r) => p.moduleOfDoc(`.agent/${r}`)).map((m) => m && [m.dir, m.stem, p.moduleLabel(m), p.moduleDoc(m)]),
-    "[m and [m.dir, m.stem, m.label, m.doc] for m in (P.module_of_doc('.agent/' + r) for r in ['reference/README.md', 'reference/a/b.md', 'reference/r.md', 'reference/a/evidence/b.md', 'plan/a.md'])]",
     [["", null, "./", ".agent/reference/README.md"], ["a", "b", "a/b*", ".agent/reference/a/b.md"], ["", "r", "r*", ".agent/reference/r.md"], null, null]],
-  ["stems", () => [p.fileStem("a.test.mjs"), p.fileStem(".x"), p.groupStem("A.MD"), p.inStemGroup("route_model.py", "route"), p.inStemGroup("router.py", "route"), p.inStemGroup(".x", "")], "[P.file_stem('a.test.mjs'), P.file_stem('.x'), P.group_stem('A.MD'), P.in_stem_group('route_model.py', 'route'), P.in_stem_group('router.py', 'route'), P.in_stem_group('.x', '')]", ["a", "", "", true, false, false]],
+  ["stems", () => [p.fileStem("a.test.mjs"), p.fileStem(".x"), p.groupStem("A.MD"), p.inStemGroup("route_model.py", "route"), p.inStemGroup("router.py", "route"), p.inStemGroup(".x", "")], ["a", "", "", true, false, false]],
   // ledger
-  ["ledger rows: torn and non-object lines skipped", () => p.readLedger(path.join(corpus, ".ledger.jsonl")).map((r) => r.t), "[r['t'] for r in P.read_ledger(P.ledger_path(docs))]", ["optin", "dispatch", "dispatch", "report", "dispatch", "state"]],
-  ["running dispatches: a repeat replaces its row", () => p.runningDispatches(p.readLedger(path.join(corpus, ".ledger.jsonl"))).map((r) => [r.id, r.task]), "[[r['id'], r['task']] for r in P.running_dispatches(P.read_ledger(P.ledger_path(docs))).values()]", [["a", "two"]]],
-  ["dispatch nodes", () => [p.dispatchNodes(p.readLedger(path.join(corpus, ".ledger.jsonl"))[1]), p.dispatchNodes({ nodes: "x" })], "[P.dispatch_nodes(P.read_ledger(P.ledger_path(docs))[1]), P.dispatch_nodes({'nodes': 'x'})]", [["plan/a.md#V8b", ".agent/plan/a.md", "x.md"], []]],
+  ["ledger rows: torn and non-object lines skipped", () => p.readLedger(path.join(corpus, ".ledger.jsonl")).map((r) => r.t), ["optin", "dispatch", "dispatch", "report", "dispatch", "state"]],
+  ["running dispatches: a repeat replaces its row", () => p.runningDispatches(p.readLedger(path.join(corpus, ".ledger.jsonl"))).map((r) => [r.id, r.task]), [["a", "two"]]],
+  ["dispatch nodes", () => [p.dispatchNodes(p.readLedger(path.join(corpus, ".ledger.jsonl"))[1]), p.dispatchNodes({ nodes: "x" })], [["plan/a.md#V8b", ".agent/plan/a.md", "x.md"], []]],
   // grammar
-  ["section ids", () => [...p.sectionIds("# R0\n## **R1** x\n### `O3-medium`\n#### R9\n## O4 - batch\n## R18b\n## R2x3\n")].sort(), "sorted(P.section_ids('# R0\\n## **R1** x\\n### `O3-medium`\\n#### R9\\n## O4 - batch\\n## R18b\\n## R2x3\\n'))", ["O3-medium", "O4", "R1", "R18b"]],
-  ["heading groups", () => ({ ...p.SECTION_HEAD.exec("### ~~**R1** x").groups }), "P.SECTION_HEAD.match('### ~~**R1** x').groupdict()", { lead: "### ~~**", hashes: "###", id: "R1" }],
-  ["request ids", () => ["(req:41)", "xreq:4", "req:4a", "`req:7`,req:8"].map((s) => [...s.matchAll(p.REQ_ID)].map((m) => m[1])), "[P.REQ_ID.findall(s) for s in ['(req:41)', 'xreq:4', 'req:4a', '`req:7`,req:8']]", [["41"], [], [], ["7", "8"]]],
-  ["state grammar", () => ["queued", "queued now", "held", "held X", "dropped 2026-01-01 why", "dropped why", "done"].map(p.stateProblem), "[P.state_problem(s) for s in ['queued', 'queued now', 'held', 'held X', 'dropped 2026-01-01 why', 'dropped why', 'done']]",
+  ["section ids", () => [...p.sectionIds("# R0\n## **R1** x\n### `O3-medium`\n#### R9\n## O4 - batch\n## R18b\n## R2x3\n")].sort(), ["O3-medium", "O4", "R1", "R18b"]],
+  ["heading groups", () => ({ ...p.SECTION_HEAD.exec("### ~~**R1** x").groups }), { lead: "### ~~**", hashes: "###", id: "R1" }],
+  ["request ids", () => ["(req:41)", "xreq:4", "req:4a", "`req:7`,req:8"].map((s) => [...s.matchAll(p.REQ_ID)].map((m) => m[1])), [["41"], [], [], ["7", "8"]]],
+  ["state grammar", () => ["queued", "queued now", "held", "held X", "dropped 2026-01-01 why", "dropped why", "done"].map(p.stateProblem),
     [null, "`queued` takes no argument", "`held` argument must match `\\S.*`", null, null, "`dropped` argument must match `\\d{4}-\\d{2}-\\d{2} \\S.*`", "unknown state `done`; known: queued, held, ask, manager, dropped"]],
-  ["links and mentions", () => { const s = "[a](x/y.md#z) [b](c.txt) `d.md` `e f.md`"; return [[...s.matchAll(p.MD_HREF)].map((m) => m[1]), [...s.matchAll(p.MD_MENTION)].map((m) => m[1])]; }, "[P.MD_HREF.findall(s) for s in ['[a](x/y.md#z) [b](c.txt)']] + [P.MD_MENTION.findall('`d.md` `e f.md`')]", [["x/y.md"], ["d.md"]]],
-  ["resolveRef: beside, docs/, root, above the root", () => { const known = new Set(["docs/a/b.md", "docs/c.md", "d.md", "/e.md"]); return ["b.md", "./x/../b.md", "c.md", "d.md", "../../../d.md", "/e.md", "no.md"].map((n) => p.resolveRef("docs/a", n, (t) => known.has(t))).map((h) => h && [h.form, h.target]); },
-    "[P.resolve_ref('docs/a', n, {'docs/a/b.md', 'docs/c.md', 'd.md', '/e.md'}.__contains__) for n in ['b.md', './x/../b.md', 'c.md', 'd.md', '../../../d.md', '/e.md', 'no.md']]", [["rel", "docs/a/b.md"], ["rel", "docs/a/b.md"], ["docs", "docs/c.md"], ["root", "d.md"], null, ["rel", "/e.md"], null]],
-  ["resolveDoc", () => ["b.md", "../c.md", "docs/c.md", "a", "x.md"].map((n) => p.resolveDoc("a/z.md", n, new Set(["a/b.md", "c.md", "a"]))), "[P.resolve_doc('a/z.md', n, {'a/b.md', 'c.md', 'a'}) for n in ['b.md', '../c.md', 'docs/c.md', 'a', 'x.md']]", ["a/b.md", "c.md", "c.md", "a", null]],
-  ["frontmatter", () => [p.frontmatter(FRONT), p.frontmatter(FRONT.replaceAll("\n", "\r\n")).last, p.frontmatter("no\n---\na: b\n---\n")], `[P.frontmatter(${JSON.stringify(FRONT)}), P.frontmatter(${JSON.stringify(FRONT)}.replace('\\n', '\\r\\n'))['last'], P.frontmatter('no\\n---\\na: b\\n---\\n')]`,
+  ["links and mentions", () => { const s = "[a](x/y.md#z) [b](c.txt) `d.md` `e f.md`"; return [[...s.matchAll(p.MD_HREF)].map((m) => m[1]), [...s.matchAll(p.MD_MENTION)].map((m) => m[1])]; }, [["x/y.md"], ["d.md"]]],
+  ["resolveRef: beside, docs/, root, above the root", () => { const known = new Set(["docs/a/b.md", "docs/c.md", "d.md", "/e.md"]); return ["b.md", "./x/../b.md", "c.md", "d.md", "../../../d.md", "/e.md", "no.md"].map((n) => p.resolveRef("docs/a", n, (t) => known.has(t))).map((h) => h && [h.form, h.target]); }, [["rel", "docs/a/b.md"], ["rel", "docs/a/b.md"], ["docs", "docs/c.md"], ["root", "d.md"], null, ["rel", "/e.md"], null]],
+  ["resolveDoc", () => ["b.md", "../c.md", "docs/c.md", "a", "x.md"].map((n) => p.resolveDoc("a/z.md", n, new Set(["a/b.md", "c.md", "a"]))), ["a/b.md", "c.md", "c.md", "a", null]],
+  ["frontmatter", () => [p.frontmatter(FRONT), p.frontmatter(FRONT.replaceAll("\n", "\r\n")).last, p.frontmatter("no\n---\na: b\n---\n")],
     [{ one_line: "What: it does", kind: "plan", relations: [{ type: "uses", to: "a.md" }, { type: "needs", to: "b.md" }, "odd one"], last: "x" }, "x", {}]],
-  ["public -> private references", () => [p.privateRefs(PUBLIC, "g/a.md", new Set(["R12"])).map((r) => [r.line, r.target]), p.privateRefs(PUBLIC, ".agent/a.md")], `[P.private_refs(${JSON.stringify(PUBLIC)}, 'g/a.md', {'R12'}), P.private_refs(${JSON.stringify(PUBLIC)}, '.agent/a.md')]`,
+  ["public -> private references", () => [p.privateRefs(PUBLIC, "g/a.md", new Set(["R12"])).map((r) => [r.line, r.target]), p.privateRefs(PUBLIC, ".agent/a.md")],
     [[[1, ".agent/plan/a.md"], [1, ".agent/report/R1.md"], [2, "R12"]], []]],
-  ["prose keeps offsets", () => [p.prose("a `b` c\n```\nx\n```\nd"), p.prose("a `b`\n~~~\nx\n~~~\n", { spans: false })], "[P.prose('a `b` c\\n```\\nx\\n```\\nd'), P.prose('a `b`\\n~~~\\nx\\n~~~\\n', spans=False)]", ["a     c\n   \n \n   \nd", "a `b`\n   \n \n   \n"]],
-  ["code citations", () => p.codeCitations(CITES, (t) => t.startsWith("near/")).map((c) => [c.path, c.symbol, c.form, c.line, c.refused]), `[[c.path, c.symbol, c.form, c.line, c.refused] for c in P.code_citations(${JSON.stringify(CITES)}, lambda t: t.startswith('near/'))]`,
+  ["prose keeps offsets", () => [p.prose("a `b` c\n```\nx\n```\nd"), p.prose("a `b`\n~~~\nx\n~~~\n", { spans: false })], ["a     c\n   \n \n   \nd", "a `b`\n   \n \n   \n"]],
+  ["code citations", () => p.codeCitations(CITES, (t) => t.startsWith("near/")).map((c) => [c.path, c.symbol, c.form, c.line, c.refused]),
     [["src/a.py", "K.run(int)", "link", 1, false], ["src/a.py", "12-20", "link", 1, true], ["no/fence.py", null, "mention", 3, false], ["src/kb.c", null, "mention", 5, false], ["src/kb.h", null, "mention", 5, false], ["src/a.py", null, "mention", 5, false], ["src/a.py", "Type<T>.名", "mention", 5, false]]],
   // documents
-  ["line ends of a document: the majority", () => ["crlf.md", "mostly-lf.md"].map((f) => Object.values(p.readDoc(path.join(corpus, f)))), "[P.read_doc(docs / '.agent' / f) for f in ['crlf.md', 'mostly-lf.md']]", [["a\nb\nc\n", "\r\n"], ["a\nb\nc\nd\n", "\n"]]],
+  ["line ends of a document: the majority", () => ["crlf.md", "mostly-lf.md"].map((f) => Object.values(p.readDoc(path.join(corpus, f)))), [["a\nb\nc\n", "\r\n"], ["a\nb\nc\nd\n", "\n"]]],
 ];
 
-// ---- both implementations, one Python process for all rows
-const DRIVER = `
-import json, sys
-from pathlib import Path
-sys.stdin.reconfigure(encoding="utf-8")
-sys.path.insert(0, sys.argv[1])
-import _project as P
-home = Path(sys.argv[2]); app = home / "app"; docs = app / "docs"
-rel = lambda files, base: [f.relative_to(base).as_posix() for f in files]
-def refused(fn):
-    try: fn()
-    except SystemExit: return "refused"
-    return "none"
-def answer(expr):
-    try: return eval(expr)
-    except Exception as e: return f"{type(e).__name__}: {e}"
-print(json.dumps([answer(e) for e in json.load(sys.stdin)], default=str))
-`;
-const python = spawnSync("uv", ["run", "--no-project", "--quiet", "--python", ">=3.11", "python", "-c", DRIVER, path.join(SOURCE_PLUGIN, "skills", "project-docs", "tools"), HOME],
-  { input: JSON.stringify(CASES.map((c) => c[2])), encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
-assert.equal(python.status, 0, python.stderr);
-const answers = JSON.parse(python.stdout);
-describe("one table, project.ts and _project.py", () => {
-  CASES.forEach(([name, ts, , want], i) => test(name, async () => {
-    assert.deepEqual(await ts(), want);
-    assert.deepEqual(answers[i], want, "_project.py");
-  }));
+describe("project.ts", () => {
+  for (const [name, answer, want] of CASES) test(name, async () => { assert.deepEqual(await answer(), want); });
 });
 
 // ---- writers

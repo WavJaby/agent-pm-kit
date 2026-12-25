@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The one way node starts a tool. Python: `uv run`, so PEP 723 headers carry each tool's dependencies. No fallback runner: setup checks uv. TypeScript: runInWorker, a bounded call in this process.
 // uv = <state>/tools.json "uv" while that file exists (scheduled jobs start with a minimal PATH), else PATH lookup: same rule as scripts/_paths.tool().
-import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -27,12 +27,6 @@ export function uv(): string {
 
 /** argv for one tool run; callers that need several tools at once spawn these themselves (async). */
 export const toolArgv = (script: string, args: readonly string[] = []): [string, ...string[]] => [uv(), "run", "--no-project", "--quiet", script, ...args];
-
-/** Synchronous run; opts go to spawnSync. */
-export function runTool(script: string, args: readonly string[] = [], opts: SpawnSyncOptions = {}): SpawnSyncReturns<string | Buffer> {
-  const [cmd, ...rest] = toolArgv(script, args);
-  return spawnSync(cmd, rest, opts);
-}
 
 /** POSIX: process groups of root and its live descendants, this process's own left out. A descendant that is itself a bounded runner starts its children in groups of their own. */
 function groupsUnder(root: number): number[] {
@@ -144,11 +138,6 @@ export function runBounded(argv: readonly string[], { cwd, timeoutMs, env, signa
       done({ status, stdout, stderr, timedOut, error: null });
     });
   });
-}
-
-/** Bounded Python tool run through uv. */
-export function runToolBounded(script: string, args: readonly string[], opts?: BoundedOptions): Promise<BoundedResult> {
-  return runBounded(toolArgv(script, args), opts);
 }
 
 // Worker body, evaluated as CommonJS: needs no file of its own, so it is the same in source and bundle. postMessage inside the try: a result that cannot be cloned is reported as a throw.

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Commits that may have landed a doc item, ranked by the names and words of its section (entry: skills/project-docs/tools/docs_landed.mjs; `docs_graph modules` ranks open items). HELP states the scoring.
-// Python twin until docs_state.mjs is ported: tools/docs_landed.py.
 import fs from "node:fs";
 import path from "node:path";
 import { DOCS_TABLE, realPath } from "../paths.ts";

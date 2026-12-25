@@ -181,7 +181,7 @@ function copyIncluded(main: string, wt: string): void {
 }
 
 // The corpus member's checkout: everything but the paper e-prints (DOCS_TABLE.PAPER_SOURCE, member-relative), up to 89 % of a corpus's bytes;
-// project-docs' paper tools check one out on demand (_project.materialize). Non-cone: cone mode names directories, not `*/source/` under each paper.
+// project-docs' paper tools check one out on demand (project.ts materialize). Non-cone: cone mode names directories, not `*/source/` under each paper.
 export const SPARSE_MEMBER = ["/*", `!/${path.posix.relative(DOCS_TABLE.PRIVATE, DOCS_TABLE.PAPER_SOURCE)}`];
 
 // `git worktree add ...add` in repo, then added() (the branch exists from here); sparse: --no-checkout, the sparse patterns, then the checkout of branch.

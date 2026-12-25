@@ -81,7 +81,7 @@ test("--active names a brief that cites its state note by the note", () => scene
   assert.match(ctx(["--active", "60"]), /  req7-task$/);
 }));
 
-test("quota lines: every account and Antigravity group with state, policy, room and resets; an early reset names the provider's too", { skip: process.env.AGENT_PM_KIT_TEST_IMPL === "py" }, () => scene(({ h, session, ctx }) => {
+test("quota lines: every account and Antigravity group with state, policy, room and resets; an early reset names the provider's too", () => scene(({ h, session, ctx }) => {
   const H = 3600, t = Math.floor(nowS());
   session(A, talk(40_000));
   h.write(`${ST}/usage-log.jsonl`, jsonl([

@@ -36,8 +36,7 @@ jobs:
       - run: uv run plugins/agent-pm-kit/tests/test_quota_sources.py  # usage log, transcripts, rollouts, titles; temp dirs only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_cache.py  # cached = cache-free results; temp cache only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fits.py  # fits, estimates, plans kept apart; synthetic weights
-      - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # shared facts, docs layout, code-root resolver, S1 suffix list; backend deps via its PEP 723 header
-      - run: python plugins/agent-pm-kit/tests/test_docs_state.py  # archive candidates: busy descendants hold a plan; synthetic graphs only
+      - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # facts that exist once per runtime
   typecheck:
     runs-on: ubuntu-latest
     steps:

@@ -11,7 +11,7 @@ refresh: the weekly job's body (tools/schedule.py `weekly`): offer --refresh whe
 notice: the PM session-note lines (hooks: lib/session-note.ts): each newly offered model once; the routing inputs older than the weekly job's interval while that job is not installed, once per stale period.
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
-note TASK... [--project DIR] [--remove]: print each task's state-note path (_paths.state_note_path), which the PM writes into the brief; route_log deletes the file when the task ends (route_log.drop_notes). --remove deletes a leftover `docs_state.py show` lists; refused, nothing deleted, while a named task has an open attempt or a running dispatch.
+note TASK... [--project DIR] [--remove]: print each task's state-note path (_paths.state_note_path), which the PM writes into the brief; route_log deletes the file when the task ends (route_log.drop_notes). --remove deletes a leftover `docs_state.mjs show` lists; refused, nothing deleted, while a named task has an open attempt or a running dispatch.
 
 Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/cache/quota-sample/fit.log, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh, refresh); <state>/routing/notices.json (refresh: new models; notice: shown state)
