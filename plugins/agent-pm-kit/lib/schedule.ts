@@ -22,7 +22,7 @@ type Result = { rc: number; out: string; err: string };
 export type Host = { run: (cmd: readonly string[]) => Result; which: (name: string) => string | null };
 
 export const WEEK_S = 7 * 86400;
-// intervalS: sample = quota_sample.py's smallest cadence (claude, 60 s). limitS: sample = quota_sample's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive-core.ts).
+// intervalS: sample = the smallest cadence of quota/sample.ts (claude, 60 s). limitS: sample = the sample job's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive-core.ts).
 export const JOBS: Readonly<Record<JobName, Job>> = {
   sample: { intervalS: 60, limitS: 180, args: ["sample", "--write"], tools: ["node", "uv", "claude"], optional: ["codex"], desc: "agent-pm-kit quota sampler: every platform at its own cadence" },
   keepalive: { intervalS: POLL_S, limitS: 60, args: ["keepalive", "tick"], tools: ["node"], desc: "agent-pm-kit cache keep-alive: wakes armed idle T3 sessions" },

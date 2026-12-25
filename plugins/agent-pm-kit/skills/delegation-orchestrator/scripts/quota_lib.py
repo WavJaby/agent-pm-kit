@@ -1,6 +1,6 @@
 """Shared loaders + fit for the quota tools: quota samples, per-minute API-dollar spend per model family, interval regression.
 
-Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.py, antigravity window rows from quota_antigravity_sample.py (opt-in); written by usage_refresh.py --all-accounts: one series per acct, interleaved),
+Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.py, antigravity window rows from quota_antigravity_sample.py (opt-in); written by usage_refresh.mjs --all-accounts: one series per acct, interleaved),
 <config dir>/projects/**/*.jsonl for every _paths.config_dirs() (assistant message usage; a projects dir shared by junction is read once, so the path names no account),
 $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl (codex spend, plain files only; parsed by quota_parse_codex; read only for platform codex),
 ~/.t3/userdata/statev2.sqlite (antigravity tokens: the turns T3 ran; parsed by quota_parse_t3, opened mode=ro),
@@ -79,7 +79,7 @@ T3_PRICE = {  # model -> $/MTok in TOKEN_TYPES order (input, output, cache_read,
     "gemini-3.8-flash": (0.75, 3.75, 0.075, 0, 0),  # same page; introductory until 2026-12-31 (from 2027-01-01: 1.5, 7.5, 0.15)
 }  # Carbon, Argon not listed: price change 2026-12-01, not used
 NO_TURN = "(no turn_context)"  # unpriced bucket: a response whose turn has no model
-# Fable's own weekly cap as % of seven_day: get_usage weekly_scoped_shares[].allowance_percent_of_weekly = 50 (read 2026-11-17). usage_refresh.py does not log the allowance: a constant here.
+# Fable's own weekly cap as % of seven_day: get_usage weekly_scoped_shares[].allowance_percent_of_weekly = 50 (read 2026-11-17). usage_refresh.mjs does not log the allowance: a constant here.
 FABLE_ALLOWANCE_PCT = 50
 FABLE = "fable"  # family key (PRICE)
 SCOPED_FABLE = "Fable"  # display_name key of model_scoped; row["scoped"] is {SCOPED_FABLE: util 0-100 of its own cap}
@@ -626,7 +626,7 @@ def detected_plans():
 
 
 def name_of(ac):
-    """acct -> account NAME (lib/account.mjs nameOf = tools/accounts.py list); None for a key no config dir holds (Codex, Antigravity group, logged out): never guessed."""
+    """acct -> account NAME (lib/account.mjs nameOf = tools/accounts.mjs list); None for a key no config dir holds (Codex, Antigravity group, logged out): never guessed."""
     return next((target["display_name"] for target in budget_targets() if ac and target["acct"] == ac), None)
 
 

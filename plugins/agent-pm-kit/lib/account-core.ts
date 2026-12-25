@@ -2,7 +2,7 @@
 // Config dir as the CLI resolves it: CLAUDE_CONFIG_DIR set -> that dir, state file <dir>/.claude.json. Unset -> ~/.claude, state file ~/.claude.json (outside the dir).
 // No '~' expansion: the CLI does none, a '~/x' value lands in <cwd>/~/x.
 // acct = first 12 hex of SHA-256 over the state file's oauthAccount.accountUuid: stable, not reversible; null without an OAuth login on record.
-// Credentials files are no evidence either way (macOS: Keychain) -> candidates are probed by usage_refresh.py, never filtered by one.
+// Credentials files are no evidence either way (macOS: Keychain) -> candidates are probed by the sampler (quota/sample-claude.ts), never filtered by one.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,7 +34,7 @@ export function tierOf(oa: any): string | null {
 
 const PREFIX = ".claude-";
 
-/** Account NAME (tools/accounts.py, tools/config.mjs accounts): default for the variable unset, else the dir name without .claude-. */
+/** Account NAME (tools/accounts.mjs, tools/config.mjs accounts): default for the variable unset, else the dir name without .claude-. */
 export const nameOf = (cfg: string, isDefault: boolean): string => (isDefault ? "default" : cfg.startsWith(PREFIX) && cfg.length > PREFIX.length ? cfg.slice(PREFIX.length) : cfg);
 
 /** configDir null = the default (variable unset). */

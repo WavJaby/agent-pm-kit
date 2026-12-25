@@ -323,7 +323,7 @@ export function byPlan<T extends { acct?: string | null }>(items: Iterable<T>, p
   return out;
 }
 
-/** User-facing names -> budget keys: Claude accounts, Codex, Antigravity groups. account: the name is one of tools/accounts.py list. */
+/** User-facing names -> budget keys: Claude accounts, Codex, Antigravity groups. account: the name is one of tools/accounts.mjs list. */
 export function budgetTargets(): { name: string; acct: string | null; platform: Platform; dir: string | null; account: boolean }[] {
   return [
     ...candidates().map((c) => ({ name: c.name, acct: c.acct, platform: "claude" as const, dir: c.dir, account: true })),

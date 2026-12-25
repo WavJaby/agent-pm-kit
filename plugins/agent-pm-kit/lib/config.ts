@@ -122,7 +122,7 @@ export function changed(skill: string, now = nowS()): [string, any, any][] {
   return Object.keys(d).filter((k) => JSON.stringify(eff[k]) !== JSON.stringify(d[k].value)).map((k): [string, any, any] => [k, eff[k], d[k].value]);
 }
 
-/** Every logged-in account: name (= tools/accounts.py NAME), acct (12 hex) + its accounts.json entry as stored; unlisted -> name + acct only. */
+/** Every logged-in account: name (= tools/accounts.mjs NAME), acct (12 hex) + its accounts.json entry as stored; unlisted -> name + acct only. */
 export function accountPolicies(): any[] {
   const listed = readJson(accountsFile()).accounts ?? {};
   return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, acct: c.acct, ...(listed[c.acct as string] ?? {}) }));

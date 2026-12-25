@@ -514,7 +514,8 @@ function fakeRoot(home) {
   for (const f of ["run-tool.mjs", "run-tool-core.ts", "plugin-root.ts", "paths.ts"]) put(`lib/${f}`, fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", f)));
   put(".claude-plugin/plugin.json", "{}");
   put("lib/statusline.mjs", 'import fs from "node:fs";\nprocess.stdout.write("SL " + process.argv.slice(2).join(",") + " " + fs.readFileSync(0, "utf8"));\nprocess.exit(3);\n');
-  put("skills/delegation-orchestrator/scripts/quota_sample.py", 'import sys\nprint("PY " + ",".join(sys.argv[1:]))\n');
+  put("skills/delegation-orchestrator/scripts/quota_sample.mjs", 'console.log("SM " + process.argv.slice(2).join(","));\n');
+  put("skills/delegation-orchestrator/scripts/route.py", 'import sys\nprint("PY " + ",".join(sys.argv[1:]))\n');
   return r;
 }
 
@@ -524,7 +525,9 @@ test("launch: runs table entries from the pointed root, exit code passed through
   const launch = path.join(state, "launch.mjs");
   const sl = run(launch, ["statusline", "a", "b"], { input: "IN" });
   assert.deepEqual([sl.rc, sl.out], [3, "SL a,b IN"]);
-  const py = run(launch, ["sample", "--x", "1"]); // real uv: the one Python runner, no fallback
+  const sm = run(launch, ["sample", "--write"]);
+  assert.deepEqual([sm.rc, sm.out.trim()], [0, "SM --write"], sm.err);
+  const py = run(launch, ["route", "--x", "1"]); // real uv: the one Python runner, no fallback
   assert.deepEqual([py.rc, py.out.trim()], [0, "PY --x,1"], py.err);
   const ka = run(launch, ["keepalive"]); // entry not shipped in this root
   assert.equal(ka.rc, 1);

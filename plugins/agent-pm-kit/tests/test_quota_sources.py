@@ -43,7 +43,7 @@ class Sources(unittest.TestCase):
         q.configure(enabled=False)  # never the real cache
 
     def test_interleaved_accounts(self):
-        """Interleaved log of two accounts (usage_refresh.py --all-accounts shape), sampled every 60 s for 6 h from HH:00:10 / HH:00:20: 6 clock hours each; A +1 % per 30 samples = 2 %/h, B +1 % per 20 = 3 %/h; 360 min / 30 min = 12 sample-anchored intervals."""
+        """Interleaved log of two accounts (usage_refresh.mjs --all-accounts shape), sampled every 60 s for 6 h from HH:00:10 / HH:00:20: 6 clock hours each; A +1 % per 30 samples = 2 %/h, B +1 % per 20 = 3 %/h; 360 min / 30 min = 12 sample-anchored intervals."""
         rows = interleaved()
         by = q.intervals_by_acct(rows, {}, "5h", clock=True)
         self.assertEqual({ac: [iv[3] for iv in v] for ac, v in by.items()}, {SYN_A: [2] * 6, SYN_B: [3] * 6})

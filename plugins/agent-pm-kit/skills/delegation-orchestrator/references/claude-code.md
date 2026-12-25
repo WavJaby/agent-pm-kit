@@ -20,7 +20,7 @@ Codex and Antigravity (and Claude on another account, *Route a worker to an acco
 
 ## Route a worker to an account
 - `Agent` workers run on the PM session's own account.
-- Another account: `worker_run start --harness claude-code --account NAME --model <alias> --effort E BRIEF_FILE`, NAME from `tools/accounts.py list` (the account whose `acct` the PICK line names), then as *Start a worker on another provider* describes, with these differences:
+- Another account: `worker_run start --harness claude-code --account NAME --model <alias> --effort E BRIEF_FILE`, NAME from `tools/accounts.mjs list` (the account whose `acct` the PICK line names), then as *Start a worker on another provider* describes, with these differences:
   - It is a full Claude Code session in auto mode under that account's config dir: its own hooks give it the worker rules and caps, so the kit must be installed there (setup step 6 shares plugins).
   - No sandbox: it commits and merges in its worktree by itself, so its brief keeps the integration step (§4); the launcher commits only what it left uncommitted. `--network` is refused, `escalations=none` always.
   - Nobody answers a permission prompt: what auto mode refuses is a `denial:` line.

@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const TABLE = {
   statusline: ["node", "lib/statusline.mjs"],
   keepalive: ["node", "lib/keepalive.mjs"],
-  sample: ["python", "skills/delegation-orchestrator/scripts/quota_sample.py"],
+  sample: ["node", "skills/delegation-orchestrator/scripts/quota_sample.mjs"],
   route: ["python", "skills/delegation-orchestrator/scripts/route.py"],
   "pre-commit": ["sh", "skills/project-docs/hooks/pre-commit"],
   "config-links": ["node", "hooks/config-links.mjs"],

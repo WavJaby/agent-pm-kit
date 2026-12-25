@@ -19,7 +19,7 @@ their context cap show up too.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
   worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <first id|-> [(+N)] [<id tail>] -- first node and count of remaining nodes; one per ledger `dispatch` row (docs/.agent/.ledger.jsonl of the project --cwd is in; hooks/dispatch-log.mjs): running = no `report` row for its id (always listed), reported = within --hours (age since the report); running first, then newest first, 10 lines + a "(+N more)" line.
     acct = session-acct row of the worker's thread (delegate_task) or of the dispatching session (native Agent), `?` when none records it; no project ledger or no dispatch rows -> no worker lines.
-  quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
+  quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.mjs / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
 
 --extend K|off [--session ID]: more room (K in thousand tokens); prints one line. For a PM session it is the PM's own call (the work in flight needs room; no manager yes): its band reads "normal (extended to <K>K by the PM)" below K, then "extension <K>K reached: " + the stop rule.

@@ -24,8 +24,8 @@ PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__fil
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
 from _paths import NAME, locked, replace, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
 
-# interval_s: sample = quota_sample.py's smallest cadence (claude, 60 s); keepalive = lib/keepalive.mjs POLL_S (tests/test_parity.py).
-# limit_s: sample = quota_sample's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive.mjs).
+# interval_s: sample = the smallest cadence of lib/quota/sample.ts (claude, 60 s); keepalive = lib/keepalive.mjs POLL_S (tests/test_parity.py).
+# limit_s: sample = the sample job's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive.mjs).
 WEEK_S = 7 * 86400
 JOBS = {
     "sample": dict(interval_s=60, limit_s=180, args=["sample", "--write"], tools=("node", "uv", "claude"), optional=("codex",),
