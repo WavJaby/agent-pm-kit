@@ -10,13 +10,14 @@ import { writeFileAtomic } from "../lockfile.ts";
 import { stateRoot } from "../paths.ts";
 import { QUOTA_GROUPS } from "../platform/antigravity.ts";
 import type { QuotaKey } from "../platform/codex-usage.ts";
-import { doneTasks } from "../routing/accounts.ts";
+import { doneTasks, levelLine, type LevelNow } from "../routing/accounts.ts";
 import { cellKey, taskCosts } from "../routing/bench.ts";
 import { readRows } from "../routing/log.ts";
 import { OWN_MIN_N } from "../routing/pick.ts";
 import { DEFAULT_PLATFORM, LOCAL, WINDOW_QUOTAS, byPlan, codexUsage, fit, intervals, intervalsByAcct, isWorkerSession, loadMeters, loadUsage, parseSince, planOf, policies, spendBuckets, stamp, type Buckets, type Platform, type Sample, type Session, type Usage, type UsageRecord } from "./lib.ts";
+import { levelsOf, normalised, type Level } from "./level.ts";
 import { windowRatios, type Ratio } from "./meter.ts";
-import { FLAG_REASON, type FlagKind, type Interval, type Weight } from "./numeric.ts";
+import { FLAG_REASON, type Fit, type FlagKind, type Interval, type Weight } from "./numeric.ts";
 import { fitRatio, refModel } from "./pool.ts";
 
 const PLATFORMS: readonly Platform[] = ["claude", "codex", "antigravity"];
@@ -40,7 +41,20 @@ const pricedOf = (recs: readonly UsageRecord[], a: FitArgs): Priced[] => recs.fi
 /** This machine's transcripts only: another machine's rise is what the "other" flag finds. */
 const localOf = <T extends UsageRecord>(recs: readonly T[], sessions: Map<string, Session>): T[] => recs.filter((r) => sessions.get(r.path)!.machine === LOCAL);
 const rowsOf = (platform: Platform, a: FitArgs): Sample[] => loadMeters(a.since, platform).filter((r) => r.t <= a.until);
-const fitOf = (ivs: readonly Interval[], a: FitArgs) => fit(ivs, { exclude: DROPS[a.exclude]! });
+const plainFit = (ivs: readonly Interval[], a: FitArgs, boots?: number): Fit => fit(ivs, { exclude: DROPS[a.exclude]!, ...(boots && { boots }) });
+const LEVEL_BOOTS = 20; // resamples of the fits behind the level search: it reads weights and "other" flags, not the band. 300 found the same levels in 10x the time (32 s, 3000 intervals)
+/** Levels of one pool, from its 5 h intervals. */
+const levelsIn = (five: readonly Interval[], a: FitArgs): Level[] => levelsOf(five, (ivs) => plainFit(ivs, a, LEVEL_BOOTS));
+/** Fit of one pool in either window, over its whole history: weights as of now, i.e. those of the usual level times the factor in force. */
+function fitOf(ivs: readonly Interval[], levels: readonly Level[], a: FitArgs): Fit {
+  const got = plainFit(normalised(ivs, levels), a), { factor } = levels.at(-1)!;
+  return factor === 1 ? got : { ...got, res: Object.fromEntries(Object.entries(got.res).map(([fam, w]): [string, Weight] => [fam, [w[0] * factor, w[1] * factor, w[2] * factor]])) };
+}
+/** The level in force when it is not the usual one. */
+function levelNow(levels: readonly Level[]): LevelNow | null {
+  const { factor, from, n } = levels.at(-1)!;
+  return factor === 1 ? null : { factor, since: Number.isFinite(from) ? from : null, n };
+}
 
 // ---- tasks
 
@@ -99,18 +113,19 @@ function estimate(usd: Record<string, number>, w: Record<string, number>): numbe
 export type FamilyFit = { n: number; w5: number | null; lo5: number | null; hi5: number | null; w7: number | null; lo7: number | null; hi7: number | null; borrowed?: string };
 export type PlanFits = Record<string, FamilyFit>;
 type Stat = { value: number | null; n: number };
-/** k75 = the 7d/5h ratio; ratio = own median cost / listed benchmark cost; spread = p80 / median task size. */
-export type FitsDoc = { written: number; window: number; plans: Record<string, PlanFits>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; plan: string; usd: Record<string, number>; est5: number | null }[]; ratio: Stat; spread: Stat };
+/** level = plans whose limits are not at their usual level now (weights include the factor; absent = 1); est5 = the task at today's weights, whenever it ran; k75 = the 7d/5h ratio; ratio = own median cost / listed benchmark cost; spread = p80 / median task size. */
+export type FitsDoc = { written: number; window: number; plans: Record<string, PlanFits>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; plan: string; usd: Record<string, number>; est5: number | null }[]; ratio: Stat; spread: Stat };
 
 export const fitsFile = (): string => path.join(stateRoot(), "routing", "fits.json");
 
 /** Both windows of one pool: its intervals per window -> weights per family. */
-function planFits(ivsOf: (quota: QuotaKey) => readonly Interval[], a: FitArgs): PlanFits {
-  const five = fitOf(ivsOf("5h"), a), week = fitOf(ivsOf("7d"), a), none = [null, null, null] as const;
-  return Object.fromEntries([...new Set([...Object.keys(five.res), ...Object.keys(week.res)])].sort().map((fam): [string, FamilyFit] => {
+function planFits(ivsOf: (quota: QuotaKey) => readonly Interval[], a: FitArgs): { weights: PlanFits; level: LevelNow | null } {
+  const ivs5 = ivsOf("5h"), levels = levelsIn(ivs5, a), five = fitOf(ivs5, levels, a), week = fitOf(ivsOf("7d"), levels, a), none = [null, null, null] as const;
+  const weights = Object.fromEntries([...new Set([...Object.keys(five.res), ...Object.keys(week.res)])].sort().map((fam): [string, FamilyFit] => {
     const [w5, lo5, hi5] = five.res[fam] ?? none, [w7, lo7, hi7] = week.res[fam] ?? none;
     return [fam, { n: five.n, w5, lo5, hi5, w7, lo7, hi7 }];
   }));
+  return { weights, level: levelNow(levels) };
 }
 
 /** Own done tasks against the benchmark's cost per task. A cell = (model, effort, kind) with at least OWN_MIN_N of them. */
@@ -136,7 +151,7 @@ function costStats(tasks: FitsDoc["tasks"]): Pick<FitsDoc, "ratio" | "spread"> {
 
 /** Every platform's weights, ratios and task costs. used: {plan: the priced responses behind it}. */
 export async function fitAll(a: FitArgs): Promise<{ doc: FitsDoc; used: Map<string, Priced[]> }> {
-  const pol = policies(), plans: Record<string, PlanFits> = {}, k75: Record<string, Ratio> = {}, tasks: FitsDoc["tasks"] = [], used = new Map<string, Priced[]>();
+  const pol = policies(), plans: Record<string, PlanFits> = {}, level: FitsDoc["level"] = {}, k75: Record<string, Ratio> = {}, tasks: FitsDoc["tasks"] = [], used = new Map<string, Priced[]>();
   const addTasks = (key: string, recs: Priced[], sessions: Map<string, Session>): void => {
     const w5 = Object.fromEntries(Object.entries(plans[key] ?? {}).flatMap(([fam, w]) => (w.w5 === null ? [] : [[fam, w.w5]])));
     for (const t of taskRows(recs, sessions).tasks) tasks.push({ task: t.task, kind: t.kind, plan: key, usd: t.usd, est5: estimate(t.usd, w5) });
@@ -145,7 +160,9 @@ export async function fitAll(a: FitArgs): Promise<{ doc: FitsDoc; used: Map<stri
     const { recs, sessions } = await (platform === "codex" ? codexUsage(a.since, { auth: null }) : loadUsage(a.since)); // auth null: whether a model is free depends on the sign-in, so stored costs leave such models out
     const paid = pricedOf(recs, a), spend = spendBuckets(localOf(paid, sessions));
     for (const [key, rows] of byPlan(rowsOf(platform, a), pol)) {
-      plans[key] = { ...plans[key], ...planFits((quota) => intervals(rows, spend, { quota, window: a.window }), a) };
+      const got = planFits((quota) => intervals(rows, spend, { quota, window: a.window }), a);
+      plans[key] = { ...plans[key], ...got.weights };
+      if (got.level) level[key] = got.level;
       const { pooled } = windowRatios(rows);
       if (pooled) k75[key] = pooled;
     }
@@ -154,13 +171,14 @@ export async function fitAll(a: FitArgs): Promise<{ doc: FitsDoc; used: Map<stri
   const { rows, groups, paid, spend } = await groupInput(a);
   const cut = Object.fromEntries(WINDOWS.map((quota) => [quota, intervalsByAcct(rows, spend, { quota, window: a.window }).by])) as Record<QuotaKey, Map<string | null, Interval[]>>;
   for (const g of groups) {
-    const got = planFits((quota) => cut[quota].get(g) ?? [], a);
+    const { weights: got, level: now } = planFits((quota) => cut[quota].get(g) ?? [], a);
     for (const [fam, from] of Object.entries(BORROW)) if (got[from] && !got[fam]) got[fam] = { ...got[from], borrowed: from };
     if (Object.keys(got).length) plans[g] = got;
+    if (now) level[g] = now;
     used.set(g, paid.filter((r) => r.acct === g));
   }
   for (const [g, k] of windowRatios(rows).by) k75[g!] = k;
-  return { doc: { written: Math.floor(Date.now() / 1000), window: a.window, plans, k75, tasks, ...costStats(tasks) }, used };
+  return { doc: { written: Math.floor(Date.now() / 1000), window: a.window, plans, level, k75, tasks, ...costStats(tasks) }, used };
 }
 
 type GroupInput = { rows: Sample[]; groups: string[]; paid: Priced[]; spend: Buckets; usage: Usage };
@@ -181,7 +199,7 @@ async function writeFits(a: FitArgs): Promise<string[]> {
   const { doc, used } = await fitAll(a), file = fitsFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeFileAtomic(file, `${JSON.stringify(doc, null, 1)}\n`);
-  return [...ratioLines(doc, used), file];
+  return [...ratioLines(doc, used), ...Object.entries(doc.level).map(([key, l]) => levelLine(key, l)), file];
 }
 
 // ---- reports
@@ -192,8 +210,10 @@ function perPercent([w, lo, hi]: Weight): string {
   return w > 0 ? `${f(w)} $/% (${f(hi)}..${f(lo)}), 100 % = $${(100 / w).toFixed(0)}` : "n/a $/%";
 }
 
-function* fitLines(ivs: readonly Interval[], a: FitArgs): Generator<string, void> {
-  const { res, rms, n, flags, sigma } = fitOf(ivs, a), found = Object.entries(res);
+function* fitLines(label: string, ivs: readonly Interval[], five: readonly Interval[], a: FitArgs): Generator<string, void> {
+  const levels = levelsIn(five, a), now = levelNow(levels), { res, rms, n, flags, sigma } = fitOf(ivs, levels, a), found = Object.entries(res);
+  yield `== ${label}: ${ivs.length} intervals`;
+  if (now) yield levelLine(label, now);
   yield found.length ? `robust, exclude=${a.exclude}: ${n} intervals used, rms ${rms!.toFixed(2)}%, sigma ${sigma!.toFixed(2)}%` : `no fit: ${n} usable intervals`;
   for (const [i, f] of Object.entries(flags)) {
     const [t0, t1, x, du] = ivs[Number(i)]!;
@@ -215,16 +235,16 @@ function* unpricedLine(recs: readonly UsageRecord[]): Generator<string, void> {
 
 /** Each account's own fit (it tests that one weight set holds for its plan), then one per plan. */
 async function* accountReport(platform: Platform, quota: QuotaKey, min: number, a: FitArgs): AsyncGenerator<string, void> {
-  const pol = policies(), rows = rowsOf(platform, a), { recs, sessions } = await loadUsage(a.since, platform), spend = spendBuckets(localOf(pricedOf(recs, a), sessions)), opts = { quota, window: a.window }, { by } = intervalsByAcct(rows, spend, opts);
+  const pol = policies(), rows = rowsOf(platform, a), { recs, sessions } = await loadUsage(a.since, platform), spend = spendBuckets(localOf(pricedOf(recs, a), sessions)), cut = (q: QuotaKey) => intervalsByAcct(rows, spend, { quota: q, window: a.window }).by, by = cut(quota), five = quota === "5h" ? by : cut("5h");
   yield `rows ${rows.length}, families ${familiesOf(spend).join(", ")}, intervals ${[...by].map(([ac, v]) => `${ac} ${v.length}`).join(", ")}`;
   for (const [ac, minutes] of spend) yield `  acct ${ac}: ${spentLine(minutes)}`;
   yield* unpricedLine(recs);
-  const pools = [...by].filter(([, v]) => v.length >= min).map(([ac, ivs]) => ({ label: `acct ${ac}`, ivs }));
+  const pools = [...by].filter(([, v]) => v.length >= min).map(([ac, ivs]) => ({ label: `acct ${ac}`, ivs, five: five.get(ac) ?? [] }));
   for (const [key, rs] of byPlan(rows, pol)) {
     const accts = [...new Set(rs.map((r) => r.acct ?? null))];
-    pools.push({ label: planOf(pol, accts[0]!) ? `pooled plan ${key} (${accts.join(", ")})` : `unknown plan, not pooled: acct ${accts[0]}`, ivs: intervals(rs, spend, opts) });
+    pools.push({ label: planOf(pol, accts[0]!) ? `pooled plan ${key} (${accts.join(", ")})` : `unknown plan, not pooled: acct ${accts[0]}`, ivs: intervals(rs, spend, { quota, window: a.window }), five: intervals(rs, spend, { quota: "5h", window: a.window }) });
   }
-  for (const { label, ivs } of pools) { yield `== ${label}: ${ivs.length} intervals`; yield* fitLines(ivs, a); }
+  for (const p of pools) yield* fitLines(p.label, p.ivs, p.five, a);
 }
 
 async function* groupReport(a: FitArgs): AsyncGenerator<string, void> {
@@ -232,9 +252,10 @@ async function* groupReport(a: FitArgs): AsyncGenerator<string, void> {
   yield `meter rows ${rows.length}, groups ${groups.join(", ")}, families ${familiesOf(spend).join(", ")}`;
   for (const g of groups) yield `  group ${g}: ${spentLine(spend.get(g))}`;
   yield* unpricedLine(usage.recs);
+  const cut = (quota: QuotaKey) => intervalsByAcct(rows, spend, { quota, window: a.window }).by, five = cut("5h");
   for (const [window, quota] of Object.entries(WINDOW_QUOTAS)) {
-    const { by } = intervalsByAcct(rows, spend, { quota, window: a.window });
-    for (const g of groups) { const ivs = by.get(g) ?? []; yield `== ${g} (${window} quota): ${ivs.length} intervals`; yield* fitLines(ivs, a); }
+    const by = cut(quota);
+    for (const g of groups) yield* fitLines(`${g} (${window} quota)`, by.get(g) ?? [], five.get(g) ?? [], a);
   }
 }
 
@@ -243,9 +264,10 @@ async function* taskReport(verbose: boolean, a: FitArgs): AsyncGenerator<string,
   const pol = policies(), rows = byPlan(rowsOf(DEFAULT_PLATFORM, a), pol), { recs, sessions } = await loadUsage(a.since), paid = byPlan(pricedOf(recs, a), pol);
   for (const key of new Set([...rows.keys(), ...paid.keys()])) {
     const mine = paid.get(key) ?? [], spend = spendBuckets(localOf(mine, sessions));
-    const [w5, w7] = WINDOWS.map((quota) => Object.fromEntries(Object.entries(fitOf(intervals(rows.get(key) ?? [], spend, { quota, window: a.window }), a).res).map(([fam, w]) => [fam, w[0]]))) as [Record<string, number>, Record<string, number>];
+    const { weights, level } = planFits((quota) => intervals(rows.get(key) ?? [], spend, { quota, window: a.window }), a), pick = (k: "w5" | "w7") => Object.fromEntries(Object.entries(weights).flatMap(([fam, w]) => (w[k] === null ? [] : [[fam, w[k]]]))) as Record<string, number>;
     yield `== plan ${key}`;
-    yield* taskLines(taskRows(mine, sessions), w5, w7, sum(mine.map((r) => r.usd)), verbose, a);
+    if (level) yield levelLine(key, level);
+    yield* taskLines(taskRows(mine, sessions), pick("w5"), pick("w7"), sum(mine.map((r) => r.usd)), verbose, a);
   }
 }
 
@@ -280,9 +302,10 @@ const HELP = `usage: quota_fit [--since T] [--until T] [--window S] [--exclude n
        quota_fit --write-fits [--since T] [--until T] [--window S] [--exclude K]
 
 Quota percent per API-dollar (%/$) per model family, and its inverse: robust (Huber) fit over intervals of the usage log, bootstrap 10-90 % band.
+A change of the limits (every %/$ of a plan moves by one factor and stays) is found in the 5 h intervals: older history is scaled to it, the weights are those of today, and a line names the factor and its start.
   plain        = each account with enough intervals, then one fit per plan (accounts.json "plan", else the tier the CLI recorded); accounts of different or unknown plans are never pooled. antigravity: each quota group, both windows
   --by-task    = per plan: cost of each task (the Task: line of worker briefs): sessions, $, est 5h / 7d by the plan's weights, plan share, kind, model mix; then per mix the median and mean. Claude only. Not counted: PM review cost
-  --write-fits = <state>/routing/fits.json, one atomic write: weights of every plan and Antigravity group in both windows, 7d/5h ratios (k75), task costs, own / benchmark cost ratio, task size spread; every platform
+  --write-fits = <state>/routing/fits.json, one atomic write: weights of every plan and Antigravity group in both windows, the factor of a plan whose limits changed, 7d/5h ratios (k75), task costs, own / benchmark cost ratio, task size spread; every platform
 Options:
   --since, --until  epoch seconds, or an ISO date or datetime in local time; readings and spend outside are ignored
   --window S        interval length in seconds (default 1800)

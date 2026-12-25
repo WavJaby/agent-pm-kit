@@ -1,6 +1,6 @@
 # Measurements behind the delegation rules
 
-Read only when a threshold is questioned. Each figure: date, scope. All were measured on the maintainer's host, on one large multi-month project, with Claude Code subscriptions; re-fit them from your own log (`quota_fit.py`, `quota_series.mjs`) before trusting them elsewhere. Nothing here is a rule; the rules are in SKILL.md.
+Read only when a threshold is questioned. Each figure: date, scope. All were measured on the maintainer's host, on one large multi-month project, with Claude Code subscriptions; re-fit them from your own log (`quota_fit.mjs`, `quota_series.mjs`) before trusting them elsewhere. Nothing here is a rule; the rules are in SKILL.md.
 
 ## Cost model
 
@@ -13,8 +13,34 @@ Read only when a threshold is questioned. Each figure: date, scope. All were mea
 
 ## Quota weights
 
-- Per-model weights (% of a window per API-dollar) differ by plan and drift; the current values are whatever `quota_fit.py` prints from your log. Do not copy a weight from another account or plan.
+- Per-model weights (% of a window per API-dollar) differ by plan and drift; the current values are whatever `quota_fit.mjs` prints from your log. Do not copy a weight from another account or plan.
 - Sonnet starting point (2026-11-27, few intervals): 5 h %/$ sonnet 1.64 (10-90 % 1.24..11.6) vs opus 0.48 at PRICE sonnet = 1/2 opus per token -> ~1.7x Opus per token; 9 Sonnet tasks that day, 0 failed gates. Too few intervals to route by.
+
+### Change of the limits (2026-12-25, `lib/quota/level.ts`)
+
+A provider halved what counts against the limits from 2026-12-22 03:00 local on. A fit that pools the whole history still gave the old weights three days later. One factor per plan now follows such a change: older history is scaled to it, `fits.json` holds the weights of today, `level` in that file and one line of `quota_fit` and `quota_status` name the factor and its start.
+
+| Opus, 5 h %/$ | before | after | pooled fit on 12-25 | with the factor | factor |
+|---|---|---|---|---|---|
+| max5x | 0.502 | 0.265 | 0.490 (+85 %) | 0.268 (+1 %) | 0.533 |
+| pro | 2.472 | 1.256 | 2.371 (+89 %) | 1.261 (0 %) | 0.508 |
+
+- One factor holds for both windows and every model: after / before, 5 h 0.529 and 0.510, 7 d 0.513 (10-90 % 0.44..0.63) and 0.531 (0.49..0.56) for max5x and pro; intervals mostly of Sonnet on pro 0.50 (n 13).
+- Noise on ordinary days: the level of one day spans 0.89..1.12 on max5x (busy with other clients) and 0.98..1.09 on pro. Hence `STEP` 1.25.
+- A change = 12 (rise) or 10 (drop) of the newest 14 intervals that predict >= 1 % lie beyond `STEP`, and that count has a chance below 1e-4 (`CHANCE`) under the share of the plan's own ordinary intervals beyond it. Shares below / above: max5x 0.18 / 0.18, pro 0.11 / 0.08, Codex 0.11 / 0.30 -> chance <= 3e-5; Antigravity's Gemini group 0.30 / 0.45 -> 2e-3. Without `CHANCE` that group read as x1.41 from 12-18 on, a false alarm; with it a change there is found only when nearly every interval agrees. Error of the stored weight before that: +89 % and +97 %.
+
+| Walk forward, from the change to the find | max5x | pro | Codex |
+|---|---|---|---|
+| real halving | 11 h | 10 h | - |
+| synthetic x0.5 at each earlier day: median (p90) | 4 h, 9 intervals (9 h) | 10 h, 10 (25 h) | 25 h, 10 (165 h) |
+| synthetic x2: median (p90) | 6 h, 12 intervals (18 h) | 16 h, 12 (29 h) | 48 h, 14 (193 h) |
+| never found, x0.5 / x2 | 0 / 0 of 26 | 0 / 0 of 10 | 3 / 1 of 26 |
+| false alarms: real history before the change | 0 in 37 active days | 0 in 21 | 1 in 37 (first days of the log) |
+| false alarms: days resampled in pairs | 0 in 2400 | 0 in 2400 | 1 in 2400 |
+
+- Way back (rises doubled from 12-24 on): factor 1 again after 14 h on both plans, weights -5 % and -1 % off the old level.
+- Limit: another machine that works all day beside this one looks like a rise. It adds to a reading where a limit scales it, so a rise that a constant explains as well is refused. Simulated 24 h of such use: still read as a change on at most 8 of 35 days (max5x) and 0 of 18 (pro); without the check 35 and 14.
+- Cost: ~2 s more per `--write-fits` for 3000 intervals.
 
 ## Per-call and per-slice cost
 
@@ -26,7 +52,7 @@ Read only when a threshold is questioned. Each figure: date, scope. All were mea
 
 - 2026-11-07, file-count rule: about 12 files or fewer, design decided: Haiku max DONE 3/9; Opus 14/32. 13+ files: Opus DONE 13/37; Haiku 1/11. One-round DONE: Opus 39 %, Haiku 20 % (z ~1.8, small n). Untested predictors: runtime vs unit gates, root cause vs known design, build count.
 - Break-even: a Haiku round ~$1.4 including the PM, against an Opus slice ~$9.6, so retrying matches Opus only after ~6-7 Haiku rounds. PM context growth and delay are not in that figure.
-- Task-type rule (14 d to 2026-11-24, 5 h % per task, median, `quota_fit.py --by-task`): opus-only 2.45, haiku-only 1.09, Haiku escalated to Opus 4.81 (~2 Opus tasks) in 14 of 90 Haiku-started tasks -> expected Haiku-first cost ~1.69, ~1.45x the tasks per quota, biased toward Haiku (smaller tasks, PM review uncounted).
+- Task-type rule (14 d to 2026-11-24, 5 h % per task, median, `quota_fit.mjs --by-task`): opus-only 2.45, haiku-only 1.09, Haiku escalated to Opus 4.81 (~2 Opus tasks) in 14 of 90 Haiku-started tasks -> expected Haiku-first cost ~1.69, ~1.45x the tasks per quota, biased toward Haiku (smaller tasks, PM review uncounted).
 - Thresholds of the 2026-11-07 mode table (ratio, ahead, used7; the table is retired, room replaces it) were first guesses, to be re-fit from measured burn. The 7 d stop line is 100 % because quota left at reset is lost and running out only pauses work.
 - 5 h : 7 d exchange rate (2026-11-21, two accounts): 7-11 points of 5 h per point of 7 d, varying by account and hour. Hence "measure it from the account's own log".
 

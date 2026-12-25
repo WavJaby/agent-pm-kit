@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-// lib/quota/*.ts against the Python twins (quota_lib, quota_numeric) on one fixture home and one set of numeric cases. Temporary: leaves with the Python libraries.
+// lib/quota/*.ts against the Python twins (quota_lib, quota_numeric, quota_fit) on one fixture home and one set of numeric cases. Temporary: leaves with the Python libraries.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { fitAll } from "../lib/quota/fit.ts";
 import * as q from "../lib/quota/lib.ts";
 import * as n from "../lib/quota/numeric.ts";
 import * as pools from "../lib/quota/pool.ts";
@@ -138,7 +139,7 @@ import json, sys
 sys.path.insert(0, sys.argv[1])
 import numpy as np, random
 import quota_lib as q, quota_numeric as n
-import argparse, quota_pool as p, quota_series, route
+import argparse, contextlib, io, os, quota_fit, quota_pool as p, quota_series, route
 q.configure(enabled=False)
 T, H = ${T}, 3600
 job = json.load(sys.stdin)
@@ -168,8 +169,11 @@ def pool(key, d):
 run = argparse.Namespace(since=None, window5=1800, window7=3600, rate5=3600, rate7=86400)
 q.time.time = lambda: ${NOW}
 draws = lambda s: (lambda r: [r.randrange(1 + i % 1000) for i in range(10_000)])(random.Random(s))
+fits_file = os.path.join(os.path.expanduser("~"), "py-fits.json")
+with contextlib.redirect_stdout(io.StringIO()):
+    quota_fit.write_fits(argparse.Namespace(window=1800, exclude="other"), 0, float("inf"), path=fits_file)
 json.dump({
-    "pools": [pool(k, d) for k, d in p.load_run(run, ${NOW}).items()], "series": {x: quota_series.series(T, 1800, platform=x) for x in ("claude", "codex")}, "rows": route.account_rows(None, ${NOW}),
+    "stored": json.load(open(fits_file, encoding="utf-8")), "pools": [pool(k, d) for k, d in p.load_run(run, ${NOW}).items()], "series": {x: quota_series.series(T, 1800, platform=x) for x in ("claude", "codex")}, "rows": route.account_rows(None, ${NOW}),
     "usage": {str(s): usage(q.load_usage(s)) for s in (0, T)}, "codex": {str(s): usage(q.codex_usage(s)) for s in (0, T + 6)}, "t3": usage(q.t3_usage("antigravity")),
     "meters": rows, "since": {p: q.load_meters(p, T + 20 * H) for p in rows}, "latest": {str(p): {k: [v["used"], v["reset"]] for k, v in q.latest_7d(["aaa", "bbb", "codex", "Gemini Models", "none"], platform=p).items()} for p in ("claude", None)},
     "intervals": [cut(p, **kw) for p in recs for kw in ({}, {"quota": "7d", "window": 7200}, {"clock": True})], "tokens": [[a, m, k, v] for a, b in q.token_buckets(recs["claude"]).items() for (m, k), v in b.items()],
@@ -305,6 +309,13 @@ test("report pools: fits, flags, hours, checks, weights, estimates, forecasts, t
   const [claude, codex] = py.pools; // the fixture reaches the paths it is there for
   const reached = { fable: claude.fable.direct.length > 5, owners: Object.keys(claude.win["5h"].own).length === 2, free: codex.free["5h"] !== null, unpriced: codex.unp["5h"] !== null, pairs: codex.pairs["5h"].A[0] > 0, excluded: new Set(py.pools.flatMap((d) => d.excluded.map((e) => e[4]))).size >= 5 };
   assert.deepEqual(Object.keys(reached).filter((k) => !reached[k]), []);
+});
+
+test("fits.json: weights, bands, k75, task rows, cost ratio and spread, with the limits at one level", async () => {
+  const { doc: { written, level, ...got } } = await fitAll({ since: 0, until: Infinity, window: 1800, exclude: "other" }), { written: _, ...want } = py.stored;
+  assert.deepEqual(level, {}); // the Python side has no level: only a plan at factor 1 compares
+  assert.ok(written && Object.values(want.plans).some((fams) => Object.values(fams).some((w) => w.w5 > 0 && w.w7 > 0)) && want.tasks.length);
+  close(got, want, 1e-8, "fits.json");
 });
 
 test("series: intervals above the $ floor and flagged ones", async () => {
