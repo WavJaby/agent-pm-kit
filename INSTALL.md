@@ -31,8 +31,8 @@ Something looks wrong later: run `/agent-pm-kit:doctor`, or add a few words on w
 The shared personal store is `~/.agent-pm-kit/personal/`, private to this machine and OS user, with a local git repo and no remote. Each change is a commit you can undo.
 
 - `entries/<slug>.md`: one fact per file, with `name`, one-line `description`, and `type`: `user`, `feedback`, `tool`, or `reference`. Facts about one project belong in that project's private docs.
-- `index/INDEX.md`: generated one-line summaries from `tools/personal.py sync`; never edit it directly. Each session loads the index, then reads relevant entries as needed.
-- The PM writes after your correction or approval, following `rules/pm/personal-memory.md`; workers only propose facts in reports. Sync refuses more than 100 entries or 12,000 bytes. You may edit or delete an entry, then run `uv run <plugin root>/tools/personal.py sync`.
+- `index/INDEX.md`: generated one-line summaries from `tools/personal.mjs sync`; never edit it directly. Each session loads the index, then reads relevant entries as needed.
+- The PM writes after your correction or approval, following `rules/pm/personal-memory.md`; workers only propose facts in reports. Sync refuses more than 100 entries or 12,000 bytes. You may edit or delete an entry, then run `node <plugin root>/tools/personal.mjs sync`.
 - Setup creates the store only when absent and configures each platform to load the index: Claude Code uses a rules link, Antigravity imports the index, and Codex appends it to generated `AGENTS.override.md`. On your approval, setup adds the store to each Codex home's `[sandbox_workspace_write] writable_roots`. Removing setup removes its links, files and that config entry, never the store.
 
 ## Rule modules

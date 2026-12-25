@@ -4,7 +4,7 @@
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Old layouts (lib/legacy-state.ts): checked once per start. One on this host -> no sync and no setup nudge (setup refuses to write over it); a PM start shows the refusal text at every start until it is converted, no decline.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted (the old-layout notice has no mark: owed until converted); one that throws costs that one only, and it comes back next start.
-// Personal store (lib/personal.ts): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
+// Personal store (lib/personal.ts): a PM session start runs `personal.mjs sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.ts): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root = PLUGIN_ROOT, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
 import { createHash } from "node:crypto";
@@ -170,7 +170,7 @@ export function main(platform: PlatformName): void {
     const { cwd } = p;
     const pm = replyIsRead(platform) && role(p) === PM;
     const project = pm ? guarded(() => projectOf(cwd)) : null; // a worker is told nothing: the host's layouts decide its sync
-    const old = guarded(() => owed(project, { state })) ?? []; // a failed check logs; setup.py and personal.py run their own
+    const old = guarded(() => owed(project, { state })) ?? []; // a failed check logs; setup.py and personal.mjs run their own
     const hostOld = old.some((o) => o.scope === "global");
     if (!hostOld) guarded(() => syncRules(state, root));
     if (pm) {

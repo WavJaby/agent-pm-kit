@@ -119,6 +119,30 @@ test("sync: regenerates the Codex override setup wrote, with the index at its en
 
 const CLAUDE_MEMORY = "---\nname: role\ndescription: manager is a PM\nmetadata:\n  type: user\n---\n\nBody.\n"; // a Claude auto-memory file
 
+for (const [what, spoil] of [
+  ["a malformed entry", ({ entry }) => entry("bad", { type: "project" })],
+  ["the 101st entry", ({ entry }) => fill(entry)],
+  ["an index over 12,000 B", ({ entry }) => entry("big", { desc: "x".repeat(MAX_BYTES) })],
+]) {
+  test(`refused sync (${what}): index, Codex override, setup.json and git history stay byte for byte`, () => withStore((h) => {
+    const { home, store, entry, run, write, index, exec } = h, read = (rel) => fs.readFileSync(path.join(home, rel), "utf8");
+    write(".agent-pm-kit/setup.json", { platforms: { codex: { choice: "import", rules: [] } } });
+    write(".codex/config.toml", "");
+    write(".codex/AGENTS.md", "my agents\n");
+    write(".codex/AGENTS.override.md", `${OVERRIDE_HEAD}\nold\n`);
+    entry("who", { desc: "the manager" });
+    assert.equal(exec("git", ["-C", store, "init", "-q"]).rc, 0);
+    run(0, "sync");
+    const state = () => [index(), read(".codex/AGENTS.override.md"), read(".agent-pm-kit/setup.json"), exec("git", ["-C", store, "log", "--format=%H"]).out];
+    const before = state();
+    assert.match(before[1], /who \[user\] -- the manager\n$/);
+    write(".codex/AGENTS.md", "my agents, edited\n"); // an override rewrite would show
+    spoil(h);
+    assert.deepEqual(run(1, "sync").written, []);
+    assert.deepEqual(state(), before);
+  }));
+}
+
 test("import: writes the entry with the given type, syncs, commits a git store; an existing entry is never overwritten", () => withStore(({ store, entryFile, exec, run, write, index }) => {
   const src = write("claude-mem.md", CLAUDE_MEMORY);
   fs.mkdirSync(store, { recursive: true });

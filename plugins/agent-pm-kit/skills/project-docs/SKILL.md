@@ -22,7 +22,7 @@ Ask in order; the first yes decides. The machine check column names the check th
 
 | # | Test | Home | Machine check |
 |---|---|---|---|
-| 0 | Holds across projects: who the manager is, how to work, a tool or host trap that recurs elsewhere | personal store (rule personal-memory) | `personal.py check` |
+| 0 | Holds across projects: who the manager is, how to work, a tool or host trap that recurs elsewhere | personal store (rule personal-memory) | `personal.mjs check` |
 | 1 | Anyone changing this code needs it, and it is true as long as the code is (intent, invariant, derivation of a constant) | code comment / docstring | none (review) |
 | 2 | Dies with one symbol: its measurement, trap, reverted attempt | hidden note (`@@` -> `.note`) | STALE / LOST / STRANDED |
 | 3 | Module design or a decision scoped to modules, still true; spanning modules -> their common-ancestor module doc below the root (a dir `README.md` covers its subtree) | module doc `reference/<repo path>/` (decision = one line + archive link) | `module-size`, `module-data`, `module-path` |

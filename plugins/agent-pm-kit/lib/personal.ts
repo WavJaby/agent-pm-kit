@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Personal store index freshness: a hand-written entry without `personal.py sync` leaves <store>/index/INDEX.md behind; a PM session start runs sync detached (no hook waits on Python).
+// Personal store index freshness: a hand-written entry without `personal.mjs sync` leaves <store>/index/INDEX.md behind; a PM session start runs sync detached (no hook waits on its lock and git commit).
 // Same sync as the rule's: one INDEX.md writer. Codex and Antigravity have no kit hook: a stale index there is fixed by the next Claude PM start.
 import fs from "node:fs";
 import path from "node:path";
 import { startDetached } from "./detach-core.ts";
-import { toolArgv } from "./run-tool-core.ts";
 
 const mtime = (f: string): number | null => { try { return fs.statSync(f).mtimeMs; } catch { return null; } };
 
@@ -19,10 +18,9 @@ export function indexStale(state: string): boolean {
   return index === null || newest > index;
 }
 
-/** Starts `personal.py sync` detached when the index is stale; silent otherwise. -> started. */
+/** Starts `personal.mjs sync` detached when the index is stale; silent otherwise. -> started. */
 export function syncIfStale(state: string, root: string): boolean {
   if (!indexStale(state)) return false;
-  const [cmd, ...args] = toolArgv(path.join(root, "tools", "personal.py"), ["sync"]);
-  startDetached(cmd, args);
+  startDetached(process.execPath, [path.join(root, "tools", "personal.mjs"), "sync"]);
   return true;
 }

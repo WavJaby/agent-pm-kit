@@ -27,7 +27,7 @@ export function startDetached(cmd: string, args: string[], { root = PLUGIN_ROOT,
 }
 
 function launch(cmd: string, args: string[]): void {
-  const name = path.basename(args.find((a) => a.endsWith(".py")) ?? cmd);
+  const name = path.basename(args.find((a) => /\.(py|mjs)$/.test(a)) ?? cmd);
   const tail: Record<OutputStream, string> = { stdout: "", stderr: "" }; // apart: a child's buffered stdout arrives after its stderr
   let done = false;
   const finish = (code: number, failure: string): void => {
