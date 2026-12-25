@@ -42,6 +42,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `setup.py` and `personal.py` are replaced by `setup.mjs` and `personal.mjs`, run with `node`: same commands and limits, no uv. `personal.mjs check` and `sync` name an entry they cannot read, and accept a file with a byte order mark. The header line of the personal memory index names the new tool, so every index is rewritten once at its next sync.
 - Every step of `setup.mjs` that fails while writing puts all files of that step back, and `links apply` no longer needs the launcher. `memory off --platform codex` leaves a `config.toml` it cannot edit safely unchanged and says so.
 - `quota_fit.mjs`, run with `node`, does the work of `quota_fit.py` without numpy, and the scheduled fit uses it. `--by-hour`, `--tz`, `--variants`, `--lsq`, `--backfill` and `--no-cache` exist only in the Python script.
+- The Codex and Antigravity quota samplers exist as `quota_codex_sample.mjs` and `quota_antigravity_sample.mjs`, run with `node`. The Codex plan is read from Codex itself; a `plan` in `accounts.json` still wins. Codex cost weights are kept under `codex-<plan>`, apart from a Claude plan of the same name.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
