@@ -38,6 +38,7 @@ import { hookError } from "./hook-errors.ts";
 import { acquire, release, writeFileAtomic } from "./lockfile.ts";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, nodeRun, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
+import type { ConsultRow, DispatchRow, ReportRow } from "./project-docs/ledger.ts";
 import { readLedger, runningDispatches } from "./project-docs/project.ts";
 import { costBlock, workerCost, type Cost } from "./quota/dispatch-cost.ts";
 import { budgetTargets } from "./quota/lib.ts";
@@ -220,7 +221,7 @@ async function reportCosts(file: string, lock: string, rows: any[], ledgerRows: 
 }
 
 /** Ledger rows of one PostToolUse payload; throws on a result the tool should not return (the caller logs it). */
-export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: string = new Date().toISOString()): any[] {
+export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: string = new Date().toISOString()): (DispatchRow | ReportRow)[] {
   const base = { ts, session: p.sessionId ?? null };
   const input = (p.tool?.input as any) ?? {};
   let dispatch;
@@ -284,18 +285,18 @@ export function answerOf(p: HookEvent): { thread: string; answers: string[]; res
 }
 
 /** The consult row of a PM answer (answerOf) to a worker dispatched in this ledger: id = the dispatch row whose thread is the call's threadId; [] when none. */
-export function consultRows(p: HookEvent, answer: { thread: string; answers: string[]; resumed?: string }, ledgerRows: any[], ts: string = new Date().toISOString()): any[] {
+export function consultRows(p: HookEvent, answer: { thread: string; answers: string[]; resumed?: string }, ledgerRows: any[], ts: string = new Date().toISOString()): ConsultRow[] {
   const d = ledgerRows.filter((r) => r.t === "dispatch" && r.thread === answer.thread).at(-1);
   if (!d) return [];
   return [consultRow(p.sessionId, d.id, answer, ts)];
 }
 
-const consultRow = (session: any, id: any, answer: { thread?: string; answers: string[]; resumed?: string }, ts: string): any => ({ t: "consult", ts, session: session ?? null, id, ...(answer.thread ? { thread: answer.thread } : {}), answers: answer.answers, ...(answer.resumed ? { resumed: answer.resumed } : {}) });
+const consultRow = (session: any, id: any, answer: { thread?: string; answers: string[]; resumed?: string }, ts: string): ConsultRow => ({ t: "consult", ts, session: session ?? null, id, ...(answer.thread ? { thread: answer.thread } : {}), answers: answer.answers, ...(answer.resumed ? { resumed: answer.resumed } : {}) });
 
 /** "review" when an answer starts with the review marker (a review worker's answer the PM relayed), else "pm". */
 export const consultBy = (answers: string[]): "review" | "pm" => (answers.some((x) => x.trimStart().startsWith(REVIEW_MARK)) ? "review" : "pm");
 
-const reportRow = (session: any, id: any, status: any, ts: string, extra: any = {}): any => ({ t: "report", ts, session: session ?? null, id, status, ...extra });
+const reportRow = (session: any, id: any, status: any, ts: string, extra: { reason?: string | undefined } = {}): ReportRow => ({ t: "report", ts, session: session ?? null, id, status, ...extra });
 
 /** Why a new dispatch of `task` must not start: one line naming the task's running dispatch; "" = it may. */
 function taskBusy(ledgerRows: any[], task: string | null): string {
@@ -305,7 +306,7 @@ function taskBusy(ledgerRows: any[], task: string | null): string {
 }
 
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
-export function cancelRows(p: Pick<HookEvent, "tool" | "sessionId">, ledgerRows: any[], ts: string = new Date().toISOString()): any[] {
+export function cancelRows(p: Pick<HookEvent, "tool" | "sessionId">, ledgerRows: any[], ts: string = new Date().toISOString()): ReportRow[] {
   const text = mcpText(p.tool?.response);
   if (typeof text !== "string") throw new Error("task_cancel result without text");
   const r = JSON.parse(text);
@@ -351,7 +352,7 @@ export function withWorktrees(rows: any[], p: HookEvent, root: string, ledgerRow
 const key = (r: any): string => `${r.id} ${r.status}`;
 
 /** Report rows for the completions (default: the transcript's) of a dispatched worker that the ledger does not hold yet; a CONSULT: relay is a question (no row); a resumed task's completion reports its attempt. */
-export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date().toISOString(), completions: readonly Completion[] = p.transcript?.completions() ?? []): any[] {
+export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date().toISOString(), completions: readonly Completion[] = p.transcript?.completions() ?? []): ReportRow[] {
   const seen = new Set(ledgerRows.filter((r) => r.t === "report").map(key)); // the ledger's reports, then the rows this call adds (two resumed tasks of one attempt: one row)
   const dispatched = new Set(ledgerRows.filter((r) => r.t === "dispatch").map((r) => r.id));
   const out: any[] = [];
