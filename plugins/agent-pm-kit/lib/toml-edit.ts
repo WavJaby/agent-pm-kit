@@ -18,10 +18,17 @@ function find(lines: readonly string[], table: string, key: string): Table {
   return { header, end, at: lines.findIndex((l, i) => i > header && i < end && keyLine(key).test(l)) };
 }
 
+/** setKey and deleteKey can edit key under [table]: neither is there in another form (dotted, quoted, inline table, array of tables), where a second one would break the file. */
+export function editable(text: string, table: string, key: string): boolean {
+  const lines = split(text), { header, end } = find(lines, table, key), first = lines.findIndex((l) => ANY_HEADER.test(l)), t = esc(table), k = esc(key);
+  const top = new RegExp(`^\\s*["']?${t}["']?\\s*[.=]`), other = new RegExp(`^\\s*(?:\\[\\s*["']${t}["']\\s*\\]|\\[\\[\\s*["']?${t}["']?\\s*\\]\\])`), quoted = new RegExp(`^\\s*(?:["']${k}["']\\s*[.=]|${k}\\s*\\.)`);
+  return !lines.some((l, i) => ((first < 0 || i < first) && top.test(l)) || other.test(l) || (header >= 0 && i > header && i < end && quoted.test(l)));
+}
+
 /** The strings of `key = [...]` under [table]; [] when absent; null = there in a form setKey and deleteKey cannot edit: over several lines, no list of strings, or the table written another way (dotted, quoted, inline). */
 export function stringList(text: string, table: string, key: string): string[] | null {
-  const lines = split(text), { header, at } = find(lines, table, key);
-  if (lines.some((l, i) => i !== header && new RegExp(`^\\s*(?:\\[+\\s*)?["']?${esc(table)}["']?\\s*[.=\\]]`).test(l))) return null;
+  const lines = split(text), { at } = find(lines, table, key);
+  if (!editable(text, table, key)) return null;
   if (at < 0) return [];
   if (!LIST.test(lines[at]!.trimEnd())) return null;
   const body = lines[at]!.slice(lines[at]!.indexOf("[")), out: string[] = [];
