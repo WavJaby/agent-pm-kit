@@ -217,7 +217,7 @@ function resolveTools(jobs: readonly JobName[], host: Host): Tools {
 
 function writeTools(tools: Tools): void {
   const f = path.join(stateRoot(), "tools.json");
-  locked(`${f}.lock`, () => { // read-modify-write: setup.py `antigravity yes` adds "agy" to the same file
+  locked(`${f}.lock`, () => { // read-modify-write: setup.mjs `antigravity yes` adds "agy" to the same file
     let cur: unknown;
     try { cur = JSON.parse(fs.readFileSync(f, "utf8")); } catch { }
     writeFileAtomic(f, JSON.stringify({ ...(cur && typeof cur === "object" && !Array.isArray(cur) ? cur : {}), ...tools }, null, 1));

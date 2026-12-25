@@ -516,20 +516,6 @@ cases("own-rules scan", {
     const later = await scan();
     assert.deepEqual([ca, cx, ag].map((k) => [later[k].state, later[k].recorded]), [["answered", "shared"], ["changed", "platform"], ["new", null]]);
   },
-  // an empty name set would drop the platform signals silently; setup.py only: the TypeScript scan has the table compiled in
-  "a plugin without its tool-name table, or with an empty platform in it: refused": async (h) => {
-    h.mkdir(".claude");
-    const root = h.p("plugin");
-    fs.cpSync(PLUGIN, root, { recursive: true, filter: (f) => !["tests", "node_modules", "__pycache__"].includes(path.basename(f)) });
-    const table = "plugin/lib/platform/tools.json", names = h.json(table), scan = (rc) => h.run(["own-rules", "scan"], { rc, root, impl: "py" });
-    assert.deepEqual(await scan(0), []);
-    for (const platform of ["claude", "antigravity", "codex"]) {
-      h.write(table, { ...names, [platform]: { read: [], edit: [] } });
-      assert.match(await scan(1), new RegExp(`no ${platform} tool names`));
-    }
-    fs.rmSync(h.p(table));
-    assert.match(await scan(1), /tool names in .*tools\.json/);
-  },
 });
 
 // ---- the record's lock

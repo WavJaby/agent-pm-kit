@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Personal store tool (tools/personal.mjs): validates entries, generates INDEX.md, imports an entry, reports the bound. Store layout, index head and the empty store are setup-rules.ts's; the Codex override is codex-setup.ts's.
-// The one writer of INDEX.md once the store exists. tools/personal.py is the Python twin, for tools/setup.py only.
+// The one writer of INDEX.md once the store exists.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -114,7 +114,7 @@ function commit(subject: string): boolean {
   };
   git("add", "-A");
   if (git("diff", "--cached", "--quiet") === 0) return false;
-  git("-c", "user.name=personal.py", "-c", "user.email=personal@localhost", "commit", "-q", "-m", subject);
+  git("-c", "user.name=personal.mjs", "-c", "user.email=personal@localhost", "commit", "-q", "-m", subject);
   return true;
 }
 

@@ -5,10 +5,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
-import { NAME, antigravityHomes, stateRoot } from "../paths.ts";
+import { NAME, antigravityHomes, home, stateRoot } from "../paths.ts";
 import { Refusal, byText, isDir, isFile, mdFiles, readBytes, writeSet, type Json } from "../setup-files.ts";
 import { hookHandler, olderText, platformRecord, type HookEdit, type Owned, type PlatformSetup } from "../setup-platform.ts";
 import { installedPath, manifest, ownShared, personalIndex, recordedModules, sharedDelivered, sourceFile } from "../setup-rules.ts";
+import { findExecutable } from "../which.ts";
 import { configDir, userFiles } from "./antigravity.ts";
 
 const MAX = 24_000; // bytes per file after imports; Antigravity cuts what is over
@@ -59,6 +60,13 @@ function compare(): Json {
     present: true, dir: root(), files: ruleFiles().map(({ want: _, ...f }) => ({ ...f, ...(own.includes(f.rule) ? { own: true } : {}) })), older_pm_kit: olderText(userFiles()),
     recorded: rec ? { choice: rec.choice ?? null, rules: rec.rules ?? null } : null,
   };
+}
+
+/** The Antigravity CLI: tools.json, PATH, else where its installer puts it (often off PATH; antigravity.google/docs/getting-started, CLI tab); null when absent. */
+export function agyPath(): string | null {
+  const { exe, shim } = findExecutable("agy", { toolsJson: true });
+  const installed = process.platform === "win32" ? path.join(process.env.LOCALAPPDATA || path.join(home(), "AppData", "Local"), "agy", "bin", "agy.exe") : path.join(home(), ".local", "bin", "agy");
+  return exe ?? shim ?? (isFile(installed) ? installed : null);
 }
 
 // Tool events hold matcher groups, the others bare handlers.

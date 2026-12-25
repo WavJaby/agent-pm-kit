@@ -166,6 +166,48 @@ cases("config links", {
   },
 });
 
+// ---- a failed write puts everything back
+
+const failing = (h, args, rel) => h.run([...args, "--fail-write", h.p(rel)], { rc: 1 });
+const memoryOff = (platform) => ["memory", "off", "--platform", platform];
+/** A step that fails at its last file: [prepare, arguments, the file whose write fails]. */
+const FAILURES = {
+  "memory off, Claude: the first dir's file is written, the second fails": [(h) => {
+    for (const d of ["a", "b"]) h.write(`${d}/settings.json`, `{"model":"${d}"}`);
+    h.write(`${STATE}/config-links.json`, { primary: h.p("a"), mirrors: [h.p("b")], hardlinks: [], junctions: [] });
+    return [...memoryOff("claude"), "--config-dir", h.p("a")];
+  }, "b/settings.json"],
+  "memory off, Codex: the second home fails": [(h) => {
+    h.write(".codex/config.toml", "# mine\r\nmodel = 'x'\r\n");
+    h.write(".codex-two/config.toml", "[features]\nmemories = true # why\n");
+    return memoryOff("codex");
+  }, ".codex-two/config.toml"],
+  "memory off, Antigravity: the new dirs go again": [(h) => [...memoryOff("antigravity"), "--project", h.mkdir("proj")], `proj/.agents/rules/${NAME}-memory.md`],
+  "language: the options stay": [(h) => { h.write(`${STATE}/options.json`, { reply_language: "en", mine: 1 }); return ["language", "zh-TW"]; }, `${STATE}/options.json`],
+  "antigravity yes: the tool paths and the answer stay": [(h) => { h.write(`${STATE}/tools.json`, { uv: "kept", agy: h.write("fake-agy.exe", "") }); return ["antigravity", "yes"]; }, `${STATE}/tools.json`],
+  "links apply: the empty dir it removed is back": [(h) => { const [primary] = linksHome(h); h.mkdir(".claude-mirror/agents"); return ["links", "apply", "--primary", primary]; }, `${STATE}/config-links.json`],
+};
+cases("a failed write", {
+  ...Object.fromEntries(Object.entries(FAILURES).map(([name, [make, file]]) => [name, async (h) => {
+    h.mkdir(STATE);  // holds the backup, which stays
+    const args = make(h), before = h.tree();
+    assert.match(await failing(h, args, file), /put back as it was: .*--fail-write/);
+    assert.deepEqual(h.tree(), before);
+    await h.run(args);  // the same step succeeds without the failure
+    assert.notDeepEqual(h.tree(), before);
+  }])),
+  "memory remove and delete: every file stays": async (h) => {
+    for (const d of [".codex", ".codex-two"]) h.write(`${d}/config.toml`, "model = 'x'\n");
+    await h.run(memoryOff("codex"));
+    const off = h.tree();
+    await failing(h, ["memory", "remove"], ".codex-two/config.toml");
+    assert.deepEqual(h.tree(), off);
+    const root = h.mkdir("proj"), store = `.claude/projects/${root.replace(/[^A-Za-z0-9]/g, "-")}/memory`, files = ["a.md", "b.md"].map((n) => h.write(`${store}/${n}`, n)), before = h.tree();
+    await failing(h, ["memory", "delete", "--project", root, "--files", files.join(",")], `${store}/b.md`);
+    assert.deepEqual(h.tree(), before);
+  },
+});
+
 // ---- project memory
 
 const OFF_ONLY = '{\n  "autoMemoryEnabled": false\n}\n';
@@ -257,6 +299,28 @@ cases("memory", {
     assert.deepEqual((await h.run(["memory", "remove"])).reverted, [normal(file)]);
     assert.equal(h.bytes(file), before);
   }])),
+  // a second [features] or a second key would make the file invalid for Codex
+  "Codex off: keys in a form that line edits cannot change are a conflict, the file stays": async (h) => {
+    const odd = ["features.memories = true\n", "features = { memories = true }\n", '["features"]\nmemories = true\n', '[features]\n"memories" = true\n'];
+    const files = odd.map((text, k) => h.write(`.codex-${k}/config.toml`, text)), plain = h.write(".codex-plain/config.toml", "[features.other]\nmemories = 1\n");
+    const out = await h.run(["memory", "off", "--platform", "codex"], { rc: 1 });
+    assert.deepEqual([out.conflicts.map((c) => c.path), out.written], [files, [plain]]);
+    assert.deepEqual(files.map((f) => h.bytes(f)), odd);
+  },
+  "Codex off: bytes that are no UTF-8 are refused": async (h) => {
+    const bytes = Buffer.from([0x23, 0xff, 0x0a]);
+    h.mkdir(".codex");
+    fs.writeFileSync(h.p(".codex/config.toml"), bytes);
+    assert.match(await h.run(["memory", "off", "--platform", "codex"], { rc: 1 }), /config\.toml.*nothing written/);
+    assert.deepEqual(fs.readFileSync(h.p(".codex/config.toml")), bytes);
+  },
+  "remove: a file edited after off stays and is listed": async (h) => {
+    const file = h.write("cfg/settings.json", '{"model":"x"}');
+    await claudeOff(h, "cfg");
+    h.write("cfg/settings.json", '{"model":"y","autoMemoryEnabled":false}');
+    assert.deepEqual(await h.run(["memory", "remove"]), { reverted: [], kept: [normal(file)] });
+    assert.equal(h.bytes("cfg/settings.json"), '{"model":"y","autoMemoryEnabled":false}');
+  },
   "Antigravity off: the workspace rule; remove deletes it": async (h) => {
     const root = h.mkdir("proj"), rule = h.p("proj/.agents/rules", `${NAME}-memory.md`);
     assert.deepEqual((await h.run(["memory", "off", "--platform", "antigravity", "--project", root])).written, [rule]);

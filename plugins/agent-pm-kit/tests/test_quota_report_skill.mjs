@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // /agent-pm-kit:quota-report: the command in its SKILL.md, substituted as Claude Code does, prints only the written report path, in the configured language, and starts no browser.
-// The language reaches the tool through <state>/options.json, written by setup (setup.py language): skill text holds no ${user_config.*} (literal when unset -> Bash bad substitution, S12b F1).
+// The language reaches the tool through <state>/options.json, written by setup (setup.mjs language): skill text holds no ${user_config.*} (literal when unset -> Bash bad substitution, S12b F1).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

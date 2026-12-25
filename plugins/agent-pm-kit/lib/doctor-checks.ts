@@ -51,13 +51,13 @@ const prereqFix: Fix = {
 const validateFix: Fix = { kind: "report", action: "/plugin -> agent-pm-kit -> update, then restart Claude Code", owner: "agent-pm-kit" };
 const hookFix: Fix = { kind: "report", action: "File the rows with the doctor report.", owner: "agent-pm-kit" };
 const migrationsStaticFix: Fix = { kind: "offer", action: "On the user's yes, run the one command `node <plugin root>/tools/migrate.mjs check --project <cwd>` prints; it converts the old layout.", owner: "agent-pm-kit" };
-const rulesClaudeStaticFix: Fix = { kind: "offer", action: 'Run setup.py backup --config-dir "<cfg>", then setup.py apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
-const rulesCodexStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform codex, then setup.py apply --platform codex --choice import.", owner: "agent-pm-kit" };
+const rulesClaudeStaticFix: Fix = { kind: "offer", action: 'Run setup.mjs backup --config-dir "<cfg>", then setup.mjs apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
+const rulesCodexStaticFix: Fix = { kind: "offer", action: "Run setup.mjs backup --platform codex, then setup.mjs apply --platform codex --choice import.", owner: "agent-pm-kit" };
 const CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
 const trustFix: Fix = { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" };
-const hooksCodexStaticFix: Fix = { kind: "offer", action: `Run setup.py backup --platform codex, then setup.py hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
-const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
-const hooksAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py hooks --platform antigravity.", owner: "agent-pm-kit" };
+const hooksCodexStaticFix: Fix = { kind: "offer", action: `Run setup.mjs backup --platform codex, then setup.mjs hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
+const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.mjs backup --platform antigravity, then setup.mjs apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
+const hooksAgyStaticFix: Fix = { kind: "offer", action: "Run setup.mjs hooks --platform antigravity.", owner: "agent-pm-kit" };
 const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
 const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.mjs install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.mjs sync.", owner: "user" };
@@ -87,6 +87,8 @@ function uvCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []):
   const script = ctx?.root ? path.join(ctx.root, relScript) : relScript;
   return ["uv", "run", "--no-project", "--quiet", q(script), ...args].join(" ");
 }
+
+const setupArgv = (root: string, args: readonly string[]): string[] => [process.execPath, path.join(root, "tools", "setup.mjs"), ...args];
 
 function nodeCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []): string {
   const script = ctx?.root ? path.join(ctx.root, relScript) : relScript;
@@ -398,7 +400,7 @@ export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, 
       status: "warn",
       reason: `your own file ${shadowed[0]} holds a plugin rule name: that plugin rule is not installed`,
       detail: { shadowed: shadowed.slice(0, 10) },
-      fix: { kind: "report", action: `Rename your file(s), or keep them (setup.py apply --keep), then run /agent-pm-kit:setup: ${shadowed.slice(0, 5).join(", ")}`, owner: "user" },
+      fix: { kind: "report", action: `Rename your file(s), or keep them (setup.mjs apply --keep), then run /agent-pm-kit:setup: ${shadowed.slice(0, 5).join(", ")}`, owner: "user" },
     };
   }
   if (setupRecord.choice === "skip") return { status: "pass", reason: "declined in setup", detail: "declined in setup" };
@@ -407,7 +409,7 @@ export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, 
   const cfg = ctx?.cfg ?? "";
   if (missingCore.length) {
     const rules = [...new Set(missingCore.map((row) => String(row.rule ?? "unknown")))];
-    const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--config-dir", q(cfg)])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--choice", "import", "--config-dir", q(cfg)])}`;
+    const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--config-dir", q(cfg)])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--choice", "import", "--config-dir", q(cfg)])}`;
     return { status: "warn", reason: "rules link lost", detail: { missing: rules.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   if (foreign.length) {
@@ -425,7 +427,7 @@ export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, 
 
 const runRulesClaude = needsUv(async (ctx) => {
   const setupRecord = readJsonFile(path.join(ctx.state, "setup.json"));
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--config-dir", ctx.cfg]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(setupArgv(ctx.root, ["compare", "--config-dir", ctx.cfg]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesClaude(result, setupRecord, ctx);
 });
 
@@ -463,18 +465,18 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
     if (changed.length) parts.push("AGENTS.override.md inputs changed since it was generated");
     if (absent.length) parts.push("AGENTS.override.md absent");
     if (olderSame.length) parts.push(`older pm-kit section(s) in AGENTS.md: ${olderSame.slice(0, 3).map((row) => row.section).join(", ")}`);
-    const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "codex"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "codex", "--choice", "import"])}`;
+    const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "codex"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "codex", "--choice", "import"])}`;
     return { status: "warn", reason: parts.join("; "), detail: { changed, absent, olderSame: olderSame.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   return { status: "pass", reason: "Codex rules up to date", detail: { homes: homes.length } };
 }
 
 const runRulesCodex = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--platform", "codex"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(setupArgv(ctx.root, ["compare", "--platform", "codex"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesCodex(result, ctx);
 });
 
-// Codex hook key labels (codex-rs hooks/src/lib.rs hook_event_key_label) for the events setup.py CODEX_HOOK_EVENTS installs.
+// Codex hook key labels (codex-rs hooks/src/lib.rs hook_event_key_label) for the events setup installs.
 const CODEX_EVENT_SNAKE: Record<string, string> = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PreCompact: "pre_compact", Stop: "stop" };
 
 /** config.toml text -> [hooks.state] key -> trusted_hash (non-empty). Both TOML shapes: `[hooks.state."<key>"]` tables and `"<key>" = { trusted_hash = "..." }` under [hooks.state]. */
@@ -605,7 +607,7 @@ export function classifyRulesAntigravity(out: RunOutput, ctx?: FixCtx): Outcome 
     const parts: string[] = [];
     if (absentFiles.length) parts.push(`absent rule(s): ${absentFiles.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
     if (ownAbsent.length) parts.push(`own rule(s) without import file: ${ownAbsent.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
-    const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "antigravity"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
+    const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "antigravity"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
     return {
       status: "warn",
       reason: parts.join("; "),
@@ -617,7 +619,7 @@ export function classifyRulesAntigravity(out: RunOutput, ctx?: FixCtx): Outcome 
 }
 
 const runRulesAntigravity = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--platform", "antigravity"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(setupArgv(ctx.root, ["compare", "--platform", "antigravity"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesAntigravity(result, ctx);
 });
 
@@ -712,7 +714,7 @@ const runConfigLinks = needsUv(async (ctx) => {
     const share = [...hardlinks, ...junctions];
     if (share.length) args.push("--share", share.join(","));
   }
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), args), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded(setupArgv(ctx.root, args), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyConfigLinks(result, hasManifest, ctx);
 });
 
@@ -824,10 +826,10 @@ export type ReplyLanguageSaved = "tag" | "empty" | "absent" | "malformed";
 /** Row for <state>/options.json reply_language, the kit's one source (setup writes it). */
 export function classifyReplyLanguage(saved: ReplyLanguageSaved, tag = ""): Outcome {
   if (saved === "absent") {
-    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: "Run the setup skill's reply language step (setup.py language <tag>, or \"\" for none).", owner: "user" } };
+    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: "Run the setup skill's reply language step (setup.mjs language <tag>, or \"\" for none).", owner: "user" } };
   }
   if (saved === "malformed") {
-    return { status: "warn", reason: "reply_language in options.json is not a BCP-47 tag: ignored", detail: {}, fix: { kind: "report", action: "Rerun setup.py language <tag> with a BCP-47 tag (en, zh-TW).", owner: "user" } };
+    return { status: "warn", reason: "reply_language in options.json is not a BCP-47 tag: ignored", detail: {}, fix: { kind: "report", action: "Rerun setup.mjs language <tag> with a BCP-47 tag (en, zh-TW).", owner: "user" } };
   }
   if (saved === "empty") return { status: "pass", reason: "reply language empty: no language hook", detail: {} };
   return { status: "pass", reason: `reply language ${tag}`, detail: {} };

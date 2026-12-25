@@ -20,7 +20,7 @@ Reads: <state>/options.json (--lang default), <state>/icons/*.svg, <state>/usage
   --ledger (default: the current dir's project docs/.agent/.ledger.jsonl) for the dispatch section: per ledger dispatch row the PM lookup, brief, worker turn 1, worker start-up and worker total (dispatch_cost), medians and a per-day trend
 Writes: the report file, --out (default <state>/reports/quota-<date>.html, overwritten on each run), and the cache (<state>/cache/quota-report/cache.bin; --no-cache rebuilds it)
 --fetch-icons: downloads the marks from Simple Icons (SIMPLE_ICONS, pinned version) into <state>/icons/, prints each saved or missing mark, writes no report; the only network access, and only with this flag.
-Page language: --lang (strings/<lang>.py), default <state>/options.json reply_language (written by setup: setup.py language), else English; a non-English code without its own table falls back to English and the page names it. Prints the written path.
+Page language: --lang (strings/<lang>.py), default <state>/options.json reply_language (written by setup: setup.mjs language), else English; a non-English code without its own table falls back to English and the page names it. Prints the written path.
 Default: mutating
 """
 import argparse, base64, bisect, collections, html, json, math, os, re, statistics, sys, urllib.request, webbrowser

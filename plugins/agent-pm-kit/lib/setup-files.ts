@@ -93,7 +93,7 @@ export function writeIfChanged(p: string, data: Buffer | string): boolean {
 }
 
 /** Runs every named action even when one fails, then throws with all failures. */
-function each<T>(actions: readonly (readonly [string, () => T])[]): Record<string, T> {
+export function each<T>(actions: readonly (readonly [string, () => T])[]): Record<string, T> {
   const done: Record<string, T> = {}, errors: string[] = [];
   for (const [p, act] of actions) try { done[p] = act(); } catch (e) { errors.push(`${p}: ${message(e)}`); }
   if (errors.length) throw new Error(errors.join("; "));
@@ -133,7 +133,7 @@ export function writeSet(plan: Plan): string[] {
 // ---- backup / restore
 
 /** Fresh <state>/backup/<local time>/; -n when two runs share a second. */
-function backupDir(): string {
+export function backupDir(): string {
   const t = new Date(), two = (n: number): string => String(n).padStart(2, "0");
   const stamp = path.join(stateRoot(), "backup", `${t.getFullYear()}${two(t.getMonth() + 1)}${two(t.getDate())}-${two(t.getHours())}${two(t.getMinutes())}${two(t.getSeconds())}`);
   let dir = stamp;
@@ -141,8 +141,16 @@ function backupDir(): string {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
-const copy = (src: string, dst: string): void => { fs.copyFileSync(src, dst); const s = fs.statSync(src); fs.utimesSync(dst, s.atime, s.mtime); };
-const saveManifest = (dir: string, m: Json): string => { fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(m, null, 1)); return dir; };
+export const copy = (src: string, dst: string): void => { fs.copyFileSync(src, dst); const s = fs.statSync(src); fs.utimesSync(dst, s.atime, s.mtime); };
+/** p = the backup's bytes and times. A hard link is replaced, not written through. */
+export function putBack(from: string, p: string): void {
+  if (same(readBytes(p), fs.readFileSync(from))) return;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const tmp = `${p}.${process.pid}.tmp`;
+  copy(from, tmp);
+  renameRetry(tmp, p);
+}
+export const saveManifest = (dir: string, m: Json): string => { fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(m, null, 1)); return dir; };
 
 /** Copies the named files of a Claude config dir. -> the backup dir. */
 export function backupConfig(cfg: string, names: readonly string[]): string {
@@ -161,10 +169,9 @@ export function backupFiles(files: readonly string[]): string {
     return { ...row, saved };
   }) });
 }
-/** Puts a backup's files back byte-identical and removes those that did not exist; every file is tried. A hard link is replaced, not written through. */
-export function restore(dir: string): Record<string, string> {
-  const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Json;
-  if (m.kind === "links") throw new Refusal(`${dir} is a config-links backup: restore it with setup.py`);
+export const readManifest = (dir: string): Json => JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+/** Puts a files backup back byte-identical and removes those that did not exist; every file is tried. */
+export function restore(dir: string, m: Json): Record<string, string> {
   const rows: { name: string; to: string; from: string; existed: boolean }[] = m.kind === "files"
     ? m.files.map((f: Json) => ({ name: f.path, to: f.path, from: path.join(dir, f.saved ?? ""), existed: f.existed }))
     : Object.entries<boolean>(m.files).map(([n, existed]) => ({ name: n, to: path.join(m.config_dir, n), from: path.join(dir, n), existed }));
@@ -174,29 +181,30 @@ export function restore(dir: string): Record<string, string> {
       fs.unlinkSync(to);
       return "removed";
     }
-    if (!same(readBytes(to), fs.readFileSync(from))) {
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      const tmp = `${to}.${process.pid}.tmp`;
-      copy(from, tmp);
-      renameRetry(tmp, to);
-    }
+    putBack(from, to);
     return "restored";
   }] as const));
 }
 
-// ---- <state>/setup.json
+// ---- JSON files of <state>
 
 const recordFile = (): string => path.join(stateRoot(), "setup.json");
 export const record = (): Json => readJson(recordFile());
-/** Caller holds the record's lock; anything else goes through updateRecord. */
-export const writeRecord = (rec: Json): void => { writeIfChanged(recordFile(), `${JSON.stringify(rec, null, 1)}\n`); };
-/** body under the record's lock, which is not re-entrant: body never calls updateRecord. */
-export function withRecordLock<T>(body: () => T): T {
-  fs.mkdirSync(stateRoot(), { recursive: true });
-  return locked(`${recordFile()}.lock`, body);
+const save = (file: string, doc: Json): void => { writeSet([[file, `${JSON.stringify(doc, null, 1)}\n`]]); };
+function withLock<T>(file: string, body: () => T): T {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return locked(`${file}.lock`, body);
 }
-/** setup.json = change(the record as it is now): the one read-modify-write. */
-export const updateRecord = (change: (rec: Json) => Json): void => withRecordLock(() => writeRecord(change(record())));
+/** <state>/<name> = change(its object as it is now), under its lock: the one read-modify-write. */
+export function updateState(name: string, change: (now: Json) => Json): void {
+  const file = path.join(stateRoot(), name);
+  withLock(file, () => save(file, change(readJson(file))));
+}
+/** Caller holds the record's lock; anything else goes through updateRecord. */
+export const writeRecord = (rec: Json): void => save(recordFile(), rec);
+/** body under the record's lock, which is not re-entrant: body never calls updateRecord. */
+export const withRecordLock = <T>(body: () => T): T => withLock(recordFile(), body);
+export const updateRecord = (change: (rec: Json) => Json): void => updateState("setup.json", change);
 
 // ---- markdown sections
 

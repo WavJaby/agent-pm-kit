@@ -44,6 +44,7 @@ export function pluginTools(root: string) {
     quotaStatusMjs: at("skills", "delegation-orchestrator", "scripts", "quota_status.mjs"),
     configMjs: at("tools", "config.mjs"),
     personalMjs: at("tools", "personal.mjs"),
+    setupMjs: at("tools", "setup.mjs"),
     worktreeSetMjs: at("tools", "worktree_set.mjs"),
     projectRulesMjs: at("tools", "project_rules.mjs"),
   };

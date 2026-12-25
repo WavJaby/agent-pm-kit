@@ -28,7 +28,7 @@ const manifestFile = () => join(stateRoot(), "config-links.json");
 const stateFile = () => join(stateRoot(), "config-links.state");
 const sha = (p: string): string => createHash("sha256").update(readFileSync(p)).digest("hex");
 // dev + ino, not the path: a junction and its target are the same directory with two names
-const sameFile = (a: string, b: string): boolean => {
+export const sameFile = (a: string, b: string): boolean => {
   const x = statSync(a, { bigint: true }), y = statSync(b, { bigint: true });
   return x.dev === y.dev && x.ino === y.ino;
 };
@@ -125,23 +125,28 @@ function hook(mode: "session-start" | "stop", ev: HookEvent): void {
   else if (block) blockStop(ev, sticky("config-links", PM, msg));
 }
 
-/** Manual repair, no stdin: every link check() can make safe; the rest printed, exit 1. */
-function relink() {
+/** Makes every link check() can make safe; the rest is `not_fixed`. */
+export function relink(): { fixed: string[]; not_fixed: string[] } {
   const m = loadManifest();
-  if (!m) { process.stderr.write(`no manifest at ${manifestFile()}\n`); process.exitCode = 1; return; }
+  if (!m) throw new Error(`no manifest at ${manifestFile()}`);
   const state = loadState();
   const { problems, repaired } = check(m, state, { create: true });
   saveState(state);
-  for (const r of repaired) process.stdout.write(`fixed: ${r}\n`);
-  for (const p of problems) process.stderr.write(`not fixed: ${p}\n`);
-  process.exitCode = problems.length ? 1 : 0;
+  return { fixed: repaired, not_fixed: problems };
+}
+/** Manual repair, no stdin; exit 1 while anything is left. */
+function relinkCommand(): void {
+  const { fixed, not_fixed } = relink();
+  for (const r of fixed) process.stdout.write(`fixed: ${r}\n`);
+  for (const p of not_fixed) process.stderr.write(`not fixed: ${p}\n`);
+  process.exitCode = not_fixed.length ? 1 : 0;
 }
 
 /** Entry body (hooks/config-links.mjs): argv[2] = session-start | stop | relink. */
 export function main(platform: PlatformName): void {
   const mode = process.argv[2];
   try {
-    if (mode === "relink") relink();
+    if (mode === "relink") relinkCommand();
     else if (mode === "session-start" || mode === "stop") hook(mode, readHookEvent(platform));
     else throw new Error(`unknown mode ${mode}`);
   } catch (e: any) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// reply_language: the kit's one source, <state>/options.json. Setup writes it (tools/setup.py language); every platform's hooks read it.
+// reply_language: the kit's one source, <state>/options.json. Setup writes it (tools/setup.mjs language); every platform's hooks read it.
 import fs from "node:fs";
 import path from "node:path";
 import { stateRoot } from "./paths.ts";

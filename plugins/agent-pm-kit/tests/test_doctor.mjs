@@ -28,7 +28,6 @@ import {
   validateRegistry,
 } from "../lib/doctor-checks.ts";
 import { runChecks } from "../lib/doctor.ts";
-import { toolArgv } from "../lib/run-tool.mjs";
 import { PLUGIN, PLUGIN_VERSION, withHome } from "./harness.mjs";
 import { stateRoot } from "../lib/paths.ts";
 import { nameRe } from "../lib/redact.ts";
@@ -380,8 +379,8 @@ test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, unparse
   assert.equal(lost.status, "warn");
   assert.equal(lost.reason, "rules link lost");
   assert.equal(lost.fix.kind, "offer");
-  assert.ok(lost.fix.action.startsWith("uv run --no-project --quiet \""));
-  assert.match(lost.fix.action, /setup\.py" backup --config-dir "\/fake\/cfg"/);
+  assert.ok(lost.fix.action.startsWith("node \""));
+  assert.match(lost.fix.action, /setup\.mjs" backup --config-dir "\/fake\/cfg"/);
 
   const foreign = classifyRulesClaude({
     status: 0,
@@ -437,7 +436,7 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, unparseable", (
   }, FAKE_CTX);
   assert.equal(changed.status, "warn");
   assert.match(changed.reason, /AGENTS\.override\.md inputs changed/);
-  assert.ok(changed.fix.action.startsWith("uv run --no-project --quiet \""));
+  assert.ok(changed.fix.action.startsWith("node \""));
 
   const missingOvr = classifyRulesCodex({
     status: 0,
@@ -503,7 +502,7 @@ test("classifyCodexHooks: own groups present and trusted by positional key; miss
   const none = classifyCodexHooks(null, [{ home, hooks: null, toml: "" }]);
   assert.equal(none.status, "warn");
   assert.equal(none.reason, "Codex hooks not installed");
-  assert.match(none.fix.action, /setup\.py hooks --platform codex/);
+  assert.match(none.fix.action, /setup\.mjs hooks --platform codex/);
 });
 
 test("codexHookHash: matcher-less Stop/UserPromptSubmit, matcher kept on PreToolUse, Stop ignores a matcher; non-command -> null", () => {
@@ -571,7 +570,7 @@ test("classifyAntigravityHooks: not tested, pass beside foreign keys, missing fa
   const none = classifyAntigravityHooks(null, [{ home: globalHome, hooks: null }]);
   assert.equal(none.status, "warn");
   assert.equal(none.reason, "Antigravity hooks not installed");
-  assert.match(none.fix.action, /setup\.py hooks --platform antigravity/);
+  assert.match(none.fix.action, /setup\.mjs hooks --platform antigravity/);
   const partial = classifyAntigravityHooks({ [globalHome]: def }, [
     { home: globalHome, hooks: { "agent-pm-kit": def } },
     { home: t3Home, hooks: null },
@@ -619,7 +618,7 @@ test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), w
   }, FAKE_CTX);
   assert.equal(warnFile.status, "warn");
   assert.match(warnFile.reason, /git/);
-  assert.ok(warnFile.fix.action.startsWith("uv run --no-project --quiet \""));
+  assert.ok(warnFile.fix.action.startsWith("node \""));
 
   const conflict = classifyRulesAntigravity({
     status: 0,
@@ -1007,12 +1006,12 @@ test("other-plugins: four conflict cases, unparseable settings, and 100 skill di
   });
 });
 
-test("setup.py: retired modes report, check, and file-report exit 2", () => {
-  const setupScript = path.join(PLUGIN, "tools", "setup.py");
+test("setup.mjs: retired modes report, check, and file-report exit 2", () => {
+  const setupScript = path.join(PLUGIN, "tools", "setup.mjs");
   for (const mode of ["report", "check", "file-report"]) {
-    const argv = toolArgv(setupScript, [mode]);
+    const argv = [process.execPath, setupScript, mode];
     const r = spawnSync(argv[0], argv.slice(1), { encoding: "utf8", timeout: 30_000 });
-    assert.equal(r.status, 2, `setup.py ${mode} exited ${r.status}, expected 2: ${r.stderr}`);
+    assert.equal(r.status, 2, `setup.mjs ${mode} exited ${r.status}, expected 2: ${r.stderr}`);
   }
 });
 
