@@ -7,13 +7,13 @@ import { parseBrief } from "./brief.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, nodeRun, pluginTools, projectRoot, projectStateRoot, stateNotePath, stateRoot } from "./paths.ts";
 import { latestAgentDispatches } from "./platform/claude-transcript.ts";
-import { readHookEvent } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { callEvent } from "./platform/index.ts";
+import type { HookCall, HookEvent } from "./platform/types.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { NOTE_MAX } from "./rules.ts";
 import type { intake } from "./project-docs/around.ts"; // type only: the worker thread loads it
 import { runInWorker, type WorkerResult } from "./run-tool-core.ts";
-import { WORKER, addContext, isBrief, role, sticky, stripSenderHeader } from "./sticky.ts";
+import { WORKER, contextOutput, isBrief, role, sticky, stripSenderHeader } from "./sticky.ts";
 
 // Internal bound inside hooks.json's 45 s entry timeout so a hung graph read logs and emits a warning before the harness kills the hook.
 export const INTERNAL_TIMEOUT_MS = 40_000;
@@ -184,61 +184,59 @@ function claimMarker(name: string, content = ""): boolean {
   }
 }
 
-async function deliver(root: string, ev: HookEvent, cwd: string | null | undefined, briefText: string): Promise<void> {
+async function deliver(root: string, ev: HookEvent, cwd: string | null | undefined, briefText: string): Promise<string> {
   const brief = parseBrief(briefText);
   ensureTmpExclude(cwd);
   if (brief.task) seedStateNote(cwd, brief.task);
-  if (!brief.nodes.length) return;
+  if (!brief.nodes.length) return "";
   const body = await intakeBlock({ root, cwd, nodes: brief.nodes, task: brief.task, maxChars: INTAKE_BODY_MAX });
-  if (body) addContext(ev, sticky("intake", WORKER, body));
+  return body ? contextOutput(ev, sticky("intake", WORKER, body)) : "";
 }
 
-async function handleSubagentStart(root: string, ev: HookEvent): Promise<void> {
-  if (ev.platform !== "claude") return;
+async function handleSubagentStart(root: string, ev: HookEvent): Promise<string> {
+  if (ev.platform !== "claude") return "";
   const agentType = ev.subagent?.type;
-  if (!agentType || !agentType.startsWith(AGENT_PREFIX)) return;
+  if (!agentType || !agentType.startsWith(AGENT_PREFIX)) return "";
   const batch = latestAgentDispatches(ev.transcript?.ref, agentType);
   const unclaimed = batch.filter((c) => safeToken(c.id) && !fs.existsSync(path.join(cacheDir(), `tool-${c.id}`)));
   if (unclaimed.length === 1) {
     const pick = unclaimed[0]!;
     if (claimMarker(`tool-${pick.id}`, ev.subagent?.id ?? "")) {
-      await deliver(root, ev, ev.cwd, stripSenderHeader(pick.prompt));
-      return;
+      return await deliver(root, ev, ev.cwd, stripSenderHeader(pick.prompt));
     }
   }
   ensureTmpExclude(ev.cwd);
   const manual = graphAroundCmd(root, "<ids...>");
-  addContext(ev, sticky("intake", WORKER, `Intake not injected, run it yourself: ${manual}`));
+  return contextOutput(ev, sticky("intake", WORKER, `Intake not injected, run it yourself: ${manual}`));
 }
 
-export async function main(platform: PlatformName): Promise<void> {
+export async function main(call: HookCall): Promise<string> {
   const root = PLUGIN_ROOT;
   try {
-    const ev = readHookEvent(platform);
+    const ev = callEvent(call);
     if (ev.event === "SubagentStart") {
-      await handleSubagentStart(root, ev);
-      return;
+      return await handleSubagentStart(root, ev);
     }
     if (ev.event === "SessionStart") {
-      if (ev.platform === "claude") return;
-      if (role(ev) !== WORKER) return;
+      if (ev.platform === "claude") return "";
+      if (role(ev) !== WORKER) return "";
       const text = stripSenderHeader(ev.prompt?.text ?? "");
       const brief = parseBrief(text);
-      if (!isBrief(text) && !brief.task && !brief.nodes.length) return;
-      await deliver(root, ev, ev.cwd, text);
-      return;
+      if (!isBrief(text) && !brief.task && !brief.nodes.length) return "";
+      return await deliver(root, ev, ev.cwd, text);
     }
     if (ev.event === "UserPromptSubmit") {
-      if (ev.platform !== "claude") return;
-      if (role(ev) !== WORKER) return;
-      if (ev.transcript?.firstPrompt() !== undefined) return;
+      if (ev.platform !== "claude") return "";
+      if (role(ev) !== WORKER) return "";
+      if (ev.transcript?.firstPrompt() !== undefined) return "";
       const text = stripSenderHeader(ev.prompt?.text ?? "");
       const brief = parseBrief(text);
-      if (!isBrief(text) && !brief.task && !brief.nodes.length) return;
-      if (safeToken(ev.sessionId) && !claimMarker(`session-${ev.sessionId}`)) return;
-      await deliver(root, ev, ev.cwd, text);
+      if (!isBrief(text) && !brief.task && !brief.nodes.length) return "";
+      if (safeToken(ev.sessionId) && !claimMarker(`session-${ev.sessionId}`)) return "";
+      return await deliver(root, ev, ev.cwd, text);
     }
   } catch (e) {
     hookError("intake", e);
   }
+  return "";
 }

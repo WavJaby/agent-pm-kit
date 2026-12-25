@@ -5,7 +5,9 @@ import { home } from "../paths.ts";
 import { claudeTranscript } from "./claude-transcript.ts";
 import { shellFiles, usableCwd } from "./shell-reads.ts";
 import toolNames from "./tools.json" with { type: "json" };
-import { PLATFORM_SESSION_ENV, type HookEvent, type HookEventName, type HookOutput, type ToolKind, type Transcript } from "./types.ts";
+import { HOOK_EVENT_NAMES, PLATFORM_SESSION_ENV, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
+
+export { merge } from "./merge-json.ts";
 
 export const sessionEnv = PLATFORM_SESSION_ENV.claude;
 export const sandboxed = false;
@@ -89,6 +91,14 @@ export function render(output: HookOutput): string {
     case "notice": return JSON.stringify({ systemMessage: output.message });
   }
 }
+
+/** Claude Code's event names are the core ones; an unknown name returns null. */
+export function eventOf(platformEvent: string, payload: Record<string, unknown>): readonly MappedHookEvent[] | null {
+  return HOOK_EVENT_NAMES.includes(platformEvent as HookEventName) ? [{ event: platformEvent as HookEventName, payload }] : null;
+}
+
+/** Claude Code moves a context text past 10,000 characters to a file and shows its first 2,000 (code.claude.com/docs/en/hooks); it measures each process's text on its own. */
+export const capsJoinedText = true;
 
 // Entrypoint Claude Code gives a print-mode run; it keeps an inherited value, so a `claude -p` started inside a T3 session reports t3-code and counts as that session.
 // Not sdk-ts: T3 runs sessions through the Agent SDK.

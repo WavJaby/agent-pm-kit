@@ -12,12 +12,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PM, addContext, block as blockStop, role, sticky } from "./sticky.ts";
-import { readHookEvent } from "./platform/index.ts";
+import { PM, contextOutput, blockOutput, role, sticky } from "./sticky.ts";
+import { callEvent } from "./platform/index.ts";
 import { hookError } from "./hook-errors.ts";
 import { renameRetry, writeFileAtomic } from "./lockfile.ts";
 import { stateRoot } from "./paths.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import type { HookCall, HookEvent } from "./platform/types.ts";
 
 type Manifest = { primary: string; mirrors: string[]; hardlinks: string[]; junctions: string[] };
 type State = { good: Record<string, string>; reported: string; repaired: string[] };
@@ -108,9 +108,9 @@ function saveState(state: State): void {
 }
 
 /** Hook entry: check + repair in every session; a PM session gets the report (SessionStart context, or a Stop block once per breakage). */
-function hook(mode: "session-start" | "stop", ev: HookEvent): void {
+function hook(mode: "session-start" | "stop", ev: HookEvent): string {
   const m = loadManifest();
-  if (!m) return;
+  if (!m) return "";
   const state = loadState();
   const { problems, repaired } = check(m, state);
   if (repaired.length) state.repaired = [...state.repaired, ...repaired.map((r) => `${new Date().toISOString()} ${r}`)].slice(-20);
@@ -119,10 +119,10 @@ function hook(mode: "session-start" | "stop", ev: HookEvent): void {
   const block = isPM && mode === "stop" && problems.length > 0 && !ev.stopActive && sig !== state.reported;
   state.reported = problems.length ? (block ? sig : state.reported) : "";
   saveState(state);
-  if (!problems.length || !isPM) return;
+  if (!problems.length || !isPM) return "";
   const msg = `Config-dir link check (hooks/config-links.mjs) found ${problems.length} problem(s) between the Claude config dirs that it left unrepaired; each line says why. Tell the Manager what broke and the exact steps to reconnect it (keep the newer contents; \`${FIX()}\` makes missing links and junctions):\n- ` + problems.join("\n- ");
-  if (mode === "session-start") addContext({ platform: ev.platform, event: "SessionStart" }, sticky("config-links", PM, msg));
-  else if (block) blockStop(ev, sticky("config-links", PM, msg));
+  if (mode === "session-start") return contextOutput({ platform: ev.platform, event: "SessionStart" }, sticky("config-links", PM, msg));
+  return block ? blockOutput(ev, sticky("config-links", PM, msg)) : "";
 }
 
 /** Makes every link check() can make safe; the rest is `not_fixed`. */
@@ -134,25 +134,27 @@ export function relink(): { fixed: string[]; not_fixed: string[] } {
   saveState(state);
   return { fixed: repaired, not_fixed: problems };
 }
-/** Manual repair, no stdin; exit 1 while anything is left. */
-function relinkCommand(): void {
-  const { fixed, not_fixed } = relink();
-  for (const r of fixed) process.stdout.write(`fixed: ${r}\n`);
-  for (const p of not_fixed) process.stderr.write(`not fixed: ${p}\n`);
-  process.exitCode = not_fixed.length ? 1 : 0;
+/** Manual repair, no stdin; exit 1 while anything is left. The user reads the error here. */
+export function relinkCommand(): void {
+  try {
+    const { fixed, not_fixed } = relink();
+    for (const r of fixed) process.stdout.write(`fixed: ${r}\n`);
+    for (const p of not_fixed) process.stderr.write(`not fixed: ${p}\n`);
+    process.exitCode = not_fixed.length ? 1 : 0;
+  } catch (e: any) {
+    process.stderr.write(`config-links: ${e?.message ?? e}\n`);
+    process.exitCode = 1;
+  }
 }
 
-/** Entry body (hooks/config-links.mjs): argv[2] = session-start | stop | relink. */
-export function main(platform: PlatformName): void {
-  const mode = process.argv[2];
+/** Hook handler: args[0] = session-start | stop. */
+export function main(call: HookCall): string {
+  const mode = call.args[0];
   try {
-    if (mode === "relink") relinkCommand();
-    else if (mode === "session-start" || mode === "stop") hook(mode, readHookEvent(platform));
-    else throw new Error(`unknown mode ${mode}`);
-  } catch (e: any) {
-    if (mode === "relink") { // manual run: the user reads the error here
-      process.stderr.write(`config-links: ${e?.message ?? e}\n`);
-      process.exitCode = 1;
-    } else hookError("config-links", e);
+    if (mode === "session-start" || mode === "stop") return hook(mode, callEvent(call));
+    throw new Error(`unknown mode ${mode}`);
+  } catch (e) {
+    hookError("config-links", e);
+    return "";
   }
 }

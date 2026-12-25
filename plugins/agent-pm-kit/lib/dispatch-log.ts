@@ -46,9 +46,9 @@ import { budgetId, callerProject, dispatchBudget, recordConsult, recordDispatch,
 import { runInWorker } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { promptCompletions, t3Failure } from "./platform/claude-transcript.ts";
-import { isBillingError, readHookEvent } from "./platform/index.ts";
-import type { Completion, HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
-import { PM, addContext, block, deny, role, sticky } from "./sticky.ts";
+import { isBillingError, callEvent } from "./platform/index.ts";
+import type { HookCall, Completion, HookEvent, ToolKind } from "./platform/types.ts";
+import { PM, contextOutput, blockOutput, denyOutput, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const TOOLS = pluginTools(PLUGIN_ROOT);
@@ -475,22 +475,21 @@ export async function record(event: string, obj: any, ts: string = new Date().to
   return notes.filter(Boolean).join("\n\n");
 }
 
-async function runMode(mode: string, platform: PlatformName): Promise<void> {
+async function runMode(mode: string, call: HookCall): Promise<string> {
   if (!["stop", "prompt", "post-tool", "pre-tool"].includes(mode)) throw new Error(`unknown mode ${mode}`);
-  const p = readHookEvent(platform);
+  const p = callEvent(call);
   const reported = mode === "prompt" ? promptCompletions(p.prompt?.text ?? "") : undefined;
-  if (reported?.length === 0) return; // nearly every prompt: no transcript or ledger read
-  if (role(p) !== PM || lookupCall(p)) return;
+  if (reported?.length === 0) return ""; // nearly every prompt: no transcript or ledger read
+  if (role(p) !== PM || lookupCall(p)) return "";
   if (mode === "pre-tool") {
-    if (p.tool?.kind !== "dispatch-native" && p.tool?.kind !== "dispatch-t3") return;
+    if (p.tool?.kind !== "dispatch-native" && p.tool?.kind !== "dispatch-t3") return "";
     const root = projectRoot(p.cwd ?? process.cwd());
-    if (root === null || !stateOn(root)) return;
+    if (root === null || !stateOn(root)) return "";
     const ledger = readLedger(docsPaths(root).ledger);
     const busy = taskBusy([...ledger, ...stopRows(p, ledger)], parseBrief(briefText(p)).task);
-    if (busy) deny(p, busy);
-    return;
+    return busy ? denyOutput(p, busy) : "";
   }
-  if (mode === "post-tool" && (!p.tool?.kind || !POST_TOOL_KINDS.has(p.tool.kind))) return;
+  if (mode === "post-tool" && (!p.tool?.kind || !POST_TOOL_KINDS.has(p.tool.kind))) return "";
   const notes: string[] = [], costs: string[] = []; // parts of the one output object of this run
   try {
     if (mode === "post-tool") {
@@ -499,12 +498,14 @@ async function runMode(mode: string, platform: PlatformName): Promise<void> {
       notes.push(roleKindReminder(p));
     }
     await ledgerWrite(mode, p, notes, costs, reported);
-  } finally {
-    const said = notes.filter(Boolean), text = (mode === "stop" && !said.length ? [] : [...said, ...costs]).join("\n\n");
-    // Stop has no context output: a block is what the PM reads. It cannot repeat: every note at Stop follows a report row written in this run.
-    if (text && mode === "stop") block(p, sticky("dispatch-log", PM, text));
-    else if (text) addContext({ platform: p.platform, event: mode === "prompt" ? "UserPromptSubmit" : "PostToolUse" }, sticky("dispatch-log", PM, text));
+  } catch (e) { // logged; what was noted before it still goes out
+    hookError(`dispatch-log ${mode}`, e);
   }
+  const said = notes.filter(Boolean), text = (mode === "stop" && !said.length ? [] : [...said, ...costs]).join("\n\n");
+  if (!text) return "";
+  // Stop has no context output: a block is what the PM reads. It cannot repeat: every note at Stop follows a report row written in this run.
+  if (mode === "stop") return blockOutput(p, sticky("dispatch-log", PM, text));
+  return contextOutput({ platform: p.platform, event: mode === "prompt" ? "UserPromptSubmit" : "PostToolUse" }, sticky("dispatch-log", PM, text));
 }
 
 /** The ledger part of runMode: rows of the mode appended; a cancel's routing outcome (header comment); the migration reminder pushed to notes, the cost blocks to costs. */
@@ -546,11 +547,12 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[], costs: s
   costs.push(...await reportCosts(file, docsPaths(root).ledgerLock, rows, [...ledger, ...rows], p.transcript?.ref ?? null)); // last: the one step that reads a whole worker transcript
 }
 
-/** Entry body (hooks/dispatch-log.mjs): argv[2] = pre-tool | post-tool | prompt | stop; a failure is one hook-errors.log row, never a failed hook. */
-export async function main(platform: PlatformName) {
+/** args[0] = pre-tool | post-tool | prompt | stop; a failure is one hook-errors.log row, never a failed hook. */
+export async function main(call: HookCall): Promise<string> {
   try {
-    await runMode(process.argv[2]!, platform);
+    return await runMode(call.args[0]!, call);
   } catch (e) {
-    hookError(`dispatch-log ${process.argv[2]}`, e);
+    hookError(`dispatch-log ${call.args[0]}`, e);
+    return "";
   }
 }

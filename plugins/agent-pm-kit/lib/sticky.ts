@@ -87,14 +87,15 @@ export function citationParts(text: string): { text: string; quotes: Quote[] } {
   return { text: rest, quotes };
 }
 
-export function addContext({ platform, event }: Pick<HookEvent, "platform" | "event">, text: string): void {
-  process.stdout.write(renderHookOutput(platform, { kind: "context", event, text }));
+/** A handler returns its output in its platform's own form; lib/hook-run.ts joins and writes. */
+export function contextOutput({ platform, event }: Pick<HookEvent, "platform" | "event">, text: string): string {
+  return renderHookOutput(platform, { kind: "context", event, text });
 }
 
-export function deny(ev: HookEvent, reason: string): void {
-  process.stdout.write(renderHookOutput(ev.platform, { kind: "deny", reason }));
+export function denyOutput(ev: HookEvent, reason: string): string {
+  return renderHookOutput(ev.platform, { kind: "deny", reason });
 }
 
-export function block(ev: HookEvent, reason: string): void {
-  process.stdout.write(renderHookOutput(ev.platform, { kind: "block", reason }));
+export function blockOutput(ev: HookEvent, reason: string): string {
+  return renderHookOutput(ev.platform, { kind: "block", reason });
 }

@@ -15,8 +15,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { generate } from "./project-rules.ts";
 import { DOCS_TABLE, LOCK_STALE_MS, findRoot, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
-import { readHookEvent } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { callEvent } from "./platform/index.ts";
+import type { HookCall, HookEvent } from "./platform/types.ts";
 import { RULE_REPOS, privateRepos } from "./worktree-set.ts";
 
 const BUDGET_MS = 30_000;
@@ -118,10 +118,11 @@ function snap(ev: HookEvent): void {
   }
 }
 
-export function main(platform: PlatformName): void {
+export function main(call: HookCall): string {
   try {
-    snap(readHookEvent(platform));
+    snap(callEvent(call));
   } catch (e) {
     hookError("docs-snap", e); // malformed payload or unexpected throw: logged, the turn is never blocked
   }
+  return "";
 }

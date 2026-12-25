@@ -6,7 +6,7 @@ import * as antigravity from "./antigravity.ts";
 import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
 import { stripWinLongPrefix } from "./codex-transcript.ts";
-import { PLATFORM_NAMES, SESSION_ENVS, type DispatchedPlatform, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
+import { PLATFORM_NAMES, SESSION_ENVS, type HookCall, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
 
 const adapters: Record<PlatformName, Platform> = { claude, codex, antigravity };
 
@@ -28,19 +28,13 @@ export function platformAdapter(platform: PlatformName): Platform {
 /** Platform.billingError of any platform: a dispatch without a routing row does not say which one its worker ran on, and each platform's messages are its own. */
 export const isBillingError = (error: string | null | undefined): boolean => Boolean(error) && PLATFORM_NAMES.some((p) => adapters[p].billingError?.(error!) === true);
 
-export function dispatchedPlatform(platform: PlatformName): DispatchedPlatform | null {
-  const a = adapters[platform];
-  if (!a || !("merge" in a) || !("eventOf" in a)) return null;
-  return a as DispatchedPlatform;
-}
-
 /** strict: bytes that are not UTF-8 throw instead of reading as U+FFFD. */
 export function readHookStdin(strict = false): string {
   return new TextDecoder("utf-8", { fatal: strict, ignoreBOM: !strict }).decode(readFileSync(0));
 }
 
-export function readHookEvent(platform: PlatformName): HookEvent {
-  return adapters[platform]!.readEvent(readHookStdin());
+export function callEvent({ platform, stdin }: HookCall): HookEvent {
+  return adapters[platform]!.readEvent(stdin);
 }
 
 export function renderHookOutput(platform: PlatformName, output: HookOutput): string {
@@ -101,17 +95,8 @@ export function platformTools(platform: PlatformName): Readonly<Record<ToolKind,
   return adapters[platform]!.tools;
 }
 
-// These entries also expose CLI commands that do not receive hook config.
-const CLI_MODES: Readonly<Record<string, string>> = {
-  "config-links.mjs": "relink",
-  "notes-stop.mjs": "--code-files",
-};
-
 export function platformOf(argv: string[]): PlatformName {
   const entry = path.basename(argv[1] ?? "");
-  const cliMode = CLI_MODES[entry];
-  if (cliMode !== undefined && argv[2] === cliMode) return "claude";
-
   const flag = argv.indexOf("--platform", 2);
   const value = flag < 0 ? undefined : argv[flag + 1];
   const hook = entry.replace(/\.mjs$/, "") || "hook";

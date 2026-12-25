@@ -1,48 +1,22 @@
 // SPDX-License-Identifier: MIT
-// Platform hook dispatcher (S2 H1): selects an event's entries from hooks/hooks.json, translates tool matchers via ToolKind, handles startup deferral to first prompt, runs entries in parallel with per-entry timeouts, and merges outputs via the platform adapter.
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
+// Hook dispatcher of every platform: one process per event. Selects the event's entries from HOOKS, translates tool matchers via ToolKind, runs the handlers together, each under its own guard and time limit, and joins their outputs through the platform adapter.
 import { hookError } from "./hook-errors.ts";
-import { dispatchedPlatform, platformTools, readHookStdin } from "./platform/index.ts";
-import { type DispatchedPlatform, type HookEvent, type HookEventName, type MappedHookEvent, type PlatformName, type ToolKind } from "./platform/types.ts";
-import { PLUGIN_ROOT } from "./plugin-root.ts";
+import { HANDLERS, HOOKS, runHandler, type Handler, type HandlerName, type HookEntry, type HookGroup } from "./hook-handlers.ts";
+import { platformAdapter, platformTools, readHookStdin } from "./platform/index.ts";
+import type { HookCall, HookEvent, HookEventName, HookResult, MappedHookEvent, Platform, PlatformName, ToolKind } from "./platform/types.ts";
+import { runInWorker } from "./run-tool-core.ts";
 
-export interface HookCommand {
-  readonly type: string;
-  readonly command: string;
-  readonly args: readonly string[];
-  readonly timeout?: number;
-}
-
-export interface HookGroup {
-  readonly matcher?: string;
-  readonly hooks: readonly HookCommand[];
-}
-
-export interface HooksConfig {
-  readonly hooks: Readonly<Record<string, readonly HookGroup[]>>;
-}
-
-export interface RunnableEntry {
-  readonly key: string;
-  readonly label: string;
-  readonly command: string;
-  readonly args: readonly string[];
+export interface SelectedEntry extends HookEntry {
   readonly stdin: string;
-  readonly timeoutMs: number | undefined;
 }
 
-const ROOT_TOKEN = "${CLAUDE_PLUGIN_ROOT}/";
+/** What starts a handler; the tests pass their own. */
+export type Runner = (entry: SelectedEntry, platform: PlatformName) => Promise<HookResult>;
+
 const TOOL_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostToolUse"]);
 
-/** Read and parse hooks/hooks.json under plugin root. */
-export function loadHooksConfig(root: string): HooksConfig {
-  return JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.json"), "utf8")) as HooksConfig;
-}
-
 /**
- * Translate a hooks.json tool matcher (Claude tool names separated by `|`) via sourceTools -> ToolKind -> targetTools.
+ * Translate a tool matcher of HOOKS (Claude tool names separated by `|`) via sourceTools -> ToolKind -> targetTools.
  * Kinds the target platform lacks are dropped; an empty result means the group has no matching tools on that platform.
  */
 export function translateToolMatcher(
@@ -79,47 +53,12 @@ function isEditOnlyMatcher(matcher: string | undefined, sourceTools: Readonly<Re
   return tokens.length > 0 && tokens.every((t) => nameToKind.get(t) === "edit");
 }
 
-function eventGroups(config: HooksConfig, event: HookEventName, moveEditToPost: boolean): HookGroup[] {
-  const own = config.hooks[event] ?? [];
+function eventGroups(event: HookEventName, moveEditToPost: boolean): HookGroup[] {
+  const own = HOOKS[event];
   if (!moveEditToPost) return [...own];
   if (event === "PreToolUse") return own.filter((g) => !isEditOnlyMatcher(g.matcher));
-  if (event === "PostToolUse") return [...own, ...(config.hooks.PreToolUse ?? []).filter((g) => isEditOnlyMatcher(g.matcher))];
+  if (event === "PostToolUse") return [...own, ...HOOKS.PreToolUse.filter((g) => isEditOnlyMatcher(g.matcher))];
   return [...own];
-}
-
-/**
- * Return the per-event hooks.json entries applicable to `platform`, dropping tool-event groups whose matcher translates to no tool names on `platform` and relocating edit-only PreToolUse groups to PostToolUse when `editHooksAtPostToolUse` is set.
- */
-export function platformEntries(config: HooksConfig, platform: PlatformName): Record<string, HookCommand[]> {
-  const targetTools = platformTools(platform);
-  const moveEditToPost = Boolean(dispatchedPlatform(platform)?.editHooksAtPostToolUse);
-  const result: Record<string, HookCommand[]> = {};
-  for (const event of Object.keys(config.hooks)) {
-    const kept: HookCommand[] = [];
-    for (const group of eventGroups(config, event as HookEventName, moveEditToPost)) {
-      if (TOOL_EVENTS.has(event as HookEventName) && group.matcher) {
-        if (translateToolMatcher(group.matcher, targetTools).length === 0) continue;
-      }
-      kept.push(...group.hooks);
-    }
-    result[event] = kept;
-  }
-  return result;
-}
-
-/**
- * Outer wall-clock bound (seconds) derived from hooks.json: entries run in parallel, each bounded by its own timeout, so the dispatcher's outer bound is the maximum entry timeout in hooks.json (0 when none set).
- */
-export function outerTimeoutSec(config: HooksConfig): number {
-  let max = 0;
-  for (const groups of Object.values(config.hooks)) {
-    for (const group of groups) {
-      for (const h of group.hooks) {
-        if (typeof h.timeout === "number" && h.timeout > max) max = h.timeout;
-      }
-    }
-  }
-  return max;
 }
 
 function matchesGroup(
@@ -147,122 +86,72 @@ function matchesGroup(
   return true;
 }
 
-function materializeEntry(entry: HookCommand, platform: PlatformName, root: string, stdin: string): RunnableEntry {
-  const command = entry.command === "node" ? process.execPath : entry.command;
-  const args = entry.args.map((arg) => (arg.startsWith(ROOT_TOKEN) ? path.join(root, arg.slice(ROOT_TOKEN.length)) : arg));
-  const flag = args.indexOf("--platform");
-  if (flag >= 0 && flag + 1 < args.length) args[flag + 1] = platform;
-  else args.push("--platform", platform);
-  const timeoutMs = typeof entry.timeout === "number" && entry.timeout > 0 ? entry.timeout * 1000 : undefined;
-  return {
-    key: JSON.stringify([command, ...args]),
-    label: path.basename(args[0] ?? command),
-    command,
-    args,
-    stdin,
-    timeoutMs,
-  };
-}
-
-function selectMappedEntries(
-  config: HooksConfig,
-  mapped: readonly MappedHookEvent[],
-  rawPayload: Record<string, unknown>,
-  rawStdin: string,
-  adapter: DispatchedPlatform,
-  platform: PlatformName,
-  root: string,
-): RunnableEntry[] {
-  const selected: RunnableEntry[] = [];
+/**
+ * Entries of the mapped events in HOOKS order. Several mapped events (Codex's first prompt runs the deferred SessionStart too) -> an entry with the same name and arguments runs once, at its first event.
+ * Where the platform caps the joined text, `only` = one `alone` entry by name, none = every other entry.
+ */
+export function selectEntries(mapped: readonly MappedHookEvent[], rawPayload: Record<string, unknown>, rawStdin: string, adapter: Platform, only?: string): SelectedEntry[] {
+  const selected: SelectedEntry[] = [];
   const seen = new Set<string>();
-  const dedup = mapped.length > 1;
-  const moveEditToPost = Boolean(adapter.editHooksAtPostToolUse);
   for (const step of mapped) {
-    const stepStdin = step.payload === rawPayload ? rawStdin : JSON.stringify(step.payload);
-    const evObj = adapter.readEvent(stepStdin);
-    for (const group of eventGroups(config, step.event, moveEditToPost)) {
-      if (!matchesGroup(step.event, group, evObj, step.payload, adapter.tools)) continue;
-      for (const h of group.hooks) {
-        const runnable = materializeEntry(h, platform, root, stepStdin);
-        if (dedup && seen.has(runnable.key)) continue;
-        seen.add(runnable.key);
-        selected.push(runnable);
+    const stdin = step.payload === rawPayload ? rawStdin : JSON.stringify(step.payload);
+    const ev = adapter.readEvent(stdin);
+    for (const group of eventGroups(step.event, Boolean(adapter.editHooksAtPostToolUse))) {
+      if (!matchesGroup(step.event, group, ev, step.payload, adapter.tools)) continue;
+      for (const entry of group.hooks) {
+        if (adapter.capsJoinedText && (only === undefined ? entry.alone : entry.name !== only)) continue;
+        const key = JSON.stringify([entry.name, ...entry.args]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        selected.push({ ...entry, stdin });
       }
     }
   }
   return selected;
 }
 
-/**
- * Select and materialize runnable entries for `platformEvent` in hooks.json order via `adapter.eventOf`.
- * Multi-event mappings (e.g. Codex first prompt prepending deferred SessionStart(startup)) dedupe by entry+args; platforms with `editHooksAtPostToolUse` run edit-only PreToolUse groups at PostToolUse.
- */
-export function selectEntries(
-  config: HooksConfig,
-  platformEvent: string,
-  payload: Record<string, unknown>,
-  rawStdin: string,
-  adapter: DispatchedPlatform,
-  platform: PlatformName,
-  root: string,
-): RunnableEntry[] {
-  const mapped = adapter.eventOf(platformEvent, payload);
-  if (!mapped || mapped.length === 0) return [];
-  return selectMappedEntries(config, mapped, payload, rawStdin, adapter, platform, root);
-}
+const labelOf = (e: HookEntry): string => [e.name, ...e.args].join(" ");
 
-/** Spawn one hook entry, enforcing its hooks.json timeout. Never throws; failures log via hookError and return "". */
-export function runEntry(entry: RunnableEntry): Promise<string> {
+/** A `blocks` handler in a worker thread, the others here. */
+const startHandler: Runner = async (entry, platform) => {
+  const call: HookCall = { platform, stdin: entry.stdin, args: entry.args };
+  const handler: Handler = HANDLERS[entry.name];
+  if (!handler.blocks) return runHandler(entry.name, call);
+  const r = await runInWorker<HookResult>("lib/hook-handlers.ts", "runHandler", [entry.name, call], entry.timeoutS * 1000);
+  if (r.ok) return r.value;
+  throw new Error(r.failure === "timeout" ? timedOut(entry) : r.error);
+};
+
+const timedOut = (e: HookEntry): string => `timed out after ${e.timeoutS}s`;
+
+/** One entry under its time limit. Never rejects: a failure or a timeout is one hook-errors row and "". */
+export function runEntry(entry: SelectedEntry, platform: PlatformName, start: Runner = startHandler): Promise<HookResult> {
   return new Promise((resolve) => {
     let settled = false;
-    let stdout = "";
-    let stderr = "";
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const finish = (out: string): void => {
+    const finish = (out: HookResult, error?: string): void => {
       if (settled) return;
       settled = true;
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(timer);
+      if (error !== undefined) hookError("hook-run", new Error(`${labelOf(entry)}: ${error}`));
       resolve(out);
     };
-
-    const child = spawn(entry.command, entry.args, { stdio: ["pipe", "pipe", "pipe"] });
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => { stdout += chunk; });
-    child.stderr.on("data", (chunk: string) => { stderr += chunk; });
-    child.stdin.on("error", () => {}); // child may exit before reading stdin
-
-    if (entry.timeoutMs !== undefined) {
-      timer = setTimeout(() => {
-        if (settled) return;
-        hookError("hook-run", new Error(`${entry.label} timed out after ${entry.timeoutMs! / 1000}s`));
-        try { child.kill(); } catch {}
-        child.stdout.destroy();
-        child.stderr.destroy();
-        child.unref();
-        finish("");
-      }, entry.timeoutMs);
-    }
-
-    child.on("error", (err) => {
-      hookError("hook-run", new Error(`${entry.label}: ${err.message}`));
-      finish("");
-    });
-
-    child.on("close", (code, signal) => {
-      if (settled) return;
-      if (stderr) process.stderr.write(stderr);
-      if (code !== 0) {
-        hookError("hook-run", new Error(`${entry.label} exited ${code ?? signal}`));
-        finish("");
-        return;
-      }
-      finish(stdout);
-    });
-
-    child.stdin.end(entry.stdin);
+    const timer = setTimeout(() => finish("", timedOut(entry)), entry.timeoutS * 1000);
+    Promise.resolve().then(() => start(entry, platform)).then((out) => finish(out), (e) => finish("", String((e as Error)?.message ?? e)));
   });
+}
+
+/** Runs the entries together -> their outputs in entry order, joined by the platform, and what to do once that is written. */
+export async function runEntries(entries: readonly SelectedEntry[], platform: PlatformName, final: MappedHookEvent, start?: Runner): Promise<{ out: string; delivered: () => void }> {
+  const results = await Promise.all(entries.map((e) => runEntry(e, platform, start)));
+  const outs = results.map((r) => (typeof r === "string" ? r : r.out));
+  // Always through merge with the payload: Antigravity's overwriteResult must carry payload.result, also for one entry.
+  return { out: platformAdapter(platform).merge(outs, final.event, final.payload), delivered: () => { for (const r of results) if (typeof r !== "string") r.delivered(); } };
+}
+
+/** Writes, then marks as delivered, then ends the process: a handler past its limit may still hold a timer or a socket. */
+function finishProcess(out: string, delivered: () => void): void {
+  const end = (): void => { delivered(); process.exit(0); };
+  if (out) process.stdout.write(out, end); else end();
 }
 
 function parsePayloadObject(stdin: string): Record<string, unknown> {
@@ -273,39 +162,33 @@ function parsePayloadObject(stdin: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-/** CLI entry point for hooks/run.mjs: `<PlatformEvent>` in argv (after platformOf removes `--platform <name>`), raw hook JSON on stdin. */
-export async function main(platform: PlatformName, argv: string[] = [], root = PLUGIN_ROOT): Promise<void> {
+/** Entry body of hooks/run.mjs: `<PlatformEvent> [<alone entry>]` in argv (platformOf removed `--platform <name>`), the platform's hook JSON on stdin. */
+export async function main(platform: PlatformName, argv: string[] = []): Promise<void> {
   try {
-    const platformEvent = argv[0];
-    if (!platformEvent) {
-      hookError("hook-run", new Error("missing hook event"));
-      return;
-    }
-    const adapter = dispatchedPlatform(platform);
-    if (!adapter) {
-      hookError("hook-run", new Error(`${platform} does not use the hook dispatcher`));
-      return;
-    }
-
+    const [platformEvent, only] = argv;
+    if (!platformEvent) throw new Error("missing hook event");
+    const adapter = platformAdapter(platform);
     const rawStdin = readHookStdin();
     const rawPayload = parsePayloadObject(rawStdin);
     const mapped = adapter.eventOf(platformEvent, rawPayload);
-    if (mapped === null) {
-      hookError("hook-run", new Error(`unknown hook event ${platformEvent}`));
-      return;
-    }
+    if (mapped === null) throw new Error(`unknown hook event ${platformEvent}`);
     if (mapped.length === 0) return;
-
-    const config = loadHooksConfig(root);
-    const entries = selectMappedEntries(config, mapped, rawPayload, rawStdin, adapter, platform, root);
+    const entries = selectEntries(mapped, rawPayload, rawStdin, adapter, only);
     if (entries.length === 0) return;
-
-    const outputs = await Promise.all(entries.map(runEntry));
-    const final = mapped[mapped.length - 1]!;
-    // Always route through adapter.merge with payload (including single-hook PostToolUse, so Antigravity overwriteResult preserves payload.result).
-    const merged = adapter.merge(outputs, final.event, final.payload);
-    if (merged) process.stdout.write(merged);
+    const { out, delivered } = await runEntries(entries, platform, mapped[mapped.length - 1]!);
+    finishProcess(out, delivered);
   } catch (e) {
     hookError("hook-run", e);
+  }
+}
+
+/** Entry body of the one-handler files hooks/<name>.mjs: that handler in this process, its output unjoined; argv = its arguments. */
+export async function single(name: HandlerName, platform: PlatformName, argv: string[]): Promise<void> {
+  try {
+    const r = await runHandler(name, { platform, stdin: readHookStdin(), args: argv });
+    if (typeof r === "string") process.stdout.write(r);
+    else process.stdout.write(r.out, r.delivered);
+  } catch (e) {
+    hookError(name, e);
   }
 }

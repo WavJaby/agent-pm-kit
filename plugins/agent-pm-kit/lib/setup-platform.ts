@@ -123,7 +123,7 @@ export const backupPlatform = (p: PlatformSetup): string => backupFiles([...p.us
 
 // ---- dispatcher hooks: hooks/run.mjs through <state>/launch.mjs, one handler per event
 
-// Seconds: the largest entry timeout in hooks/hooks.json (the dispatcher's own bound) + its smallest as margin for node and the dispatcher to start. Codex trusts a hook by its definition: a change asks the person again for every event.
+// Seconds: the largest handler limit in lib/hook-handlers.ts HOOKS + its smallest as margin for node and the dispatcher to start. Codex trusts a hook by its definition: a change asks the person again for every event.
 const HOOK_TIMEOUT = 130 + 10;
 export const hookHandler = (platform: PlatformName, event: string): Json =>
   ({ type: "command", command: `node "${stateRoot().replaceAll("\\", "/")}/launch.mjs" hook ${event} --platform ${platform}`, timeout: HOOK_TIMEOUT });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Entry (hooks.json): the code is lib/intake.ts.
-import { main } from "../lib/intake.ts";
+// Entry: one handler on its own, for sessions that loaded a hooks.json naming this file. The code is lib/intake.ts.
+import { single } from "../lib/hook-run.ts";
 import { platformOf } from "../lib/platform/index.ts";
 
-await main(platformOf(process.argv));
+await single("intake", platformOf(process.argv), process.argv.slice(2));

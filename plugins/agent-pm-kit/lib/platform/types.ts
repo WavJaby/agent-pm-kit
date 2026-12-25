@@ -129,6 +129,16 @@ export interface HookEvent {
   readonly model: string | null;
 }
 
+/** What one hook handler gets: plain data, so it also crosses to a worker thread. args = the handler's own words (its mode). */
+export interface HookCall {
+  readonly platform: PlatformName;
+  readonly stdin: string;
+  readonly args: readonly string[];
+}
+
+/** A handler's rendered output, "" = nothing to say. delivered runs once the output is written: for state that records a notice as given (handlers of this thread only). */
+export type HookResult = string | { readonly out: string; readonly delivered: () => void };
+
 export type HookOutput =
   | { kind: "text"; text: string }
   | { kind: "context"; event: string | null | undefined; text: string }
@@ -152,19 +162,19 @@ export interface Platform {
   billingError?(error: string): boolean;
   // session-acct row of a SessionStart: acct = the budget key quota readers use, cfg = config dir's basename. Absent = Claude's CLAUDE_CONFIG_DIR login (lib/session-acct.ts).
   sessionAccount?(ev: HookEvent): { acct: string; cfg: string };
-}
-
-export interface MappedHookEvent {
-  readonly event: HookEventName;
-  readonly payload: Record<string, unknown>;
-}
-
-export interface DispatchedPlatform extends Platform {
+  // the platform cuts one hook process's context text at a limit that a single full note nearly fills: handlers marked `alone` (lib/hook-handlers.ts) get a process of their own
+  readonly capsJoinedText?: boolean;
   // no file of the platform's own carries private project rules: lib/project-rules.ts injects them at SessionStart
   readonly projectRulesByHook?: boolean;
   // platform PreToolUse has no context field: move edit-only PreToolUse groups to PostToolUse
   readonly editHooksAtPostToolUse?: boolean;
   // map platform event + payload to core HookEventName(s) to run in order ([] = known no-op, null = unknown event)
   eventOf(platformEvent: string, payload: Record<string, unknown>): readonly MappedHookEvent[] | null;
+  // handler outputs, in handler order -> the one output of the event
   merge(outputs: string[], event: HookEventName, payload?: Record<string, unknown>): string;
+}
+
+export interface MappedHookEvent {
+  readonly event: HookEventName;
+  readonly payload: Record<string, unknown>;
 }

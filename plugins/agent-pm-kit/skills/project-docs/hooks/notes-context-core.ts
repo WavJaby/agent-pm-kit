@@ -19,13 +19,13 @@
 
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { PM, WORKER, addContext, role, sticky } from "../../../lib/sticky.ts";
+import { PM, WORKER, contextOutput, role, sticky } from "../../../lib/sticky.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
-import { platformTools, readHookEvent } from "../../../lib/platform/index.ts";
-import type { PlatformName } from "../../../lib/platform/types.ts";
+import { platformTools, callEvent } from "../../../lib/platform/index.ts";
+import type { HookCall, PlatformName } from "../../../lib/platform/types.ts";
 import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 
-const TEXT_CAP = 9_500; // injected text, chars; past it the cut symbols are listed and their files marked truncated
+const TEXT_CAP = 8_500; // injected text, chars: Claude Code moves a context text past 10,000 into a file, and the pace or dispatch text of the same event shares it; past it the cut symbols are listed and their files marked truncated
 const LOG_ROTATE = 1024 * 1024; // .hook-log -> .hook-log.1 at 1 MiB; one rotation kept
 const SEP = "\n\n";
 
@@ -146,14 +146,15 @@ export function hiddenContext(files: string[], event: string | undefined, cwd: s
   return text;
 }
 
-// Hook body, called by notes-context.mjs: stdin JSON -> the adapter's paths (ev.tool.paths) -> one envelope.
-export function main(platform: PlatformName): void {
+// The adapter's paths (ev.tool.paths) -> one envelope.
+export function main(call: HookCall): string {
   try {
-    const ev = readHookEvent(platform);
+    const ev = callEvent(call);
     const files = [...(ev.tool?.paths ?? [])];
-    const text = files.length ? hiddenContext(files, ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref, platform) : "";
-    if (text) addContext(ev, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
+    const text = files.length ? hiddenContext(files, ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref, call.platform) : "";
+    if (text) return contextOutput(ev, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
   } catch (e) {
     hookError("notes-context", e); // silent to the turn, logged
   }
+  return "";
 }

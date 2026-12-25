@@ -11,10 +11,10 @@ import { sessionNotices } from "./routing/route.ts";
 import { HOST } from "./schedule.ts";
 import { NOTE_MAX, fitRules, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
-import { WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
+import { WORKER, contextOutput, replyIsRead, role, sticky } from "./sticky.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
-import { platformAdapter, readHookEvent } from "./platform/index.ts";
-import type { PlatformName } from "./platform/types.ts";
+import { platformAdapter, callEvent } from "./platform/index.ts";
+import type { HookCall, PlatformName } from "./platform/types.ts";
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
@@ -183,12 +183,12 @@ function routingLine(): string {
   }
 }
 
-export function main(platform: PlatformName): void {
+export function main(call: HookCall): string {
   const root = PLUGIN_ROOT;
   try {
-    const ev = readHookEvent(platform);
+    const ev = callEvent(call);
     if (ev.event === "SubagentStart") {
-      if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, workerNote({ route: "agent", cwd: ev.cwd, root, platform: ev.platform })));
+      if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) return contextOutput(ev, sticky("session-note", WORKER, workerNote({ route: "agent", cwd: ev.cwd, root, platform: ev.platform })));
     } else {
       const r = role(ev);
       let text: string;
@@ -199,15 +199,16 @@ export function main(platform: PlatformName): void {
         const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
         const tools = kitToolsBlock(root);
         // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
-        const read = ev.event === "SessionStart" && replyIsRead(platform);
+        const read = ev.event === "SessionStart" && replyIsRead(call.platform);
         const errors = read ? errorLine() : "";
         const routing = read ? routingLine() : "";
         const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
         text = [extra, rootLine, tools, compact, routing, errors].filter(Boolean).join("\n");
       }
-      if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
+      if (text) return contextOutput({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
     }
   } catch (e) {
     hookError("session-note", e);
   }
+  return "";
 }

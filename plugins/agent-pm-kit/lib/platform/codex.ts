@@ -5,7 +5,10 @@ import { home } from "../paths.ts";
 import { codexTranscript, rolloutFirstPrompt, stripWinLongPrefix } from "./codex-transcript.ts";
 import { resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
 import toolNames from "./tools.json" with { type: "json" };
-import { HOOK_EVENT_NAMES, PLATFORM_SESSION_ENV, type DispatchedPlatform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
+import { HOOK_EVENT_NAMES, PLATFORM_SESSION_ENV, type Platform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
+import { merge } from "./merge-json.ts";
+
+export { merge };
 
 export const sessionEnv = PLATFORM_SESSION_ENV.codex;
 export const sandboxed = true;
@@ -125,75 +128,6 @@ export function render(output: HookOutput): string {
 }
 
 /**
- * Merge child hook outputs (in hooks.json order) into one Codex output for `event`: contexts joined, any block blocks and any deny denies (reasons joined), notices joined.
- * Merged hookSpecificOutput always carries `event` (deferred SessionStart entries at first UserPromptSubmit emit hookEventName: UserPromptSubmit).
- */
-export function merge(outputs: string[], event: HookEventName, _payload?: Record<string, unknown>): string {
-  let blocked = false;
-  const reasons: string[] = [];
-  const denials: string[] = [];
-  const notices: string[] = [];
-  const contexts: string[] = [];
-  const texts: string[] = [];
-  let hasJson = false;
-
-  for (const raw of outputs) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    let parsed: unknown;
-    try { parsed = JSON.parse(trimmed); } catch {
-      texts.push(trimmed);
-      continue;
-    }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      texts.push(trimmed);
-      continue;
-    }
-    const o = parsed as Record<string, unknown>;
-    let used = false;
-    if (o.decision === "block") {
-      blocked = true;
-      used = true;
-      if (typeof o.reason === "string" && o.reason) reasons.push(o.reason);
-    }
-    if (typeof o.systemMessage === "string" && o.systemMessage) {
-      notices.push(o.systemMessage);
-      used = true;
-    }
-    const hso = o.hookSpecificOutput;
-    if (hso !== null && typeof hso === "object" && !Array.isArray(hso)) {
-      const { additionalContext: ctx, permissionDecision, permissionDecisionReason: why } = hso as Record<string, unknown>;
-      if (permissionDecision === "deny" && typeof why === "string" && why) {
-        denials.push(why);
-        used = true;
-      }
-      if (typeof ctx === "string" && ctx) {
-        contexts.push(ctx);
-        used = true;
-      }
-    }
-    if (used) hasJson = true;
-  }
-
-  if (!hasJson) return texts.join("\n\n");
-  if (texts.length > 0) contexts.push(...texts);
-  const out: Record<string, unknown> = {};
-  if (blocked) {
-    out.decision = "block";
-    out.reason = reasons.join("\n\n");
-  }
-  if (notices.length > 0) out.systemMessage = notices.join("\n");
-  if (contexts.length > 0 || denials.length > 0) {
-    out.hookSpecificOutput = {
-      hookEventName: event,
-      ...(denials.length > 0 ? { permissionDecision: "deny", permissionDecisionReason: denials.join("\n\n") } : {}),
-      ...(contexts.length > 0 ? { additionalContext: contexts.join("\n\n") } : {}),
-    };
-  }
-  return JSON.stringify(out);
-}
-
-/**
  * Map a Codex hook event + payload to the core HookEventName(s) to run in order.
  * SessionStart(startup) is deferred because role is first known at the first UserPromptSubmit (rollout has no UserMessage yet): startup returns [], and that first UserPromptSubmit prepends a rewritten SessionStart(startup).
  * Unknown event names return null.
@@ -265,5 +199,5 @@ export const billingError = (error: string): boolean => BILLING_ERRORS.some((re)
 /** Codex reads no .agents rule file and its AGENTS.md path holds only the public ones: project rules arrive by SessionStart hook. */
 export const projectRulesByHook = true;
 
-// Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { projectRulesByHook, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, billingError, sessionAccount };
+// Compile-time check that this module satisfies Platform.
+export const adapter: Platform = { projectRulesByHook, sandboxed, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, billingError, sessionAccount };

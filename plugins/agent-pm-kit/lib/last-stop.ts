@@ -5,12 +5,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { stateRoot } from "./paths.ts";
-import { readHookEvent } from "./platform/index.ts";
-import type { PlatformName } from "./platform/types.ts";
+import { callEvent } from "./platform/index.ts";
+import type { HookCall } from "./platform/types.ts";
 
-export function main(platform: PlatformName): void {
+export function main(call: HookCall): string {
   try {
-    const id = readHookEvent(platform).sessionId;
+    const id = callEvent(call).sessionId;
     if (/^[0-9a-f-]{36}$/.test(id ?? "")) { // id becomes a file name: nothing else passes
       const dir = join(stateRoot(), "last-stop");
       mkdirSync(dir, { recursive: true });
@@ -19,4 +19,5 @@ export function main(platform: PlatformName): void {
   } catch (e) {
     hookError("last-stop", e); // a malformed payload must never block the turn
   }
+  return "";
 }

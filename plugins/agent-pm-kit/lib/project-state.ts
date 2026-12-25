@@ -16,11 +16,11 @@ import { locked, writeFileAtomic } from "./lockfile.ts";
 import { runInWorker } from "./run-tool-core.ts";
 import { Stop, stateLines, t3Thread } from "./context-usage.ts";
 import { readLedger } from "./project-docs/project.ts";
-import { PM, addContext, block, role, sticky } from "./sticky.ts";
+import { PM, contextOutput, blockOutput, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
-import { readHookEvent, renderHookOutput } from "./platform/index.ts";
-import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./platform/types.ts";
+import { callEvent, renderHookOutput } from "./platform/index.ts";
+import type { HookCall, HookEvent, ManagerMessage, Transcript } from "./platform/types.ts";
 
 type EntryPaths = { docsStateMjs: string; contextUsageMjs: string };
 // Each part's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap. The timeout leaves the rest of hooks.json's 45 s to the in-process part.
@@ -222,39 +222,37 @@ export async function sessionStart(p: HookEvent, root: string, paths: EntryPaths
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 
-async function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): Promise<void> {
-  if (role(p) !== PM) return;
+async function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): Promise<string> {
+  if (role(p) !== PM) return "";
   if (mode === "session-start" || mode === "pre-compact") {
     const root = storeRoot(p.cwd);
-    if (root === null) return;
-    if (mode === "session-start") addContext({ platform: p.platform, event: "SessionStart" }, await sessionStart(p, root, paths));
-    else process.stdout.write(renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, guidance(paths)) }));
-    return;
+    if (root === null) return "";
+    if (mode === "session-start") return contextOutput({ platform: p.platform, event: "SessionStart" }, await sessionStart(p, root, paths));
+    return renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, guidance(paths)) });
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
     const fresh = a ? firstBlocks(p.sessionId ?? "", unrecorded(p.transcript, a.rows, a.since)) : [];
     const reasons = [compactBlock(p, paths.contextUsageMjs), fresh.length ? blockReason(fresh, paths.docsStateMjs) : ""].filter(Boolean);
-    if (reasons.length) block(p, reasons.join(" "));
-    return;
+    return reasons.length ? blockOutput(p, reasons.join(" ")) : "";
   }
   if (!a) {
     const text = mode === "prompt" ? offer(p.cwd, paths) : undefined;
-    if (text) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, text));
-    return;
+    return text ? contextOutput({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, text)) : "";
   }
   const m = p.transcript?.promptMessage(a.since, p.prompt);
-  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with \`${nodeRun(paths.docsStateMjs, "rec")}\` in this turn (an unrecorded key blocks one Stop).`));
+  return !m ? "" : contextOutput({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with \`${nodeRun(paths.docsStateMjs, "rec")}\` in this turn (an unrecorded key blocks one Stop).`));
 }
 
-// Entry body, run by hooks/project-state.mjs (nothing imports the entry).
-export async function main(platform: PlatformName): Promise<void> {
-  const mode = process.argv[2];
+/** args[0] = session-start | pre-compact | stop | prompt. */
+export async function main(call: HookCall): Promise<string> {
+  const mode = call.args[0];
   try {
     const paths: EntryPaths = pluginTools(PLUGIN_ROOT);
-    if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) await handle(mode, readHookEvent(platform), paths);
-    else throw new Error(`unknown mode ${mode}`);
+    if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) return await handle(mode, callEvent(call), paths);
+    throw new Error(`unknown mode ${mode}`);
   } catch (e) {
     hookError(`project-state ${mode}`, e);
+    return "";
   }
 }

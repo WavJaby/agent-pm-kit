@@ -22,9 +22,9 @@ import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { t3Thread } from "./context-usage.ts";
 import { codexStale, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
-import { readHookEvent } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
-import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
+import { callEvent } from "./platform/index.ts";
+import type { HookCall, HookResult, HookEvent } from "./platform/types.ts";
+import { PM, contextOutput, replyIsRead, role, sticky } from "./sticky.ts";
 import { privateRepos } from "./worktree-set.ts";
 
 type Notice = { text: string; mark?: () => void };
@@ -151,7 +151,7 @@ function t3Registration(cwd: string | null): Notice | null {
 
 const guarded = <T>(fn: () => T): T | null => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };
 
-export function main(platform: PlatformName): void {
+export function main(call: HookCall): HookResult {
   try {
     const root = PLUGIN_ROOT;
     const state = stateRoot();
@@ -159,14 +159,14 @@ export function main(platform: PlatformName): void {
     sync(path.join(state, "launch.mjs"), fs.readFileSync(path.join(root, "lib", "launch.mjs")));
     sync(path.join(state, "root"), Buffer.from(root, "utf8"));
     let p: HookEvent | undefined;
-    try { p = readHookEvent(platform); } catch { }
+    try { p = callEvent(call); } catch { }
     // Only a SessionStart payload spends the notices: a script or `schedule.mjs install` (empty stdin) would use them up unseen.
     // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
     // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
     // Every role: a T3-delegated worker loads the installed rules too. Before the notices: nudge and platformNudge stay silent on what this sync settles.
-    if (p?.event !== "SessionStart") return;
+    if (p?.event !== "SessionStart") return "";
     const { cwd } = p;
-    const pm = replyIsRead(platform) && role(p) === PM;
+    const pm = replyIsRead(call.platform) && role(p) === PM;
     const project = pm ? guarded(() => projectOf(cwd)) : null; // a worker is told nothing: the host's layouts decide its sync
     const old = guarded(() => owed(project, { state })) ?? []; // a failed check logs; setup.mjs and personal.mjs run their own
     const hostOld = old.some((o) => o.scope === "global");
@@ -175,11 +175,11 @@ export function main(platform: PlatformName): void {
       const setupNudges = hostOld ? [] : [() => nudge(state, root), () => platformNudge(state, root)];
       const notices = [() => updateNotice(state, root), () => oldLayoutNotice(old, project), () => memory(state, cwd, root), ...setupNudges, () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
-      if (texts.length) addContext(p, texts.join("\n\n"));
-      for (const n of notices) if (n.mark) guarded(n.mark);
-      if (!hostOld) syncIfStale(state, root); // detached; a stale index loads one session late at most
+      if (!hostOld) guarded(() => syncIfStale(state, root)); // detached; a stale index loads one session late at most
+      return { out: texts.length ? contextOutput(p, texts.join("\n\n")) : "", delivered: () => { for (const n of notices) if (n.mark) guarded(n.mark); } };
     }
   } catch (e) {
     hookError("bootstrap", e); // Windows: rename over a file another process holds open fails; the next session retries
   }
+  return "";
 }

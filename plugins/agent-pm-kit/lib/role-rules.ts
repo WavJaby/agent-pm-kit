@@ -9,23 +9,24 @@ import { claudeImported, moduleOn, platformImported } from "./modules.ts";
 import { stateRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { NOTE_MAX, audienceRules, fitRules } from "./rules.ts";
-import { WORKER, addContext, role, sticky } from "./sticky.ts";
-import { readHookEvent } from "./platform/index.ts";
-import type { PlatformName } from "./platform/types.ts";
+import { WORKER, contextOutput, role, sticky } from "./sticky.ts";
+import { callEvent } from "./platform/index.ts";
+import type { HookCall } from "./platform/types.ts";
 
-export function main(platform: PlatformName): void {
+export function main(call: HookCall): string {
   try {
     const root = PLUGIN_ROOT;
-    const ev = readHookEvent(platform);
-    const imported = platform === "claude" ? claudeImported() : platformImported(platform);
+    const ev = callEvent(call);
+    const imported = call.platform === "claude" ? claudeImported() : platformImported(call.platform);
     if (imported) {
       const r = role(ev);
       const open = "Your role's rules, part of the global rules:\n\n";
       const rules = audienceRules(root, stateRoot(), r === WORKER ? "worker" : "pm", (n) => moduleOn(n));
       const max = NOTE_MAX - sticky("role-rules", r, open).length;
-      addContext({ platform: ev.platform, event: "SessionStart" }, sticky("role-rules", r, open + fitRules(rules, max)));
+      return contextOutput({ platform: ev.platform, event: "SessionStart" }, sticky("role-rules", r, open + fitRules(rules, max)));
     }
   } catch (e) {
     hookError("role-rules", e);
   }
+  return "";
 }

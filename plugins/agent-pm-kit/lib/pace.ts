@@ -12,7 +12,7 @@
 // Usage: node hooks/pace.mjs prompt|tool < hook-payload.json
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
+import { PM, WORKER, contextOutput, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, forFamily, localWhen, storedKey } from "./config.ts";
@@ -21,8 +21,8 @@ import { parseBrief } from "./brief.ts";
 import { family } from "./quota/parse.ts";
 import { capSub } from "./worker-caps.ts";
 import { fitNote, labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts.ts";
-import { readHookEvent } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { callEvent } from "./platform/index.ts";
+import type { HookCall, HookEvent } from "./platform/types.ts";
 
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
@@ -34,23 +34,23 @@ const WRAP = 1, CAP = 2; // wrapUp levels, said once each
 type RowReader = (now: number) => AccountRow[];
 const claudeRows: RowReader = (now) => meterRows(["claude"], now);
 
-/** Entry body (hooks/pace.mjs): stdin payload -> sticky text on stdout; argv[2] = prompt | tool. */
-export async function main(platform: PlatformName) {
+/** args[0] = prompt | tool. */
+export async function main(call: HookCall): Promise<string> {
   try {
-    const p = readHookEvent(platform);
+    const p = callEvent(call), mode = call.args[0]!;
     const r = role(p);
-    if (r === WORKER && process.argv[2] === "tool") {
+    if (r === WORKER && mode === "tool") {
       // a Worker's own wrap-up; no replyIsRead gate: the text goes to the worker's context, never to a parsed reply
       const text = await wrapUp(p).catch((e) => (hookError("pace", e), ""));
-      if (text) addContext({ platform: p.platform, event: "PostToolUse" }, text);
-    } else if (replyIsRead(platform) && r === PM) {
-      const mode = process.argv[2]!;
+      if (text) return contextOutput({ platform: p.platform, event: "PostToolUse" }, text);
+    } else if (replyIsRead(call.platform) && r === PM) {
       const text = await pace(p, mode).catch((e) => (hookError("pace", e), ""));
-      if (text) addContext({ platform: p.platform, event: mode === "prompt" ? "UserPromptSubmit" : "PostToolUse" }, text);
+      if (text) return contextOutput({ platform: p.platform, event: mode === "prompt" ? "UserPromptSubmit" : "PostToolUse" }, text);
     }
   } catch (e) {
     hookError("pace", e);
   }
+  return "";
 }
 
 

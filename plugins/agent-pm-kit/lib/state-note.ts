@@ -6,8 +6,8 @@ import { parseBrief } from "./brief.ts";
 import { hookError } from "./hook-errors.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateNotePath } from "./paths.ts";
-import { platformAdapter, readHookEvent } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { platformAdapter, callEvent } from "./platform/index.ts";
+import type { HookCall, HookEvent } from "./platform/types.ts";
 import { WORKER, role, stripSenderHeader } from "./sticky.ts";
 
 const SAFE_TOKEN = /^[A-Za-z0-9._-]+$/;
@@ -101,10 +101,11 @@ function handleEvent(ev: HookEvent): void {
   }
 }
 
-export function main(platform: PlatformName): void {
+export function main(call: HookCall): string {
   try {
-    handleEvent(readHookEvent(platform));
+    handleEvent(callEvent(call));
   } catch (e) {
     hookError("state-note", e);
   }
+  return "";
 }

@@ -1,6 +1,7 @@
+#!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Entry (hooks.json PreToolUse `pre-tool`, PostToolUse `post-tool`, UserPromptSubmit `prompt`, Stop `stop`): the code is lib/dispatch-log.ts.
-import { main } from "../lib/dispatch-log.ts";
+// Entry: one handler on its own, for sessions that loaded a hooks.json naming this file. The code is lib/dispatch-log.ts.
+import { single } from "../lib/hook-run.ts";
 import { platformOf } from "../lib/platform/index.ts";
 
-await main(platformOf(process.argv));
+await single("dispatch-log", platformOf(process.argv), process.argv.slice(2));

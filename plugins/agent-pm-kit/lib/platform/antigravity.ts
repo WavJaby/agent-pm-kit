@@ -6,7 +6,7 @@ import { home } from "../paths.ts";
 import { antigravityTranscript, stripT3Wrapper } from "./antigravity-transcript.ts";
 import { hostPath, resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
 import toolNames from "./tools.json" with { type: "json" };
-import { PLATFORM_SESSION_ENV, type DispatchedPlatform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
+import { PLATFORM_SESSION_ENV, type Platform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
 
 export const sessionEnv = PLATFORM_SESSION_ENV.antigravity;
 export const sandboxed = true;
@@ -182,7 +182,7 @@ export function render(output: HookOutput): string {
 }
 
 /**
- * Merge child hook outputs (in hooks.json order) into one Antigravity output for `event`.
+ * Join handler outputs, in handler order, into one Antigravity output for `event`.
  * SessionStart and UserPromptSubmit (PreInvocation invocationNum 0) emit `injectSteps`; PostToolUse emits `overwriteResult` = original `payload.result` + blank line + note (overwriteResult replaces the tool result rather than appending).
  * Evidence for notices: live probe confirmed `injectSteps` `errorMessage.userMessage` lands as an ERROR_MESSAGE transcript step and renders in T3 at PreInvocation, and Antigravity's hook schema accepts `injectSteps` on SessionStart and PreInvocation only (not PreToolUse, PostToolUse, or Stop), so notices emit on SessionStart and UserPromptSubmit and are dropped + logged via hookError on other events.
  */
@@ -308,5 +308,5 @@ export const editHooksAtPostToolUse = true;
 /** Antigravity loads workspace `.agents/rules/` and `AGENTS.md` natively. */
 export const projectRulesByHook = false;
 
-// Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { projectRulesByHook, editHooksAtPostToolUse, sandboxed, workerNoteLines, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, sessionAccount };
+// Compile-time check that this module satisfies Platform.
+export const adapter: Platform = { projectRulesByHook, editHooksAtPostToolUse, sandboxed, workerNoteLines, readEvent, eventOf, render, tools, sessionEnv, merge, replyIsRead, configDir, ruleFiles, transcriptAt, sessionAccount };

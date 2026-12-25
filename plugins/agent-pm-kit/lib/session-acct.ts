@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { current } from "./account-core.ts";
 import { hookError } from "./hook-errors.ts";
 import { stateRoot } from "./paths.ts";
-import { platformAdapter, readHookEvent } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { platformAdapter, callEvent } from "./platform/index.ts";
+import type { HookCall, HookEvent, PlatformName } from "./platform/types.ts";
 
 export { CODEX_ACCT } from "./platform/codex.ts"; // tests/test_parity.py imports it from here
 
@@ -17,10 +17,10 @@ function account(platform: PlatformName, ev: HookEvent): { acct: string | null; 
   return platformAdapter(platform).sessionAccount?.(ev) ?? current();
 }
 
-export function main(platform: PlatformName): void {
+export function main(call: HookCall): string {
   try {
-    const ev = readHookEvent(platform);
-    const a = account(platform, ev);
+    const ev = callEvent(call);
+    const a = account(call.platform, ev);
     const thread = process.env.AGENT_PM_KIT_WORKER ? `thread:delegated-task:worker-run:${process.env.AGENT_PM_KIT_WORKER}` : process.env.T3CODE_THREAD_ID ?? "";
     const row = { t: Math.floor(Date.now() / 1000), session_id: ev.sessionId, acct: a.acct, cfg: a.cfg, source: ev.source, thread };
     mkdirSync(stateRoot(), { recursive: true });
@@ -28,4 +28,5 @@ export function main(platform: PlatformName): void {
   } catch (e) {
     hookError("session-acct", e);
   }
+  return "";
 }

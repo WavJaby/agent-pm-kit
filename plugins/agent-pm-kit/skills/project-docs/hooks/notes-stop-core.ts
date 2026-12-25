@@ -28,7 +28,8 @@ import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_L
 import { hookError } from "../../../lib/hook-errors.ts";
 import type { CheckName } from "../../../lib/project-docs/drift.ts";
 import { classify, GATE_CHAINED, type GateStatus } from "../../../lib/project-docs/gate-block.ts";
-import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
+import { platformTools, callEvent, renderHookOutput } from "../../../lib/platform/index.ts";
+import type { HookCall } from "../../../lib/platform/types.ts";
 import { PLATFORM_NAMES, type HookEvent, type PlatformName } from "../../../lib/platform/types.ts";
 
 type ContextOutcome = { kind: "context"; message: string };
@@ -163,8 +164,10 @@ function walkFiles(root: string, dir: string, out: string[]): void {
 // Measured on one repo: name rules alone swept 5,484 .py, 5,441 of them under `private/`. ~0.05 s per git call.
 // `safe.directory` per call: a UNC checkout is owned by the distro user, and git refuses it without its own path listed.
 // A .git that git cannot read throws instead of walking (project.ts): the walk would sweep what git excludes.
+// A synchronous git holds this handler's thread, and with it the hook process, past every other bound: its own limit ends it. A quarter of the checks' budget, so a check still has time after one stuck call.
+const GIT_TIMEOUT_MS = 30_000;
 function gitLs(root: string, args: string[]): string[] | null {
-  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "ls-files", "-z", ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "ls-files", "-z", ...args], { encoding: "utf8", windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024 });
   if (done.status === 0) return done.stdout.split("\0").filter(Boolean);
   if (existsSync(join(root, ".git"))) throw new Error(`git cannot read the checkout ${root}: ${(done.stderr || done.error?.message || "").trim()}`);
   return null; // no .git: not a checkout, so codeFiles walks by name rules
@@ -672,12 +675,12 @@ export function pyShape(text: string): { one: string | null; parts: string[] } {
 }
 
 function gitList(root: string, args: string[]): string[] {
-  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, ...args, "-z"], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, ...args, "-z"], { encoding: "utf8", windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
   return done.status === 0 ? done.stdout.split("\0").filter(Boolean) : [];
 }
 
 function headText(root: string, rel: string): string {
-  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "show", `HEAD:${rel}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "show", `HEAD:${rel}`], { encoding: "utf8", windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
   return done.status === 0 ? done.stdout : ""; // untracked or no HEAD: every symbol is new
 }
 
@@ -818,27 +821,23 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
   return { kind: "block", reason };
 }
 
-// Called by notes-stop.mjs: hook event -> one outcome -> one rendered response.
-// `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: tests/cli/test_docs_gate.mjs
-// holds it and project.ts codeFiles to one list, so "the two walkers agree" is a gate instead of a comment.
-// Not called at import: a test that imports this module must not wait on stdin.
-export async function main(platform: PlatformName): Promise<void> {
-  if (process.argv[2] === "--code-files") {
-    process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]!))));
-    process.exit(0);
-  }
+/** codeFiles as JSON, for `notes-stop.mjs --code-files ROOT`: tests/cli/test_docs_gate.mjs holds it and project.ts codeFiles to one list, so "the two walkers agree" is a gate instead of a comment. */
+export const codeFilesJson = (root: string): string => JSON.stringify(codeFiles(resolve(root)));
+
+/** Hook event -> one outcome -> one rendered response. args[0] = prompt, else stop. */
+export async function main(call: HookCall): Promise<string> {
   try {
-    const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
-    const ev = readHookEvent(platform);
+    const mode = call.args[0] === "prompt" ? "prompt" : "stop";
+    const ev = callEvent(call);
     const outcome = await notesStop(ev, { mode });
-    if (!outcome) return;
+    if (!outcome) return "";
     // Header on model-facing text only. A notice goes to the user's screen.
     const noted = (text: string): string => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
-    const output = outcome.kind === "block" ? { kind: "block" as const, reason: noted(outcome.reason) }
+    return renderHookOutput(call.platform, outcome.kind === "block" ? { kind: "block", reason: noted(outcome.reason) }
       : outcome.kind === "notice" ? outcome
-      : { kind: "context" as const, event: mode === "prompt" ? "UserPromptSubmit" : "Stop", text: noted(outcome.message) };
-    process.stdout.write(renderHookOutput(platform, output));
+      : { kind: "context", event: mode === "prompt" ? "UserPromptSubmit" : "Stop", text: noted(outcome.message) });
   } catch (e) {
     hookError("notes-stop", e); // a broken hook must never trap the turn
+    return "";
   }
 }

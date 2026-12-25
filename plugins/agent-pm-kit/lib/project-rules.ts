@@ -11,10 +11,10 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { hookError } from "./hook-errors.ts";
 import { AGENTS_MD, DOCS_TABLE, findRoot, NAME, projectRoot, RULES_DIR, SKILLS_DIR } from "./paths.ts";
-import { dispatchedPlatform, readHookEvent } from "./platform/index.ts";
-import type { PlatformName } from "./platform/types.ts";
+import { platformAdapter, callEvent } from "./platform/index.ts";
+import type { HookCall } from "./platform/types.ts";
 import { NOTE_MAX, fitRules } from "./rules.ts";
-import { addContext, role, sticky } from "./sticky.ts";
+import { contextOutput, role, sticky } from "./sticky.ts";
 
 export const GENERATED_HEAD = `<!-- ${NAME}:generated from .agents by project_rules; edit the sources there, not this file -->`;
 const CLAUDE_MD = ".claude/CLAUDE.md";
@@ -187,16 +187,17 @@ function checkoutRoot(dir: string): string {
 }
 
 /** SessionStart hook (hooks.json startup|clear|compact): PM and worker alike; silent on a platform that reads the rules from files. */
-export function hook(platform: PlatformName): void {
+export function hook(call: HookCall): string {
   try {
-    if (!dispatchedPlatform(platform)?.projectRulesByHook) return;
-    const ev = readHookEvent(platform);
+    if (!platformAdapter(call.platform).projectRulesByHook) return "";
+    const ev = callEvent(call);
     const r = role(ev);
     const text = compose(checkoutRoot(ev.cwd ?? process.cwd()), NOTE_MAX - sticky("project-rules", r, "").length);
-    if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("project-rules", r, text));
+    if (text) return contextOutput({ platform: ev.platform, event: "SessionStart" }, sticky("project-rules", r, text));
   } catch (e) {
     hookError("project-rules", e);
   }
+  return "";
 }
 
 /** project_rules.mjs CLI entry. */
