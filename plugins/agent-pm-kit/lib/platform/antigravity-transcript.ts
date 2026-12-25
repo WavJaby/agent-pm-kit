@@ -216,14 +216,14 @@ export function promptMessage(file: string, sinceTs: string | undefined, prompt:
   return managerMessages(file, sinceTs, conversationId).findLast((m) => m.raw === text);
 }
 
-/** Worker completions the transcript received: T3 relays (`Delegated task ...` `USER_INPUT`) as claude-transcript completions, one per (id, status); unparsed relays skipped. */
+/** Worker completions the transcript received: T3 relays (`Delegated task ...` `USER_INPUT`) as claude-transcript completions, one per (id, status, consult); unparsed relays skipped. */
 export function completions(file: string): Completion[] {
   const out: Completion[] = [];
   const seen = new Set<string>();
   for (const { inner } of userInputs(file)) {
     const c = parseRelay(inner);
-    if (!c || seen.has(`${c.id} ${c.status}`)) continue;
-    seen.add(`${c.id} ${c.status}`);
+    if (!c || seen.has(`${c.id} ${c.status} ${c.consult}`)) continue;
+    seen.add(`${c.id} ${c.status} ${c.consult}`);
     out.push(c);
   }
   return out;

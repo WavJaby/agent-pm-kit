@@ -884,6 +884,18 @@ test("dispatch-log stopRows: a CONSULT: relay is a question (no row); the resume
   assert.deepEqual(stopRows(claudeEvent({ transcript_path: f, session_id: "s1" }), [dispatch, consult], ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }]);
 }));
 
+// First line as T3 writes it since 2026-12-21: title and thread, no task id.
+const threadRelay = (title, status, thread, body) => ({ type: "user", message: { role: "user", content: `Delegated task "${title}" [${status}] in child thread ${thread} (\u2026ab12):\n${body}` } });
+
+test("dispatch-log stopRows: a relay that names only the child thread reports the dispatch on that thread; its earlier CONSULT: turn does not hide the finish; an unknown thread -> nothing", () => withHome((h) => {
+  const ts = "2026-12-25T10:06:00.000Z", p = (f) => claudeEvent({ transcript_path: f, session_id: "s1" });
+  const ledger = [{ t: "dispatch", ts, session: "s0", id: TASK_ID, thread: THREAD_ID }, { t: "dispatch", ts, session: "s0", id: "task-b", thread: "thread:b" }];
+  const asked = threadRelay('say "x" [a] (b)', "completed", THREAD_ID, "CONSULT: A or B?");
+  assert.deepEqual(stopRows(p(h.write("a.jsonl", jsonl(asked))), ledger, ts), []);
+  const f = h.write("b.jsonl", jsonl(asked, threadRelay('say "x" [a] (b)', "completed", THREAD_ID, "report"), threadRelay("other", "failed", "thread:b", "report"), threadRelay("other", "completed", "thread:none", "report")));
+  assert.deepEqual(stopRows(p(f), ledger, ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }, { t: "report", ts, session: "s1", id: "task-b", status: "failed" }]);
+}));
+
 test("dispatch-log cancelRows: task_cancel of a resumed task -> the cancelled report of its attempt (the dispatch id); none once that attempt is reported", () => {
   const ts = "2026-12-09T10:07:00.000Z";
   const ledger = [{ t: "dispatch", ts, session: "s0", id: TASK_ID, thread: THREAD_ID }, { t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED }];
