@@ -3,9 +3,15 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { lookupCall } from "../brief.ts";
+import { linesBackward } from "../lines-backward.ts";
 import { stripSenderHeader } from "../sticky.ts";
 import { distinctCompletions, relayCompletions, textParts, textReason } from "./claude-transcript.ts";
-import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, Transcript } from "./types.ts";
+import { WORKER_RUN_START, resolveIn, resolveWritePath, shellWrites, usableCwd } from "./shell-reads.ts";
+import toolNames from "./tools.json" with { type: "json" };
+import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, OwnEditCall, OwnEdits, ToolKind, Transcript } from "./types.ts";
+
+const CODEX_TOOL_KIND = new Map<string, ToolKind>((Object.entries(toolNames.codex) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])));
 
 type RolloutRecord = Record<string, any>;
 
@@ -217,6 +223,145 @@ export function toolUseTime(path: string, useId: string | null | undefined): num
   return null;
 }
 
+// apply_patch envelope -> host paths of add/update/delete files and move destinations. Sentinels required.
+// Only envelope headers count: hunk lines start with ' ', '+' or '-'. Move to counts only directly after Update File.
+export function patchFiles(command: unknown, base: string): string[] {
+  if (typeof command !== "string") return [];
+  const lines = command.split("\n").map((l) => l.replace(/\r$/, ""));
+  let first = 0;
+  while (first < lines.length && lines[first]!.trim() === "") first++;
+  let last = lines.length - 1;
+  while (last >= 0 && lines[last]!.trim() === "") last--;
+  if (first > last || lines[first]!.trim() !== "*** Begin Patch" || lines[last]!.trim() !== "*** End Patch") return [];
+  const paths = new Set<string>();
+  let movable = false;
+  for (const line of lines.slice(first + 1, last)) {
+    const header = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line);
+    const move = /^\*\*\* Move to: (.+)$/.exec(line);
+    if (header) {
+      paths.add(header[1]!.trim());
+      movable = line.startsWith("*** Update File:");
+    } else {
+      if (move && movable) paths.add(move[1]!.trim());
+      movable = false;
+    }
+  }
+  const files = new Set<string>();
+  for (const p of paths) {
+    const f = resolveIn(base, p);
+    if (f !== undefined) files.add(f);
+  }
+  return [...files];
+}
+
+function parseJsonObject(raw: unknown): Record<string, any> | undefined {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, any>;
+  if (typeof raw !== "string") return undefined;
+  try {
+    const o = JSON.parse(raw);
+    return o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, any>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** First `session_meta` or `turn_context` `cwd` at the head of a rollout, or undefined. */
+function rolloutSessionCwd(path: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const buf = Buffer.alloc(CHUNK_BYTES);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    for (const l of buf.subarray(0, n).toString("utf8").split("\n")) {
+      if (!l.includes('"cwd"')) continue;
+      const o = parseLine(l);
+      if ((o?.type === "session_meta" || o?.type === "turn_context") && typeof o.payload?.cwd === "string") return o.payload.cwd;
+    }
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+type PendingCodexEdit = { type: "patch" | "shell"; cmd: unknown; workdir?: unknown; cwd?: string };
+
+function resolveCodexEdits(entries: PendingCodexEdit[], path: string, fallbackCwd?: string): OwnEditCall[] {
+  if (!entries.length) return [];
+  const defaultCwd = entries.some((e) => e.cwd === undefined) ? (fallbackCwd ?? rolloutSessionCwd(path)) : undefined;
+  const calls: OwnEditCall[] = [];
+  for (const e of entries) {
+    const baseCwd = usableCwd(e.cwd ?? defaultCwd);
+    const base = e.workdir == null ? baseCwd : resolveWritePath(baseCwd, e.workdir);
+    const paths = e.type === "patch" ? (base !== undefined ? patchFiles(e.cmd, base) : []) : shellWrites(e.cmd, base);
+    if (paths.length) calls.push({ paths });
+  }
+  return calls;
+}
+
+/** Own edit calls (apply_patch and shell writes) since the last Manager message or worker dispatch, newest first. */
+export function ownEdits(path: string, fallbackCwd?: string): OwnEdits {
+  const clean = stripWinLongPrefix(path);
+  const session = codexSessionKey(clean);
+  const entries: PendingCodexEdit[] = [];
+  const seen = new Set<string>();
+  try {
+    for (const { line } of linesBackward(clean)) {
+      if (!line.includes('"response_item"') && !line.includes('"UserMessage"') && !line.includes('"turn_context"')) continue;
+      const o = parseLine(line);
+      if (!o) continue;
+      if (o.type === "turn_context" && typeof o.payload?.cwd === "string") {
+        for (const e of entries) if (e.cwd === undefined) e.cwd = o.payload.cwd;
+        continue;
+      }
+      if (o.type === "event_msg" && o.payload?.type === "item_completed" && o.payload?.item?.type === "UserMessage") {
+        const text = itemText(o.payload.item.content);
+        if (text.trim() && !textReason(text)) {
+          const id = o.payload.item.id;
+          const tail = typeof id === "string" ? id.slice(-8) : "";
+          const key = /^[0-9a-f]{8}$/.test(tail) ? `${session}.${tail}` : String(id ?? o.payload.turn_id ?? o.timestamp ?? "msg");
+          return { since: `msg:${key}`, calls: resolveCodexEdits(entries, clean, fallbackCwd) };
+        }
+        continue;
+      }
+      if (o.type !== "response_item") continue;
+      const p = o.payload;
+      if (p?.type !== "custom_tool_call" && p?.type !== "function_call") continue;
+      if (typeof p.call_id === "string") {
+        if (seen.has(p.call_id)) continue;
+        seen.add(p.call_id);
+      }
+      const name = typeof p.name === "string" ? p.name : "";
+      const kind = CODEX_TOOL_KIND.get(name) ?? null;
+      const args = p.type === "function_call" ? parseJsonObject(p.arguments) : parseJsonObject(p.input);
+      const dispatchKey = typeof p.call_id === "string" ? p.call_id : String(o.timestamp ?? "call");
+      if (kind === "dispatch-t3" || kind === "dispatch-native") {
+        if (!lookupCall({ tool: { name, kind, input: args, response: null, useId: typeof p.call_id === "string" ? p.call_id : null } })) {
+          return { since: `dispatch:${dispatchKey}`, calls: resolveCodexEdits(entries, clean, fallbackCwd) };
+        }
+        continue;
+      }
+      if (kind === "edit") {
+        const cmd = p.type === "custom_tool_call" ? (typeof p.input === "string" ? p.input : args?.command) : args?.command;
+        entries.push({ type: "patch", cmd, workdir: args?.workdir });
+        continue;
+      }
+      if (name === "Bash" || name === "shell_command" || name === "exec_command") {
+        const cmd = String(args?.command ?? args?.cmd ?? "");
+        if (WORKER_RUN_START.test(cmd)) return { since: `dispatch:${dispatchKey}`, calls: resolveCodexEdits(entries, clean, fallbackCwd) };
+        entries.push({ type: "shell", cmd, workdir: args?.workdir });
+      }
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { since: null, calls: [] };
+    throw e;
+  }
+  return { since: null, calls: resolveCodexEdits(entries, clean, fallbackCwd) };
+}
+
 /** Codex Transcript handle for one rollout path. fallbackPrompt = current UserPromptSubmit prompt when rollout holds no UserMessage yet (C0 P1). */
 export function codexTranscript(ref: string, fallbackPrompt?: string): Transcript {
   const cleanRef = stripWinLongPrefix(ref);
@@ -237,5 +382,6 @@ export function codexTranscript(ref: string, fallbackPrompt?: string): Transcrip
     toolUseTime: (useId: string | null | undefined) => toolUseTime(cleanRef, useId),
     lastAssistantText: () => lastAssistantText(cleanRef),
     compactState: (thread: string) => compactState(cleanRef, thread),
+    ownEdits: (cwd?: string) => ownEdits(cleanRef, cwd),
   };
 }

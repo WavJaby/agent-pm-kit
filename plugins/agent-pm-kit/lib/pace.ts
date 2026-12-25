@@ -10,19 +10,21 @@
 // (context-usage.ts contextReport; a native one: its own transcript) against its worker.caps_k cap for the brief's Kind (lib/worker-caps.ts capSub; forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers and a no-cap Kind (research): silent. No usage log needed.
 // The cap text offers `need <K>K: <reason>` with the id the PM extends (session id; agent id for a native one). A live extension (the report's "extend", set by the PM with context_usage --extend K --session <id>) replaces the cap: quiet below K, the cap text from K; a changed extension re-arms the levels.
 // Usage: node hooks/pace.mjs prompt|tool < hook-payload.json
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { PM, WORKER, contextOutput, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
-import { activeOverrides, activeTemps, configLine, effective, forFamily, localWhen, storedKey } from "./config.ts";
+import { activeOverrides, activeTemps, configLine, effective, forFamily, isDict, localWhen, storedKey } from "./config.ts";
 import { Stop, contextReport, pmContext, type Where } from "./context-usage.ts";
 import { parseBrief } from "./brief.ts";
 import { family } from "./quota/parse.ts";
 import { capSub } from "./worker-caps.ts";
 import { fitNote, labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts.ts";
-import { callEvent } from "./platform/index.ts";
-import type { HookCall, HookEvent } from "./platform/types.ts";
+import { rankNow, rankText, type Rank } from "./routing/route.ts";
+import { callEvent, platformAdapter } from "./platform/index.ts";
+import type { HookCall, HookEvent, PlatformName } from "./platform/types.ts";
 
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
@@ -58,10 +60,23 @@ export async function main(call: HookCall): Promise<string> {
 /** False: this call ends after a few small file reads. True: it measures, which reads a whole transcript and the usage log. */
 export function measures(p: HookEvent, mode: string): boolean {
   if (role(p) === WORKER) return mode === "tool" && wrapUpDue(p) !== null;
-  return replyIsRead(p.platform) && paceDue(p, mode) !== null;
+  return replyIsRead(p.platform) && (paceDue(p, mode) !== null || ownEditsDue(p, mode) !== null);
 }
 
 type Due = { file: string; old: any; now: number; cfg: Record<string, any> };
+type EditLimit = { calls: number; files: number };
+type EditsDue = Due & { limit: EditLimit };
+export type PaceDeps = { rank?: (kind: string, providers: readonly string[] | null) => Promise<Rank>; checkIgnore?: (repoRoot: string, relPaths: readonly string[]) => Set<string> };
+
+const canDispatch = (platform: PlatformName, env: NodeJS.ProcessEnv = process.env): boolean => platformAdapter(platform).tools["dispatch-native"].length > 0 || Boolean(env.T3CODE_THREAD_ID);
+
+function ownEditsLimit(cfg: Record<string, any>): EditLimit | null {
+  const v = cfg["pace.own_edits"];
+  if (!isDict(v)) return null;
+  const calls = v.calls,
+    files = v.files;
+  return typeof calls === "number" && calls > 0 && typeof files === "number" && files > 0 ? { calls, files } : null;
+}
 
 /** What a PM's measure starts from; null = none now: no usage log, or a tool call within pace.check_s of the last one. */
 function paceDue(p: HookEvent, mode: string): Due | null {
@@ -74,18 +89,190 @@ function paceDue(p: HookEvent, mode: string): Due | null {
   return mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"] ? null : { file, old, now, cfg };
 }
 
+/** What the PostToolUse own-edits check starts from; null = off, no dispatch path, no transcript, or within pace.check_s of the last check. Works without a usage log. */
+function ownEditsDue(p: HookEvent, mode: string, shared?: Due | null): EditsDue | null {
+  if (mode !== "tool" || !p.transcript || !existsSync(p.transcript.ref) || !canDispatch(p.platform)) return null;
+  const file = shared?.file ?? join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`),
+    old = shared?.old ?? readState(file),
+    now = shared?.now ?? Date.now() / 1000,
+    cfg = shared?.cfg ?? effective(SKILL, now);
+  const limit = ownEditsLimit(cfg);
+  if (!limit) return null;
+  const last = Math.max(typeof old.t === "number" ? old.t : 0, typeof old.editsT === "number" ? old.editsT : 0);
+  return now - last < cfg["pace.check_s"] ? null : { file, old, now, cfg, limit };
+}
+
+const fileKey = (abs: string): string => (process.platform === "win32" ? abs.toLowerCase() : abs);
+
+/** Nearest enclosing git work tree root (dir holding a .git dir or file), cached per directory; null outside git. */
+function findRepoRoot(absPath: string, cache: Map<string, string | null>): string | null {
+  const visited: string[] = [];
+  let dir = dirname(absPath);
+  for (;;) {
+    if (cache.has(dir)) {
+      const hit = cache.get(dir)!;
+      for (const v of visited) cache.set(v, hit);
+      return hit;
+    }
+    visited.push(dir);
+    if (existsSync(join(dir, ".git"))) {
+      for (const v of visited) cache.set(v, dir);
+      return dir;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      for (const v of visited) cache.set(v, null);
+      return null;
+    }
+    dir = parent;
+  }
+}
+
+const PRIVATE_ROOT_RE = /(?:^|\/)(?:docs\/\.agent|\.agents|\.claude|\.tmp)$/i;
+const PRIVATE_REL_RE = /(?:^|\/)(?:docs\/\.agent|\.agents|\.claude|\.tmp)(?:\/|$)/i;
+
+function isPrivateOrExcluded(repoRoot: string, absPath: string): { excluded: true } | { excluded: false; rel: string } {
+  const normRoot = repoRoot.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (PRIVATE_ROOT_RE.test(normRoot)) return { excluded: true };
+  const rel = relative(repoRoot, absPath).replaceAll("\\", "/");
+  if (!rel || rel.startsWith("..") || rel === ".git" || rel.startsWith(".git/")) return { excluded: true };
+  if (PRIVATE_REL_RE.test(rel)) return { excluded: true };
+  return { excluded: false, rel };
+}
+
+/** One `git check-ignore --stdin -z` call for a repo -> set of ignored repo-relative POSIX paths. Throws on git failure. */
+function gitIgnored(repoRoot: string, relPaths: readonly string[]): Set<string> {
+  const r = spawnSync("git", ["-C", repoRoot, "check-ignore", "--stdin", "-z"], { input: `${relPaths.join("\0")}\0`, encoding: "utf8" });
+  if (r.error) throw r.error;
+  if (r.status !== 0 && r.status !== 1) throw new Error(`git check-ignore exited ${r.status ?? r.signal}: ${(r.stderr || "").trim()}`);
+  const out = new Set<string>();
+  if (r.status === 0 && r.stdout) for (const p of r.stdout.split("\0")) if (p) out.add(p.replaceAll("\\", "/"));
+  return out;
+}
+
+/** Own-edits nudge for one PostToolUse of a PM payload: null when silent, else {text, since} to print and store. */
+async function ownEditNote(p: HookEvent, old: any, limit: EditLimit, deps: PaceDeps): Promise<{ text: string; since: string } | null> {
+  let raw;
+  try {
+    raw = p.transcript?.ownEdits(p.cwd ?? undefined);
+  } catch (e) {
+    hookError("pace", e);
+    return null;
+  }
+  if (!raw || raw.since === null || raw.since === old.ownEditsSince) return null;
+  if (raw.calls.length < limit.calls) return null;
+
+  // Filter to existing files inside a non-private git work tree before running git check-ignore.
+  const rootCache = new Map<string, string | null>();
+  const candidatesPerCall: Array<Array<{ repo: string; rel: string; key: string }>> = [];
+  const rawKeys = new Set<string>();
+  for (const call of raw.calls) {
+    const kept: Array<{ repo: string; rel: string; key: string }> = [];
+    for (const rawPath of call.paths) {
+      const abs = resolve(rawPath);
+      try {
+        if (!statSync(abs).isFile()) continue;
+      } catch {
+        continue;
+      }
+      const repo = findRepoRoot(abs, rootCache);
+      if (!repo) continue;
+      const check = isPrivateOrExcluded(repo, abs);
+      if (check.excluded) continue;
+      const key = fileKey(abs);
+      kept.push({ repo, rel: check.rel, key });
+      rawKeys.add(key);
+    }
+    if (kept.length) candidatesPerCall.push(kept);
+  }
+  if (candidatesPerCall.length < limit.calls || rawKeys.size < limit.files) return null;
+
+  // One git check-ignore call per repo.
+  const byRepo = new Map<string, Set<string>>();
+  for (const items of candidatesPerCall) {
+    for (const item of items) {
+      let set = byRepo.get(item.repo);
+      if (!set) {
+        set = new Set<string>();
+        byRepo.set(item.repo, set);
+      }
+      set.add(item.rel);
+    }
+  }
+  const checkIgnore = deps.checkIgnore ?? gitIgnored;
+  const ignoredByRepo = new Map<string, Set<string>>();
+  try {
+    for (const [repo, rels] of byRepo) ignoredByRepo.set(repo, checkIgnore(repo, [...rels]));
+  } catch (e) {
+    hookError("pace", e);
+    return null;
+  }
+
+  let callCount = 0;
+  const countedFiles = new Set<string>();
+  for (const items of candidatesPerCall) {
+    let callCounted = false;
+    for (const item of items) {
+      if (ignoredByRepo.get(item.repo)?.has(item.rel)) continue;
+      countedFiles.add(item.key);
+      callCounted = true;
+    }
+    if (callCounted) callCount++;
+  }
+  if (callCount < limit.calls || countedFiles.size < limit.files) return null;
+
+  let ranked: Rank;
+  try {
+    const runRank = deps.rank ?? ((kind, providers) => rankNow(kind, providers, (e) => hookError("pace", e)));
+    ranked = await runRank("bounded", null);
+  } catch (e) {
+    hookError("pace", e);
+    return null;
+  }
+  if (!ranked.pick) return null;
+  const pickLine = rankText(ranked).find((l) => l.startsWith("PICK "));
+  if (!pickLine || pickLine.startsWith("PICK none")) return null;
+
+  const after = raw.since.startsWith("dispatch:") ? "since the last dispatch" : "since the last Manager message";
+  const text = [
+    `pace: ${callCount} source ${callCount === 1 ? "edit" : "edits"} in ${countedFiles.size} ${countedFiles.size === 1 ? "file" : "files"} ${after}, none by a worker. Rule Orchestrating workers: hand the rest to a worker now, or say in the reply why it stays with you.`,
+    pickLine,
+    "Commit what you have to a branch first: a worker's checkout starts from a commit. Then dispatch with that pick; skill `agent-pm-kit:delegation-orchestrator` first if its text is not in your context.",
+  ].join("\n");
+  return { text, since: raw.since };
+}
+
 /** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
-export async function pace(p: HookEvent, mode: string, readContext: typeof pmContext = pmContext, readAccounts: RowReader = claudeRows): Promise<string> {
+export async function pace(p: HookEvent, mode: string, readContext: typeof pmContext = pmContext, readAccounts: RowReader = claudeRows, deps: PaceDeps = {}): Promise<string> {
   const due = paceDue(p, mode);
-  if (!due) return "";
-  const { file, old, now, cfg } = due;
-  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, readContext)), accts: accountsAt(now, old, readAccounts), fit: fitAt(now, old), ...safeConfigState(now), overrun: lastOverrun() };
-  const changes = old.t === undefined ? [] : diff(old, cur);
-  let text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
-  if (mode === "prompt" && text) {
-    const key = text.replace(/\d/g, "");
-    if (typeof old.t === "number" && key === old.promptKey && changes.length === 0) text = "";
-    else cur.promptKey = key;
+  const edits = ownEditsDue(p, mode, due);
+  if (!due && !edits) return "";
+  let text = "";
+  let cur: any;
+  let file: string;
+  if (due) {
+    const { old, now, cfg } = due;
+    file = due.file;
+    cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, readContext)), accts: accountsAt(now, old, readAccounts), fit: fitAt(now, old), ...safeConfigState(now), overrun: lastOverrun() };
+    if (old.ownEditsSince !== undefined) cur.ownEditsSince = old.ownEditsSince;
+    const changes = old.t === undefined ? [] : diff(old, cur);
+    text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
+    if (mode === "prompt" && text) {
+      const key = text.replace(/\d/g, "");
+      if (typeof old.t === "number" && key === old.promptKey && changes.length === 0) text = "";
+      else cur.promptKey = key;
+    }
+  } else {
+    file = edits!.file;
+    cur = { ...edits!.old };
+  }
+  if (edits) {
+    cur.editsT = edits.now;
+    const nudge = await ownEditNote(p, edits.old, edits.limit, deps);
+    if (nudge) {
+      cur.ownEditsSince = nudge.since;
+      text = text ? `${text}\n${nudge.text}` : nudge.text;
+    }
   }
   try {
     mkdirSync(STATE_DIR, { recursive: true });

@@ -558,3 +558,46 @@ test("lib/transcripts.mjs messages <rollout> --platform codex: messages JSON; un
     const bad = spawnSync(process.execPath, [script, "messages", rollout, "--platform", "nope"], { cwd: home, encoding: "utf8" });
     assert.equal(bad.status, 2);
   }));
+
+test("codex ownEdits: newest first to last Manager message or dispatch, across compaction and T3 relays", () =>
+  withHome(({ home, write }) => {
+    const fileA = path.resolve(home, "src", "a.ts");
+    const fileB = path.resolve(home, "src", "b.ts");
+    const fileC = path.resolve(home, "src", "c.ts");
+    assert.deepEqual(transcriptAt(path.join(home, "missing.jsonl")).ownEdits(), { since: null, calls: [] });
+
+    const patch = (rel) => `*** Begin Patch\n*** Update File: ${rel}\n@@\n-a\n+b\n*** End Patch`;
+    const rows = [
+      { timestamp: "2026-12-13T11:46:02.000Z", type: "session_meta", payload: { id: SID_A, cwd: home } },
+      { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, cwd: home } },
+      userItem(ID_1, TURN_1, "Implement the parser.", "2026-12-13T11:46:10.000Z"),
+      { timestamp: "2026-12-13T11:46:15.000Z", type: "response_item", payload: { type: "custom_tool_call", call_id: "c1", name: "apply_patch", input: patch("src/a.ts") } },
+      { timestamp: "2026-12-13T11:46:20.000Z", type: "compacted", payload: {} },
+      userItem(ID_2, TURN_1, `${SENDER}Delegated task t1 (r) in child thread c1 [completed]:\ndone`, "2026-12-13T11:46:25.000Z"),
+      { timestamp: "2026-12-13T11:46:30.000Z", type: "response_item", payload: { type: "function_call", call_id: "c2", name: "Bash", arguments: JSON.stringify({ command: "cat src/a.ts" }) } },
+      { timestamp: "2026-12-13T11:46:35.000Z", type: "response_item", payload: { type: "function_call", call_id: "c3", name: "Bash", arguments: JSON.stringify({ command: "echo x > src/b.ts" }) } },
+    ];
+    const rollout = write(ROLLOUT_NAME_A, jsonl(...rows));
+    const first = transcriptAt(rollout).ownEdits();
+    assert.equal(first.since, "msg:aaaa1111.11111111");
+    assert.deepEqual(first.calls, [{ paths: [fileB] }, { paths: [fileA] }]);
+
+    // Growing stretch keeps `since` stable.
+    rows.push({ timestamp: "2026-12-13T11:46:40.000Z", type: "response_item", payload: { type: "custom_tool_call", call_id: "c4", name: "apply_patch", input: patch("src/c.ts") } });
+    write(ROLLOUT_NAME_A, jsonl(...rows));
+    const grown = transcriptAt(rollout).ownEdits();
+    assert.equal(grown.since, first.since);
+    assert.deepEqual(grown.calls, [{ paths: [fileC] }, { paths: [fileB] }, { paths: [fileA] }]);
+
+    // delegate_task dispatch resets the stretch.
+    rows.push({ timestamp: "2026-12-13T11:46:45.000Z", type: "response_item", payload: { type: "function_call", call_id: "c5", name: "mcp__t3_code_direct__delegate_task", arguments: JSON.stringify({ task: "Role: implementer\nTask: t\n" }) } });
+    rows.push({ timestamp: "2026-12-13T11:46:50.000Z", type: "response_item", payload: { type: "custom_tool_call", call_id: "c6", name: "apply_patch", input: patch("src/a.ts") } });
+    write(ROLLOUT_NAME_A, jsonl(...rows));
+    assert.deepEqual(transcriptAt(rollout).ownEdits(), { since: "dispatch:c5", calls: [{ paths: [fileA] }] });
+
+    // worker_run start resets the stretch.
+    rows.push({ timestamp: "2026-12-13T11:46:55.000Z", type: "response_item", payload: { type: "function_call", call_id: "c7", name: "Bash", arguments: JSON.stringify({ command: "node worker_run.mjs start --task t" }) } });
+    rows.push({ timestamp: "2026-12-13T11:47:00.000Z", type: "response_item", payload: { type: "custom_tool_call", call_id: "c8", name: "apply_patch", input: patch("src/b.ts") } });
+    write(ROLLOUT_NAME_A, jsonl(...rows));
+    assert.deepEqual(transcriptAt(rollout).ownEdits(), { since: "dispatch:c7", calls: [{ paths: [fileB] }] });
+  }));

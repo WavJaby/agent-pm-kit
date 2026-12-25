@@ -45,16 +45,17 @@ export function kind(v: any): any {
   return null;
 }
 export const isDict = (v: any): v is Record<string, any> => v !== null && typeof v === "object" && !Array.isArray(v);
-// v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry;
+// v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry; allow_null also takes null (whole key off).
 const same = (a: any, b: any): boolean => JSON.stringify(a) === JSON.stringify(b);
 // choices: each element of a list (any length), each dict value or the scalar must be one of them.
 export const valid = (e: any, v: any): boolean => {
+  if (e.allow_null && v === null) return true;
   if (Array.isArray(e.value) && Array.isArray(e.choices)) return Array.isArray(v) && v.every((x) => e.choices.includes(x));
   const typed = e.allow_off && isDict(v) && isDict(e.value) ? Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value)))) : kind(v) !== null && same(kind(v), kind(e.value));
   return typed && (!Array.isArray(e.choices) || (isDict(v) ? Object.values(v) : [v]).every((x) => e.choices.includes(x)));
 };
-// A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole.
-const merge = (d: any, v: any): any => (isDict(d) ? { ...d, ...v } : v);
+// A dict override replaces only the entries it names (one family's bands, not all); any other value (including null) replaces whole.
+const merge = (d: any, v: any): any => (isDict(d) && isDict(v) ? { ...d, ...v } : v);
 
 export const TEMP = "_temp"; // user-file key holding temporary overrides
 
@@ -77,7 +78,7 @@ export function applyTemp(d: Record<string, any>, eff: Record<string, any>, addr
   const ks = address(d, addr);
   if (!ks) return null;
   const [key, sub] = ks;
-  const cand = sub === null ? merge(eff[key], value) : { ...eff[key], [sub]: value };
+  const cand = sub === null ? merge(eff[key], value) : { ...(isDict(eff[key]) ? eff[key] : d[key].value), [sub]: value };
   return valid(d[key], cand) ? [key, cand] : null;
 }
 

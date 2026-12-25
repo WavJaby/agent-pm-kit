@@ -63,6 +63,19 @@ export interface CompactState {
   readonly boundary: { readonly stamp: any; readonly epoch: number } | null;
 }
 
+export interface OwnEditCall {
+  readonly paths: readonly string[];
+}
+
+/**
+ * Own edit calls since the last Manager message or worker dispatch, newest first.
+ * `since`: stable key of the Manager message or dispatch that opened the stretch (unchanged while the stretch grows), or `null` when none is found in the file (including a missing file).
+ */
+export interface OwnEdits {
+  readonly since: string | null;
+  readonly calls: readonly OwnEditCall[];
+}
+
 export interface Transcript {
   readonly ref: string;
   readonly sessionKey: string;
@@ -74,6 +87,7 @@ export interface Transcript {
   toolUseTime(useId: string | null | undefined): number | null;
   lastAssistantText(): string | undefined;
   compactState(thread: string): CompactState;
+  ownEdits(cwd?: string): OwnEdits;
 }
 
 /** Prompt size of the last request of a transcript's own thread. window null: the platform records none. */

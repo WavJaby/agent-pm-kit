@@ -176,19 +176,25 @@ async function freshOffer(): Promise<void> {
     complain(`antigravity refresh failed, cache kept: ${e.message}`);
   }
 }
-async function rankCommand([kind]: string[], o: Options): Promise<void> {
-  await freshOffer();
+/** Live pick for one kind from cached inputs (never starts agy): reads inputs + accounts, ranks, appends the pick row. */
+export async function rankNow(kind: string, providers: readonly string[] | null = null, onLogError: (err: Error) => void = (e) => complain(`routing log append failed; the PICK output is still available: ${e.message}`)): Promise<Rank> {
   const i = inputs(nowS()),
     { accounts, meters, spend } = await readAccounts(PLATFORMS, i.now, i.fits),
     run = running(accounts, i.rows, meters, i.fits, i.bench.costs, i.now, spend);
-  const r = rank(kind!, o.providers ?? null, i, tables(i)(kind!), accounts, run),
+  const r = rank(kind, providers, i, tables(i)(kind), accounts, run),
     p = r.pick;
   try {
     const cand = p && { model: p.cell![0], effort: p.cell![1], harness: p.cell![2], budget: budgetId(p.budget) };
     append([pickRow(i.now, kind, callerProject(), cand, p?.P, p && !p.quota_unknown ? (p as PickRow).room : null, r.surplus && { basis: r.surplus.basis, n: r.surplus.wall_n })]);
   } catch (e) {
-    complain(`routing log append failed; the PICK output is still available: ${(e as Error).message}`);
+    onLogError(e as Error);
   }
+  return r;
+}
+
+async function rankCommand([kind]: string[], o: Options): Promise<void> {
+  await freshOffer();
+  const r = await rankNow(kind!, o.providers ?? null);
   if (o.json) return say(JSON.stringify(rankJson(r), null, 1));
   for (const line of rankText(r)) say(line);
   if (r.bad_rows) complain(`${r.bad_rows} log line(s) not a v1 routing row, skipped`);

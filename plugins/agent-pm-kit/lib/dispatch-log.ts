@@ -44,7 +44,8 @@ import { costBlock, workerCost, type Cost } from "./quota/dispatch-cost.ts";
 import { budgetTargets } from "./quota/lib.ts";
 import { budgetId, callerProject, dispatchBudget, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
 import { runInWorker } from "./run-tool-core.ts";
-import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
+import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, briefText, lookupCall, parseBrief } from "./brief.ts";
+export { lookupCall };
 import { promptCompletions, t3Failure } from "./platform/claude-transcript.ts";
 import { isBillingError, callEvent } from "./platform/index.ts";
 import type { HookCall, Completion, HookEvent, ToolKind } from "./platform/types.ts";
@@ -68,12 +69,6 @@ function dispatchFields(text: string): { task: string | null; role: string; node
 /** {kind, reason} of a brief: its Kind: and Route: lines, null when absent. */
 export function parseRouting(text: string): { kind: string | null; reason: string | null } {
   return { kind: KIND_LINE.exec(text)?.[1] ?? null, reason: ROUTE_LINE.exec(text)?.[1] ?? null };
-}
-
-/** Brief text of a dispatch call (Agent prompt | delegate_task task); "" when absent. */
-function briefText(p: Pick<HookEvent, "tool">): string {
-  const input = p.tool?.input as { prompt?: unknown; task?: unknown } | undefined;
-  return String((p.tool?.kind === "dispatch-native" ? input?.prompt : input?.task) ?? "");
 }
 
 /** recordDispatch input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Route: text is included only when present. Raw fields: routing/log.ts maps provider ->
@@ -100,15 +95,6 @@ export function routingInput(p: Pick<HookEvent, "tool" | "sessionId" | "cwd">, t
     cwd: p.cwd ?? process.cwd(),
     id: dispatchId(p) ?? undefined,
   };
-}
-
-/** A native Agent call to a lookup agent (Explore, web-fetch, claude-code-guide, ...): prompt without a `Role:` line, subagent_type outside the kit's `agent-pm-kit:` namespace.
- *  Ordinary tool use, not a dispatch -> no ledger row, routing row or reminder; else its completion reads as an implementer hand-back with no commit.
- *  Kit worker types stay dispatches without a Role line (no role = implementer); delegate_task always dispatches a worker. */
-export function lookupCall(p: Pick<HookEvent, "tool">): boolean {
-  if (p.tool?.kind !== "dispatch-native") return false;
-  const type = (p.tool.input as { subagent_type?: unknown } | undefined)?.subagent_type;
-  return !ROLE_LINE.test(briefText(p)) && !(typeof type === "string" && type.startsWith("agent-pm-kit:"));
 }
 
 /** Agent agentId or delegate_task taskId; null for a result without one. */

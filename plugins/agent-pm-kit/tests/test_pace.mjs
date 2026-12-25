@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, line, accountsOf, wrapNote } from "../lib/pace.ts";
+import { claudeTranscript } from "../lib/platform/claude-transcript.ts";
+import { shellWrites } from "../lib/platform/shell-reads.ts";
 import { capSub } from "../lib/worker-caps.ts";
 import { SID, hook, withHome } from "./harness.mjs";
 
@@ -565,4 +567,296 @@ process.stdout.write(JSON.stringify(out));`,
     assert.match(out[1], /- fits\.json missing \(no cost fit\); the last scheduled fit failed .*: rc 1; boom: repair: node ".*quota_fit\.mjs" --write-fits\n+CHANGE the scheduled %\/\$ fit failed/s);
     assert.doesNotMatch(out[2] + out[3], /CHANGE/);
     assert.equal(out[4], "");
+  }));
+
+test("shellWrites: redirects, tee, sed/perl -i, inline scripts, scratch cd, heredocs, ssh, and literal variables", () =>
+  withHome(({ home }) => {
+    const r = (...parts) => path.resolve(home, ...parts);
+    const cases = [
+      ["echo x > src/a.ts", [r("src", "a.ts")]],
+      ['echo x >> "src/my file.ts"', [r("src", "my file.ts")]],
+      ["cmd 2> err.ts 2>&1", []],
+      ['echo "a >= b.ts"', []],
+      ["echo x | tee src/a.ts", [r("src", "a.ts")]],
+      ["echo x | tee -a src/a.ts src/b.py", [r("src", "a.ts"), r("src", "b.py")]],
+      ["sed -i 's/old.ts/new.ts/' src/a.ts", [r("src", "a.ts")]],
+      ["sed -i.bak -e 's/a/b/' src/b.py", [r("src", "b.py")]],
+      ["perl -pi -e 's/a/b/' src/c.rs", [r("src", "c.rs")]],
+      ["sed -i 's/a/b/' src/*.ts", []],
+      ["python -c \"from pathlib import Path; Path('src/a.py').write_text('x')\"", [r("src", "a.py")]],
+      ["node -e \"fs.writeFileSync('src/a.ts', 'hello')\"", [r("src", "a.ts")]],
+      ["pwsh -c \"Set-Content 'src/a.ps1' 'x'\"", [r("src", "a.ps1")]],
+      // Docs edit naming a code path in prose: not a whole-path string, so not counted.
+      ["python -c \"Path('docs/plan.md').write_text('See src/a.ts for details')\"", []],
+      ["python -c \"print('src/a.py')\"", []],
+      // Scratch cd resolves relative targets under .tmp instead of cwd.
+      ["cd .tmp && echo x > a.py", [r(".tmp", "a.py")]],
+      // Heredoc body `>` is text, not a redirect; opening line redirect still counts.
+      ["cat <<'EOF' > docs/notes.md\nif a > src/a.ts:\nEOF", []],
+      ["cat <<'EOF' > src/a.ts\nif a > src/b.ts:\nEOF", [r("src", "a.ts")]],
+      // Remote ssh writes are skipped; local writes in the same chain stay.
+      ['ssh host "echo x > src/a.ts"', []],
+      ["ssh host <<'EOF'\npython3 -c \"open('src/a.ts','w').write('x')\"\nEOF", []],
+      ['echo x > src/local.ts && ssh host "echo y > src/remote.ts"', [r("src", "local.ts")]],
+      // Literal shell variables expand; computed variables do not.
+      ['F=src/a.ts; echo x > "$F"', [r("src", "a.ts")]],
+      ["DIR=src; tee -a ${DIR}/b.py", [r("src", "b.py")]],
+      ['F=$(mktemp); echo x > "$F"', []],
+    ];
+    for (const [cmd, want] of cases) assert.deepEqual(shellWrites(cmd, home), want, cmd);
+  }));
+
+test("claudeTranscript.ownEdits: newest first to last Manager message or dispatch, across lookup agents and compaction", () =>
+  withHome(({ home, write }) => {
+    const fileA = path.join(home, "src", "a.ts");
+    const fileB = path.join(home, "src", "b.ts");
+    const fileC = path.join(home, "src", "c.ts");
+    const fileSide = path.join(home, "src", "side.ts");
+    const jsonl = (...rows) => rows.map((x) => JSON.stringify(x)).join("\n") + "\n";
+    const asst = (id, name, input, extra = {}) => ({ type: "assistant", cwd: home, message: { id: `m_${id}`, content: [{ type: "tool_use", id, name, input }] }, ...extra });
+
+    assert.deepEqual(claudeTranscript(path.join(home, "missing.jsonl")).ownEdits(), { since: null, calls: [] });
+
+    // No Manager message or dispatch -> since: null, calls still collected.
+    const bare = write("bare.jsonl", jsonl(asst("t0", "Edit", { file_path: fileA })));
+    assert.deepEqual(claudeTranscript(bare).ownEdits(), { since: null, calls: [{ paths: [fileA] }] });
+
+    // Stretch opened by Manager message: survives lookup agent, compaction, T3 relay, and deduplicates streaming tool_use.
+    const rows = [
+      { type: "user", promptId: "11111111-aaaa", uuid: "u1", timestamp: "2026-12-26T01:00:00.000Z", message: { role: "user", content: "Build feature X" } },
+      asst("t1", "Edit", { file_path: fileA }),
+      asst("t2", "Agent", { subagent_type: "Explore", prompt: "Find callers of foo" }), // lookup agent, not a dispatch
+      { type: "system", subtype: "compact_boundary", timestamp: "2026-12-26T01:01:00.000Z" },
+      { type: "user", isCompactSummary: true, promptId: "comp1", message: { role: "user", content: "Summary" } },
+      { type: "user", promptId: "relay1", message: { role: "user", content: 'Delegated task "x" [completed] in child thread c1:\ndone' } },
+      asst("t3", "Bash", { command: "cat src/a.ts" }), // read, not a write
+      asst("t4", "Bash", { command: "echo hi > src/b.ts" }),
+      asst("t4", "Bash", { command: "echo hi > src/b.ts" }), // streaming duplicate
+      asst("t5", "Write", { file_path: fileSide }, { isSidechain: true }),
+    ];
+    const tp = write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    const first = claudeTranscript(tp).ownEdits();
+    assert.equal(first.since, "msg:aaaaaaaa.11111111");
+    assert.deepEqual(first.calls, [{ paths: [fileB] }, { paths: [fileA] }]);
+
+    // Growing the stretch keeps `since` identical.
+    rows.push(asst("t6", "Write", { file_path: fileC }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    const grown = claudeTranscript(tp).ownEdits();
+    assert.equal(grown.since, first.since);
+    assert.deepEqual(grown.calls, [{ paths: [fileC] }, { paths: [fileB] }, { paths: [fileA] }]);
+
+    // Dispatch (Role: implementer) starts a new stretch.
+    rows.push(asst("t7", "Agent", { subagent_type: "general-purpose", prompt: "Role: implementer\nTask: s1\n" }));
+    rows.push(asst("t8", "Edit", { file_path: fileA }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    assert.deepEqual(claudeTranscript(tp).ownEdits(), { since: "dispatch:t7", calls: [{ paths: [fileA] }] });
+
+    // worker_run start also opens a new stretch.
+    rows.push(asst("t9", "Bash", { command: 'node "worker_run.mjs" start --task x' }));
+    rows.push(asst("t10", "Edit", { file_path: fileB }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    assert.deepEqual(claudeTranscript(tp).ownEdits(), { since: "dispatch:t9", calls: [{ paths: [fileB] }] });
+
+    // AskUserQuestion answer stops the stretch as a Manager message.
+    rows.push({ type: "user", uuid: "22222222-bbbb", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "ask1", content: "ok" }] }, toolUseResult: { answers: { "Proceed?": "Yes" } } });
+    rows.push(asst("t11", "Edit", { file_path: fileC }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    assert.deepEqual(claudeTranscript(tp).ownEdits(), { since: "msg:aaaaaaaa.22222222", calls: [{ paths: [fileC] }] });
+  }));
+
+// ---- own-edits nudge (S3)
+
+/** Temp git repo + routing fixture + helpers for PostToolUse own-edits nudge tests. */
+function withNudgeFixture(fn) {
+  return withHome((h) => {
+    const repo = path.join(h.home, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    assert.equal(h.exec("git", ["init", "-q", repo]).rc, 0);
+    // Zero throttle so repeated tool calls in one test are not skipped by pace.check_s.
+    h.write(".agent-pm-kit/delegation-orchestrator/config.json", { "pace.check_s": 0 });
+    h.write(".agent-pm-kit/routing/agy-models.json", { fetched: Math.floor(Date.now() / 1000), models: [] });
+    const touch = (rel, content = "export const x = 1;\n") => {
+      const full = path.join(repo, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+      return full;
+    };
+    const msg = (id, text = "Implement feature") => ({ type: "user", promptId: id, uuid: `u-${id}`, timestamp: "2026-12-26T01:00:00.000Z", message: { role: "user", content: text } });
+    const edit = (id, file) => ({ type: "assistant", cwd: repo, message: { id: `m_${id}`, content: [{ type: "tool_use", id, name: "Edit", input: { file_path: file } }] } });
+    const dispatch = (id) => ({ type: "assistant", cwd: repo, message: { id: `m_${id}`, content: [{ type: "tool_use", id, name: "Agent", input: { subagent_type: "general-purpose", prompt: "Role: implementer\nTask: s1\n" } }] } });
+    const writeTr = (rows, name = `${SID}.jsonl`) => h.write(`tr/${name}`, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const runTool = (tp, { platform = "claude", extraEnv = {}, input = {} } = {}) => {
+      const payload =
+        platform === "codex"
+          ? { hook_event_name: "PostToolUse", session_id: SID, cwd: repo, transcript_path: tp, ...input }
+          : platform === "antigravity"
+            ? { hookEventName: "PostToolUse", conversationId: SID, cwd: repo, transcriptPath: tp, ...input }
+            : { hook_event_name: "PostToolUse", session_id: SID, cwd: repo, transcript_path: tp, ...input };
+      const r = h.run(hook("pace.mjs"), ["tool"], { input: payload, platform, extraEnv });
+      assert.equal(r.rc, 0, r.err);
+      if (!r.out.trim()) return "";
+      const parsed = JSON.parse(r.out);
+      return parsed.hookSpecificOutput?.additionalContext ?? parsed.systemMessage ?? "";
+    };
+    const openAccount = () => {
+      const now = Math.floor(Date.now() / 1000);
+      h.write(".agent-pm-kit/accounts.json", { accounts: { aaaa00000001: { plan: "max5x", policy: "pace" } } });
+      h.write(".agent-pm-kit/usage-log.jsonl", `${JSON.stringify({ t: now - 60, acct: "aaaa00000001", used7: 20, reset: now + 84 * 3600, used5: 10, reset5: now + 3600 })}\n`);
+    };
+    const closedAccount = () => {
+      const now = Math.floor(Date.now() / 1000);
+      h.write(".agent-pm-kit/accounts.json", { accounts: { aaaa00000001: { plan: "max5x", policy: "stop" } } });
+      h.write(".agent-pm-kit/usage-log.jsonl", `${JSON.stringify({ t: now - 60, acct: "aaaa00000001", used7: 20, reset: now + 84 * 3600, used5: 10, reset5: now + 3600 })}\n`);
+    };
+    return fn({ ...h, repo, touch, msg, edit, dispatch, writeTr, runTool, openAccount, closedAccount });
+  });
+}
+
+test("pace own-edits: below the limit is silent (fewer than 4 calls, or 4 calls in 1 file)", () =>
+  withNudgeFixture(({ touch, msg, edit, writeTr, runTool, openAccount }) => {
+    openAccount();
+    const a = touch("src/a.ts"),
+      b = touch("src/b.ts");
+    const tp3 = writeTr([msg("11111111-aaaa"), edit("e1", a), edit("e2", b), edit("e3", a)], "below-calls.jsonl");
+    assert.equal(runTool(tp3), "");
+    const tp1f = writeTr([msg("11111111-bbbb"), edit("e1", a), edit("e2", a), edit("e3", a), edit("e4", a)], "below-files.jsonl");
+    assert.equal(runTool(tp1f), "");
+  }));
+
+test("pace own-edits: at the limit speaks once with PICK line, then again only after a new Manager message or dispatch", () =>
+  withNudgeFixture(({ touch, msg, edit, dispatch, writeTr, runTool, openAccount }) => {
+    openAccount();
+    const a = touch("src/a.ts"),
+      b = touch("src/b.ts"),
+      c = touch("src/c.ts");
+    const rows = [msg("11111111-aaaa"), edit("e1", a), edit("e2", b), edit("e3", c), edit("e4", a)];
+    const tp = writeTr(rows);
+    const first = runTool(tp);
+    assert.match(first, /pace: 4 source edits in 3 files since the last Manager message, none by a worker\. Rule Orchestrating workers: hand the rest to a worker now, or say in the reply why it stays with you\./);
+    assert.match(first, /\nPICK [^\n]+\nCommit what you have to a branch first: a worker's checkout starts from a commit\. Then dispatch with that pick; skill `agent-pm-kit:delegation-orchestrator` first if its text is not in your context\./);
+    // Further edits in the same stretch stay silent.
+    rows.push(edit("e5", b));
+    writeTr(rows);
+    assert.equal(runTool(tp), "");
+    // New Manager message opens a fresh stretch -> speaks again once.
+    rows.push(msg("22222222-bbbb"), edit("e6", a), edit("e7", b), edit("e8", a), edit("e9", b));
+    writeTr(rows);
+    const second = runTool(tp);
+    assert.match(second, /pace: 4 source edits in 2 files since the last Manager message, none by a worker\./);
+    assert.equal(runTool(tp), "");
+    // Dispatch opens a stretch -> says "since the last dispatch".
+    rows.push(dispatch("d1"), edit("e10", a), edit("e11", b), edit("e12", a), edit("e13", b));
+    writeTr(rows);
+    const third = runTool(tp);
+    assert.match(third, /pace: 4 source edits in 2 files since the last dispatch, none by a worker\./);
+    assert.equal(runTool(tp), "");
+  }));
+
+test("pace own-edits: ignored, missing, outside-git, and private agent state paths do not count", () =>
+  withNudgeFixture(({ home, touch, msg, edit, writeTr, runTool, openAccount }) => {
+    openAccount();
+    touch(".gitignore", "ignored/\n");
+    const realA = touch("src/a.ts"),
+      realB = touch("src/b.ts"),
+      ignored = touch("ignored/x.ts"),
+      missing = path.join(path.dirname(realA), "missing.ts"),
+      outside = path.join(home, "outside.ts"),
+      privDocs = touch("docs/.agent/plan/x.ts"),
+      privAgents = touch(".agents/skills/x/a.ts"),
+      privClaude = touch(".claude/hooks/a.ts"),
+      privTmp = touch(".tmp/task/a.ts");
+    fs.writeFileSync(outside, "export const z = 1;\n");
+    // 2 real edits + 7 non-counting edits -> only 2 count -> silent.
+    const tp = writeTr([msg("11111111-aaaa"), edit("e1", realA), edit("e2", realB), edit("e3", ignored), edit("e4", missing), edit("e5", outside), edit("e6", privDocs), edit("e7", privAgents), edit("e8", privClaude), edit("e9", privTmp)]);
+    assert.equal(runTool(tp), "");
+  }));
+
+test("pace own-edits: no usage log still speaks without writing a quota measure", () =>
+  withNudgeFixture(({ state, touch, msg, edit, writeTr, runTool }) => {
+    const a = touch("src/a.ts"),
+      b = touch("src/b.ts");
+    const tp = writeTr([msg("11111111-aaaa"), edit("e1", a), edit("e2", b), edit("e3", a), edit("e4", b)]);
+    const out = runTool(tp);
+    assert.match(out, /pace: 4 source edits in 2 files since the last Manager message/);
+    assert.match(out, /\nPICK [^\n]+ @quota unknown:/);
+    const st = JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `${SID}.json`), "utf8"));
+    assert.equal(st.t, undefined);
+    assert.equal(typeof st.ownEditsSince, "string");
+    // Already spoken for this stretch -> silent on next call.
+    assert.equal(runTool(tp), "");
+  }));
+
+test("pace own-edits: worker, print mode, no dispatch tool, no open account, off config, and unknown stretch start are silent", () =>
+  withNudgeFixture(({ state, write, touch, msg, edit, writeTr, runTool, openAccount, closedAccount }) => {
+    openAccount();
+    const a = touch("src/a.ts"),
+      b = touch("src/b.ts");
+    const tp = writeTr([msg("11111111-aaaa"), edit("e1", a), edit("e2", b), edit("e3", a), edit("e4", b)]);
+    // Worker -> silent.
+    assert.equal(runTool(tp, { extraEnv: { AGENT_PM_KIT_WORKER: "1" } }), "");
+    // Print mode (sdk-cli without T3 thread id) -> silent.
+    assert.equal(runTool(tp, { extraEnv: { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } }), "");
+    // Bare Codex (no native dispatch tool, no T3 thread id) -> silent.
+    const codexTr = write(
+      "rollout-1111.jsonl",
+      [
+        { type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "item-11111111", content: [{ type: "Text", text: "Implement feature" }] } } },
+        ...["a", "b", "a", "b"].map((n, i) => ({ type: "response_item", payload: { type: "custom_tool_call", call_id: `c${i}`, name: "apply_patch", input: `*** Begin Patch\n*** Update File: src/${n}.ts\n@@\n-x\n+y\n*** End Patch\n` } })),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    assert.equal(runTool(codexTr, { platform: "codex" }), "");
+    // Codex with T3 thread id -> can dispatch -> speaks.
+    assert.match(runTool(codexTr, { platform: "codex", extraEnv: { T3CODE_THREAD_ID: "thread:pm:1" } }), /pace: 4 source edits in 2 files since the last Manager message/);
+    // Unknown stretch start (since: null) -> silent.
+    const noSince = writeTr([edit("e1", a), edit("e2", b), edit("e3", a), edit("e4", b)], "no-since.jsonl");
+    assert.equal(runTool(noSince), "");
+    // Config null (off) -> no own-edits nudge (only the normal CHANGE config notice from editing config.json).
+    write(".agent-pm-kit/delegation-orchestrator/config.json", { "pace.check_s": 0, "pace.own_edits": null });
+    assert.doesNotMatch(runTool(tp), /source edits/);
+    // No open account (PICK none) -> no own-edits nudge and does NOT store since (re-enabling an account lets it speak).
+    write(".agent-pm-kit/delegation-orchestrator/config.json", { "pace.check_s": 0 });
+    closedAccount();
+    assert.doesNotMatch(runTool(tp), /source edits/);
+    const stPath = path.join(state, "cache", "pace", `${SID}.json`);
+    if (fs.existsSync(stPath)) assert.notEqual(JSON.parse(fs.readFileSync(stPath, "utf8")).ownEditsSince, "msg:0e69b4ff.11111111");
+    openAccount();
+    assert.match(runTool(tp), /pace: 4 source edits in 2 files since the last Manager message/);
+  }));
+
+test("pace own-edits: failing git or rank call produces no output, logs one hook error, and does not store since", () =>
+  withNudgeFixture(({ home, state, run, write, touch, msg, edit, writeTr, runTool, openAccount }) => {
+    openAccount();
+    const a = touch("src/a.ts"),
+      b = touch("src/b.ts");
+    const tp = writeTr([msg("11111111-aaaa"), edit("e1", a), edit("e2", b), edit("e3", a), edit("e4", b)]);
+    // Failing git (PATH empty -> git ENOENT): silent, one hook error, since not stored.
+    assert.equal(runTool(tp, { extraEnv: { PATH: "" } }), "");
+    const errLog = path.join(state, "hook-errors.log");
+    assert.equal(fs.readFileSync(errLog, "utf8").trim().split("\n").length, 1);
+    const stPath = path.join(state, "cache", "pace", `${SID}.json`);
+    if (fs.existsSync(stPath)) assert.equal(JSON.parse(fs.readFileSync(stPath, "utf8")).ownEditsSince, undefined);
+    // Failing rank call: silent, one hook error, since not stored (in-process via pace).
+    const paceUrl = new URL("../lib/pace.ts", import.meta.url).href;
+    const harnessUrl = new URL("./harness.mjs", import.meta.url).href;
+    const driver = write(
+      "fail-rank.mjs",
+      `import { pace } from ${JSON.stringify(paceUrl)};
+import { claudeEvent } from ${JSON.stringify(harnessUrl)};
+const ev = claudeEvent({ hook_event_name: "PostToolUse", session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: ${JSON.stringify(tp)} });
+const out = await pace(ev, "tool", async () => (${JSON.stringify(QUIET_CTX)}), () => [], { rank: async () => { throw new Error("rank boom"); } });
+process.stdout.write(JSON.stringify({ out }));`,
+    );
+    fs.rmSync(errLog, { force: true });
+    const r = run(driver);
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(JSON.parse(r.out).out, "");
+    const errLines = fs.readFileSync(errLog, "utf8").trim().split("\n");
+    assert.equal(errLines.length, 1);
+    assert.match(errLines[0], /rank boom/);
+    if (fs.existsSync(stPath)) assert.equal(JSON.parse(fs.readFileSync(stPath, "utf8")).ownEditsSince, undefined);
+    // Once healthy, the same stretch still speaks.
+    assert.match(runTool(tp), /pace: 4 source edits in 2 files since the last Manager message/);
   }));

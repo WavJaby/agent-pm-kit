@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { home } from "../paths.ts";
-import { codexTranscript, rolloutFirstPrompt, stripWinLongPrefix } from "./codex-transcript.ts";
+import { codexTranscript, patchFiles, rolloutFirstPrompt, stripWinLongPrefix } from "./codex-transcript.ts";
 import { resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
 import toolNames from "./tools.json" with { type: "json" };
 import { HOOK_EVENT_NAMES, PLATFORM_SESSION_ENV, type Platform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
@@ -45,37 +45,6 @@ const PATH_EVENTS = new Map<string, ReadonlySet<string>>([
   ["apply_patch", new Set(["PreToolUse", "PostToolUse"])],
   ["Bash", new Set(["PostToolUse"])],
 ]);
-
-// apply_patch envelope -> host paths of add/update/delete files and move destinations. Sentinels required.
-// Only envelope headers count: hunk lines start with ' ', '+' or '-'. Move to counts only directly after Update File.
-function patchFiles(command: unknown, base: string): string[] {
-  if (typeof command !== "string") return [];
-  const lines = command.split("\n").map((l) => l.replace(/\r$/, ""));
-  let first = 0;
-  while (first < lines.length && lines[first]!.trim() === "") first++;
-  let last = lines.length - 1;
-  while (last >= 0 && lines[last]!.trim() === "") last--;
-  if (first > last || lines[first]!.trim() !== "*** Begin Patch" || lines[last]!.trim() !== "*** End Patch") return [];
-  const paths = new Set<string>();
-  let movable = false;
-  for (const line of lines.slice(first + 1, last)) {
-    const header = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line);
-    const move = /^\*\*\* Move to: (.+)$/.exec(line);
-    if (header) {
-      paths.add(header[1]!.trim());
-      movable = line.startsWith("*** Update File:");
-    } else {
-      if (move && movable) paths.add(move[1]!.trim());
-      movable = false;
-    }
-  }
-  const files = new Set<string>();
-  for (const p of paths) {
-    const f = resolveIn(base, p);
-    if (f !== undefined) files.add(f);
-  }
-  return [...files];
-}
 
 // Host paths this call edits (apply_patch on Pre/PostToolUse) or literally reads (Bash on PostToolUse); [] for any other tool/event pair.
 function touchedPaths(p: CodexHookInput): string[] {
