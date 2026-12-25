@@ -18,7 +18,7 @@ test("every file the skill's text names exists", () => {
   const roots = [PLUGIN, SKILL, path.join(SKILL, "scripts"), path.join(PLUGIN, "skills", "project-docs", "tools")], missing = [];
   let named = 0;
   for (const doc of ["SKILL.md", "references/measurements.md", "references/quota-report-cache.md", ...BINDINGS]) {
-    for (const [, home, rooted, rel] of read(SKILL, doc).matchAll(/(~\/|<)?(\$\{CLAUDE_PLUGIN_ROOT\}\/)?((?:[\w.-]+\/)*[\w-]+\.(?:py|mjs|md))\b/g)) {
+    for (const [, home, rooted, rel] of read(SKILL, doc).matchAll(/(~\/|<)?(\$\{CLAUDE_PLUGIN_ROOT\}\/)?((?:[\w.-]+\/)*[\w-]+\.(?:py|ts|mjs|md))\b/g)) {
       if (home || notPlugin.has(path.basename(rel))) continue; // ~/... is made at run time, <...> is a placeholder
       named++;
       if (!(rooted ? [PLUGIN] : roots).some((d) => fs.existsSync(path.join(d, rel)))) missing.push(`${doc}: ${rel}`);

@@ -101,21 +101,21 @@ Code keeps the derivation; each entry names its site.
 - `lib/platform/claude-context.ts` `WINDOW` (auto-compact at ~97 % of the window): 2026-11-15, Opus 5.5 T3 session auto-compacted at preTokens 969,996 (~97 % of 1M).
 - `context.warn_k` (compact cost): derivation = its `doc` in `config.defaults.json` (cost-based: ~50 further requests at 300K cost more than a compact on Opus 5.5); post-compact sizes measured 2026-11-15: 16-36K.
 - `lib/quota/sample-codex.ts` `backfillRows` (file order is not time order): 2026-11-24, 80 backward steps across 318 files.
-- quota_lib.py `RESET_JITTER_S` (reset timestamp flips): 2026-11-14, 34 flips in reset5, 42 in reset, 1 real reset5 change.
-- quota_parse.py cache-write pricing (1-hour TTL share): 2026-11-14, 12:08 interval, 1h writes = 44 % of its $.
-- quota_parse_codex.py cache (cold parse cost): 2026-11-24, 1.7 s for 318 files, 468 MB.
+- `lib/quota/lib.ts` `RESET_JITTER_S` (reset timestamp flips): 2026-11-14, 34 flips in reset5, 42 in reset, 1 real reset5 change.
+- `lib/quota/parse.ts` `CACHE_WRITE_1H_MULT`, cache-write pricing (1-hour TTL share): 2026-11-14, 12:08 interval, 1h writes = 44 % of its $.
+- `lib/platform/codex-usage.ts` stored parses (cold parse cost, measured on the 0.1 parser): 2026-11-24, 1.7 s for 318 files, 468 MB.
 
-### Quota report cache timings (2026-11-24, maintainer's host, Python report)
+### Quota report cache timings (2026-11-24, maintainer's host, the 0.1 report)
 
-Live data: ~4,300 transcripts, 6.9 GB. Warm = all entries and memo hits.
+Live data: ~4,300 transcripts, 6.9 GB. Warm = all entries and memo hits. Measured before the move to `lib/quota/store.ts`: read the proportions, not the seconds.
 
 | Run | Time |
 |---|---|
 | warm | 2.0-3.1 s |
-| comment-only edit to the report script or `quota_lib.py` | 2.0 s, warm |
-| edit inside `quota_parse.py` | 12.5 s: parse misses, numerics hit |
-| edit inside `quota_numeric.py` | 15-31 s: numerics miss, parse hits (31 s with the hourly kernel-ratio band) |
-| cold, `--no-cache` (all misses) | 25-40 s |
+| edit outside the parser and the numerics | 2.0 s, warm |
+| parser changed (now `PARSER_VERSION`) | 12.5 s: parse misses, numerics hit |
+| numerics changed (now `NUMERIC_VERSION`) | 15-31 s: numerics miss, parse hits (31 s with the hourly kernel-ratio band) |
+| cold (all misses) | 25-40 s |
 
 The cold run is two parts: parse (about 12.5 s here) and numerics. OS file-cache state moves the parse part most (22 s to 85 s seen with a cold disk).
 
