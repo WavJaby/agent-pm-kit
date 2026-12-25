@@ -374,7 +374,7 @@ test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: 
     const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
     write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer for this repo and tell me what is wrong with it." } }) + "\n");
     assert.match(who(), /^\[hook:session-note -> PM; not from the Manager\]\n/);
-    assert.match(who(), /\nAfter this compaction the skill bodies are not reloaded: re-invoke skill `agent-pm-kit:delegation-orchestrator` before the next dispatch or docs write\.$/); // PM after a compaction: Kit tools + skill re-invocation line
+    assert.match(who(), /\nBefore the next dispatch or docs write after this compaction: invoke skill `agent-pm-kit:delegation-orchestrator`, each only if its text is not in your context\.$/); // PM after a compaction: Kit tools + skill re-invocation line
     write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer sub-agent for this task.\n\nRole: reviewer\nTask: x" } }) + "\n");
     assert.match(who(), /-> Worker;/);
   }));
