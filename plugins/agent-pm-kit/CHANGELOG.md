@@ -12,6 +12,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap), the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
 
 ### Changed
+- The plugin needs no Python and no `uv`: every tool runs on Node 22 or newer. Setup, the doctor and the scheduled jobs no longer look for them, and the install report no longer lists them. The one exception is the conversion of an old 0.1.x layout (see Action needed).
 - Routing runs on Node: `route.py` is replaced by `route.mjs`, and the launcher, hooks, doctor and skills call it. The weekly refresh job no longer needs `uv`, and an installed job keeps working after the update. The option `--state` is gone.
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
 - The released `export_usage.mjs` is one self-contained file: pipe it to another machine over ssh (`--help` prints the command). The other machine needs node 22 or newer and no Python.
@@ -50,7 +51,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Recording a routed dispatch no longer starts Python. Setup downloads the benchmark values with `bench_fetch.mjs`.
 - `setup.py` and `personal.py` are replaced by `setup.mjs` and `personal.mjs`, run with `node`: same commands and limits, no uv. `personal.mjs check` and `sync` name an entry they cannot read, and accept a file with a byte order mark. The header line of the personal memory index names the new tool, so every index is rewritten once at its next sync.
 - Every step of `setup.mjs` that fails while writing puts all files of that step back, and `links apply` no longer needs the launcher. `memory off --platform codex` leaves a `config.toml` it cannot edit safely unchanged and says so.
-- `quota_fit.mjs`, run with `node`, does the work of `quota_fit.py` without numpy, and the scheduled fit uses it. `--by-hour`, `--tz`, `--variants`, `--lsq`, `--backfill` and `--no-cache` exist only in the Python script.
+- `quota_fit.py` is replaced by `quota_fit.mjs`, run with `node`, without numpy; the scheduled fit uses it. The modes `--by-hour`, `--tz`, `--variants`, `--lsq` and `--backfill` and the option `--no-cache` are gone.
 - The Codex and Antigravity quota samplers exist as `quota_codex_sample.mjs` and `quota_antigravity_sample.mjs`, run with `node`. The Codex plan is read from Codex itself; a `plan` in `accounts.json` still wins. Codex cost weights are kept under `codex-<plan>`, apart from a Claude plan of the same name.
 - `docs_graph.py` is replaced by `docs_graph.mjs`, run with `node`. The worker intake reads the docs graph inside its own process, in about half the time.
 - The sample job, the Claude quota sampler and the accounts tool run on Node; `accounts.mjs` takes the place of `accounts.py`, and installed schedules keep working. The day after the recorded last day of a subscription, the sampler sets that account to policy `stop`, once.
@@ -91,7 +92,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
 - If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
-- Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+- Replace `lease.py`, `export_usage.py`, `quota_status.py`, `quota_series.py`, `quota_fit.py` and `route_log.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Remove the dropped `quota_fit` modes from them.
 - `docs_graph around req:<n>` alone lists the code its sections cite.
 
 ## [0.1.38] - 2026-12-25
