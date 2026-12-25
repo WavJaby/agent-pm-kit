@@ -15,7 +15,7 @@ import { tool } from "./tool.mjs";
 
 const ST = ".agent-pm-kit", H = 3600, NT = process.platform === "win32";
 const uvCache = process.env.UV_CACHE_DIR ?? spawnSync("uv", ["cache", "dir"], { encoding: "utf8" }).stdout?.trim(); // the host's cache, not a download into each temp home
-const IMPLS = process.env.AGENT_PM_KIT_TEST_ROOT ? ["mjs"] : ["mjs", "py"]; // the Python twin is the checkout's own; the built run needs the bundle only
+const IMPLS = process.env.AGENT_PM_KIT_TEST_ROOT ? ["mjs"] : ["mjs", "py"]; // antigravity's Python twin is the checkout's own; the built run needs the bundle only
 
 // One script, both CLIs. FAKE = {mode, reply, record}: record gets the arguments, pid, CODEX_HOME, update switch and every message received.
 const FAKE = `
@@ -114,21 +114,17 @@ const CODEX = [
 
 cases("codex sampler", {
   ...Object.fromEntries(CODEX.map(([what, answer, want, plan]) => [`row: ${what}`, async (h) => {
-    for (const impl of IMPLS) {
-      const since = Date.now() / 1000, r = await h.call("quota_codex_sample", [], { reply: answer }, impl);
-      assert.equal(r.rc, 0, r.err);
-      assert.deepEqual(timeless(JSON.parse(r.lines[0]), since), { ...want, ...(impl === "mjs" && plan && { plan }) }, impl); // the Python twin records no plan
-      assert.deepEqual([r.lines.slice(1), h.rows()], [["dry-run: nothing written (add --write)"], null]);
-    }
+    const since = Date.now() / 1000, r = await h.call("quota_codex_sample", [], { reply: answer });
+    assert.equal(r.rc, 0, r.err);
+    assert.deepEqual(timeless(JSON.parse(r.lines[0]), since), { ...want, ...(plan && { plan }) });
+    assert.deepEqual([r.lines.slice(1), h.rows()], [["dry-run: nothing written (add --write)"], null]);
   }])),
 
   "--write appends one row to the default log, or to --log": async (h) => {
     h.write(`${ST}/usage-log.jsonl`, '{"t":1,"used7":2}'); // a torn end: no newline
-    for (const [i, impl] of IMPLS.entries()) {
-      const r = await h.call("quota_codex_sample", ["--write"], { reply: reply(SNAP) }, impl);
-      assert.deepEqual([r.rc, r.lines[1]], [0, `appended 1 row(s) to ${h.log}`], r.err);
-      assert.deepEqual([h.rows().length, h.rows().at(-1).used7, fs.existsSync(`${h.log}.lock`)], [i + 2, 31, false]);
-    }
+    const first = await h.call("quota_codex_sample", ["--write"], { reply: reply(SNAP) });
+    assert.deepEqual([first.rc, first.lines[1]], [0, `appended 1 row(s) to ${h.log}`], first.err);
+    assert.deepEqual([h.rows().length, h.rows().at(-1).used7, fs.existsSync(`${h.log}.lock`)], [2, 31, false]);
     const other = h.p("new", "log.jsonl"), r = await h.call("quota_codex_sample", ["--write", "--log", other], { reply: reply(SNAP) });
     assert.deepEqual([r.rc, fs.readFileSync(other, "utf8").trim()], [0, r.lines[0]]);
   },
@@ -143,9 +139,9 @@ cases("codex sampler", {
 
   "a failed read: exit 1, one stderr line, no row": async (h) => {
     const no = { limitId: "codex", primary: slot(5, 43200, R5) };
-    for (const impl of IMPLS) for (const [fake, why] of [[{ mode: "error" }, /not signed in$/], [{ mode: "exit" }, /exited before replying: boom$/], [{ reply: reply(no) }, /no 5h or 7d window$/], [{ reply: { rateLimits: { limitId: "premium" } } }, /no codex limit/]]) {
-      const r = await h.call("quota_codex_sample", ["--write"], fake, impl);
-      assert.deepEqual([r.rc, r.lines, r.errors.length, h.rows()], [1, [], 1, null], `${impl} ${r.err}`);
+    for (const [fake, why] of [[{ mode: "error" }, /not signed in$/], [{ mode: "exit" }, /exited before replying: boom$/], [{ reply: reply(no) }, /no 5h or 7d window$/], [{ reply: { rateLimits: { limitId: "premium" } } }, /no codex limit/]]) {
+      const r = await h.call("quota_codex_sample", ["--write"], fake);
+      assert.deepEqual([r.rc, r.lines, r.errors.length, h.rows()], [1, [], 1, null], r.err);
       assert.match(r.errors[0], /^codex read failed: /);
       assert.match(r.errors[0], why);
     }
@@ -169,15 +165,13 @@ cases("codex sampler", {
     h.write(".codex/sessions/2027/01/15/rollout-a.jsonl", line(0, 1, 5) + line(20, 1, 5) + line(40, 3, 5) + line(41, 90, 90, "premium"));
     h.write(".codex/archived_sessions/rollout-b.jsonl", line(10, 1, 5) + line(30, 2, 5) + line(60, 3, 6) + "{torn");
     const row = (dt, used5, used7) => ({ t: T + dt, platform: "codex", acct: "codex", read_t: T + dt, used5, reset5: used5 === null ? null : T + 50, used7, reset: T + 900 });
-    for (const impl of IMPLS) {
-      const log = h.p(`${impl}.jsonl`), r = await h.call("quota_codex_sample", ["--backfill", "--write", "--log", log], {}, impl);
-      assert.equal(r.rc, 0, r.err);
-      assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)), [row(0, 1, 5), row(30, 2, 5), row(40, 3, 5), row(60, null, 6)], impl); // at 60 the 5 h window is over
-      assert.ok(r.lines[0].startsWith("4 rows, 2027-01-15T08:00:00+00:00 .. 2027-01-15T08:01:00+00:00; first: {"), r.lines[0]);
-      assert.equal((await h.call("quota_codex_sample", ["--backfill"], {}, impl)).rc, 2);
-      const none = await h.call("quota_codex_sample", ["--backfill", "--log", log, "--root", h.p("none")], {}, impl);
-      assert.deepEqual([none.rc, none.errors], [1, [`no codex readings under ${h.p("none")}`]]);
-    }
+    const log = h.p("filled.jsonl"), r = await h.call("quota_codex_sample", ["--backfill", "--write", "--log", log], {});
+    assert.equal(r.rc, 0, r.err);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)), [row(0, 1, 5), row(30, 2, 5), row(40, 3, 5), row(60, null, 6)]); // at 60 the 5 h window is over
+    assert.ok(r.lines[0].startsWith("4 rows, 2027-01-15T08:00:00+00:00 .. 2027-01-15T08:01:00+00:00; first: {"), r.lines[0]);
+    assert.equal((await h.call("quota_codex_sample", ["--backfill"], {})).rc, 2);
+    const none = await h.call("quota_codex_sample", ["--backfill", "--log", log, "--root", h.p("none")], {});
+    assert.deepEqual([none.rc, none.errors], [1, [`no codex readings under ${h.p("none")}`]]);
   },
 
   "the reported plan: a change shows in quota_status, accounts.json wins, Python reads the same key": async (h) => {

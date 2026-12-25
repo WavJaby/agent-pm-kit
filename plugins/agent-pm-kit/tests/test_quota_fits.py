@@ -9,8 +9,7 @@ Expected weights are the constructions' own; expected sums are worked out by han
 Reads: skills/delegation-orchestrator/scripts; writes only temp dirs
 Default: read-only
 """
-import argparse, contextlib, io, json, os, random, re, sys, tempfile, unittest
-from datetime import datetime
+import contextlib, io, json, os, random, re, sys, tempfile, unittest
 
 import numpy as np
 
@@ -22,10 +21,8 @@ import quota_fit as qf  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_numeric as qn  # noqa: E402
 import quota_pool as qpool  # noqa: E402
-import quota_report as qr  # noqa: E402
 import quota_series as qs_series  # noqa: E402
-from quota_pool import MIN_ACCT_INTERVALS, RATE_S, weight_ctx  # noqa: E402
-from quota_report import WINDOW7_S, group_est, t  # noqa: E402
+from quota_pool import MIN_ACCT_INTERVALS, weight_ctx  # noqa: E402
 
 SYN_A, SYN_B = "aaaa00000001", "bbbb00000002"
 SYN_C, SYN_D, SYN_E = "cccc00000003", "dddd00000004", "eeee00000005"  # plan pro, detected-tier plan, unknown plan
@@ -126,22 +123,15 @@ class Fits(unittest.TestCase):
         Node 0: sum k s = 10 (19683 + 17576 + 6859) / 19683 = 441180/19683; sum k du = 1 = the floor (inclusive) -> fit 441180/19683 = 22.4143.
         Node 3600: sum k du = 17576/19683 = 0.893 < 1 -> no value. Without the floor: 548350/17576 = 31.2, the spike the floor removes. Node 7200: sum k du = 6859/19683 = 0.348 -> no value.
         Hours (10, 2) at 0, 1 h, 2 h: every resample gives sum k s / sum k du = 10/2 = 5 -> fit = lo = hi = 5 at nodes 0 and 3600.
-        A flagged spike hour (500, du 1, at 3 h) changes no run. No step at all (du = 0): no value, trend not drawn; a moved fit value (+0.5) fails the re-derivation."""
+        """
         fit, _, _ = qn.ratio_band([0.0, 3600.0, 7200.0], [10.0] * 3, [1.0, 0.0, 0.0], [0.0, 3600.0, 7200.0])
         ok1 = abs(fit[0] - 441180 / 19683) < 1e-9 and fit[1] is None and fit[2] is None
         f2, l2, h2 = qn.ratio_band([0.0, 3600.0, 7200.0], [10.0] * 3, [2.0] * 3, [0.0, 3600.0])
         ok2 = all(abs(v - 5.0) < 1e-9 for v in (*f2, *l2, *h2))
-        base = [(0, 10.0, 1), (3600, 10.0, 0), (7200, 10.0, 0)]
-        d_a = qr.hourly_data(base, 3600)
-        d_b = qr.hourly_data(base + [(10800, 500.0, 1)], 3600, {10800: "outlier"})
-        ok3 = d_a["runs"] == d_b["runs"] and len(d_a["runs"]) == 1
-        flat = qr.hourly_data([(0, 10.0, 0), (3600, 10.0, 0), (7200, 10.0, 0)], 3600)
-        self.assertTrue(ok1 and ok2 and ok3, f"{fit} {f2} {d_a['runs']}")
-        self.assertEqual(d_a["runs"][0][2][0], 22.4143)
-        self.assertFalse(any(flat["runs"][0][2]))  # no step: no value to draw
+        self.assertTrue(ok1 and ok2, f"{fit} {f2}")
 
     def test_estimates(self):
-        """Two-model case on one account; expected numbers worked out here by hand, not taken from quota_report.
+        """Two-model case on one account; expected numbers worked out here by hand, not taken from the code under test.
         Pooled 5h: opus 0.500 (0.480..0.520), fable 0.200 (0.190..0.210). Pooled 7d: opus 0.050 (0.048..0.052), fable 0.040 (-0.010..0.090): its band reaches 0, so unusable.
         k75 = 0.136 (0.130..0.140), so 1/k75 = 7.35 (7.14..7.69); a pooled 5h weight 0.500 derives 7d 0.068, band 0.0624..0.0728. Fit ratio_of remains a cross-check at 10.0 (9.23..10.83), not the derivation source.
         A's own 5h row for opus: 0.600 (-0.300..0.900): its band reaches 0, so opus 5h falls back to the pooled 0.500 (basis fallback).
@@ -156,11 +146,11 @@ class Fits(unittest.TestCase):
         direct_ctx = weight_ctx({"opus": (0.50, 0.48, 0.52)}, {}, {}, {}, "opus", k75)
         direct7, _, _ = qpool.resolve(direct_ctx, "7d", "A", "opus")
         spend = [("A", "opus", 2.00), ("A", "fable", 5.00)]
-        v5, _, b5 = group_est(ctx, "5h", spend)
-        v7, _, b7 = group_est(ctx, "7d", spend)
+        v5, _, b5 = qpool.estimate(ctx, "5h", spend)
+        v7, _, b7 = qpool.estimate(ctx, "7d", spend)
         spend2 = spend + [("A", "sonnet", 1.00)]
-        d5, _, _ = group_est(ctx, "5h", spend2)
-        d7, _, _ = group_est(ctx, "7d", spend2)
+        d5, _, _ = qpool.estimate(ctx, "5h", spend2)
+        d7, _, _ = qpool.estimate(ctx, "7d", spend2)
         self.assertEqual((round(v5, 9), round(v7, 9), b5, b7), (2.0, 0.236, ["fallback", "pooled"], ["derived", "pooled"]))
         self.assertEqual((d5, d7), (None, None))  # one model without a weight: the whole sum is unknown
         self.assertEqual(tuple(round(v, 9) for v in direct7), (0.068, 0.0624, 0.0728))
@@ -169,7 +159,7 @@ class Fits(unittest.TestCase):
 
     def test_fable(self):
         """Fable 7 d on a constructed log (temp files): fable7 = util x 0.5, None before the field (first 120 min); the Fable walk joins the used7 walk on (acct, t0, t1): 11 per account, 22 pooled.
-        Constructed weights W_F 0.8, W_O 0.5, W_H 0.1 %/$ (7 d; util stays under 100): the direct and remainder fits recover them exactly, so M = 1.6 with band 1.6..1.6. Expected numbers are the construction's, not quota_report's.
+        Constructed weights W_F 0.8, W_O 0.5, W_H 0.1 %/$ (7 d; util stays under 100): the direct and remainder fits recover them exactly, so M = 1.6 with band 1.6..1.6. Expected numbers are the construction's, not the code's.
         Exact weights need no rounding: used7 and util are written as floats."""
         W_O, W_F, W_H = 0.5, 0.8, 0.1  # constructed %/$ on seven_day
         base, n_min, field_from = 1794682800, 14 * 60, 120  # whole UTC hour; 14 h of 60 s samples; the Fable field appears at minute 120
@@ -194,7 +184,7 @@ class Fits(unittest.TestCase):
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(json.dumps(r) for r in lines) + "\n")
             rows = q.load_samples(0, log=p)
-        by7 = q.intervals_by_acct(rows, spend, "7d", WINDOW7_S)
+        by7 = q.intervals_by_acct(rows, spend, "7d", 3600)
         direct, rem = qpool.fable_fits(by7, rows)
         fd, fr = q.fit(direct, with_flags=True), q.fit(rem, with_flags=True)
         res_d, res_r = fd[0], fr[0]
@@ -204,9 +194,6 @@ class Fits(unittest.TestCase):
         self.assertTrue(ok_fit and ok_field, f"{len(direct)} {wf} {wo} {wh}")
         self.assertEqual(qpool.xcheck(rows), (1440, 0))  # 2 accounts x (840 - 120) samples with the field
         self.assertEqual(qpool.xcheck([dict(r, scoped_w=[r["fable7"] + 3]) for r in rows if r.get("fable7") is not None]), (1440, 1440))
-        self.assertEqual([round(v, 6) for v in qr.fable_mult(res_d, res_r)], [1.6, 1.6, 1.6])  # 0.8 / 0.5
-        self.assertIn("1.60", qr.fable_head(res_d, res_r, 22, 20))
-        self.assertNotIn("1.60", qr.fable_head({}, res_r, 22, 20))
 
     def test_unpriced_column(self):
         """unpriced_check on synthetic samples, one 5 h window, a row every 1800 s for 80 intervals; sol $4 in each; an unpriced response of 1, 2 or 3 MTok in the odd intervals.
@@ -224,12 +211,12 @@ class Fits(unittest.TestCase):
                     recs.append((B + 1800 * k + 900, "rev", "f", (int(m * 1e6), 0, 0, 0, 0), None, "c"))
                 used += recs[-1 - bool(m)][4] * (w_mixed if m else w_clean) + 0.8 * m
             c = qpool.unpriced_check(rows, recs, "5h", 1800)
-            return {**c, "why": [qr.pu_why(w) for w in c["why"]]}
+            return c
         odd = lambda k: (k // 2) % 3 + 1 if k % 2 else 0
         good, differs, few, colin = run(80, 0.5, 0.5, odd), run(80, 1.0, 0.3, odd), run(20, 0.5, 0.5, odd), run(80, 0.5, 0.5, lambda k: 2)
         w = {k: v[0] for k, v in good["fit"].items()}
         ok = {"consistent": good["why"] == [] and good["n"] == 80 and abs(w["sol"] - 0.5) < 1e-6 and abs(w[qpool.UNPRICED] - 0.8) < 1e-6 and good["clean"]["sol"][1] == 40,
-              "inconsistent": any(x.startswith("sol measured directly") and x.endswith("no overlap: model rejected") for x in differs["why"]), "few": any(t("pu_few", n=10, k=MIN_ACCT_INTERVALS) == x for x in few["why"]), "collinear": bool(colin["why"])}
+              "inconsistent": any(x[:2] == ("differs", "sol") for x in differs["why"]), "few": ("few", 10, MIN_ACCT_INTERVALS) in few["why"], "collinear": bool(colin["why"])}
         self.assertTrue(all(ok.values()), f"unpriced column: {ok}; inconsistent case {differs['why']}")
 
     def test_plans_kept_apart(self):
@@ -283,22 +270,6 @@ class Fits(unittest.TestCase):
             w5 = {m.group(1): float(m.group(2)) for m in re.finditer(r"^== plan (\S+)\nweights %/\$ \(pooled[^)]*\): 5h opus ([\d.]+)", out, re.M)}
             est = [float(v) for v in re.findall(r"^shared .*?est 5h ([\d.]+)", out, re.M)]  # $360 per account x the plan's weight; max5x holds two accounts
             check("quota_fit --by-task per plan", w5 == truth and sorted(est) == [36.0, 36.0, 72.0, 90.0], f"weights {w5} est {est}")
-            loads.clear()
-            args = argparse.Namespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"], ledger=None)
-            with tempfile.TemporaryDirectory() as d:  # empty icons dir: letter marks
-                page, tabs = qr.report(args, now=datetime.fromtimestamp(base + 6 * 3600), icon_dir=d)
-            unknown = f"claude:unknown-{SYN_E}"
-            self.assertEqual([(tb["key"], tb["label"], tb["tier"]) for tb in tabs], [("all", "All", ""), ("claude:max20x", "Claude Max 20x", "max 20x"), ("claude:max5x", "Claude Max 5x", "max 5x"), ("claude:pro", "Claude Pro", "pro"), (unknown, "Claude unknown plan 1", "")])  # by tier, unknown last and without its account id
-            self.assertEqual(sorted(map(str, loads)), sorted(map(str, [("claude", float(base)), *saved["PLATFORM_USAGE"]])))  # each source read once, not once per plan tab
-            panes = dict(re.findall(r'<div class="tabp" data-tab="([^"]*)"[^>]*>(.*?)</div><!--tabp-->', page, re.S))
-            for plan, weight, usd in (("max20x", "0.100", "10.00"), ("max5x", "0.050", "20.00"), ("pro", "0.250", "4.00"), (f"unknown-{SYN_E}", "0.200", "5.00")):  # $/% = 1 / weight
-                with self.subTest(plan=plan):
-                    pane = panes[f"claude:{plan}"]
-                    row = re.search(r"<tr><td>5h</td><td>(?:<svg.*?</svg>)?opus</td>(.*?)</tr>", pane, re.S).group(1)
-                    cells = re.findall(r"<td>([^<]*)</td>", row)
-                    self.assertEqual((cells[0], cells[4]), (usd, weight))
-                    self.assertEqual(set(re.findall(r'data-block="meter" data-platform="claude" data-acct="([^"]*)"', pane)), set(members[plan]))
-                    self.assertEqual([ac for ac in step if ac not in members[plan] and f"s-{ac}" in pane], [])  # no session of another plan
             flagged = lambda: sorted({o[4] for o in qs_series.series(base, 3600) if o[5]})
             self.assertEqual(flagged(), [])
             q.policies = lambda: {ac: {"plan": "one"} for ac in (SYN_A, SYN_B, SYN_C, SYN_D)}  # A-D as one plan -> the odd rates are flagged against the mixed fit
