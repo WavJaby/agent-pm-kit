@@ -84,6 +84,25 @@ cases("docs tools", {
     for (const [rel, text] of Object.entries(files)) assert.equal(r.read(`${A}/${rel}`), text, rel);
   },
 
+  "docs_data: cells: a quoted csv field with a comma, a quote, a line end; a short, a blank and a CRLF row; json values keep their number, nesting and key order": async (r) => {
+    await corpus(r, { "plan/p/x.md": "<!-- data:begin c.csv -->\n<!-- data:end -->\n<!-- data:begin j.jsonl -->\n<!-- data:end -->\n<!-- data:begin c.csv cols=note,name where=name=short -->\n<!-- data:end -->\n",
+      "plan/p/c.csv": '# make c\r\nname,note\r\n"a, b","say ""hi"""\r\n\r\nshort\r\n"two\nlines",x|y\r\n', "plan/p/j.cmd": "make j\n",
+      "plan/p/j.jsonl": '{"8": 12.0, "b": [1, 2.50, {"é": null}], "1": 1e16}\n\n{"b": "é|\u2028x", "1": 1e-5, "c": NaN, "d": 123456789012345678901, "e": -0.0}\n' });
+    await r.ok("docs_data", "proj", "--write");
+    assert.equal(r.read(`${A}/plan/p/x.md`), '<!-- data:begin c.csv -->\n| name | note |\n| --- | --- |\n| a, b | say "hi" |\n| short |  |\n| two lines | x\\|y |\n<!-- data:end -->\n'
+      + '<!-- data:begin j.jsonl -->\n| 8 | b | 1 | c | d | e |\n| --- | --- | --- | --- | --- | --- |\n| 12.0 | [1, 2.5, {"\\u00e9": null}] | 1e+16 |  |  |  |\n|  | é\\|\u2028x | 1e-05 | NaN | 123456789012345678901 | -0.0 |\n<!-- data:end -->\n'
+      + "<!-- data:begin c.csv cols=note,name where=name=short -->\n| note | name |\n| --- | --- |\n|  | short |\n<!-- data:end -->\n");
+  },
+
+  "docs_data, docs_links affirm: the project's own docs are read-only: left out by default, refused by name": async (r) => {
+    const guide = "<!-- data:begin runs.csv -->\n<!-- data:end -->\n";
+    await corpus(r, { ".external-roots": "docs/site\n" }, { "docs/site/guide.md": guide, "docs/site/runs.csv": RUNS });
+    has(await r.ok("docs_data", "proj", "--write"), "0 doc(s) to regenerate, 0 refused");
+    refused(await r.run("docs_data", "proj", "--write", "site/guide.md"), "REFUSED site/guide.md:", "read-only");
+    refused(await r.run("docs_links", "proj", "affirm", "site/guide.md"), "read-only");
+    assert.equal(r.read("proj/docs/site/guide.md"), guide);
+  },
+
   "docs_data: the graph: a data file is cited from the marker's section and by a prose link, STALE once it is newer than the document": async (r) => {
     await corpus(r, { "plan/p/x.md": "# P\n\n## S1 Runs\n\n<!-- data:begin evidence/runs.csv -->\n<!-- data:end -->\n\n## S2 Events\n\nSee [raw](evidence/ev.jsonl).\n\n<!-- data:begin evidence/ev.jsonl -->\n<!-- data:end -->\n",
       "plan/p/evidence/runs.csv": RUNS, "plan/p/evidence/ev.jsonl": '{"k": 1}\n', "plan/p/evidence/ev.cmd": "uv run ev.py\n" });
@@ -243,6 +262,22 @@ cases("docs tools", {
     has(r.read(`proj/${PLAN}`), `code_at: ${(await git("proj", "rev-parse", "HEAD")).trim()}`);
     assert.equal((await states(r))["src/a.c"].state, "OK");
     await r.ok("docs_links", "proj", "check", "--since", "HEAD~1");
+  },
+
+  "docs_links: a cited directory is CHANGED by an untracked file in it; a near symbol is suggested, a source that does not parse and a code_at that is no commit are named; --since takes a commit only": async (r) => {
+    await cited(r, "[dir](src/lib), [near](src/m.py#K.gg), [far](src/m.py#zzz), [bad](src/bad.py#f)");
+    for (const [rel, text] of Object.entries({ "src/lib/new.c": "int n;\n", "src/bad.py": "def f(:\n" })) r.put(`proj/${rel}`, text);
+    const got = await states(r);
+    assert.deepEqual([got["src/lib"].state, got["src/m.py#K.gg"].detail.reason, got["src/m.py#zzz"].detail.reason], ["CHANGED", "symbol not found; did you mean K.g", "symbol not found"]);
+    assert.match(got["src/bad.py#f"].detail.reason, /^source does not parse: /);
+    has((await r.run("docs_links", "proj", "check", PLAN)).out, "  UNRESOLVED .agent/plan/p.md:8  `src/m.py#zzz`  symbol not found\n", "1 docs, 4 citations: OK 0, CHANGED 1, UNRESOLVED 3\n");
+    r.put(`proj/${PLAN}`, doc("code_at: nosuch", "[a](src/a.c)\n"));
+    assert.equal((await states(r))["src/a.c"].detail.reason, "code_at nosuch is not a commit in the code root");
+    refused(await r.run("docs_links", "proj", "check", "--since", "nosuch"), "--since nosuch: not a commit");
+    assert.equal((await r.run("docs_links", "proj", "nosuch")).rc, 2);
+    r.put(`proj/${PLAN}`, doc("kind: plan", "`src/later.c`\n"));
+    r.put("proj/src/a.c", "dirty\n");
+    passed(await affirm(r)); // dirty code it does not cite
   },
 
   "docs_links: a rename is MOVED with the new path, a deletion GONE with its commit; by default done plans, archives and .claude/CLAUDE.md are skipped; .code-root points at a checkout elsewhere": async (r) => {

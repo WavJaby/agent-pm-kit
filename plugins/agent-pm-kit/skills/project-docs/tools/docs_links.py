@@ -45,7 +45,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, instruction_files, is_archived, repo_root
+from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, instruction_files, is_archived, is_own, own_roots, repo_root
 from docs_drift import _docs
 
 if TYPE_CHECKING:
@@ -326,6 +326,8 @@ def set_code_at(path: Path, sha: str) -> None:
 
 
 def affirm(code: Path, doc: Path, rev: str) -> int:
+    if DOCS in doc.parents and is_own(label(doc), own_roots(DOCS)):
+        raise SystemExit(f"affirm: {label(doc)}: the project's own docs (an own-docs root in .external-roots) are read-only")
     sha = (git(code, "rev-parse", "--verify", f"{rev}^{{commit}}") or "").strip()
     if not sha:
         raise SystemExit(f"affirm: {rev} is not a commit in {code}")
@@ -333,7 +335,8 @@ def affirm(code: Path, doc: Path, rev: str) -> int:
         raise SystemExit(f"affirm: {rev} is not in HEAD's history -- a doc is never ahead of the code it describes")
     text = doc.read_text(encoding="utf-8", errors="ignore")
     cites = citations(doc, text)
-    dirty = (git(code, "status", "--porcelain", "--", *sorted({c.path for c in cites if (code / c.path).exists()})) or "").strip() if cites else ""
+    there = sorted({c.path for c in cites if (code / c.path).exists()})  # none: no pathspec, and status would answer for the whole tree
+    dirty = (git(code, "status", "--porcelain", "--", *there) or "").strip() if there else ""
     if dirty:
         raise SystemExit("affirm: cited paths have uncommitted changes -- commit the code first:\n" + dirty)
     rows = [r for r in resolve(code, {label(doc): (cites, sha)}) if r.state != "OK"]
