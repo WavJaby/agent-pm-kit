@@ -133,13 +133,13 @@ def seed_marks(docs: Path, ts: str | None = None) -> None:
 
 
 def bounded(args: list[str], cwd: Path | None = None, stdin: str | None = None, env: dict | None = None, encoding: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
-    """The one way this suite starts a command: text in the locale encoding, stdin closed unless given (an inherited open one blocked a commit hook for 34 min),
+    """The one way this suite starts a command: output read in the locale encoding, stdin sent as UTF-8, closed unless given (an inherited open one blocked a commit hook for 34 min),
     TimeoutExpired past `timeout` (CALL_TIMEOUT_S) with the whole tree killed (no pipes: a grandchild holding one would outlive the kill and block the read)."""
     enc = encoding or locale.getpreferredencoding(False)
     seed_test_messages(stdin, env)
     if RUNNING:
         RUNNING.write_text(f"{' '.join(map(str, args))} (cwd {cwd})", encoding="utf-8")
-    data = None if stdin is None else stdin.replace("\n", os.linesep).encode(enc)
+    data = None if stdin is None else stdin.replace("\n", os.linesep).encode("utf-8")
     timeout = timeout or CALL_TIMEOUT_S
     rc, out, err = run_no_pipes(args, timeout, data, encoding=enc, cwd=cwd, env=env)
     out, err = (t.replace("\r\n", "\n") for t in (out, err))
@@ -381,7 +381,9 @@ def java_leg(root: Path) -> None:
     check("a moved file reports STRANDED with a git proposal", "STRANDED src/main/java/demo/Thing.java" in stale and "git: file rename" in stale, stale)
     accepted = tool(N, "renames", "--accept", "--write", cwd=root).stdout
     # 7 markers, 6 notes: `@@replace` folded two markers on `run()` into one note.
-    check("accepting the proposal carries every note", "6 notes re-homed" in accepted, accepted)
+    moved = root / "docs" / NOTES / "src" / "main" / "java" / "demo" / "util" / "Thing2.java.note"
+    heads = [ln for ln in moved.read_text(encoding="utf-8").splitlines() if ln.startswith("## ")] if moved.is_file() else []
+    check("accepting the proposal carries every note", sorted(heads) == ["## <module>", "## Thing", "## Thing.E.A", "## Thing.Inner.g", "## Thing.core", "## Thing.run()"] and "kept" not in accepted, f"{heads}\n{accepted}")
     check("the old .note file is retired", not note_path.exists() and "0 stranded" in tool(N, "stale", cwd=root).stdout)
 
 
@@ -696,7 +698,7 @@ def code_root_leg(tmp: Path) -> None:
     check("the staged rename is proposed with @code/ keys",
           "STRANDED @code/src/main/java/demo/Thing.java" in moved and "-> @code/src/main/java/demo/Thing2.java" in moved, moved)
     accepted = tool(N, "renames", "--accept", "--write", cwd=proj).stdout
-    check("accepting it re-files the note", "1 notes re-homed" in accepted and (hub / "@code" / "src/main/java/demo/Thing2.java.note").is_file() and not (hub / "@code" / thing.with_name(thing.name + ".note")).exists(), accepted)
+    check("accepting it re-files the note", "kept" not in accepted and (hub / "@code" / "src/main/java/demo/Thing2.java.note").is_file() and not (hub / "@code" / thing.with_name(thing.name + ".note")).exists(), accepted)
 
     print("\ncode root: refusals")
     foreign = git_repo(tmp / "cr-foreign")
@@ -820,6 +822,54 @@ def index_rename_leg(tmp: Path) -> None:
     tool(N, "extract", "--write", cwd=proj)  # a write while the note is stranded keeps the rename base
     stale = tool(N, "stale", cwd=proj)
     check("and still is after an unrelated write", "-> src/new.py  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
+
+
+def whole_file_move_leg(tmp: Path) -> None:
+    """A whole-file move keeps, and names, each note the new file has no free place for: symbol gone, or another note already there."""
+    print("\nwhole-file move: notes without a place stay")
+    N = "notes.py"
+    for how in ("move", "marker"):
+        proj = git_repo(tmp / f"wfm-{how}")
+        hub = proj / "docs" / NOTES / "src"
+        hub.mkdir(parents=True)
+        (proj / "src").mkdir()
+        (proj / "src" / "new.py").write_text(('"""@@move src/old.py"""\n\n\n' if how == "marker" else "") + "def f():\n    return 1\n\n\ndef g():\n    return 2\n", encoding="utf-8")
+        old, new = hub / "old.py.note", hub / "new.py.note"
+        old.write_text("## f\nf trap\n\n## g\nold g trap\n\n## gone\ngone trap\n", encoding="utf-8")
+        new.write_text("## g\nnew g trap\n", encoding="utf-8")
+        args = ("move", "src/old.py", "src/new.py") if how == "move" else ("extract",)
+        dry = tool(N, *args, cwd=proj)
+        kept = [f"kept     src/old.py#{s}  (src/new.py#{s} {why}) in docs/{NOTES}/src/old.py.note" for s, why in (("g", "already has another note"), ("gone", "is no symbol there"))]
+        check(f"{how}: the dry run names the notes that stay", dry.returncode == 0 and [ln for ln in dry.stdout.splitlines() if ln.startswith("kept")] == kept, dry.stdout + dry.stderr)
+        done = tool(N, *args, "--write", cwd=proj)
+        got = [p.read_text(encoding="utf-8") if p.is_file() else None for p in (old, new)]
+        check(f"{how}: they stay in the old .note file, the rest is re-homed", done.returncode == 0 and "retired" not in done.stdout
+              and got == ["## g\nold g trap\n\n## gone\ngone trap\n", "## f\nf trap\n\n## g\nnew g trap\n"], f"{got}\n{done.stdout}{done.stderr}")
+        stale = tool(N, "stale", cwd=proj).stdout
+        check(f"{how}: and are reported STRANDED", "STRANDED src/old.py" in stale and "0 stale, 0 lost, 1 stranded" in stale, stale)
+
+
+def piped_utf8_leg(tmp: Path) -> None:
+    """Piped text is UTF-8 whatever the host's code page: cp1252 forced on stdin, as on a Western Windows."""
+    print("\npiped stdin is UTF-8")
+    proj = git_repo(tmp / "pu-proj")
+    hub = proj / "docs" / NOTES / "src"
+    hub.mkdir(parents=True)
+    (proj / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    (proj / "docs" / PRIVATE / "plan").mkdir()
+    (proj / "docs" / PRIVATE / "plan" / "p.md").write_text("# Plan\n\n## S1 First\ntext\n", encoding="utf-8")
+    (proj / "src").mkdir()
+    (proj / "src" / "a.py").write_text("def 新名():\n    return 1\n", encoding="utf-8")
+    (hub / "a.py.note").write_text("## 舊名\ntrap\n", encoding="utf-8")
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252:replace"}
+    text = "held 等待審查 é"
+    rec = bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], proj, json.dumps({"state": {"plan/p.md#S1": text}}, ensure_ascii=False), env=env)
+    ledger = proj / "docs" / PRIVATE / ".ledger.jsonl"
+    got = [json.loads(ln).get("value") for ln in ledger.read_text(encoding="utf-8").splitlines()] if ledger.is_file() else []
+    check("rec stores the text as sent", rec.returncode == 0 and got == [text], f"{got!r} {rec.stderr}")
+    moved = bounded(["uv", "run", str(TOOLS / "notes.py"), "move", "--stdin", "--write"], proj, "src/a.py#舊名 src/a.py#新名\n", env=env)
+    note = (hub / "a.py.note").read_text(encoding="utf-8")
+    check("move --stdin finds the names as sent", moved.returncode == 0 and note == "## 新名\ntrap\n", f"{note!r} {moved.stderr}")
 
 
 def same_stem_leg(tmp: Path) -> None:
@@ -4972,7 +5022,7 @@ def ts_leg(tmp: Path) -> None:
     check("TS missing grammar refuses the run and touches nothing", done.returncode != 0 and "its grammar does not import" in done.stderr and [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before, done.stdout + done.stderr)
 
 
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "whole_file_move", "piped_utf8", "same_stem", "c", "js", "ts", "citation_keys", "note_store", "docs_move", "docs_archive", "sparse_papers", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "owed", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "whole_node_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "around_scoped_states", "change_times", "stale_direct", "registry_cache")

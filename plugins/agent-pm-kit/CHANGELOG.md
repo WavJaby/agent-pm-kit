@@ -4,6 +4,19 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.1.37] - 2026-12-25
+
+### Added
+None.
+
+### Fixed
+- Moving all notes of a renamed source file (`notes.py move`, `renames --accept`, or an `@@move` marker) deleted the notes of functions the new file no longer has, and overwrote a note already written there. Such notes now stay in the old `.note` file, and the command prints each as `kept` with the reason and the file it is in.
+- `docs_state.py rec` and `notes.py move --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
+- Two sessions taking the same free or expired lease at the same moment could both be told they hold it. One of them now gets the other's name and exit code 1. Releasing an expired lease no longer removes one that another session takes at that moment.
+
+### Action needed
+None.
+
 ## [0.1.36] - 2026-12-25
 
 ### Added

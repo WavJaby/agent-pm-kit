@@ -177,6 +177,8 @@ Code-root markers: the sweep covers the project's own checkout, plus the session
 
 Bulk, one call each: `ok --all --write` for many STALE after a sweep (read the list first); `drop <name>... --write` for notes on deleted symbols; `renames --accept --write` for renames with distinct bodies; `move --stdin --write` for renames with identical bodies.
 
+`kept <name>` (any whole-file move: `move`, `@@move`, `renames --accept`): the new file lacks the symbol, or holds another note there. The note stays in the old `.note` file, STRANDED while the old source is gone: `move <name> <new name> --write` each, or delete the file when none is wanted.
+
 ## Commands
 
 In `tools/`, beside `SKILL.md`; project root as in SKILL.md, Tools. Git not required.
