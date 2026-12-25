@@ -3,7 +3,8 @@
 Reads: skills/delegation-orchestrator/scripts/lease.py; temp directories only
 Default: read-only (writes temp files only, never the real state root)
 """
-import contextlib, datetime as dt, io, os, sys, tempfile, unittest
+import contextlib, datetime as dt, io, os, sys, tempfile, threading, unittest
+from unittest import mock
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
 sys.path.insert(0, SCRIPTS)
@@ -47,22 +48,43 @@ class Lease(unittest.TestCase):
             f.write("{broken")
         self.assertTrue(L.take(self.d, "host", "ui-pm", H, "")[0])
 
-    def test_first_take_race_one_winner(self):
-        """Race shape: B reads the name absent, then A's first take lands before B's create. B must see A's live lease, not an empty file it reads as free."""
-        real = os.link
-        def link_after_a(src, dst):
-            os.link = real  # A's own take links with the real call
-            ok_a, _ = L.take(self.d, "phone", "api-pm", H, "", T0)
-            self.assertTrue(ok_a)
-            return real(src, dst)
-        os.link = link_after_a
-        try:
-            ok_b, cur = L.take(self.d, "phone", "ui-pm", H, "", T0)
-        finally:
-            os.link = real
-        self.assertEqual((ok_b, cur["holder"]), (False, "api-pm"))
+    def _during_first_read(self, first, second):
+        """first() with second() started right after first's read of the lease file; second may finish before first goes on, or wait for it. -> both results."""
+        real, got = L.read, {}
+        def run():
+            got["second"] = second()
+        other = threading.Thread(target=run)
+        def read(path):
+            cur = real(path)
+            if other.ident is None:
+                other.start()
+                other.join(0.5)  # an unguarded second finishes in ms; a guarded one waits for first
+            return cur
+        with mock.patch.object(L, "read", read):
+            got["first"] = first()
+            other.join()
+        return got["first"], got["second"]
+
+    def _one_winner(self, t):
+        (ok_a, _), (ok_b, seen_b) = self._during_first_read(
+            lambda: L.take(self.d, "phone", "api-pm", H, "", t), lambda: L.take(self.d, "phone", "ui-pm", H, "", t))
+        self.assertEqual((ok_a, ok_b, seen_b["holder"]), (True, False, "api-pm"))
         self.assertEqual(L.read(os.path.join(self.d, "phone.json"))["holder"], "api-pm")
-        self.assertEqual(sorted(os.listdir(self.d)), ["phone.json"])  # no temp file left by either taker
+        self.assertEqual(sorted(os.listdir(self.d)), ["phone.json"])  # no temp or lock file left by either taker
+
+    def test_two_takers_of_a_free_name_one_winner(self):
+        self._one_winner(T0)
+
+    def test_two_takers_of_an_expired_lease_one_winner(self):
+        L.take(self.d, "phone", "old-pm", H, "", T0)
+        self._one_winner(T0 + 2 * H)
+
+    def test_release_of_an_expired_lease_keeps_a_take_beside_it(self):
+        L.take(self.d, "phone", "old-pm", H, "", L.now() - 2 * H)
+        (freed, _), (ok, _) = self._during_first_read(
+            lambda: L.release(self.d, "phone", "old-pm"), lambda: L.take(self.d, "phone", "ui-pm", H, ""))
+        self.assertEqual((freed, ok), (True, True))
+        self.assertEqual((L.read(os.path.join(self.d, "phone.json")) or {}).get("holder"), "ui-pm")
 
     def test_show_marks_expired(self):
         L.take(self.d, "a", "x", H, "n", T0)

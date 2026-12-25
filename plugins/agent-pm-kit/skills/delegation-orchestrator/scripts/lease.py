@@ -4,16 +4,16 @@
 Resources: a physical device, a build host, a port.
 
 One file per resource: <dir>/<resource>.json = {"resource", "holder", "since", "until", "note"}; times ISO-8601 UTC. A lease past `until` is free.
-take = request: the first take links a complete temp file to the name (fails if it exists), so no reader sees it empty; held by another holder and not expired -> exit 1 and prints the holder; the same holder renews.
+take = request: held by another holder and not expired -> exit 1 and prints the holder; the same holder renews.
 release = only the holder may (or --force, the manager's call); show = list leases, expired ones marked.
 Default dir <state>/leases: per OS user, so every session on this machine reads it. Sessions on two machines -> --dir on a path both read.
-Race: two takes of an expired lease can both read it expired; the second os.replace wins and the first's show reveals it. Accepted: leases change at human pace.
+take and release read and write under one lock per resource (<resource>.json.lock): of two takers of a free or expired lease the second sees the first's.
 
 Reads: <dir>/*.json
-Writes: <dir>/<resource>.json (take, release)
+Writes: <dir>/<resource>.json, its .lock while running (take, release)
 Default: read-only
 """
-import argparse, datetime as dt, json, os, re, sys, tempfile
+import argparse, datetime as dt, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
 
@@ -68,42 +68,30 @@ def expired(d, t):
 
 def take(dirpath, resource, holder, length, note, t=None):
     """-> (ok, lease): ok False -> lease is the other holder's live one."""
-    t = t or now()
-    os.makedirs(dirpath, exist_ok=True)
     path = os.path.join(dirpath, resource + ".json")
-    cur = read(path)
-    if cur and cur.get("holder") != holder and not expired(cur, t):
-        return False, cur
-    lease = {"resource": resource, "holder": holder, "since": cur["since"] if cur and cur.get("holder") == holder and not expired(cur, t) else iso(t),
-             "until": iso(t + length), "note": note}
-    fd, tmp = tempfile.mkstemp(prefix=resource + ".", suffix=".tmp", dir=dirpath)  # unique per take, also between threads of one process
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(lease, f)
-    if cur is None and not os.path.exists(path):
-        # first take: link appears whole and fails if the name exists -> two first takes cannot both win.
-        # ! not O_EXCL + write: the empty file in between reads unreadable = free, and a second taker wins too
-        try:
-            os.link(tmp, path)
-        except FileExistsError:
-            os.remove(tmp)
-            return take(dirpath, resource, holder, length, note, t)
-        os.remove(tmp)
+    with _paths.locked(path):
+        t = t or now()  # after the wait for the lock
+        cur = read(path)
+        if cur and cur.get("holder") != holder and not expired(cur, t):
+            return False, cur
+        lease = {"resource": resource, "holder": holder, "since": cur["since"] if cur and cur.get("holder") == holder and not expired(cur, t) else iso(t),
+                 "until": iso(t + length), "note": note}
+        _paths.write_json(path, lease)
         return True, lease
-    _paths.replace(tmp, path)
-    return True, lease
 
 
 def release(dirpath, resource, holder, force=False):
     """-> (ok, lease or None): ok False -> another holder's lease, left in place."""
     path = os.path.join(dirpath, resource + ".json")
-    cur = read(path)
-    if cur and cur.get("holder") != holder and not force and not expired(cur, now()):
-        return False, cur
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-    return True, cur
+    with _paths.locked(path):
+        cur = read(path)
+        if cur and cur.get("holder") != holder and not force and not expired(cur, now()):
+            return False, cur
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return True, cur
 
 
 def show(dirpath, t=None):
