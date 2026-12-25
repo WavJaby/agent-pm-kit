@@ -19,6 +19,7 @@ jobs:
           node-version: "22.18"
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      - run: npm run lint
       - run: node tools/bench_refresh.ts check # routing priors: schema, licence, forbidden sources; no download on a runner
       - run: node tools/lint_public.ts
   node-test:
