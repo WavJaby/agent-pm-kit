@@ -62,7 +62,7 @@ TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within 
 # --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7. A live extension (extension_of) replaces the bands in band(); the land and stop texts name it.
 BANDS = [
     (2, "stop: run `docs_state.py show --clean --session {session}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"),  # stop: one report cycle left
-    (1, "land: merge/land/dispatch/answer only; at a clean point (`docs_state.py show --clean --session {session}` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.py --extend K`), stating the size and reason"),  # land: two to four report cycles left
+    (1, "land: merge/land/dispatch/answer only; at a clean point (`docs_state.py show --clean --session {session}` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.mjs --extend K`), stating the size and reason"),  # land: two to four report cycles left
     (0, "scope: no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
 # The T3 texts (a PM session, t3_thread): the PM queues /compact itself; {thread} is filled by rule_text. references/t3.md Compact at a clean point.
