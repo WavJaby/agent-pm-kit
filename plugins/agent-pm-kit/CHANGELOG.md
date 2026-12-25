@@ -2,6 +2,12 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Changed
+- A PM hands decided changes to a worker without being asked, once they take 4 edits over 2 or more source files; below that, and for docs, landing and one-off scripts, it does the work itself.
+- After a compaction the PM is told to load a skill again only when its text is no longer in context.
+
 ## [0.2.0] - 2026-12-25
 
 The whole plugin now runs on Node.js: no Python and no `uv`. Read "Action needed" before updating.

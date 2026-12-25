@@ -117,11 +117,11 @@ function kitToolsBlock(root: string): string {
   return `Kit tools:\n${rows.map(([name, cmd]) => `- ${name}: ${cmd}`).join("\n")}`;
 }
 
-/** SessionStart `compact` for a PM, any project: the skill bodies are not reloaded after a compaction, so the PM re-invokes them before its next dispatch or docs write (project-docs only where docs/.agent exists). */
+/** SessionStart `compact` for a PM, any project: a compaction may drop the skill bodies (Claude Code restores some by itself), so the PM invokes those missing before its next dispatch or docs write (project-docs only where docs/.agent exists). */
 function postCompactLine(cwd: string | null): string {
   const root = projectRoot(cwd ?? process.cwd());
   const docs = root !== null && fs.existsSync(path.join(root, "docs", ".agent")) ? ", and skill `agent-pm-kit:project-docs`" : "";
-  return `After this compaction the skill bodies are not reloaded: re-invoke skill \`agent-pm-kit:delegation-orchestrator\`${docs} before the next dispatch or docs write.`;
+  return `Before the next dispatch or docs write after this compaction: invoke skill \`agent-pm-kit:delegation-orchestrator\`${docs}, each only if its text is not in your context.`;
 }
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.ts CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
