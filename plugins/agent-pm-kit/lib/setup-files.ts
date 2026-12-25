@@ -131,7 +131,7 @@ export function readBytes(p: string): Buffer | null {
 export const readText = (p: string): string => new TextDecoder("utf-8", { fatal: true }).decode(readBytes(p) ?? Buffer.alloc(0)).replaceAll("\r\n", "\n");
 const same = (a: Buffer | null, b: Buffer | null): boolean => (a === null || b === null ? a === b : a.equals(b));
 
-/** -> true when written. A hard link is written in place: a replace would give this name its own file and split it from its other names. */
+/** -> true when written. A hard link is written in place, a symlink's file through it: a replace would give this name its own file and split it from its other names (a settings.json kept in a dotfiles repo). */
 export function writeIfChanged(p: string, data: Buffer | string): boolean {
   const want = Buffer.from(data as string);
   if (same(readBytes(p), want)) return false;
@@ -144,7 +144,7 @@ export function writeIfChanged(p: string, data: Buffer | string): boolean {
     } finally {
       fs.closeSync(fd);
     }
-  } else writeFileAtomic(p, want);
+  } else writeFileAtomic(isLink(p) && isFile(p) ? fs.realpathSync.native(p) : p, want);
   return true;
 }
 

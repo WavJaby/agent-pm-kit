@@ -71,6 +71,8 @@ The same for each other platform, `P` = `antigravity` (`~/.gemini`) or `codex` (
 
 `T remove --platform P` deletes only setup's own files and links there.
 
+Before any `skip` or `T remove`, on Claude too: rules the user moved in step 4b (`~/.agent-pm-kit/rules/{shared,pm,worker}/`, files the kit does not ship) stop loading on that platform with it. Name them and offer to copy their text back into the platform's own instruction file first; the files stay either way.
+
 ### Codex hooks
 
 Codex present (any home): the kit's hooks reach Codex through one launcher entry per event. Ask "Install the agent-pm-kit hooks for Codex? Setup appends 6 entries (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop) to each Codex home's `hooks.json`; your own entries keep their place. Codex runs a hook only after you trust it, once: plugin updates do not ask again." On a yes run `T hooks --platform codex` (it backs up `hooks.json` itself; `backup` in the output, `T restore DIR` undoes). Each entry runs `node "<state>/launch.mjs" hook <Event> --platform codex`; groups are appended, never inserted (Codex keys trust by position). `conflicts` (rc 1): a `hooks.json` that is not JSON or not an object of event lists, that home untouched; show the path. Then tell the user the trust step from `next`: in the Codex CLI run `/hooks`, or in the Codex app open Settings > Hooks, and trust the 6 agent-pm-kit hooks in each home; setup never writes that consent. The doctor's `hooks-codex` row shows a missing or untrusted hook. `T hooks --platform codex --remove` deletes only setup's entries (a later foreign entry of that event moves up one place and asks for trust again).

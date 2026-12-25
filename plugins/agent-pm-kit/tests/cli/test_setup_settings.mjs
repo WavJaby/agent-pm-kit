@@ -422,6 +422,19 @@ cases("memory", {
     assert.deepEqual(await h.run(["memory", "remove"]), { reverted: [], kept: [normal(file)] });
     assert.equal(h.bytes("cfg/settings.json"), '{"model":"y","autoMemoryEnabled":false}');
   },
+  "a symlinked settings.json (a dotfiles repo): written through the link": async (h) => {
+    const real = h.write("dotfiles/settings.json", '{"model":"x"}'),
+      link = path.join(h.mkdir("cfg"), "settings.json");
+    try {
+      fs.symlinkSync(real, link, "file");
+    } catch (e) {
+      if (e.code === "EPERM") return; // Windows without the symlink privilege
+      throw e;
+    }
+    await claudeOff(h, "cfg");
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.deepEqual(JSON.parse(h.bytes("dotfiles/settings.json")), { model: "x", autoMemoryEnabled: false });
+  },
   "Antigravity off: the workspace rule; remove deletes it": async (h) => {
     const root = h.mkdir("proj"),
       rule = h.p("proj/.agents/rules", `${NAME}-memory.md`);
