@@ -19,6 +19,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `config.py` and `schedule.py` are replaced by `config.mjs` and `schedule.mjs`, run with `node`; output, files and installed jobs are the same. The doctor's scheduled-jobs check no longer needs uv.
 - `config.mjs` and `schedule.mjs` take full option names only (`--pol` for `--policy` no longer works). `--until` and `--reset-at` take `HH:MM`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]` with an optional `Z` or `+-hh:mm`; compact dates (`20261202`) and week dates are refused.
 - The quota report and its browser check run on Node: `quota_report.mjs` and `quota_report_check.mjs`, no Python or uv. The options `--no-cache` and `--series-window` are gone, and option names are written in full. Past spend is scaled to a plan's current limits, so its weights agree with `fits.json` after a limit change.
+- The quota report takes about 6 s when nothing changed and under 30 s after new readings. The first report after the update refits everything once.
 - The sample job cleans the quota cache once a day: parses of deleted transcripts, fits unused for 30 days, and the old `cache.bin`.
 - `quota_report_check.mjs` renders every tab of a report in a headless browser and fails on a script error or a chart that is neither drawn nor explained; it no longer compares the figures with the usage log. The flags `--lang` and `--no-browser` are gone; `--selftest` proves that it finds broken pages.
 - `quota_status.py` is replaced by `quota_status.mjs`, run with `node`, with the same output. Its first run on a host reads the transcripts of the last 24 h into a new store (a few seconds); later runs take well under a second.
@@ -67,6 +68,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
 ### Fixed
+- The time-of-day cost trend of the quota report could show a false spike where only one clock hour had data nearby. It now leaves a gap there.
 - `git_hooks --uninstall` joined two lines of the pre-commit hook when another tool had appended text after a gate block that `--init` had put in a new file or below a last line without a newline; the hook then no longer ran.
 - `git_hooks --init` in a project that is no git checkout, or one git cannot read, made a `.git/hooks` directory and then refused; it now refuses first and writes nothing.
 - A tooltip of the quota report shows its text as text; markup in a conversation title could run as a script in the opened report.
