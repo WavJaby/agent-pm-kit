@@ -40,7 +40,7 @@ export function pluginTools(root: string) {
     docsDriftMjs: at("skills", "project-docs", "tools", "docs_drift.mjs"),
     docsMoveMjs: at("skills", "project-docs", "tools", "docs_move.mjs"),
     contextUsageMjs: at("skills", "delegation-orchestrator", "scripts", "context_usage.mjs"),
-    routePy: at("skills", "delegation-orchestrator", "scripts", "route.py"),
+    routeMjs: at("skills", "delegation-orchestrator", "scripts", "route.mjs"),
     quotaStatusMjs: at("skills", "delegation-orchestrator", "scripts", "quota_status.mjs"),
     configMjs: at("tools", "config.mjs"),
     personalMjs: at("tools", "personal.mjs"),

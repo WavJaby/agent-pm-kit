@@ -7,7 +7,7 @@ import { DATA_TABLE_SHARE, numericShare, tables } from "./data.ts";
 import { short, splitId, type Graph, type Node } from "./graph.ts";
 import { items, loadState, planCandidates } from "./items.ts";
 import { History, repositories, termsOf, type Ranked } from "./landed.ts";
-import { covers, frontmatter, groupStem, INDEX_BEGIN, INDEX_END, inStemGroup, isArchived, isPrivate, moduleChars, moduleCode, moduleDoc, moduleLabel, moduleOfDoc, moduleStemMin, writeDoc, type CodeFile, type Module } from "./project.ts";
+import { covers, frontmatter, groupStem, INDEX_BEGIN, INDEX_END, inStemGroup, isArchived, isPrivate, moduleChars, moduleCode, moduleDoc, moduleLabel, moduleOfDoc, git, moduleStemMin, writeDoc, type CodeFile, type Module } from "./project.ts";
 import { refresh } from "./readme.ts";
 
 const { PLAN, REFERENCE } = DOCS_TABLE;
@@ -81,6 +81,12 @@ function units(g: Graph, docs: readonly string[]): Map<string, string[]> {
   return out;
 }
 
+type Mapped = { unit: string; modules: Map<string, Module> }; // by moduleLabel
+/** Each unit of docs with the modules its citations fall in. */
+const mapUnits = (g: Graph, docs: readonly string[], tree: Tree): Mapped[] => [...units(g, docs)].map(([unit, cites]) =>
+  ({ unit, modules: new Map(cites.flatMap((p) => { const m = moduleFor(p, tree); return m ? [[moduleLabel(m), m] as const] : []; })) }));
+const liveDocs = (g: Graph): string[] => g.ofType("doc").map((n) => n.id).filter((d) => isPrivate(d) && !isArchived(d)).sort();
+
 const docOf = (g: Graph, unit: string): string => g.nodes.get(unit)!.doc ?? unit;
 function unitText(g: Graph, unit: string): string {
   const n = g.nodes.get(unit)!, lines = g.texts.get(docOf(g, unit))!.split("\n");
@@ -108,9 +114,9 @@ export async function preview(g: Graph, dirs: readonly string[], { search }: { s
   const tree: Tree = new Map([...full].filter(([, e]) => keep(e.module)));
   const s = (id: string): string => short(g, id), lines = (label: string, all: readonly string[]): string[] => all.map((l) => `${label} ${l}`);
 
-  const live = g.ofType("doc").map((n) => n.id).filter((d) => isPrivate(d) && !isArchived(d)).sort();
-  const mapped = [...units(g, live)].map(([unit, cites]) => {
-    const to = new Map(cites.flatMap((p) => { const m = moduleFor(p, full); return m ? [[moduleLabel(m), m] as const] : []; })), found = [...to.values()];
+  const live = liveDocs(g);
+  const mapped = mapUnits(g, live, full).map(({ unit, modules: to }) => {
+    const found = [...to.values()];
     return { unit, labels: [...to.keys()].sort(), module: found.length > 1 ? commonModule(found, full) : found[0] ?? null, isReference: docOf(g, unit).startsWith(`${REFERENCE}/`) };
   });
   const inView = mapped.filter((u) => !u.module || keep(u.module)).sort((a, b) => (a.unit < b.unit ? -1 : 1));
@@ -155,12 +161,30 @@ export async function preview(g: Graph, dirs: readonly string[], { search }: { s
   ] };
 }
 
+export const DRAIN_DAYS = 30;
+export type Drain = { module: Module; legacy: number; commits: number }; // legacy: docs of an older layout that map to it; commits: of the last DRAIN_DAYS that touched its counted code
+
+/** The module to migrate next: of those not migrated, the one with the most recent commits, then by label. null: all are. Migrated = its doc is written, no stub, and no legacy doc maps to it. */
+export async function drainNext(g: Graph, legacy: ReadonlyMap<string, string>): Promise<Drain | null> {
+  const files = await moduleCode(g.code, g.root), tree = moduleTree(files, moduleStemMin(g.root)), counted = new Set(files.filter((f) => f.excluded === null).map((f) => f.rel));
+  const add = (sums: Map<string, number>, labels: Iterable<string>): void => { for (const l of labels) sums.set(l, (sums.get(l) ?? 0) + 1); };
+  const ofDoc = new Map<string, Set<string>>(), older = new Map<string, number>(), commits = new Map<string, number>();
+  for (const { unit, modules } of mapUnits(g, liveDocs(g), tree)) ofDoc.set(docOf(g, unit), new Set([...(ofDoc.get(docOf(g, unit)) ?? []), ...modules.keys()]));
+  for (const doc of legacy.keys()) add(older, ofDoc.get(doc) ?? []);
+  const log = await git(g.code, ["log", "--relative", `--since=${DRAIN_DAYS} days ago`, "--format=%x1e", "--name-only"]) ?? "";
+  for (const commit of log.split("\x1e").slice(1)) add(commits, new Set(commit.split("\n").filter((f) => counted.has(f)).flatMap((f) => { const m = moduleFor(f, tree); return m ? [moduleLabel(m)] : []; })));
+  const open = [...tree].filter(([label, { module }]) => { const text = g.texts.get(moduleDoc(module)); return text === undefined || frontmatter(text).one_line === stubLine(label) || older.has(label); })
+    .map(([label, { module }]) => ({ label, module, legacy: older.get(label) ?? 0, commits: commits.get(label) ?? 0 }));
+  return open.sort((a, b) => b.commits - a.commits || (a.label < b.label ? -1 : 1))[0] ?? null;
+}
+
+const stubLine = (label: string): string => `${label} -- module stub, written in migration M3`;
 /** Writes a stub for every module of tree without a doc, then the listings above them; an existing doc is never touched. -> stubs written. */
 export async function writeStubs(g: Graph, tree: Tree): Promise<number> {
   const absent = [...tree.values()].map((e) => e.module).filter((m) => !fs.existsSync(path.join(g.docs, moduleDoc(m))));
   for (const m of absent) {
     const label = moduleLabel(m);
-    writeDoc(path.join(g.docs, moduleDoc(m)), `---\none_line: ${label} -- module stub, written in migration M3\n---\n\n# ${label}\n${m.stem === null ? `\n${INDEX_BEGIN}\n${INDEX_END}\n` : ""}`);
+    writeDoc(path.join(g.docs, moduleDoc(m)), `---\none_line: ${stubLine(label)}\n---\n\n# ${label}\n${m.stem === null ? `\n${INDEX_BEGIN}\n${INDEX_END}\n` : ""}`);
   }
   if (absent.length) await refresh(g.root, absent.map(moduleDoc), { write: true, quiet: true });
   return absent.length;

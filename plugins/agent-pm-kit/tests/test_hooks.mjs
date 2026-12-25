@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../lib/paths.ts";
 import { isBrief } from "../lib/sticky.ts";
+import { JOBS } from "../lib/schedule.ts";
 import { OVR_HEAD, codexStale, rulesSha, staleCopies } from "../lib/rules.ts";
 import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
@@ -515,7 +516,7 @@ function fakeRoot(home) {
   put(".claude-plugin/plugin.json", "{}");
   put("lib/statusline.mjs", 'import fs from "node:fs";\nprocess.stdout.write("SL " + process.argv.slice(2).join(",") + " " + fs.readFileSync(0, "utf8"));\nprocess.exit(3);\n');
   put("skills/delegation-orchestrator/scripts/quota_sample.mjs", 'console.log("SM " + process.argv.slice(2).join(","));\n');
-  put("skills/delegation-orchestrator/scripts/route.py", 'import sys\nprint("PY " + ",".join(sys.argv[1:]))\n');
+  put("skills/delegation-orchestrator/scripts/route.mjs", 'console.log("RT " + process.argv.slice(2).join(","));\n');
   return r;
 }
 
@@ -527,12 +528,36 @@ test("launch: runs table entries from the pointed root, exit code passed through
   assert.deepEqual([sl.rc, sl.out], [3, "SL a,b IN"]);
   const sm = run(launch, ["sample", "--write"]);
   assert.deepEqual([sm.rc, sm.out.trim()], [0, "SM --write"], sm.err);
-  const py = run(launch, ["route", "--x", "1"]); // real uv: the one Python runner, no fallback
-  assert.deepEqual([py.rc, py.out.trim()], [0, "PY --x,1"], py.err);
+  const rt = run(launch, ["route", "--x", "1"]);
+  assert.deepEqual([rt.rc, rt.out.trim()], [0, "RT --x,1"], rt.err);
   const ka = run(launch, ["keepalive"]); // entry not shipped in this root
   assert.equal(ka.rc, 1);
   assert.match(ka.err, /start a Claude session/);
   assert.equal(run(launch, ["nope"]).rc, 2);
+}));
+
+// The installed weekly job holds only `<state>/launch.mjs route refresh`: the files of an earlier version, then the update's bootstrap.
+test("launch: a weekly job installed before an update runs the new version's route", () => withHome(({ home, state, run, write }) => {
+  const old = path.join(home, "old-root"), launch = write(`.${NAME}/launch.mjs`, 'console.log("old launcher " + process.argv.slice(2).join(" "));\n');
+  write(`.${NAME}/root`, old);
+  write(`.${NAME}/tools.json`, { node: process.execPath, uv: path.join(home, "uv") });
+  const job = [launch, JOBS.weekly.args]; // what each rendered job file runs
+  assert.equal(run(...job).out, "old launcher route refresh\n");
+  run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+  assert.equal(fs.readFileSync(path.join(state, "root"), "utf8"), PLUGIN);
+  const r = run(...job, { extraEnv: { PATH: home, LOCALAPPDATA: home } }); // no agy, no uv, no Python
+  assert.deepEqual([r.rc, r.out, r.err], [0, "offer refresh skipped: agy not found\nbenchmark refresh skipped: no benchmark download\n", ""]);
+}));
+
+test("session-note: a new offered model is shown to the PM once", () => withHome(({ home, state, run, write }) => {
+  const list = (...models) => write(`.${NAME}/routing/agy-models.json`, { fetched: Math.trunc(Date.now() / 1000), models });
+  const note = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home), cwd: home }).out).hookSpecificOutput.additionalContext;
+  list("gemini-4-neon");
+  assert.doesNotMatch(note(), /new model offered/); // the first list is the baseline
+  list("gemini-4-neon", "gemini-helium");
+  assert.match(note(), /^new model offered: gemini-helium; trial with route\.mjs trial$/m);
+  assert.doesNotMatch(note(), /new model offered/);
+  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
 }));
 
 test("launch: pointer missing or stale -> one-line fix; statusline still prints the model", () => withHome(({ home, state, run }) => {
@@ -934,7 +959,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
 
   // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
   const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
-  const expectedNames = ["worktree_set", "project_rules", "personal", "config", "docs_state.py", "docs_graph", "docs_drift", "docs_move", "route.py", "quota_status", "context_usage"];
+  const expectedNames = ["worktree_set", "project_rules", "personal", "config", "docs_state.py", "docs_graph", "docs_drift", "docs_move", "route", "quota_status", "context_usage"];
   for (const [label, noteText] of [["claude", claudePm], ["antigravity", pmText]]) {
     const toolLines = noteText.split("\n").filter((l) => /^- [\w.]+: (node|uv run --no-project --quiet) "[^"]+"$/.test(l));
     assert.deepEqual(toolLines.map((l) => l.slice(2, l.indexOf(":"))), expectedNames, label);

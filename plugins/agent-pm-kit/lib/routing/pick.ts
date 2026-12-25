@@ -7,6 +7,7 @@ import { HARNESS, accountRow, costOf, fuseLog, NO_RUN, type Account, type Accoun
 import { EFFORTS, cellStr, costTable, group, logitTable, mean, type Cell, type Doc, type Listed, type Table, type Weighted } from "./bench.ts";
 import { HARNESSES, KINDS, currentAttempts, modelKey, type Row } from "./log.ts";
 import { quotaGroup } from "../platform/antigravity.ts";
+import { Refusal } from "../project-docs/project.ts";
 import { FAMILIES, offeredFamily } from "../quota/parse.ts";
 
 const VENDOR_HARNESS: Readonly<Record<string, string>> = { claude: HARNESS.claude, gpt: HARNESS.codex, gemini: HARNESS.antigravity };
@@ -17,7 +18,7 @@ const OLD_DONE_PASS = 12 / 14; // 12 first-time passes among 14 regraded old don
 const TRY_MAX_RESULTS = 5, TRY_MAX_SHARE = 0.8; // TRY: a model with fewer own results, at most this share of the pick's cost
 export const OWN_MIN_N = 3; // timed own tasks before a wall time reads as measured (= quota_lib.OWN_MIN_N)
 const NOT_EVALUATED = "not open: not evaluated"; // a model not offered; a part of a running trial, which the TRIAL line offers
-const LEVELS: readonly string[] = EFFORTS.filter((e) => e !== "default");
+export const LEVELS: readonly string[] = EFFORTS.filter((e) => e !== "default");
 
 export const vendor = (key: string): string => (FAMILIES.includes(key) ? "claude" : key.split("-")[0]!);
 const harnessOf = (key: string): string => VENDOR_HARNESS[vendor(key)] ?? HARNESS.claude;
@@ -90,15 +91,15 @@ export type RouteConfig = { "route.bar": number; "route.climb_n": number; "route
 /** route.ladder "kind kind / kind" -> rungs, easiest first; a kind on no rung is allowed. */
 export function ladderOf(text: string): string[][] {
   const rungs = text.split("/").map((r) => r.split(/\s+/).filter(Boolean)), flat = rungs.flat();
-  if (!flat.length || rungs.some((r) => !r.length) || new Set(flat).size !== flat.length || flat.some((k) => !(KINDS as readonly string[]).includes(k))) throw new Error(`route.ladder '${text}': rungs 'kind kind / kind', each of ${KINDS.join(", ")} in one rung at most`);
+  if (!flat.length || rungs.some((r) => !r.length) || new Set(flat).size !== flat.length || flat.some((k) => !(KINDS as readonly string[]).includes(k))) throw new Refusal(`route.ladder '${text}': rungs 'kind kind / kind', each of ${KINDS.join(", ")} in one rung at most`);
   return rungs;
 }
 /** route.fallback.<kind> "model effort[@harness]" -> its cell. */
 export function parseFallback(text: string): Cell {
   const m = /^(\S+)\s+(\S+?)(?:@(\S+))?$/.exec(text.trim());
-  if (!m) throw new Error(`route.fallback '${text}': want 'model effort[@harness]'`);
+  if (!m) throw new Refusal(`route.fallback '${text}': want 'model effort[@harness]'`);
   const key = modelKey(m[1]!), harness = m[3] ?? VENDOR_HARNESS[vendor(key)] ?? "";
-  if (!(HARNESSES as readonly string[]).includes(harness)) throw new Error(`route.fallback '${text}': harness '${harness}' not one of ${HARNESSES.join(", ")}`);
+  if (!(HARNESSES as readonly string[]).includes(harness)) throw new Refusal(`route.fallback '${text}': harness '${harness}' not one of ${HARNESSES.join(", ")}`);
   return [key, m[2]!, harness];
 }
 
@@ -187,7 +188,7 @@ function trialClosed({ trial_state: t, effort }: TableRow, kind: string): string
 
 const sourceLabel = (source: string): string => ["terminal", "frontiercode", "steering", "eci"].find((n) => source.toLowerCase().split("-").includes(n)) ?? source;
 /** Four significant digits, no trailing zeros. */
-const g4 = (v: number): string => { const e = Math.floor(Math.log10(Math.abs(v) || 1)); return e < -4 || e > 3 ? v.toExponential(3).replace(/\.?0+e/, "e").replace(/e([+-])(\d)$/, "e$10$2") : String(Number(v.toPrecision(4))); };
+export const g4 = (v: number): string => { const e = Math.floor(Math.log10(Math.abs(v) || 1)); return e < -4 || e > 3 ? v.toExponential(3).replace(/\.?0+e/, "e").replace(/e([+-])(\d)$/, "e$10$2") : String(Number(v.toPrecision(4))); };
 
 export type Try = { line: string; cell: Cell; source: string; saving: number; score: number };
 /** The best cell to try instead of the pick: little own data, a shared source that scores it no lower, and cheaper by a fifth (an unpriced one must score higher). */
@@ -228,17 +229,21 @@ function fallbackFor(harness: string, table: KindTable, cfg: RouteConfig, offer:
   return Object.entries(cfg["route.trust"]).map(([m, cap]): [Cell, string] => [[modelKey(m), cap, harnessOf(modelKey(m))], cap]).find(([c, cap]) => usable(c, cap))?.[0] ?? null;
 }
 
+/** Its cost has no fit for the account's plan. */
+export const unfitted = (c: PlanCost): boolean => c.pct7d === null || c.pct5h === null;
+/** The row of one task of a cell on an account. rankable: whether to rank it although a part of its cost is unknown. */
+export function place(a: Account, r: TableRow, rankable: (c: PlanCost) => boolean, run: Running, spread: number): PickRow {
+  const c = r.costs[a.plan] ?? { usd: r.usd, usd_src: r.usd_src, pct5h: null, pct7d: null, band7: null, benchmark_usd: r.benchmark_usd, own_n: r.own_cost_n }, { own_n, ...cost } = c;
+  const task: Task = { ...cost, cell: r.cell as Task["cell"], P: r.P, pass_weight: r.pass_weight, fail_weight: r.fail_weight, prior: r.prior, uncosted: rankable(c) };
+  return { ...accountRow(a, run, spread, task), wall_min: r.wall_min, wall_n: r.wall_n };
+}
 const byRoom = (r: { room: number | null }): number => -(r.room ?? -1e9);
 /** The cell and account for one task of the kind: open good-enough cells first, the free policies' accounts and then the most room; without one, the fallback. accounts = one row per account, the usable first. */
 export function pick({ kind, cfg, table, spread, accounts, running, providers = null, offer = null }: PickInput): Picked {
   const mine = accounts.filter((a) => !providers || providers.includes(a.harness)), good = table.rows.filter((r) => r.open), surplus = new Map<string, Surplus>(), fb = table.fallback;
   const result = { kind, bar: table.bar, fallback: fb };
   if (!mine.length) { const u = unknownQuota(table, cfg, offer, providers); return { ...result, ...u, quota_unknown: true, surplus: null, try: tryFor(table, u.pick && { cell: u.pick.cell, plan: null }) }; }
-  const evaluate = (a: Account, r: TableRow, rankable: (c: PlanCost) => boolean): PickRow => {
-    const c = r.costs[a.plan] ?? { usd: r.usd, usd_src: r.usd_src, pct5h: null, pct7d: null, band7: null, benchmark_usd: r.benchmark_usd, own_n: r.own_cost_n }, { own_n, ...cost } = c;
-    const task: Task = { ...cost, cell: r.cell as Task["cell"], P: r.P, pass_weight: r.pass_weight, fail_weight: r.fail_weight, prior: r.prior, uncosted: rankable(c) };
-    return { ...accountRow(a, running.get(a.acct) ?? NO_RUN, spread, task), wall_min: r.wall_min, wall_n: r.wall_n };
-  };
+  const evaluate = (a: Account, r: TableRow, rankable: (c: PlanCost) => boolean): PickRow => place(a, r, rankable, running.get(a.acct) ?? NO_RUN, spread);
   const rows = mine.map((a): PickRow => {
     const cells = good.filter((r) => accountRuns(a, r.cell));
     if (!cells.length) { // the account's own state, no cell
@@ -257,7 +262,7 @@ export function pick({ kind, cfg, table, spread, accounts, running, providers = 
   const fallback_used = !chosen;
   chosen ??= best(mine.flatMap((a) => {
     const cell = fallbackFor(a.harness, table, cfg, offer), r = cell && accountRuns(a, cell) ? table.by_cell.get(cellStr(cell)) : undefined;
-    return r ? [{ ...evaluate(a, r, (c) => c.pct7d === null || c.pct5h === null), uncosted: r.usd === null, replaces: cellStr(r.cell) === cellStr(fb) ? null : cellStr(fb) }] : [];
+    return r ? [{ ...evaluate(a, r, unfitted), uncosted: r.usd === null, replaces: cellStr(r.cell) === cellStr(fb) ? null : cellStr(fb) }] : [];
   }));
   return { ...result, pick: chosen, fallback_used: fallback_used && chosen !== null, accounts: rows.sort(by((r) => [r.closed !== "", !r.first, byRoom(r)])), quota_unknown: false, surplus: (!fallback_used && surplus.get(chosen!.acct)) || null, try: tryFor(table, chosen) };
 }

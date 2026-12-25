@@ -2,19 +2,13 @@
 // quota_antigravity_sample: one usage-log row per Antigravity quota bucket (group, window), from the unmodified agy CLI's own `/usage` (a slash command: no model turn, 0 tokens, ~2 s). agy's sign-in is never read, refreshed or sent; no Google endpoint is called from here.
 // argv is a list, never a shell line: an MSYS shell rewrites `/usage` into a Windows path, and agy then sends it as a prompt = a model turn.
 // Python twin quota_antigravity_sample.py stays until its last importer is ported; tests/test_quota_sample_platforms.mjs holds both equal.
-import fs from "node:fs";
-import path from "node:path";
 import { parseArgs } from "node:util";
-import { home, stateRoot, usageLog } from "../paths.ts";
-import { agyPath } from "../platform/antigravity-setup.ts";
-import { runBounded } from "../run-tool-core.ts";
-import { cmdArgv } from "../which.ts";
+import { usageLog } from "../paths.ts";
+import { AGY_TIMEOUT_S, AgyError, runAgy } from "../platform/antigravity-cli.ts";
 import { WINDOW_QUOTAS, appendLocked, type WindowRow } from "./lib.ts";
 import { epoch, isObj, parseJson } from "./parse.ts";
 
 const AGY_ARGS = ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"]; // 30 s = agy's own print bound
-const AGY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" }; // only "true" works (agy 1.5.16); else each run starts a detached updater (a console window on Windows)
-const AGY_TIMEOUT_S = 40; // backstop above agy's print bound; the sample job's own bound for this sampler (50 s) sits above it
 
 /** A reading that must not be written; the message is the one stderr line of the run. */
 class SampleError extends Error {}
@@ -42,18 +36,9 @@ function usageRows(doc: Record<string, any>, t: number): WindowRow[] {
   return rows;
 }
 
-/** Rows of one agy /usage run; no retry. agy's stderr is never shown: it may hold account data. */
+/** Rows of one agy /usage run. */
 async function sample(boundS: number): Promise<WindowRow[]> {
-  const agy = agyPath(), logDir = path.join(stateRoot(), "cache", "antigravity");
-  if (!agy) throw new SampleError("agy not found (tools.json, PATH, installer directory)");
-  const argv = cmdArgv(agy, [...AGY_ARGS, "--log-file", path.join(logDir, "agy-cli.log")]);
-  if (!argv) throw new SampleError("agy not runnable (a quote or % in a path)");
-  fs.mkdirSync(logDir, { recursive: true });
-  const r = await runBounded(argv, { cwd: home(), timeoutMs: boundS * 1000, env: { ...process.env, ...AGY_ENV }, windowsVerbatimArguments: argv[0] !== agy });
-  if (r.timedOut) throw new SampleError(`agy did not finish within ${boundS} s`);
-  if (r.error !== null) throw new SampleError(`agy not runnable (${r.error})`);
-  if (r.status !== 0) throw new SampleError(`agy exit ${r.status}`);
-  const doc = parseJson(r.stdout);
+  const doc = parseJson(await runAgy((log) => [...AGY_ARGS, "--log-file", log], "agy-cli.log", boundS));
   if (!isObj(doc)) throw new SampleError(doc === undefined ? "agy stdout is not JSON" : "agy stdout is not a JSON object");
   return usageRows(doc, Date.now() / 1000);
 }
@@ -84,7 +69,7 @@ export async function run(argv: string[], { boundS = AGY_TIMEOUT_S }: { boundS?:
   const log = v.log ?? usageLog();
   let rows: WindowRow[];
   try { rows = await sample(boundS); } catch (e) {
-    if (!(e instanceof SampleError)) throw e;
+    if (!(e instanceof SampleError || e instanceof AgyError)) throw e;
     complain(`error: ${e.message}`);
     return 1;
   }

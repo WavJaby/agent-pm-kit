@@ -216,7 +216,7 @@ class Fits(unittest.TestCase):
         good, differs, few, colin = run(80, 0.5, 0.5, odd), run(80, 1.0, 0.3, odd), run(20, 0.5, 0.5, odd), run(80, 0.5, 0.5, lambda k: 2)
         w = {k: v[0] for k, v in good["fit"].items()}
         ok = {"consistent": good["why"] == [] and good["n"] == 80 and abs(w["sol"] - 0.5) < 1e-6 and abs(w[qpool.UNPRICED] - 0.8) < 1e-6 and good["clean"]["sol"][1] == 40,
-              "inconsistent": any(x[:2] == ("differs", "sol") for x in differs["why"]), "few": ("few", 10, MIN_ACCT_INTERVALS) in few["why"], "collinear": bool(colin["why"])}
+              "inconsistent": any(x[:2] == ("differs", "sol") for x in differs["why"]), "few": ("few", 10) in few["why"], "collinear": bool(colin["why"])}
         self.assertTrue(all(ok.values()), f"unpriced column: {ok}; inconsistent case {differs['why']}")
 
     def test_plans_kept_apart(self):
