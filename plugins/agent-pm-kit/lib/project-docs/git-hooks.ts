@@ -9,7 +9,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { DOCS_TABLE, nodeRun } from "../paths.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
-import { print, runCli } from "./cli.ts";
+import { exitCode, say } from "./cli.ts";
 import { classify, GATE_BEGIN, GATE_BLOCK, GATE_CHAINED, GATE_END, isOldShim, type GateStatus } from "./gate-block.ts";
 import { gitCheckout, gitRun, Refusal, requireRoot, toHost } from "./project.ts";
 
@@ -166,7 +166,7 @@ async function state(repo: string, { target, chained }: Hooks): Promise<{ status
   return { status, detail };
 }
 
-export const main = (argv: string[]): Promise<number> => runCli(async () => {
+export const main = (argv: string[]): Promise<number> => exitCode(async () => {
   const flag = { type: "boolean" } as const;
   let flags;
   try {
@@ -182,22 +182,22 @@ export const main = (argv: string[]): Promise<number> => runCli(async () => {
   const repo = requireRoot(), hooks = await hooksOf(repo);
   try {
     if (flags.init) {
-      install(hooks).forEach(print);
+      install(hooks).forEach(say);
       const added = await ignoreCorpus(repo);
-      if (added !== null) print(added);
+      if (added !== null) say(added);
       return 0;
     }
     if (flags.uninstall) {
-      print(remove(hooks));
+      say(remove(hooks));
       return 0;
     }
   } catch (e) {
     if (!(e instanceof Refusal)) throw e;
-    print(`refusing: ${e.message}`);
+    say(`refusing: ${e.message}`);
     return 1;
   }
   const { status, detail } = await state(repo, hooks);
-  print(`pre-commit gate: ${status} -- ${detail}`);
-  if (status !== "ok") print(`  install it: ${nodeRun(TOOL, "--init")}`);
+  say(`pre-commit gate: ${status} -- ${detail}`);
+  if (status !== "ok") say(`  install it: ${nodeRun(TOOL, "--init")}`);
   return flags.check && status !== "ok" ? 1 : 0;
 });
