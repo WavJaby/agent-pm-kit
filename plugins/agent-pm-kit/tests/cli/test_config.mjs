@@ -45,7 +45,7 @@ const withConfig = (fn) => withHome((h) => {
     writeBudget: (budget, platform, reset, append = false) => log([platform === "antigravity" ? { t: now(), platform, group: budget, window: "weekly", used_pct: 50, reset_t: reset } : { t: now(), platform, acct: budget, used7: 50, reset }], append),
     // the readers of accounts.json run in whatever language they ship, whichever implementation of config is under test
     quotaRow: (platform, acct) => { const r = runTool("quota_status", ["--json", "--platform", platform], { impl: null }); assert.equal(r.rc, 0, r.err); return JSON.parse(r.out).find((x) => x.acct === acct); },
-    rankRow: (acct) => { const r = runTool("route", ["--state", h.state, "rank", "bounded", "--json"], { impl: null }); assert.equal(r.rc, 0, r.err); return JSON.parse(r.out).accounts.find((x) => x.acct === acct); },
+    rankRow: (acct) => { const r = runTool("route", ["rank", "bounded", "--json"], { impl: null }); assert.equal(r.rc, 0, r.err); return JSON.parse(r.out).accounts.find((x) => x.acct === acct); },
   });
 });
 

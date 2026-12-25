@@ -177,8 +177,8 @@ function routing({ plan }: View): string[] {
   const project = plan === null ? projectOf(process.cwd()) : null, open = openHere(project), notes = project === null ? [] : leftoverNotes(project);
   const oldest = [...new Set(open.toSorted((a, b) => a.t_open - b.t_open).map((a) => a.task))].slice(0, ROUTING_OLDEST);
   return [
-    ...(open.length ? [`routing ${open.length} open attempt(s), this project; oldest: ${oldest.join(", ")} (route.py audit)`] : []),
-    ...(notes.length ? [`routing ${notes.length} leftover state note(s): ${notes.map((n) => `${n.task} (${n.outcome ?? "no outcome"})`).join(", ")}; remove those no continuation will read: route.py note --remove ${notes.map((n) => n.task).join(" ")}`] : []),
+    ...(open.length ? [`routing ${open.length} open attempt(s), this project; oldest: ${oldest.join(", ")} (route.mjs audit)`] : []),
+    ...(notes.length ? [`routing ${notes.length} leftover state note(s): ${notes.map((n) => `${n.task} (${n.outcome ?? "no outcome"})`).join(", ")}; remove those no continuation will read: route.mjs note --remove ${notes.map((n) => n.task).join(" ")}`] : []),
   ];
 }
 
@@ -362,7 +362,7 @@ function dispatchReasons(g: Graph, rows: readonly LedgerRow[], session: string):
   const committed = new Set([...commitsOf(rows).keys()].map((n) => nodeOf(g, n))), back = handedBack(rows), done = resolved(rows), since = epoch(optInAt(rows));
   const owing = dispatches.filter((d) => d.session === session && back.has(d.id) && !done.has(d.id) && (d.role || "implementer") === "implementer" && epoch(d.ts) >= since && !continued(d.task, epoch(d.ts)));
   return [
-    ...(open.length ? [`open routing attempts: ${open.length} (route.py audit)`] : []),
+    ...(open.length ? [`open routing attempts: ${open.length} (route.mjs audit)`] : []),
     ...owing.flatMap((d) => { const item = itemOf(g, d); return item === null ? [`implementer hand-back ${d.id} has no Nodes item or commit row`] : committed.has(item) ? [] : [`implementer hand-back ${d.id} has no commit row for ${item}`]; }),
   ];
 }

@@ -19,7 +19,7 @@ type Tools = Record<string, string>;
 export type Ctx = { tools: Tools; launch: string; windir?: string };
 type Result = { rc: number; out: string; err: string };
 /** What install, uninstall and status ask of the machine; tests pass their own. */
-export type Host = { run: (cmd: readonly string[]) => Result; which: (name: string) => string | null };
+export type Host = { run: (cmd: readonly string[], timeoutMs?: number) => Result; which: (name: string) => string | null };
 
 export const WEEK_S = 7 * 86400;
 // intervalS: sample = the smallest cadence of quota/sample.ts (claude, 60 s). limitS: sample = the sample job's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive-core.ts).
@@ -27,7 +27,7 @@ export const JOBS: Readonly<Record<JobName, Job>> = {
   sample: { intervalS: 60, limitS: 180, args: ["sample", "--write"], tools: ["node", "uv", "claude"], optional: ["codex"], desc: "agent-pm-kit quota sampler: every platform at its own cadence" },
   keepalive: { intervalS: POLL_S, limitS: 60, args: ["keepalive", "tick"], tools: ["node"], desc: "agent-pm-kit cache keep-alive: wakes armed idle T3 sessions" },
   // runAtLoad false: a login does not start a network refresh; cron has no interval: its line is `cron` (minute hour dom month dow)
-  weekly: { intervalS: WEEK_S, limitS: 600, args: ["route", "refresh"], tools: ["node", "uv"], optional: ["agy"], runAtLoad: false, cron: "17 4 * * 1", desc: "agent-pm-kit routing refresh: offered model list (agy) and benchmark values (when downloaded), weekly" },
+  weekly: { intervalS: WEEK_S, limitS: 600, args: ["route", "refresh"], tools: ["node"], optional: ["agy"], runAtLoad: false, cron: "17 4 * * 1", desc: "agent-pm-kit routing refresh: offered model list (agy) and benchmark values (when downloaded), weekly" },
 };
 const JOB_NAMES = Object.keys(JOBS) as JobName[];
 const POSIX_BASE_PATH = ["/usr/local/bin", "/usr/bin", "/bin"]; // appended after the tool dirs: sh, env, git
@@ -41,7 +41,7 @@ const HELP = `usage: schedule.mjs {install,uninstall,status,render} [--job {${JO
 
 Installs, removes and reports the plugin's scheduled jobs (quota sampler, cache keep-alive, weekly routing refresh).
 
-Jobs: quota sampler every 60 s, cache keep-alive tick every ${POLL_S} s, routing refresh weekly (\`route.py refresh\`: offered list from agy, benchmark values when downloaded).
+Jobs: quota sampler every 60 s, cache keep-alive tick every ${POLL_S} s, routing refresh weekly (\`route.mjs refresh\`: offered list from agy, benchmark values when downloaded).
 
 Each job runs \`node <state>/launch.mjs <entry> ...\`: the stable launcher, so a plugin update needs no reinstall.
 Windows: Task Scheduler task from XML, action \`conhost.exe --headless node ...\` (no console window flashes), user level, no elevation, Normal priority (not the scheduler's BelowNormal default).
@@ -187,8 +187,9 @@ function decode(b: Buffer): string {
 
 export const HOST: Host = {
   // stdin never inherited: bootstrap reads its payload from it, and an open pipe would make install wait for its end
-  run: ([cmd, ...args]) => {
-    const r = spawnSync(cmd!, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  run: ([cmd, ...args], timeoutMs) => {
+    const r = spawnSync(cmd!, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: timeoutMs });
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") throw r.error; // no answer is not "not installed"
     return { rc: r.status ?? 1, out: decode(r.stdout ?? Buffer.alloc(0)), err: r.error?.message ?? decode(r.stderr ?? Buffer.alloc(0)) };
   },
   which: (name) => { const { exe, shim } = findExecutable(name); return exe ?? shim; },

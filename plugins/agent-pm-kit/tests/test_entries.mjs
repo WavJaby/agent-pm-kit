@@ -136,10 +136,9 @@ const ENTRIES = new Set((() => {
   return [...fromHooks, ...launch, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
 })());
 
-// Computed `import(<expression>)` sites: file -> the one plugin file its expression names (launch: run-tool.mjs by root + path; notes-stop test: the core by its CORE constant).
+// Computed `import(<expression>)` sites: file -> the one plugin file its expression names (notes-stop test: the core by its CORE constant).
 // null: the caller names the module (runInWorker: a library .ts, held to that by tools/build_plugin.ts).
 const COMPUTED_IMPORTS = new Map([
-  ["lib/launch.mjs", "lib/run-tool.mjs"],
   ["lib/run-tool-core.ts", null],
   ["tests/test_plugin_root.mjs", "lib/plugin-root.ts"],
   ["tests/test_run_tool.mjs", "lib/run-tool.mjs"],

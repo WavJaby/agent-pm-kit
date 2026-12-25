@@ -62,7 +62,7 @@ const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/la
 const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.mjs install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.mjs sync.", owner: "user" };
 const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.mjs set, or install the CLI and sign in.", owner: "agent-pm-kit" };
-const routingOfferStaticFix: Fix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
+const routingOfferStaticFix: Fix = { kind: "offer", action: "Run route.mjs offer --refresh (network: agy models).", owner: "agent-pm-kit" };
 const replyLanguageStaticFix: Fix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
 const pollHooksStaticFix: Fix = { kind: "report", action: "File the report; the sampler's poll should not fire plugin hooks.", owner: "agent-pm-kit" };
 const samplerRowsStaticFix: Fix = { kind: "report", action: "Sign in the missing account (CLAUDE_CONFIG_DIR=<dir> claude, then /login), or install the sample scheduled job.", owner: "user" };
@@ -81,11 +81,6 @@ const MANUAL_LINK_ACTIONS: Record<string, string> = {
 
 function q(value: string): string {
   return `"${value}"`;
-}
-
-function uvCmd(ctx: FixCtx | undefined, relScript: string, args: string[] = []): string {
-  const script = ctx?.root ? path.join(ctx.root, relScript) : relScript;
-  return ["uv", "run", "--no-project", "--quiet", q(script), ...args].join(" ");
 }
 
 const setupArgv = (root: string, args: readonly string[]): string[] => [process.execPath, path.join(root, "tools", "setup.mjs"), ...args];
@@ -810,14 +805,14 @@ export function classifyRoutingOffer(out: RunOutput, ctx?: FixCtx): Outcome {
     status: "warn",
     reason: "no offered models cached",
     detail: { lines: outLines.slice(0, 10) },
-    fix: { kind: "offer", action: uvCmd(ctx, "skills/delegation-orchestrator/scripts/route.py", ["offer", "--refresh"]), owner: "agent-pm-kit" },
+    fix: { kind: "offer", action: nodeCmd(ctx, "skills/delegation-orchestrator/scripts/route.mjs", ["offer", "--refresh"]), owner: "agent-pm-kit" },
   };
 }
 
-const runRoutingOffer = needsUv(async (ctx) => {
-  const result = await runBounded(toolArgv(path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.py"), ["offer", "--cached"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+async function runRoutingOffer(ctx: Ctx): Promise<Outcome> {
+  const result = await runBounded([process.execPath, path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.mjs"), "offer", "--cached"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRoutingOffer(result, ctx);
-});
+}
 
 export type ReplyLanguageSaved = "tag" | "empty" | "absent" | "malformed";
 
