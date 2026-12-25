@@ -666,7 +666,7 @@ class SkillText(unittest.TestCase):
 
     def test_no_host_history(self):
         import re
-        # private project names are not listed here: they belong to the untracked denylist that tools/lint_public.py reads
+        # private project names are not listed here: they belong to the untracked denylist that tools/lint_public.ts reads
         bad = {"manager/owner date": re.compile(r"\b(?:manager|owner) 20\d\d"),
                "Antigravity policy": re.compile(r"PERMISSION_DENIED|ToS notice")}
         for p, text in self.files():
