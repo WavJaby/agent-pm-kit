@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import { home } from "../paths.ts";
 import { stripSenderHeader } from "../sticky.ts";
-import { relayCompletion, textParts, textReason } from "./claude-transcript.ts";
+import { completionOf, relayCompletion, textParts, textReason } from "./claude-transcript.ts";
 import { stripWinLongPrefix } from "./codex-transcript.ts";
 import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, Transcript } from "./types.ts";
 
@@ -180,9 +180,7 @@ export function managerMessages(file: string, sinceTs?: string, conversationId?:
 
 function parseRelay(inner: string): Completion | null {
   const body = stripSenderHeader(inner).trim();
-  if (!body.startsWith("Delegated task ")) return null;
-  const { id, status, consult } = relayCompletion(body);
-  return id && status ? (consult ? { id, status, consult } : { id, status }) : null;
+  return body.startsWith("Delegated task ") ? completionOf(relayCompletion(body)) : null;
 }
 
 /**

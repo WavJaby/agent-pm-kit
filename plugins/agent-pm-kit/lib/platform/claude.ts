@@ -120,3 +120,14 @@ export function ruleFiles(cwd: string, env: NodeJS.ProcessEnv = process.env): { 
 export function transcriptAt(ref: string): Transcript {
   return claudeTranscript(ref);
 }
+
+// Whole messages of Claude Code, one line each. The error code cannot decide: `oauth_org_not_allowed` also covers an organization whose admin turned subscription access off.
+// First: seen 2026-12-17 on an account whose subscription had ended ("usually because a payment is past due"); 2.1.35x names the ended plan too, and has a second wording for organizations. Second: 2.1.35x. Third: code.claude.com/docs/en/errors, "Credit balance is too low".
+// Not here: "You've hit your ... limit · ... · out of usage credits": the window resets.
+const BILLING_ERRORS = [
+  /^Claude Code can't use your Claude subscription, usually because (?:your plan has ended or a payment is past due|a payment is past due|your organization's payment is past due, its plan has ended, or you don't have a seat that includes Claude Code) · .*$/,
+  /^Claude Code isn't included in your plan · Upgrade to \S+ to keep going\b.*$/,
+  /^Credit balance (?:is too low|too low · Add funds: \S+)$/,
+];
+
+export const billingError = (error: string): boolean => BILLING_ERRORS.some((re) => re.test(error));

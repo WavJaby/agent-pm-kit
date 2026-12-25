@@ -24,20 +24,26 @@
 // A refused routing row is also told to the PM in the same PostToolUse (additionalContext "routing row refused: <reason>"): it can re-dispatch with a valid brief now.
 // A cancel the ledger row is written for also closes the routing attempt: recordOutcome abandoned (the
 // candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
+// Billing (billingNotes): a new `failed` report whose terminal failure message is a billing error of its platform (Platform.billingError) holds that message as `reason`, sets the policy of the account
+// in the dispatch's routing row to a permanent `stop`, and tells the PM once: at Stop by a block, else as post-tool context or in the headless result. The report row is written once, so a completion read again does nothing.
+//   An account already on `stop` stays as it is, no notice. No account known -> the notice only.
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { stopBudget } from "./config-tool.ts";
 import { hookError } from "./hook-errors.ts";
 import { acquire, release } from "./lockfile.ts";
-import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
+import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, nodeRun, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { readLedger, runningDispatches } from "./project-docs/project.ts";
-import { callerProject, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
+import { budgetTargets } from "./quota/lib.ts";
+import { budgetId, callerProject, dispatchBudget, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
 import { runToolBounded } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
-import { readHookEvent } from "./platform/index.ts";
+import { t3Failure } from "./platform/claude-transcript.ts";
+import { isBillingError, readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
-import { PM, addContext, deny, role, sticky } from "./sticky.ts";
+import { PM, addContext, block, deny, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const TOOLS = pluginTools(PLUGIN_ROOT);
@@ -155,6 +161,33 @@ function routingSink(write: () => void): string {
   }
 }
 
+/** {reason: error} of a failed worker's report row when the error is a billing error, else {}: billingNotes acts on what this marks. */
+const billingReason = (status: unknown, error: string | null | undefined): { reason?: string } => (status === "failed" && isBillingError(error) ? { reason: error! } : {});
+
+/** Stops the account of each new report row billingReason marked (header comment) -> the PM's notices. Never throws: the rows are already written. */
+function billingNotes(rows: any[], ledgerRows: any[]): string[] {
+  const out: string[] = [];
+  for (const r of rows.filter((x) => x.t === "report" && x.status === "failed" && x.reason)) {
+    const task = ledgerRows.findLast((x) => x.t === "dispatch" && x.id === r.id)?.task ?? r.id;
+    const failed = `Worker ${task} failed on a billing error: "${r.reason}".`;
+    const accounts = (args: string): string => `\`${nodeRun(TOOLS.configMjs, `accounts ${args}`)}\``;
+    let named = "<NAME>";
+    try {
+      const budget = dispatchBudget(r.id), target = budget === null ? undefined : budgetTargets().find((t) => t.acct !== null && budgetId(t.acct) === budget);
+      if (!target) {
+        out.push(`${failed} Its account is not known, so no policy was changed. Tell the manager; stop the account with ${accounts('<NAME> --policy stop --until ""')}.`);
+        continue;
+      }
+      named = `"${target.name}"`;
+      if (stopBudget(target.acct!, LOCK_WAIT_MS)) out.push(`${failed} Account ${target.name} (${target.acct}) is now on policy stop, with no end. Tell the manager. Undo once the plan is paid: ${accounts(`${named} --policy pace`)}.`);
+    } catch (e: any) {
+      hookError("dispatch-log billing", e);
+      out.push(`${failed} Its account could not be stopped (${e?.message ?? e}). Tell the manager; stop it with ${accounts(`${named} --policy stop --until ""`)}.`);
+    }
+  }
+  return out;
+}
+
 /** Ledger rows of one PostToolUse payload; throws on a result the tool should not return (the caller logs it). */
 export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: string = new Date().toISOString()): any[] {
   const base = { ts, session: p.sessionId ?? null };
@@ -172,7 +205,7 @@ export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: strin
     const r = JSON.parse(text);
     if (typeof r.taskId !== "string") throw new Error("delegate_task result without taskId");
     dispatch = { tool: "delegate_task", id: r.taskId, thread: r.childThreadId, ...dispatchFields(String(input.task ?? "")), model: input.target?.model, isolation: input.isolation };
-    if (input.mode === "wait" && r.workState === "result_available") rows.push({ t: "report", id: r.taskId, status: r.status }); // waited and finished (a timeout or a question ends the wait without a result: the relay reports it later); workState value seen for completed only
+    if (input.mode === "wait" && r.workState === "result_available") rows.push({ t: "report", id: r.taskId, status: r.status, ...billingReason(r.status, t3Failure(String(r.summary ?? ""))) }); // waited and finished (a timeout or a question ends the wait without a result: the relay reports it later); workState value seen for completed only
   } else {
     throw new Error(`unexpected tool ${p.tool?.name ?? undefined}`);
   }
@@ -296,7 +329,7 @@ export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date(
     const row = { id: attemptOf(ledgerRows, c.id), status: c.status };
     if (!dispatched.has(row.id) || seen.has(key(row))) continue;
     seen.add(key(row));
-    out.push(reportRow(p.sessionId, row.id, row.status, ts));
+    out.push(reportRow(p.sessionId, row.id, row.status, ts, billingReason(c.status, c.error)));
   }
   return out;
 }
@@ -402,7 +435,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
     } else {
       if (!dispatch) throw new Error(`unknown dispatch id ${obj.id}`);
       const ended = ledger.some((r) => r.t === "report" && r.id === obj.id);
-      if (event === "report" && !ended) rows = [reportRow(obj.session, obj.id, obj.status, ts)];
+      if (event === "report" && !ended) rows = [reportRow(obj.session, obj.id, obj.status, ts, billingReason(obj.status, obj.error))];
       if (event === "cancel") rows = cancelRows({ sessionId: obj.session ?? null, tool: { name: "task_cancel", kind: "cancel-t3" as const, input: undefined, response: JSON.stringify({ taskId: obj.id, status: "cancel_requested" }), useId: null } }, ledger, ts);
       if (event === "consult") rows = [consultRow(obj.session, obj.id, { thread: dispatch.thread, answers: [] }, ts)];
     }
@@ -411,6 +444,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
   if (event === "dispatch") routeDispatch();
   const ids = rows.filter((r) => r.t === "report").map((r) => r.id);
   if (ids.length) notice(() => routingReports(ids, root));
+  notes.push(...billingNotes(rows, ledger));
   if (event === "cancel" && rows.length && dispatch.task) notice(() => routingAbandon(dispatch.task, cwd));
   if (event === "consult" && dispatch.task) notice(() => routingConsult(dispatch.task, cwd, obj.by));
   if (event === "dispatch") notes.push(await migrationReminder(root, rows));
@@ -431,7 +465,7 @@ async function runMode(mode: string, platform: PlatformName): Promise<void> {
     return;
   }
   if (mode === "post-tool" && (!p.tool?.kind || !POST_TOOL_KINDS.has(p.tool.kind))) return;
-  const notes: string[] = []; // PostToolUse additionalContext parts: one output object per run
+  const notes: string[] = []; // parts of the one output object of this run
   try {
     if (mode === "post-tool") {
       notes.push(routingSink(() => { const input = routingInput(p); if (input?.id) recordDispatch(input, WAIT); }));
@@ -441,7 +475,9 @@ async function runMode(mode: string, platform: PlatformName): Promise<void> {
     await ledgerWrite(mode, p, notes);
   } finally {
     const text = notes.filter(Boolean).join("\n\n");
-    if (text) addContext({ platform: p.platform, event: "PostToolUse" }, sticky("dispatch-log", PM, text));
+    // Stop has no context output: a block is what the PM reads. It cannot repeat: every note at Stop follows a report row written in this run.
+    if (text && mode === "stop") block(p, sticky("dispatch-log", PM, text));
+    else if (text) addContext({ platform: p.platform, event: "PostToolUse" }, sticky("dispatch-log", PM, text));
   }
 }
 
@@ -468,6 +504,7 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[]): Promise
   }
   const reportIds = rows.filter((r) => r.t === "report").map((r) => r.id);
   if (reportIds.length) notes.push(routingSink(() => routingReports(reportIds, root)));
+  notes.push(...billingNotes(rows, [...ledger, ...rows]));
   // ! rows first, tools after: the reminder runs a Python tool; run first, a slow pass got the hook killed at its 10 s budget and the row was lost, silently (6 dispatches, 2026-12-08)
   if (cancel && rows.length) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0]!.id)?.task;

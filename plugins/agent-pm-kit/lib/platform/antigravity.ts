@@ -300,6 +300,8 @@ export function transcriptAt(ref: string): Transcript {
   return antigravityTranscript(ref);
 }
 
+// No billingError: the only plan-related failure on record is "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ...", a full window.
+
 /** Antigravity PreToolUse has no context field, so edit-only PreToolUse hook groups run at PostToolUse (delivered via overwriteResult). */
 export const editHooksAtPostToolUse = true;
 

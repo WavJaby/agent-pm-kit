@@ -4,7 +4,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { stripSenderHeader } from "../sticky.ts";
-import { relayCompletion, textParts, textReason } from "./claude-transcript.ts";
+import { completionOf, relayCompletion, textParts, textReason } from "./claude-transcript.ts";
 import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, Transcript } from "./types.ts";
 
 type RolloutRecord = Record<string, any>;
@@ -158,10 +158,10 @@ export function completions(path: string): Completion[] {
   const seen = new Set<string>();
   for (const { text } of userMessages(path)) {
     if (!text.startsWith("Delegated task ")) continue;
-    const { id, status, consult } = relayCompletion(text);
-    if (!id || !status || seen.has(`${id} ${status} ${consult}`)) continue;
-    seen.add(`${id} ${status} ${consult}`);
-    out.push(consult ? { id, status, consult } : { id, status });
+    const c = completionOf(relayCompletion(text));
+    if (!c || seen.has(`${c.id} ${c.status} ${c.consult}`)) continue;
+    seen.add(`${c.id} ${c.status} ${c.consult}`);
+    out.push(c);
   }
   return out;
 }
