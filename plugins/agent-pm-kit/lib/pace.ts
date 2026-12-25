@@ -142,7 +142,7 @@ function isPrivateOrExcluded(repoRoot: string, absPath: string): { excluded: tru
 
 /** One `git check-ignore --stdin -z` call for a repo -> set of ignored repo-relative POSIX paths. Throws on git failure. */
 function gitIgnored(repoRoot: string, relPaths: readonly string[]): Set<string> {
-  const r = spawnSync("git", ["-C", repoRoot, "check-ignore", "--stdin", "-z"], { input: `${relPaths.join("\0")}\0`, encoding: "utf8" });
+  const r = spawnSync("git", ["-C", repoRoot, "check-ignore", "--stdin", "-z"], { input: `${relPaths.join("\0")}\0`, encoding: "utf8", windowsHide: true, timeout: 5000 });
   if (r.error) throw r.error;
   if (r.status !== 0 && r.status !== 1) throw new Error(`git check-ignore exited ${r.status ?? r.signal}: ${(r.stderr || "").trim()}`);
   const out = new Set<string>();
