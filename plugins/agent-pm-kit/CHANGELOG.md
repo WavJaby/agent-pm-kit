@@ -47,10 +47,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `notes stale` no longer stops with an error at a note that has no text.
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
-- Two sessions taking the same free or expired lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1. Releasing an expired lease no longer removes one that another session takes at that moment.
 - `setup.py own-rules scan` names the right rule when two kit rules share a heading.
 - `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
-- `docs_state.py rec` and `notes.mjs move --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
 
 ### Action needed
 - In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date.
@@ -61,6 +59,19 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.
 - If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
 - Replace `lease.py`, `export_usage.py`, `quota_status.py` and `quota_series.py` with the `.mjs` names in your own scripts and notes, and call them with `node`.
+
+## [0.1.37] - 2026-12-25
+
+### Added
+None.
+
+### Fixed
+- Moving all notes of a renamed source file (`notes.py move`, `renames --accept`, or an `@@move` marker) deleted the notes of functions the new file no longer has, and overwrote a note already written there. Such notes now stay in the old `.note` file, and the command prints each as `kept` with the reason and the file it is in.
+- `docs_state.py rec` and `notes.py move --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
+- Two sessions taking the same free or expired lease at the same moment could both be told they hold it. One of them now gets the other's name and exit code 1. Releasing an expired lease no longer removes one that another session takes at that moment.
+
+### Action needed
+None.
 
 ## [0.1.36] - 2026-12-25
 
