@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Exclusive-create lock file + atomic file replace, the JS half of _paths.locked and _paths.replace (scripts/_paths.py): `open(lock, "wx")` mode LOCK_MODE, a lock older than LOCK_STALE_MS is removed and retaken, polled every LOCK_POLL_MS.
 // tests/test_parity.py holds path, mode, stale age, poll and replace bound equal. Users: dispatch-log.ts (docs/.agent/.ledger.lock), worker-run.ts + worktree-set.ts (run and worktree locks).
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { LOCK_STALE_MS } from "./paths.ts";
 
 export const LOCK_MODE = 0o600; // = _paths.LOCK_MODE
@@ -18,15 +20,16 @@ type RenameOptions = { dropTmp?: boolean; rename?: typeof fs.renameSync; sleep?:
  * @param {string} lock
  * @param {number} [waitMs]
  * @param {(pid: number) => boolean} [ownerAlive]
+ * @param {string} [note] lines after the owner PID, for whoever reads the lock
  */
-export function acquire(lock: string, waitMs = 0, ownerAlive?: (pid: number) => boolean): boolean {
+export function acquire(lock: string, waitMs = 0, ownerAlive?: (pid: number) => boolean, note = ""): boolean {
   const end = Date.now() + waitMs;
   for (;;) {
     try {
       const fd = fs.openSync(lock, "wx", LOCK_MODE);
       let ready = false;
       try {
-        if (ownerAlive) fs.writeFileSync(fd, String(process.pid));
+        if (ownerAlive) fs.writeFileSync(fd, note ? `${process.pid}\n${note}` : String(process.pid));
         ready = true;
       } finally {
         fs.closeSync(fd);
@@ -45,7 +48,7 @@ export function acquire(lock: string, waitMs = 0, ownerAlive?: (pid: number) => 
     }
     try {
       const stale = Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
-      const owner = ownerAlive ? Number(fs.readFileSync(lock, "utf8")) : 0;
+      const owner = ownerAlive ? Number(fs.readFileSync(lock, "utf8").split("\n", 1)[0]) : 0;
       if (owner > 0 ? !ownerAlive?.(owner) : stale) fs.rmSync(lock, { force: true });
       else if (Date.now() >= end) return false;
       else pause(LOCK_POLL_MS);
@@ -68,6 +71,29 @@ export function alive(pid: number | null): boolean {
     if (code === "EPERM") return true;
     throw e;
   }
+}
+
+// Ends a hung start-time query; no performance gate. Windows: each query starts powershell.exe. Measured 2026-12-17, 20 cpus: alone 0.8 s median, slowest single read 2.25 s (host at 100 % cpu); with 40 / 80 starts in flight max 9.5 / 16.7 s (5 s bound failed there).
+// = slowest single read x 15 (_paths.TEST_LOAD_FACTOR, the loaded-host headroom).
+export const PROCESS_QUERY_MS = 2250 * 15;
+
+/** Start time as opaque text: PID + start time name one process, a bare PID does not (Windows reuses one at once). null = gone, or not readable. */
+export function processStart(pid: number): string | null {
+  const opts = { encoding: "utf8", windowsHide: true, timeout: PROCESS_QUERY_MS } as const;
+  if (process.platform === "win32") {
+    const systemRoot = process.env.SystemRoot;
+    if (!systemRoot) return null;
+    const shell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const query = `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToFileTimeUtc()`;
+    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query], opts);
+    const started = result.stdout?.trim();
+    return result.status === 0 && started && /^\d+$/.test(started) ? started : null;
+  }
+  const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    ...opts, env: { ...process.env, LC_ALL: "C", TZ: "UTC0" },
+  });
+  const started = result.stdout?.trim();
+  return result.status === 0 && started && /\d{2}:\d{2}:\d{2}/.test(started) ? started : null;
 }
 
 /** body under `lock` held in this process's name, waiting waitMs; throws when still busy. */

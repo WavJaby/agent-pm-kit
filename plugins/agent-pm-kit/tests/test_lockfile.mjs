@@ -50,6 +50,16 @@ test("acquire: a delete-pending lock (EPERM on Windows) counts as held; past wai
   }
 });
 
+test("acquire: note lines follow the owner PID, which still decides", () => {
+  const d = tmpDir(), lock = path.join(d, "x.lock");
+  try {
+    assert.ok(acquire(lock, 0, () => true, "a\nb"));
+    assert.equal(fs.readFileSync(lock, "utf8"), `${process.pid}\na\nb`);
+    assert.equal(acquire(lock, 0, (pid) => pid === process.pid), false);
+    assert.equal(acquire(lock, LOCK_POLL_MS, () => false), true, "a dead owner's lock is retaken");
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test("renameRetry: another error throws at once; dropTmp false keeps the source", () => {
   const d = tmpDir(), a = path.join(d, "a"), b = path.join(d, "b");
   try {

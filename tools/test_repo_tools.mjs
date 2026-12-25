@@ -1,4 +1,4 @@
-// Tests of the repo's own tools: version_check, release_branch, ci_local. Throwaway repositories and a local bare origin only; nothing leaves the machine.
+// Tests of the repo's own tools: version_check, release_branch, run_limits, test_plugin, ci_local. Throwaway repositories and a local bare origin only; nothing leaves the machine.
 // Test names start with the tool's name: ci_local.ts runs its own cases first by the pattern ^ci_local. No ci_local case may start ci_local.ts itself: it would run these again without end.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -8,8 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { CiError, NODE_SETUP, parse, plan, runSteps, WORKFLOW } from "./ci_local.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadedMs } from "../plugins/agent-pm-kit/tests/harness.mjs";
+import { BUILT_SUITE, CiError, needsTurn, NODE_SETUP, parse, plan, runSteps, SOURCE_SUITE, WORKFLOW } from "./ci_local.ts";
 import { ARTIFACT, checkDrift, driftTag, isLatest, PLUGIN_PREFIX, publish, RELEASE_REF, ReleaseError, snapshot } from "./release_branch.ts";
 import { CHANGELOG, changelog, check, forwardPorted, MANIFEST, notes, PLUGIN } from "./version_check.ts";
 
@@ -334,6 +335,103 @@ test("workflows: node is set up before the first call of a tool in each job", ()
   }
 });
 
+// run_limits: every case under a temp home, never this user's lock
+
+const LIMITS = `import { limitLoad, takeTurn } from ${JSON.stringify(pathToFileURL(path.join(TOOLS, "run_limits.ts")).href)};\n`;
+const TURN_MS = loadedMs(3); // two node starts + two start-time queries, 3 s alone (2026-12-25, Windows 11, 20 cpus); ends a hang, no performance gate
+const homeEnv = (home) => { const env = { ...process.env, HOME: home, USERPROFILE: home }; delete env.NODE_TEST_CONTEXT; return env; }; // that variable makes an inner `node --test` skip its files
+/** A started node: until(re) -> stdout once it matches; stop() kills it. */
+function started(args, env) {
+  const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+  const p = { child, out: "", ended: once(child, "exit") };
+  child.stdout.setEncoding("utf8").on("data", (s) => { p.out += s; });
+  p.until = async (re) => {
+    for (const end = Date.now() + TURN_MS; !re.test(p.out);) {
+      assert.ok(Date.now() < end && child.exitCode === null, `no ${re} in: ${p.out}`);
+      await sleep(50);
+    }
+    return p.out;
+  };
+  p.stop = async () => { child.kill("SIGKILL"); await p.ended; };
+  return p;
+}
+/** A process that takes the turn for checkout, prints `held`, runs then, and stays. */
+const holder = (home, checkout, then = "") => started(["--input-type=module", "-e", `${LIMITS}takeTurn(${JSON.stringify(checkout)});\nconsole.log("held");\n${then}\nsetInterval(() => {}, 1000);`], homeEnv(home));
+
+test("run_limits turn: a second run waits, names the holder once, and goes on when the holder is killed", async () => {
+  const home = tempDir(), first = holder(home, home);
+  let second;
+  try {
+    await first.until(/^held$/m);
+    second = holder(home, TOOLS);
+    const line = await second.until(/\n/);
+    assert.ok(line.startsWith(`waiting for the test run of pid ${first.child.pid} in ${home} (`), line);
+    await sleep(1000); // twenty polls
+    assert.equal(second.out, line);
+    await first.stop();
+    assert.equal(await second.until(/^held$/m), `${line}held\n`);
+  } finally {
+    await first.stop();
+    await second?.stop();
+  }
+});
+
+test("run_limits turn: a run the holder starts does not wait; the turn is free when the holder ends", () => {
+  const home = tempDir();
+  const inner = `${LIMITS}takeTurn("inner"); console.log("inner ran");`;
+  const outer = `import { spawnSync } from "node:child_process";\n${LIMITS}takeTurn("outer");
+const r = spawnSync(process.execPath, ["--input-type=module", "-e", ${JSON.stringify(inner)}], { encoding: "utf8", timeout: ${TURN_MS / 2} });
+console.log(r.stdout + r.stderr);`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", outer], { env: homeEnv(home), encoding: "utf8", timeout: TURN_MS });
+  assert.equal(r.stdout.trim(), "inner ran", r.stderr);
+  assert.deepEqual(fs.readdirSync(path.join(home, ".agent-pm-kit")), []);
+});
+
+test("run_limits turn: a killed holder's PID that now names another process holds nothing", async () => {
+  const home = tempDir();
+  write(home, { ".agent-pm-kit/test-run.lock": `${process.pid}\n1\n${home}` }); // this process lives, but did not start at 1
+  const run = holder(home, home);
+  try { assert.equal(await run.until(/\n/), "held\n"); } finally { await run.stop(); }
+});
+
+test("run_limits load: below normal priority, a refusal is no error, git maintenance off beside the caller's own git config", () => {
+  const probe = (arg) => {
+    const code = `import os from "node:os";\nimport { spawnSync } from "node:child_process";\n${LIMITS}try { os.setPriority(0); } catch {}\nlimitLoad(${arg});
+const git = (k) => spawnSync("git", ["config", k], { encoding: "utf8" }).stdout.trim();
+const child = Number(spawnSync(process.execPath, ["-p", "os.getPriority()"], { encoding: "utf8" }).stdout);
+console.log(JSON.stringify([child, git("maintenance.auto"), git("fixture.own")]));`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: { ...homeEnv(tempDir()), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "fixture.own", GIT_CONFIG_VALUE_0: "kept" }, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const [priority, ...config] = probe("");
+  assert.ok(priority >= os.constants.priority.PRIORITY_BELOW_NORMAL, `priority ${priority}`);
+  assert.deepEqual(config, ["false", "kept"]);
+  assert.deepEqual(probe('() => { throw new Error("refused"); }').slice(1), ["false", "kept"]);
+});
+
+// test_plugin
+
+test("test_plugin turn: a whole suite waits for the holder, named files run at once", async () => {
+  const home = tempDir(), run = path.join(TOOLS, "test_plugin.mjs");
+  const file = path.join(write(home, { "test_one.mjs": 'import { test } from "node:test";\ntest("one", () => {});\n' }), "test_one.mjs");
+  const first = holder(home, home);
+  const whole = [];
+  try {
+    await first.until(/^held$/m);
+    const named = spawnSync(process.execPath, [run, file], { env: homeEnv(home), encoding: "utf8", timeout: TURN_MS });
+    assert.equal(named.status, 0, named.stdout + named.stderr);
+    assert.match(named.stdout, /^\S+ pass 1$/m);
+    assert.doesNotMatch(named.stdout, /waiting/);
+    for (const args of [[run], [run, "--built"]]) {
+      whole.push(started(args, homeEnv(home)));
+      assert.match(await whole.at(-1).until(/\n/), /^waiting for the test run of pid /, args.join(" "));
+    }
+  } finally {
+    for (const p of [...whole, first]) await p.stop(); // the waiting ones first: a freed turn would start a suite
+  }
+});
+
 // ci_local
 
 const FIXTURE = `\
@@ -410,8 +508,15 @@ test("ci_local plan: what it cannot run is an error, never a silent skip", () =>
 test("ci_local plan: agrees with this repository's ci.yml", () => {
   const { steps } = plan(fs.readFileSync(WORKFLOW, "utf8"), false);
   assert.equal(steps.filter((s) => s.cmd === NODE_SETUP).length, 1, "the Node jobs share one dependency install");
-  const suites = steps.filter((s) => s.cmd === "node tools/test_plugin.mjs" || s.cmd.startsWith("node --test "));
-  assert.deepEqual(suites.map((s) => s.job), ["node-test"], "the source Node suite runs once");
+  const sourceRuns = steps.filter((s) => s.cmd === "node tools/test_plugin.mjs" || s.cmd.startsWith("node --test "));
+  assert.deepEqual(sourceRuns.map((s) => s.job), ["node-test"], "the source Node suite runs once");
+  // GitHub runs both suites whole: every file on both trees.
+  assert.deepEqual([SOURCE_SUITE, BUILT_SUITE].map((cmd) => steps.filter((s) => s.cmd === cmd).length), [1, 1]);
+});
+
+test("ci_local turn: the whole CI and a chosen whole suite wait, other --only runs do not", () => {
+  const steps = [step(1, "test", "true"), step(2, "node-test", `${SOURCE_SUITE}`), step(3, "built-tree", BUILT_SUITE)];
+  assert.deepEqual([undefined, "true", "test_plugin", "build:test", "no such"].map((only) => needsTurn(steps, only)), [true, false, true, true, false]);
 });
 
 test("ci_local run: verdict lines, logs, --only numbering, old run dirs pruned or reported", async () => {

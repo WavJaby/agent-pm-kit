@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { build, type OutputFile, type Plugin } from "esbuild";
 import { PLATFORM_SESSION_ENV } from "../plugins/agent-pm-kit/lib/platform/types.ts";
 import { WASM_PACKAGES } from "../plugins/agent-pm-kit/lib/plugin-root.ts";
+import { limitLoad, takeTurn } from "./run_limits.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN = path.join(ROOT, "plugins", "agent-pm-kit");
@@ -172,6 +173,7 @@ const summary = (): number => {
 };
 
 function testBuiltTree(): void {
+  takeTurn(ROOT); // here, not only in the child: its waiting line would go into the captured output
   const r = spawnSync(process.execPath, [path.join(ROOT, "tools", "test_plugin.mjs"), "--built"], {
     cwd: ROOT,
     encoding: "utf8",
@@ -185,6 +187,7 @@ function testBuiltTree(): void {
 }
 
 async function main(): Promise<number> {
+  if (process.argv.includes("--test")) limitLoad();
   const out = OUT_RELEASE;
   const entries = entryList();
   // Before esbuild: a missing target otherwise crashes the build with "Could not resolve" and no verdict.

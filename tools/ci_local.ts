@@ -1,6 +1,7 @@
 // Runs this repo's whole CI locally in one foreground command and prints only verdict lines.
 //
 // Steps run in parallel (-j, default cpu count); per-step wall times -> <run dir>/times.txt, total in the verdict line.
+// One whole run at a time per OS user, below normal priority (run_limits.ts); it waits for its turn before the first step, outside every step timeout.
 // Steps come from `.github/workflows/ci.yml`. Each runs from the repo root through bash (Git Bash on Windows), with the workflow and job env. The local interpreter and OS stand in for each matrix. Validate uses the installed Claude CLI and is skipped if it is missing.
 // The Node jobs share one dependency install that runs before their commands, including under --only. If npm is absent, use bunx npm@11 when available.
 // Every run first runs this file's own tests (the `ci_local` cases of test_repo_tools.mjs: parser + runner, temp dirs only), stopping on failure: a broken parser or runner never reports a green local CI.
@@ -19,6 +20,7 @@ import { killProcessTree } from "../plugins/agent-pm-kit/lib/run-tool-core.ts";
 import { findExecutable } from "../plugins/agent-pm-kit/lib/which.ts";
 import { loadedMs } from "../plugins/agent-pm-kit/tests/harness.mjs";
 import { isMain, runGit, usageError } from "./repo_cli.ts";
+import { limitLoad, takeTurn } from "./run_limits.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const WORKFLOW = path.join(ROOT, ".github", "workflows", "ci.yml");
@@ -29,6 +31,7 @@ const STEP_ALONE_S = 706; // slowest step (2026-12-25, Windows 11, 20 cpus): nod
 const STEP_TIMEOUT_S = loadedMs(STEP_ALONE_S) / 1000; // ends a hang; no performance gate
 const SETUP_PREFIX = "npm install -g"; // validate's installer step: skipped, claude is already on PATH
 export const NODE_SETUP = "npm ci --ignore-scripts";
+export const SOURCE_SUITE = "node tools/test_plugin.mjs", BUILT_SUITE = "npm run build:test"; // the two whole-suite steps
 
 export class CiError extends Error {}
 
@@ -145,6 +148,12 @@ export function plan(text: string, haveClaude: boolean): { steps: Step[]; notes:
   }
   return { steps, notes };
 }
+
+/** The steps --only names; all without it. */
+const chosenBy = (steps: Step[], only: string | undefined): Step[] => steps.filter((st) => !only || st.cmd.includes(only));
+
+/** Whether this run waits for its turn (run_limits.ts): the whole CI, and an --only that names a whole suite, whose wait would otherwise run against its step's timeout. */
+export const needsTurn = (steps: Step[], only?: string): boolean => !only || chosenBy(steps, only).some((st) => st.cmd === SOURCE_SUITE || st.cmd === BUILT_SUITE);
 
 function which(name: string): string | null {
   const { exe, shim } = findExecutable(name);
@@ -266,7 +275,7 @@ export async function runSteps(steps: Step[], notes: string[], root: string, tas
   const isNode = (st: Step): boolean => NODE_JOBS.includes(st.job);
   const run = async (st: Step) => ({ st, ...await runStep(bash, st.cmd.replace(/^npm /, npm), st.env, root, logOf(st), timeoutS) });
 
-  let chosen = steps.filter((st) => !only || st.cmd.includes(only));
+  let chosen = chosenBy(steps, only);
   const setup = steps.find((st) => st.cmd === NODE_SETUP);
   const install = setup && (chosen.includes(setup) || chosen.some(isNode)) ? setup : undefined;
   const start = performance.now();
@@ -323,6 +332,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (!/^\d+$/.test(values.jobs)) return usageError(USAGE, `--jobs: not a number: '${values.jobs}'`);
+  limitLoad();
   const broken = ownTests();
   if (broken !== null) {
     console.log(`${broken}\nci: ci_local's own tests failed, nothing was run`);
@@ -343,6 +353,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   ensureExclude(ROOT);
+  if (needsTurn(steps, values.only)) takeTurn(ROOT); // before the first step starts its clock
   const { code, lines } = await runSteps(steps, notes, ROOT, values.task, { only: values.only, jobs: Number(values.jobs) });
   for (const line of lines) console.log(line);
   return code;

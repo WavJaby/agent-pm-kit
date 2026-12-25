@@ -11,7 +11,7 @@ import { parseBrief } from "./brief.ts";
 import { record } from "./dispatch-log.ts";
 import { hookError } from "./hook-errors.ts";
 import { INTAKE_BODY_MAX, ensureTmpExclude, intakeBlock, seedStateNote } from "./intake.ts";
-import { acquire, alive, locked, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
+import { acquire, alive, locked, LOCK_WAIT_MS, PROCESS_QUERY_MS, processStart, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { ownSession } from "./platform/index.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
@@ -25,9 +25,6 @@ import { commit as commitSet, create as createSet, defaultRef, discard, heads } 
 const POLL_MS = 1000;
 const STOP_MS = 15_000;
 const START_POLL_MS = 50;
-// Ends a hung start-time query; no performance gate. Windows: each query starts powershell.exe. Measured 2026-12-17, 20 cpus: alone 0.8 s median, slowest single read 2.25 s (host at 100 % cpu); with 40 / 80 starts in flight max 9.5 / 16.7 s (5 s bound failed there).
-// = slowest single read x 15 (_paths.TEST_LOAD_FACTOR, the loaded-host headroom).
-const PROCESS_QUERY_MS = 2250 * 15;
 const RUN_LOCK_WAIT_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS; // a run lock holder may run one query (child start time, child kill)
 const START_MS = PROCESS_QUERY_MS + RUN_LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS; // supervisor: own query, lock, child query
 const WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
@@ -136,24 +133,6 @@ function owned(pid: number | null, started: string | null): boolean {
 const supervised = (run: Run) => run.supervisor_pid !== null
   ? owned(run.supervisor_pid, run.supervisor_started)
   : owned(run.launcher_pid, run.launcher_started);
-
-function processStart(pid: number): string | null {
-  const opts = { encoding: "utf8", windowsHide: true, timeout: PROCESS_QUERY_MS } as const;
-  if (process.platform === "win32") {
-    const systemRoot = process.env.SystemRoot;
-    if (!systemRoot) return null;
-    const shell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const query = `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToFileTimeUtc()`;
-    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query], opts);
-    const started = result.stdout?.trim();
-    return result.status === 0 && started && /^\d+$/.test(started) ? started : null;
-  }
-  const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-    ...opts, env: { ...process.env, LC_ALL: "C", TZ: "UTC0" },
-  });
-  const started = result.stdout?.trim();
-  return result.status === 0 && started && /\d{2}:\d{2}:\d{2}/.test(started) ? started : null;
-}
 
 function killRecordedChild(run: Run): string | null {
   const pid = run.child_pid;
