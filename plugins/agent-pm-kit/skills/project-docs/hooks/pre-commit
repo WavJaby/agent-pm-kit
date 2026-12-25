@@ -27,7 +27,7 @@ status=0
 # 1. Notes written but not yet moved into the notes store. They are not lost -- they are readable in
 #    the source exactly as they stand -- but a commit is one of the boundaries where the write
 #    is worth paying, because the source is about to be published to everyone else.
-"$UV" run --no-project --quiet "$TOOLS/notes.py" pending --staged || status=1
+node "$TOOLS/notes.mjs" pending --staged || status=1
 
 # 2. A staged tool that does not say whether running it is safe.
 "$UV" run --no-project --quiet "$TOOLS/tool_inventory.py" --check --staged || status=1
