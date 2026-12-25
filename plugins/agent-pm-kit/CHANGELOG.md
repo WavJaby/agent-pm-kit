@@ -24,6 +24,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `notes.py` is replaced by `notes.mjs`, run with `node`: same commands, files and note keys, no uv. Options take full names only.
 - Moving the notes of a whole file (`notes.mjs move OLD NEW`, `@@move`, `renames --accept`) keeps a note whose symbol the new file lacks under its old key and reports it; it used to be deleted.
 - The Stop hook checks hidden notes inside its own process instead of starting uv.
+- The pre-commit gate is installed and removed by `git_hooks.mjs`, run with `node`: same options and output, no uv. `git_hooks.py` stays in this version for `docs_state.py init --gate` only. The gate block in the hook names the tool without a suffix.
 - `docs_drift.py` no longer runs `git status` in every linked worktree, so it starts fewer processes.
 - `docs_move.py`, `docs_split.py`, `docs_renumber.py` and `docs_frontmatter.py` are replaced by `docs_move.mjs`, `docs_split.mjs`, `docs_renumber.mjs` and `docs_frontmatter.mjs`, run with `node`. `docs_data.mjs`, `docs_links.mjs` and `docs_readme.mjs` take the place of the `.py` commands; those three files stay only as modules of `docs_graph.py`, `docs_drift.py` and `docs_state.py`. Options need their full names.
 - `docs_data` and `docs_links affirm` treat the project's own docs (an own-docs root in `.external-roots`) as read-only, as `docs_move` and `docs_frontmatter` do.
@@ -41,6 +42,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
 ### Fixed
+- `git_hooks --uninstall` joined two lines of the pre-commit hook when another tool had appended text after a gate block that `--init` had put in a new file or below a last line without a newline; the hook then no longer ran.
+- `git_hooks --init` in a project that is no git checkout, or one git cannot read, made a `.git/hooks` directory and then refused; it now refuses first and writes nothing.
 - `notes stale` no longer stops with an error at a note that has no text.
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
@@ -50,6 +53,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `docs_state.py rec` and `notes.mjs move --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
 
 ### Action needed
+- In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date.
+- Replace `git_hooks.py` with `git_hooks.mjs` in your own scripts and project instructions, and call it with `node` instead of `uv run`.
 - Replace `notes.py` with `notes.mjs` in your own scripts, project instructions and permission rules, and call it with `node` instead of `uv run`.
 - Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.

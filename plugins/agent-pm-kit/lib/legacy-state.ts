@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Old layouts this version has no code for, and the one refusal about them. Row = 0.1.x migration id, scope, layout check. Read-only; the conversion lives on branch 0.1.x only.
 // In the table: a migration whose absence leaves data where, or in a form, this version does not read. Not in it: one that only appends `close` / `msg` ledger rows, changes a value read the same without it,
-// homes content by judgement (guided), or whose old form this version still converts (the pre-commit shim: git_hooks.py --init).
+// homes content by judgement (guided), or whose old form this version still converts (the pre-commit shim: git_hooks.mjs --init).
 // Each check reads the layout, never <state>/migrations.json, and is true only where the 0.1.x probe of the same id is: the printed command always clears what is refused.
 // Callers: bootstrap (PM session start notice), tools/setup.py and docs_state.py through tools/migrate.mjs check.
 import fs from "node:fs";

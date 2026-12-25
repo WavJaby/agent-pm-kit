@@ -146,7 +146,7 @@ node $T/docs_move.mjs             # move a doc or directory + rewrite every refe
 node $T/docs_split.mjs            # cut one document into a file per section
 node $T/docs_renumber.mjs         # renumber a section id + classify every mention
 uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags; --skill DIR rewrites a `.agents/skills/<name>/SKILL.md` listing + description)
-uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
+node $T/git_hooks.mjs --init       # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
 ```
 
 Everything is read-only without `--write` (`docs_drift.py` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).

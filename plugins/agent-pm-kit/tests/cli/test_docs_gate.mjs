@@ -19,6 +19,14 @@ c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "
 [ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: $HOME/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or delete .git/hooks/pre-commit' >&2; exit 1; }
 exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
 `;
+// The block up to 0.1.x and early 0.2, byte for byte: installed gates hold it until the next --init.
+const OLD_BLOCK = `${BEGIN}
+# do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
+pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status
+[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks.py --uninstall' >&2; exit 1; }
+node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
+${END}
+`;
 // Another tool's hook: one ends in `exit`, one's status is its last command's.
 const FOREIGN = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n";
 const IMPLICIT = '#!/bin/sh\necho ran > foreign.log\n[ "${FOREIGN_RC:-0}" -eq 0 ]\n';
@@ -172,6 +180,58 @@ cases("docs gate", {
     assert.equal(read(HOOK), FOREIGN);
   },
 
+  "the block of an earlier version: it still refuses and passes commits, reads stale, and --init swaps it with the text around it untouched": async (r) => {
+    const { repo, put, at, read, run, ok, bootstrap } = r;
+    const [above, below] = ["#!/bin/sh\necho ran > foreign.log\n\n", "echo after >> foreign.log\n"];
+    await repo("proj", { ".gitignore": `foreign.log\n/${PRIVATE}/\n`, "m.py": MARKED });
+    await bootstrap();
+    putHook(r, above + OLD_BLOCK + below);
+    await status(r, "stale");
+    refused(await commit(r), /unextracted note/);
+    await ok("notes", "proj", "extract", "--write");
+    lands(await commit(r));
+    assert.equal(read("proj/foreign.log"), "ran\nafter\n");
+    assert.equal(read(HOOK), above + OLD_BLOCK + below); // neither the state nor a commit writes
+    await ok("git_hooks", "proj", "--init");
+    const text = read(HOOK);
+    assert.ok(text.startsWith(above + BEGIN) && text.endsWith(`\n${END}\n${below}`) && !text.includes("git_hooks.py"), text);
+    await status(r, "ok");
+    put("proj/m.py", MARKED);
+    refused(await commit(r), /unextracted note/);
+    fs.rmSync(at(".agent-pm-kit/launch.mjs")); // a gate that cannot start refuses too, clean commit or not
+    put("proj/m.py", "x = 1\n");
+    refused(await commit(r), /launch\.mjs missing/);
+    assert.equal((await run("git_hooks", "proj", "--uninstall")).rc, 0);
+    assert.equal(read(HOOK), above.slice(0, -1) + below);
+  },
+
+  "another tool's bytes survive --init and --uninstall: no valid UTF-8, CRLF, text appended after the block, core.hooksPath": async (r) => {
+    const { repo, put, at, ok, read, git, exists } = r;
+    await repo("proj");
+    const bytes = (rel) => fs.readFileSync(at(rel)).toString("latin1");
+    const foreign = Buffer.from("#!/bin/sh\n# caf\xe9 \xff\xfe\x80\r\necho '\xc3\x28'\n\xa0\n\n# end \x85", "latin1"); // the last line has no newline
+    putHook(r, foreign);
+    await ok("git_hooks", "proj", "--init");
+    const grown = bytes(HOOK), old = foreign.toString("latin1");
+    assert.ok(grown.startsWith(`${old}\n${BEGIN}\n`) && grown.endsWith(`\n${END}\n`), grown);
+    await ok("git_hooks", "proj", "--uninstall");
+    assert.equal(bytes(HOOK), old);
+    // Appended by another tool while the gate was in: its first line must not join the one above the block.
+    for (const [before, after] of [[null, "#!/bin/sh\necho late\n"], ["#!/bin/sh\necho a", "#!/bin/sh\necho a\necho late\n"], ["#!/bin/sh\necho a\n", "#!/bin/sh\necho a\necho late\n"]]) {
+      if (before === null) fs.rmSync(at(HOOK)); else putHook(r, before);
+      await ok("git_hooks", "proj", "--init");
+      fs.appendFileSync(at(HOOK), "echo late\n");
+      await status(r, "ok");
+      await ok("git_hooks", "proj", "--uninstall");
+      assert.equal(read(HOOK), after);
+    }
+    fs.rmSync(at(HOOK));
+    await git("proj", "config", "core.hooksPath", ".husky");
+    put("proj/.husky/pre-commit", IMPLICIT);
+    await ok("git_hooks", "proj", "--init");
+    assert.ok(read("proj/.husky/pre-commit").includes(LAUNCH) && !exists(HOOK));
+  },
+
   "--init ignores the corpus through info/exclude, once, unless git already does; .gitignore is never written; a worktree writes the common file": async ({ repo, git, ok, read, exists, at, put }) => {
     const seeds = { fresh: null, "docs-ignored": "docs/\n", "old-line": `${NOTES}/\n` };
     await Promise.all(Object.entries(seeds).map(async ([name, seed]) => {
@@ -252,4 +312,4 @@ cases("docs gate", {
     await ok("paper", `${wt}/docs`, "outline", `.agent/papers/${studied}`);
     assert.deepEqual(out(one, two, gone, studied), [one, two, studied]);
   },
-});
+}, { forced: ["git_hooks"] }); // --impl means the gate here: the other tools have one implementation each

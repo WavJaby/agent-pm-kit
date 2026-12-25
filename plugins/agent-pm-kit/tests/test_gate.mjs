@@ -41,7 +41,7 @@ test("pre-commit gate runs the plugin root the pointer names", { skip: HAS_UV ? 
     delete env.AGENT_PM_KIT_WORKER;
     const git = (...args) => run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], repo, env);
     const boot = (root) => run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs"), "--platform", "claude"], tmp, env);
-    const gitInit = path.join(rootB, "skills", "project-docs", "tools", "git_hooks.py");
+    const gitInit = path.join(rootB, "skills", "project-docs", "tools", "git_hooks.mjs");
 
     assert.equal(run("git", ["init", "-q"], repo, env).status, 0);
     fs.writeFileSync(path.join(repo, "a.txt"), "x\n");
@@ -49,7 +49,7 @@ test("pre-commit gate runs the plugin root the pointer names", { skip: HAS_UV ? 
 
     // Session start in A points the launcher at A; the shim is root-independent, so install it from B.
     assert.equal(boot(rootA).status, 0);
-    assert.equal(run("uv", ["run", gitInit, "--init"], repo, env).status, 0);
+    assert.equal(run(process.execPath, [gitInit, "--init"], repo, env).status, 0);
 
     const a = git("commit", "-m", "a");
     assert.notEqual(a.status, 0, a.out);
@@ -69,6 +69,27 @@ test("pre-commit gate runs the plugin root the pointer names", { skip: HAS_UV ? 
     const c = git("commit", "-m", "c");
     assert.notEqual(c.status, 0);
     assert.match(c.out, /launch\.mjs missing/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("git_hooks refuses a project that is no git checkout and one git cannot read, and makes no hook directory", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-pm-kit-gate-"));
+  try {
+    const env = { ...process.env, HOME: tmp, USERPROFILE: tmp, GIT_CEILING_DIRECTORIES: tmp };
+    for (const [name, broken] of [["bare", false], ["broken", true]]) {
+      const proj = path.join(tmp, name);
+      fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+      if (broken) fs.mkdirSync(path.join(proj, ".git")); // an empty .git
+      const before = fs.readdirSync(proj, { recursive: true }).sort();
+      for (const flags of [["--init"], ["--check"], ["--uninstall"], ["--nope"]]) {
+        const r = run(process.execPath, [path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs"), ...flags], proj, env);
+        assert.equal(r.status, flags[0] === "--nope" ? 2 : 1, r.out);
+        assert.match(r.out, flags[0] === "--nope" ? /--nope/ : broken ? /git cannot read the checkout/ : /is no git checkout/);
+      }
+      assert.deepEqual(fs.readdirSync(proj, { recursive: true }).sort(), before);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -94,8 +115,7 @@ test("pre-commit gate refuses, naming uv, when uv is neither in tools.json nor o
     delete env.AGENT_PM_KIT_WORKER;
     assert.equal(run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs"), "--platform", "claude"], tmp, env).status, 0);
     assert.equal(run("git", ["init", "-q"], repo, env).status, 0);
-    // git_hooks.py runs under python (PEP 723 header, no uv needed) and writes the shim
-    assert.equal(run("python", [path.join(root, "skills", "project-docs", "tools", "git_hooks.py"), "--init"], repo, env).status, 0);
+    assert.equal(run(process.execPath, [path.join(root, "skills", "project-docs", "tools", "git_hooks.mjs"), "--init"], repo, env).status, 0);
     fs.writeFileSync(path.join(repo, "a.txt"), "x\n");
     assert.equal(run("git", ["add", "a.txt"], repo, env).status, 0);
 
