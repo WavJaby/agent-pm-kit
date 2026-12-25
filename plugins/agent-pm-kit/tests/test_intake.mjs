@@ -108,7 +108,7 @@ test("ensureTmpExclude is idempotent in git repo and linked worktree, no-op outs
   assert.equal(ensureTmpExclude(wt), false);
 }));
 
-test("seedStateNote copies central state note into .tmp/<task>/state.md when absent and never overwrites local", () => withHome(({ home }) => {
+test("seedStateNote copies central state note into .tmp/<task>/state.md when absent and never overwrites local", () => withTempHome(({ home }) => {
   const repo = initProject(path.join(home, "repo"));
   const central = stateNotePath(repo, "task-seed");
   fs.mkdirSync(path.dirname(central), { recursive: true });
