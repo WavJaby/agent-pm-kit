@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Shows the project state derived from docs, git and ledger; checks brief ids.
-// Default: read-only
-import { main } from "../../../lib/project-docs/state.ts";
+// Records and shows project state: manager requests, item states, commits.
+// Default: mutating
+import { main } from "../../../lib/project-docs/state-tool.ts";
 
 process.exitCode = await main(process.argv.slice(2));

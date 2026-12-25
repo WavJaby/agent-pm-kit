@@ -188,8 +188,8 @@ export function modelBars({ recs, terms, ctx }: Pool): ModelBar[] {
 /** [value, why, [[model, samples]]] per owner: the page script's form of an OwnerShare. */
 type PackedShares = Record<string, [value: number | null, why: string, few: [string, number][]]>;
 type HourBin = [hour: number, usd: number, priced: 0 | 1, mtok: number, models: string[], owners: [acct: Acct, five: PackedShares[string], week: PackedShares[string]][]];
-/** One conversation = one session file. seg: how an owner is named; multi: name it, as the pool has several. bins add up per owner and window, for the date filter. */
-export type Conversation = { platform: Platform; models: string[]; project: string; name: string; usd: number; priced: boolean; mtok: number; shares: Per<OwnerShare[]>; bins: HourBin[]; multi: boolean; seg: "acct" | "grp" };
+/** One conversation = one session file. min: samples a weight needs, for the reason text of a missing share. seg: how an owner is named; multi: name it, as the pool has several. bins add up per owner and window, for the date filter. */
+export type Conversation = { platform: Platform; models: string[]; project: string; name: string; usd: number; priced: boolean; mtok: number; shares: Per<OwnerShare[]>; bins: HourBin[]; multi: boolean; seg: "acct" | "grp"; min: number };
 
 const packed = (shares: readonly OwnerShare[]): PackedShares => Object.fromEntries(shares.map((s) => [String(s.acct), [s.value === null ? null : rounded(s.value, 8), s.why ?? "", Object.entries(s.few)]]));
 const NAME_MAX = 80; // characters of a conversation's name
@@ -202,21 +202,21 @@ export function conversations({ platform, recs, sessions, accts, ctx }: Pick<Poo
       const f = facts(hrs), own = shares(hrs), five = packed(own["5h"]), week = packed(own["7d"]);
       return [h, rounded(f.usd, 6), f.priced ? 1 : 0, rounded(f.mtok, 6), f.models, own["5h"].map(({ acct }) => [acct, five[String(acct)]!, week[String(acct)]!])];
     });
-    return { platform, ...facts(rs), project: s.project, name: [...(s.title || s.prompt || s.id).trim().split(/\s+/).join(" ")].slice(0, NAME_MAX).join(""), shares: shares(rs), bins, multi: accts.length > 1, seg: platform === "antigravity" ? "grp" : "acct" };
+    return { platform, ...facts(rs), project: s.project, name: [...(s.title || s.prompt || s.id).trim().split(/\s+/).join(" ")].slice(0, NAME_MAX).join(""), shares: shares(rs), bins, multi: accts.length > 1, seg: platform === "antigravity" ? "grp" : "acct", min: ctx.min };
   });
 }
 
 /** Estimate % as a table text (it may hold entities). */
 export const pctText = ({ t }: Texts, v: number | null): string => (v === null ? t("qm_none") : v < EST_FLOOR ? t("qm_small") : `${v.toFixed(2)} %`);
 /** One owner's share as a table text: its %, or why there is none; a lacking model is named with its own count, so "0 / 20" is never read as the platform's. */
-export function shareText(texts: Texts, { value, why, few }: OwnerShare): string {
-  const { t } = texts, k = rules().MIN_ACCT_INTERVALS, lacking = Object.entries(few);
+export function shareText(texts: Texts, { value, why, few }: OwnerShare, k: number): string {
+  const { t } = texts, lacking = Object.entries(few);
   if (why === null) return pctText(texts, value);
   if (why !== "few") return t(`conv_${why}`);
   return lacking.length ? t("conv_few", { items: lacking.map(([m, n]) => t("conv_few_m", { m, n, k })).join(t("sep")) }) : t("conv_band");
 }
 /** Every owner's share as plain characters, never summed across owners. */
-export const sharesText = (texts: Texts, c: Conversation, quota: QuotaKey): string => c.shares[quota].map((s) => (c.multi ? fill(plain(texts.t(`${c.seg}_seg`)), { a: String(s.acct) }) : "") + plain(shareText(texts, s))).join(plain(texts.t("seg_sep")));
+export const sharesText = (texts: Texts, c: Conversation, quota: QuotaKey): string => c.shares[quota].map((s) => (c.multi ? fill(plain(texts.t(`${c.seg}_seg`)), { a: String(s.acct) }) : "") + plain(shareText(texts, s, c.min))).join(plain(texts.t("seg_sep")));
 /** Most $ first, then most MTok: the order of every conversation list. */
 export const bySpend = (a: { usd: number; mtok: number }, b: { usd: number; mtok: number }): number => b.usd - a.usd || b.mtok - a.mtok;
 const conversationData = (texts: Texts, rows: readonly Conversation[]) => [...rows].sort(bySpend).map((c) => ({

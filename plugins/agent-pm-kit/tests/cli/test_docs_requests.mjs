@@ -31,7 +31,7 @@ const seed = async (r, ...rows) => {
 /** `docs_state rec`; every `<session>.00000001` key gets its transcript, the session `own` runs it. */
 const rec = (r, payload, own) => {
   for (const k of Object.keys(payload.msgs ?? {})) if (/^[\w-]{8}\.00000001$/.test(k)) r.say(k.slice(0, 8));
-  const [cmd, ...pre] = tool("docs_state", { command: "rec" });
+  const [cmd, ...pre] = tool("docs_state");
   return r.exec(cmd, [...pre, "rec"], { cwd: "proj", input: JSON.stringify(payload), extraEnv: { PYTHONIOENCODING: "cp1252:replace", ...(own && { CLAUDE_CODE_SESSION_ID: own }) } }); // piped stdin of a Windows host whose code page is not UTF-8
 };
 /** As rec, exit 0 required -> its output lines. */
@@ -192,6 +192,21 @@ cases("docs requests", {
     assert.deepEqual(r.ledger("proj").filter((x) => x.t === "req").map((x) => x.id), [7, 8, 9, 10, 11, 12].map((n) => `req:${n}`));
   },
 
+  "rec waits while a live process holds the lock, however old it is, and sees the rows that process wrote": async (r) => {
+    await seed(r, ask(7, "before"));
+    r.put(`${A}/.ledger.lock`, String(process.pid));
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(r.at(`${A}/.ledger.lock`), old, old);
+    let done = false;
+    const waiting = said(r, "waiting0", { text: "after the holder", new: "its own need" }).finally(() => { done = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 4000); }); // a rec without a holder takes about 1 s
+    const early = done;
+    r.append("proj", ask(8, "written by the holder"));
+    fs.rmSync(r.at(`${A}/.ledger.lock`));
+    has(await waiting, '+ req:9 waiting0.00000001 "after the holder" open');
+    assert.equal(early, false);
+  },
+
   "reword: a further `req` row, the last text wins and the graph keeps the replaced one; refused: unknown request, the same text, twice in one call": async (r) => {
     await seed(r, ask(1, "first wording"), linked(1));
     const item = (...x) => ({ msgs: { [key("reword00")]: x } });
@@ -319,7 +334,7 @@ cases("docs requests", {
   "seat: every row carries the full id of the session that runs rec, whichever message it records; without one, the key's prefix and one `seat: unknown` line": async (r) => {
     await seed(r);
     const [claude, codex, agy] = ["a1b2c3d4-claude-session", "22222222-codex-thread", "11111111-agy-conversation"];
-    const [cmd, ...pre] = tool("docs_state", { command: "rec" });
+    const [cmd, ...pre] = tool("docs_state");
     const seats = [["CLAUDE_CODE_SESSION_ID", claude, claude], ["CODEX_THREAD_ID", codex, codex], ["ANTIGRAVITY_CONVERSATION_ID", agy, agy], ["CLAUDE_CODE_SESSION_ID", claude, "e5e5e5e5"], [null, "b1b2c3d4", "b1b2c3d4"]];
     const runs = await Promise.all(seats.map(([name, id, from]) => {
       r.say(from);

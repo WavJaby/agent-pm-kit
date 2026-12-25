@@ -54,12 +54,14 @@ export function readResponses(file: string): Responses {
 
 const BRIEF_KEY: Readonly<Record<string, string>> = { Agent: "prompt", "mcp__t3-code__delegate_task": "task" }; // the dispatch tools and where each holds the brief
 const RECORD_IDS = /"(?:uuid|promptId)":"([0-9a-f]{8})/g;
+const RESULT_OF = /"tool_use_id":"([^"]+)"/g;
 
 export type DispatchCall = { t: number; brief: string };
 /** One pass over a PM transcript. calls: dispatch id -> its tool call (a tool_result naming the id joins it); stamps: first 8 characters of a manager message's record id (keys) -> epoch s. */
 export function dispatchCalls(file: string, ids: readonly string[], keys: ReadonlySet<string>): { calls: Map<string, DispatchCall>; stamps: Map<string, number> } {
   const uses = new Map<string, DispatchCall>(), calls = new Map<string, DispatchCall>(), stamps = new Map<string, number>(), names = Object.keys(BRIEF_KEY).map((n) => `"name":"${n}"`);
-  const keep = (l: string): boolean => l.includes('"source_uuid"') || names.some((n) => l.includes(n)) || ids.some((i) => l.includes(i)) || [...l.matchAll(RECORD_IDS)].some((m) => keys.has(m[1]!));
+  // a result by its call, already read: every id against every line is ids x file size (half of a 45 s report)
+  const keep = (l: string): boolean => l.includes('"source_uuid"') || names.some((n) => l.includes(n)) || [...l.matchAll(RESULT_OF)].some((m) => uses.has(m[1]!)) || [...l.matchAll(RECORD_IDS)].some((m) => keys.has(m[1]!));
   for (const [o, line] of records(file, keep)) {
     const t = epoch(o.timestamp);
     if (o.isSidechain || t === null) continue;

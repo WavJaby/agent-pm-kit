@@ -155,7 +155,7 @@ test("conversations: $, MTok, shares per owner, hour bins; why a share is missin
   const w = (v) => ({ pool: { opus: v }, own: new Map(), samples: { opus: 30 }, free: [0, 0, 0] }), ctx = { "5h": w([0.5, 0.48, 0.52]), "7d": w([0.05, 0.048, 0.052]), ref: "opus", ratio: null, fitRatio: null, kinds: { odd: "unpriced" }, min: 20 };
   const recs = [rec(H, "opus", "a", 1e6, 4), rec(25 * H, "opus", "a", 5e5, 2), rec(H, "opus", "b", 2e5, 5), rec(H, "odd", "c", 1e6, null), rec(H, "haiku", "d", 1e6, 1)];
   const rows = conversations({ platform: "claude", accts: ["A"], recs, ctx, sessions: new Map(["a", "b", "c", "d"].map((k) => [k, { project: "P", title: ` ${k}  x `, prompt: "", id: k }])) });
-  assert.deepEqual(rows.map((c) => [c.name, c.usd, c.mtok, shareText(en, c.shares["5h"][0]), shareText(en, c.shares["7d"][0])]), [["a x", 6, 1.5, "3.00 %", "0.30 %"], ["b x", 5, 0.2, "2.50 %", "0.25 %"], ["c x", 0, 1, "– (unpriced)", "– (unpriced)"], ["d x", 1, 1, "– (haiku 0 / 20)", "– (haiku 0 / 20)"]]);
+  assert.deepEqual(rows.map((c) => [c.name, c.usd, c.mtok, shareText(en, c.shares["5h"][0], c.min), shareText(en, c.shares["7d"][0], c.min)]), [["a x", 6, 1.5, "3.00 %", "0.30 %"], ["b x", 5, 0.2, "2.50 %", "0.25 %"], ["c x", 0, 1, "– (unpriced)", "– (unpriced)"], ["d x", 1, 1, "– (haiku 0 / 20)", "– (haiku 0 / 20)"]]);
   assert.deepEqual(rows[0].bins, [[H, 4, 1, 1, ["opus"], [["A", [2, "", []], [0.2, "", []]]]], [25 * H, 2, 1, 0.5, ["opus"], [["A", [1, "", []], [0.1, "", []]]]]]);
   assert.equal(pctText(en, 0.004), "&lt;0.01 %");
 });
