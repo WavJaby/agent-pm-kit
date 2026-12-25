@@ -9,8 +9,10 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { linesBackward } from "../lib/lines-backward.ts";
 import * as q from "../lib/quota/lib.ts";
-import { contextOf, latestReading } from "../lib/platform/codex-usage.ts";
+import { contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
+import { taskRows } from "../lib/quota/fit.ts";
 import { epoch } from "../lib/quota/parse.ts";
+import { UNPRICED_COL, estimate, fitRatio, resolve, unpricedCheck } from "../lib/quota/pool.ts";
 import { lib } from "./harness.mjs";
 
 const T = 1_800_000_000, H = 3600;
@@ -195,3 +197,61 @@ test("appendRows: four processes, each row once, each line whole; a torn last li
   const rows = fs.readFileSync(log, "utf8").split("\n").slice(2).filter(Boolean).map((l) => JSON.parse(l)); // after the torn line and its successor
   assert.deepEqual(rows.map((r) => `${r.w}.${r.i}`).sort(), Array.from({ length: PROCS * ROWS }, (_, n) => `${Math.floor(n / ROWS)}.${n % ROWS}`).sort());
 }));
+
+test("codex-auto-review is free under a ChatGPT sign-in from 2026-10-06 on; free and unpriced responses decide which intervals a fit keeps", () => {
+  const noon = (d) => new Date(2026, 9, d, 12).getTime() / 1000, free = "codex-auto-review";
+  assert.deepEqual([[free, T, "chatgpt"], [free, noon(6), "chatgpt"], [free, noon(5), "chatgpt"], [free, T, "apikey"], ["gpt-6.1-sol", T, "chatgpt"]].map((a) => isFree(...a)), [true, true, false, false, false]);
+  const ivs = [[T, T + 1800, {}, 1]], split = (usd, rule) => { const { kept, left } = q.splitPriced(ivs, [{ t: T + 100, fam: free, usd }], rule); return [kept.length, left.length]; };
+  assert.deepEqual([split(0, "exclude"), split(0, "keep"), split(null, "exclude"), split(null, "keep")], [[0, 1], [1, 0], [0, 1], [0, 1]]);
+});
+
+test("taskRows: cost, plan share, kind and model mix per task; what has no task, by worker and machine", () => {
+  const sessions = new Map(), recs = [];
+  const add = (task, items, o = {}) => items.forEach(([t, fam, usd, phase = null, task_kind = null]) => { const path = `${task}-${recs.length}`; sessions.set(path, { id: path, parent: null, machine: q.LOCAL, scope: "delegated", task, phase, task_kind, ...o }); recs.push({ t, fam, usd, path }); });
+  add("planned", [[1, "opus", 14, "plan", "bounded"], [9, "haiku", 1, null, "bounded"], [5, "haiku", 5]]);
+  add("climbed", [[1, "haiku", 2, null, "research"], [2, "opus", 4, null, "design"]]);
+  add("mixed", [[1, "opus", 2], [2, "haiku", 1]]);
+  add("one", [[1, "fable", 1]]);
+  add(null, [[1, "opus", 3]], { scope: "main" });
+  add(null, [[1, "opus", 4]]);
+  add(null, [[1, "opus", 5]], { scope: "main", machine: "box" });
+  const { tasks, untagged } = taskRows(recs, sessions);
+  assert.deepEqual(tasks.map((t) => [t.task, t.total, t.usd, t.plan, t.kind, t.mix, t.sessions.length, t.first, t.last]), [
+    ["planned", 20, { opus: 14, haiku: 6 }, 0.7, "bounded", "plan+haiku", 3, 1, 9], ["climbed", 6, { haiku: 2, opus: 4 }, 0, "mixed", "haiku->opus escalation", 2, 1, 2],
+    ["mixed", 3, { opus: 2, haiku: 1 }, 0, null, "mixed", 2, 1, 2], ["one", 1, { fable: 1 }, 0, null, "fable-only", 1, 1, 1]]);
+  assert.deepEqual(untagged, { sessions: 3, usd: 12, worker: 1, workerUsd: 4, remoteUsd: 5 });
+});
+
+test("estimate: an unusable own weight falls back to the pooled one, a missing week weight is derived over k, a model without any leaves the sum unknown", () => {
+  const near = (got, want) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-9, `${got} vs ${want}`));
+  const five = { opus: [0.5, 0.48, 0.52], fable: [0.2, 0.19, 0.21] }, week = { opus: [0.05, 0.048, 0.052], fable: [0.04, -0.01, 0.09] }; // fable's week band reaches 0
+  const quota = (pool, own = new Map()) => ({ pool, own, samples: {}, free: [0, 0, 0] }), ratio = [1 / 0.136, 1 / 0.14, 1 / 0.13]; // k = 0.136, band 0.130..0.140
+  const ctx = { "5h": quota(five, new Map([["A", { opus: [0.6, -0.3, 0.9] }]])), "7d": quota(week), ref: "opus", ratio, fitRatio: null, kinds: {}, min: 20 };
+  const terms = [{ acct: "A", fam: "opus", amount: 2 }, { acct: "A", fam: "fable", amount: 5 }], of = (k, more = []) => estimate(ctx, k, [...terms, ...more]);
+  near([of("5h").value, of("7d").value], [2 * 0.5 + 5 * 0.2, 2 * 0.05 + 5 * 0.2 * 0.136]);
+  assert.deepEqual([of("5h").bases, of("7d").bases], [["fallback", "pooled"], ["derived", "pooled"]]);
+  near(resolve({ ...ctx, "7d": quota({}) }, "7d", "A", "opus").row, [0.5 * 0.136, 0.48 * 0.13, 0.52 * 0.14]);
+  assert.deepEqual(["5h", "7d"].map((k) => of(k, [{ acct: "A", fam: "sonnet", amount: 1 }]).value), [null, null]);
+  near(fitRatio(five.opus, week.opus), [10, 0.48 / 0.052, 0.52 / 0.048]);
+});
+
+test("unpriced responses count as a fitted column only when it is separable and the priced weights agree with the intervals without them", () => {
+  const run = (n, clean, mixed, mtok) => { // one row per 1800 s: sol at `clean` or `mixed` %/$, the unpriced model at 0.8 %/MTok
+    const rows = [], recs = [];
+    let used5 = 0;
+    for (let k = 0; k <= n; k++) {
+      const m = mtok(k), usd = 4 + (k % 5) * 0.5, t = T + 1800 * k;
+      rows.push({ t, acct: "c", used5, reset5: T + 1e7, used7: 0, reset: T + 1e7 });
+      recs.push({ t: t + 900, fam: "sol", path: "f", tokens: [0, 0, 0, 0, 0], usd, acct: "c" });
+      if (m) recs.push({ t: t + 900, fam: "rev", path: "f", tokens: [m * 1e6, 0, 0, 0, 0], usd: null, acct: "c" });
+      used5 += usd * (m ? mixed : clean) + 0.8 * m;
+    }
+    return unpricedCheck(rows, recs, "5h", 1800, 20);
+  };
+  const odd = (k) => (k % 2 ? ((k >> 1) % 3) + 1 : 0), good = run(80, 0.5, 0.5, odd);
+  assert.deepEqual([good.why, good.n, good.clean.sol.n], [[], 80, 40]);
+  assert.ok(Math.abs(good.fit.sol[0] - 0.5) < 1e-6 && Math.abs(good.fit[UNPRICED_COL][0] - 0.8) < 1e-6, JSON.stringify(good.fit));
+  assert.ok(run(80, 1, 0.3, odd).why.some(([key, model]) => key === "differs" && model === "sol"));
+  assert.ok(run(20, 0.5, 0.5, odd).why.some(([key, n]) => key === "few" && n === 10));
+  assert.ok(run(80, 0.5, 0.5, () => 2).why.length > 0); // never without the unpriced model
+});

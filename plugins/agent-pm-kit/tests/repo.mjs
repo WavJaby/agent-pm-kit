@@ -15,9 +15,6 @@ export const NOTES = `${PRIVATE}/hidden-note`;
 const LIMIT = loadedMs(17);
 // A session variable or a hook's git variables would redirect the tools under test.
 const DROPPED = [...AMBIENT, "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"];
-// uv keeps its cache and Pythons under the home on POSIX: a temp home would fetch the grammars again in every test.
-const uvDir = (...args) => spawnSync("uv", args, { encoding: "utf8" }).stdout?.trim();
-const UV = Object.fromEntries([["UV_CACHE_DIR", uvDir("cache", "dir")], ["UV_PYTHON_INSTALL_DIR", uvDir("python", "dir")]].filter(([, dir]) => dir));
 
 const lf = (s) => s.replaceAll("\r\n", "\n");
 
@@ -26,7 +23,7 @@ export async function withRepos(fn, { forced } = {}) {
   const words = (name, command) => tool(name, { command, ...(forced && !forced.includes(name) ? { impl: null } : {}) });
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repos-")));
   const env = {
-    ...process.env, ...UV, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
+    ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
     GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid",
   };
   for (const k of DROPPED) delete env[k];

@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { SOURCE_PLUGIN, lib, withHome } from "../harness.mjs";
+import { lib, withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
 const cand = (text) => { const [model, effort, harness, budget] = text.split(" "); return { model, effort, harness, budget: budget.slice(1) }; };
@@ -155,24 +155,22 @@ test("a bare run and an unknown command write nothing", () => withLog((h) => {
   assert.equal(fs.existsSync(h.file), false);
 }));
 
-// Python writes with seek + write, so a writer outside the shared lock loses rows: both runtimes append to one log until the last Python writer is ported.
-test("concurrent Python and Node writers keep every row", async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "route-log-")), file = path.join(home, ".agent-pm-kit", "routing", "log.jsonl"), FOR_S = 1; // each of two writers per runtime appends for this long, then writes its row count to <file><writer>: a fixed count lets Node end before a collision
+// append writes at the end it measured: a writer outside the lock would overwrite another's row.
+test("concurrent writers keep every row", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "route-log-")), file = path.join(home, ".agent-pm-kit", "routing", "log.jsonl"), FOR_S = 1; // each of four writers appends for this long, then writes its row count to <file><writer>: a fixed count lets Node end before a collision
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const row = `{"v": 1, "type": "outcome", "t": 1, "task": "w", "candidate": ${JSON.stringify(cand(S))}, "outcome": "done", "first": true`;
-    const py = `import sys; sys.path.insert(0, sys.argv[1]); import os, time, quota_lib as q\nopen(sys.argv[2] + sys.argv[3], "w").close()\nwhile not os.path.exists(sys.argv[2] + ".go"): time.sleep(0.001)\ni, end = 0, time.time() + ${FOR_S}\nwhile time.time() < end: q.append_rows(sys.argv[2], [{"w": sys.argv[3], "i": i}]); i += 1\nopen(sys.argv[2] + sys.argv[3], "w").write(str(i))`;
     const js = `import { append } from ${JSON.stringify(pathToFileURL(lib("routing/log.ts")).href)}; import fs from "node:fs"; const go = process.argv[1] + "/routing/log.jsonl"; fs.writeFileSync(go + process.argv[2], ""); while (!fs.existsSync(go + ".go")); const row = ${row.replaceAll('"', "'")}}; let i = 0; for (const end = Date.now() + ${FOR_S * 1000}; Date.now() < end; i++) append([{ ...row, w: process.argv[2], i }], process.argv[1]); fs.writeFileSync(go + process.argv[2], String(i));`;
-    const scripts = path.join(SOURCE_PLUGIN, "skills", "delegation-orchestrator", "scripts"), state = path.join(home, ".agent-pm-kit");
-    const runs = ["p1", "p2"].map((w) => spawn("uv", ["run", "--no-project", "--quiet", "python", "-c", py, scripts, file, w], { stdio: ["ignore", "ignore", "inherit"] }))
-      .concat(["n1", "n2"].map((w) => spawn(process.execPath, ["--input-type=module", "-e", js, state, w], { stdio: ["ignore", "ignore", "inherit"] })));
+    const names = ["n1", "n2", "n3", "n4"], state = path.join(home, ".agent-pm-kit");
+    const runs = names.map((w) => spawn(process.execPath, ["--input-type=module", "-e", js, state, w], { stdio: ["ignore", "ignore", "inherit"] }));
     const ended = runs.map((r) => once(r, "exit")); // before the wait: a writer that dies early must not be missed
-    while (!["p1", "p2", "n1", "n2"].every((w) => fs.existsSync(file + w)) && runs.every((r) => r.exitCode === null)) await sleep(10);
-    fs.writeFileSync(`${file}.go`, ""); // all four start together: without it Node is done before Python has loaded
+    while (!names.every((w) => fs.existsSync(file + w)) && runs.every((r) => r.exitCode === null)) await sleep(10);
+    fs.writeFileSync(`${file}.go`, ""); // all four start together: without it the first is done before the last has loaded
     assert.deepEqual((await Promise.all(ended)).map(([rc]) => rc), [0, 0, 0, 0]);
     const kept = {}, text = fs.readFileSync(file, "utf8");
     for (const l of text.trim().split("\n")) { const { w } = JSON.parse(l); kept[w] = (kept[w] ?? 0) + 1; } // a torn line throws
-    const written = Object.fromEntries(["p1", "p2", "n1", "n2"].map((w) => [w, Number(fs.readFileSync(file + w, "utf8"))]));
+    const written = Object.fromEntries(names.map((w) => [w, Number(fs.readFileSync(file + w, "utf8"))]));
     assert.ok(Object.values(written).every((n) => n > 0), JSON.stringify(written));
     assert.deepEqual({ ...written, ...kept }, written);
   } finally {

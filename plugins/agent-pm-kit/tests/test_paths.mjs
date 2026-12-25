@@ -324,3 +324,54 @@ test("seat: a resumed session = its thread; outside T3, in a delegated child or 
   assert.deepEqual([...["1", "2", "3", "4", "5", "6"].map(id), "a1b2c3d4", null].map((s) => seat(s, log)), [id("1"), thread, thread, id("4"), thread, id("6"), null, null]);
   assert.equal(seat(id("1"), p("absent.jsonl")), id("1"));
 }));
+
+test("stateNotePath: one directory per project key; a task is one file-name token", () => {
+  const root = path.resolve("/x/my proj.v1"), state = path.resolve("/state"), key = root.replace(/[^A-Za-z0-9]/g, "-");
+  assert.match(key, /x-my-proj-v1$/);
+  assert.deepEqual([paths.projectKey(root), paths.projectKey(root + path.sep)], [key, key]);
+  assert.equal(paths.stateNotePath(root, "task_2.a", state), path.join(state, "state-notes", key, "task_2.a.md"));
+  for (const none of [undefined, ""]) assert.equal(paths.stateNotePath(root, "t", none), path.join(paths.stateRoot(), "state-notes", key, "t.md"));
+  for (const bad of ["", ".", "..", "a b", "a/b", "a\\b", "a:b", "a*b", "a?b", 'a"b', "a<b", "a>b", "a|b", "a\tb", "a\nb"]) assert.throws(() => paths.stateNotePath(root, bad), /want one token/, JSON.stringify(bad));
+});
+
+test("codexHomes: CODEX_HOME, ~/.codex, then ~/.codex-* directories with a config or a login; each directory once, as first spelled", () => tree(({ p, mk, touch }) => {
+  for (const d of [".codex", ".codex-none", ".codex-dir/config.toml", "elsewhere"]) mk(d);
+  for (const f of [".codex-cfg/config.toml", ".codex-auth/auth.json", ".codexx/config.toml", "codex-plain/auth.json", ".codex-file"]) touch(f);
+  const base = [p(".codex"), p(".codex-auth"), p(".codex-cfg")], again = p(".codex-cfg") + path.sep;
+  const rows = [[undefined, base], ["", base], [p("elsewhere"), [p("elsewhere"), ...base]], [p("missing"), base], [p(".codex-file"), base], [p(".codex-none"), [p(".codex-none"), ...base]], [again, [again, p(".codex"), p(".codex-auth")]]];
+  const saved = Object.fromEntries(["HOME", "USERPROFILE"].map((k) => [k, process.env[k]]));
+  Object.assign(process.env, { HOME: p(), USERPROFILE: p() });
+  try { for (const [set, want] of rows) assert.deepEqual(paths.codexHomes({ CODEX_HOME: set }), want, String(set)); } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+}));
+
+test("projectRoot by .git file: a worktree maps into its main checkout, nested corpus included; a submodule and a bare repo's worktree are their own roots", () => tree(({ p, mk }) => {
+  for (const d of ["main/.git/worktrees/w", "main/.git/worktrees/s", "main/.git/modules/m", "main/docs/.agent/plan", "main/sub/docs/.agent", "wt/sub/src", "wt/src", "main/m/src", "bare.git/worktrees/b", "bw/src", "main/.worktrees/s/src", "main/.worktrees/s/sub/src"]) mk(d);
+  for (const [at, dir] of [["wt", "main/.git/worktrees/w"], ["main/m", "main/.git/modules/m"], ["bw", "bare.git/worktrees/b"], ["main/.worktrees/s", "main/.git/worktrees/s"]]) fs.writeFileSync(p(at, ".git"), `gitdir: ${p(dir).replaceAll("\\", "/")}\n`);
+  const rows = [["wt/src", "main"], ["wt", "main"], ["wt/sub/src", "main/sub"], ["main/m/src", "main/m"], ["bw/src", "bw"], ["main/.worktrees/s/src", "main"], ["main/.worktrees/s/sub/src", "main/sub"]];
+  for (const [cwd, want] of rows) assert.equal(paths.canonPath(paths.projectRoot(p(cwd))).toLowerCase(), paths.canonPath(p(want)).toLowerCase(), cwd);
+}));
+
+test("a worktree whose docs/.agent is a worktree of the main corpus is its own root, its ledger and lock stay in main; a plain or foreign docs/.agent there is skipped", () => tree(({ p, mk }) => {
+  const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", p(cwd), "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  const corpus = "main/docs/.agent", inner = "main/.worktrees/s", docs = "main/.worktrees/x-docs"; // inner: a set below main; docs: a corpus worktree outside any docs/.agent path
+  mk(corpus);
+  for (const [repo, file, text] of [["main", ".gitignore", "/docs/.agent/\n"], [corpus, ".project-docs", ""]]) {
+    git(repo, "init", "-q");
+    fs.writeFileSync(p(repo, file), text);
+    git(repo, "add", file);
+    git(repo, "commit", "-q", "-m", "init");
+  }
+  ["wt", "plain", "foreign", inner].forEach((d, i) => git("main", "worktree", "add", "-q", "-b", `t${i}`, p(d)));
+  [`wt/docs/.agent`, `${inner}/docs/.agent`, docs].forEach((d, i) => git(corpus, "worktree", "add", "-q", "-b", `d${i}`, p(d)));
+  for (const d of ["wt/src", "plain/docs/.agent", "foreign/docs/.agent", `${docs}/plan/deep`]) mk(d);
+  git("foreign/docs/.agent", "init", "-q");
+  const same = (got, want, what) => assert.equal(paths.canonPath(got).toLowerCase(), paths.canonPath(p(want)).toLowerCase(), what);
+  for (const [cwd, want] of [["wt", "wt"], ["wt/src", "wt"], ["wt/docs/.agent", "wt"], [inner, inner], [`${inner}/docs/.agent`, inner], ["plain", "main"], ["foreign", "main"], [docs, "main"], [`${docs}/plan/deep`, "main"]]) same(paths.projectRoot(p(cwd)), want, cwd);
+  for (const d of ["wt", "main"]) same(paths.projectStateRoot(p(d)), "main", d);
+  const at = paths.docsPaths(p("wt"));
+  same(at.ledger, `${corpus}/.ledger.jsonl`);
+  same(at.ledgerLock, `${corpus}/.ledger.lock`);
+  same(at.optIn, "wt/docs/.agent/.project-docs");
+}));

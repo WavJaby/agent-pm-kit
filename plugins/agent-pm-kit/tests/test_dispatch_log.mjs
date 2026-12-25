@@ -12,6 +12,7 @@ import { completions, inputRecords } from "../lib/platform/claude-transcript.ts"
 import { answerOf, cancelRows, consultBy, consultRows, legacyNodes, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
 import { isBillingError } from "../lib/platform/index.ts";
 import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
+import { tool } from "./tool.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
 const payload = (n) => JSON.parse(fs.readFileSync(path.join(FIX, n), "utf8")).payload;
@@ -1044,7 +1045,8 @@ test("dispatch-log stop: an outcome recorded before the worker's report reaches 
   const { taskId, thread } = dispatchWorker(h, p);
   const { project: root, task } = rows(ROUTING(h))[0];
   const note = h.write(`.agent-pm-kit/state-notes/${root.replace(/[^A-Za-z0-9]/g, "-")}/${task}.md`, "x");
-  const record = h.exec("uv", ["run", "--quiet", fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url)), "outcome", task, "--outcome", "done", "--project", p.proj]);
+  const [routeLog, ...pre] = tool("route_log");
+  const record = h.exec(routeLog, [...pre, "outcome", task, "--outcome", "done", "--project", p.proj]);
   assert.equal(record.rc, 0, record.err);
   assert.equal(fs.existsSync(note), true);
   stop(h, p, h.write("t.jsonl", jsonl(completionRelay(taskId, thread, "report body"))));

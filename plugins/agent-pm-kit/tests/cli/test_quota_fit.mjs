@@ -14,9 +14,8 @@ const A = "aaaa00000001", B = "bbbb00000002", U = "eeee00000005"; // A and B one
 const jsonl = (rows) => rows.map((r) => `${JSON.stringify(r)}\n`).join("");
 const near = (got, want, what) => assert.ok(Math.abs(got - want) <= 1e-9 * Math.max(1, Math.abs(want)), `${what}: ${got} vs ${want}`);
 
-const uvCache = process.env.UV_CACHE_DIR ?? spawnSync("uv", ["cache", "dir"], { encoding: "utf8" }).stdout?.trim(); // numpy: the host's cache, not a download into the temp home
 function call(h, ...args) {
-  const [cmd, ...pre] = tool("quota_fit"), env = { ...process.env, HOME: h.home, USERPROFILE: h.home, ...(uvCache && { UV_CACHE_DIR: uvCache }) };
+  const [cmd, ...pre] = tool("quota_fit"), env = { ...process.env, HOME: h.home, USERPROFILE: h.home };
   for (const k of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_THREAD_ID"]) delete env[k];
   const r = spawnSync(cmd, [...pre, ...args], { env, encoding: "utf8" });
   return { rc: r.status, err: r.stderr, lines: r.stdout.split(/\r?\n/).filter(Boolean) };
@@ -93,9 +92,12 @@ test("--write-fits: weights of both windows, k75, task rows, size spread", () =>
   [20, 10, 5].forEach((usd, i) => { near(doc.tasks[i].usd.opus, usd, "usd"); near(doc.tasks[i].est5, usd / 2, "est5"); });
   assert.deepEqual([doc.window, doc.ratio, doc.spread.n], [1800, { value: null, n: 0 }, 1]); // no benchmark download
   near(doc.spread.value, 2, "spread"); // p80 of $5, 10, 20 = 20 over the median 10
+  h.write(`${ST}/routing/benchmarks.local.json`, JSON.stringify({ cost: { table: [{ model: "claude-opus-5-5", effort: "high", cost_p50_usd: 4 }] } }));
+  assert.equal(call(h, "--write-fits").rc, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).ratio, { value: 2.5, n: 1 }); // the median over the listed cost of the same effort
 }));
 
-if (process.env.AGENT_PM_KIT_TEST_IMPL !== "py") test("a halved limit rate: fits.json and the reports hold the weights of today and name the change; est5 of an old task is today's", () => withHome((h) => {
+test("a halved limit rate: fits.json and the reports hold the weights of today and name the change; est5 of an old task is today's", () => withHome((h) => {
   const n = 80, change = 50, rows = [], main = [];
   let u5 = 0;
   for (let i = 0; i <= n; i++) {
@@ -129,4 +131,46 @@ test("arguments: a bad value is refused with exit 2 and writes nothing", () => w
   fixture(h);
   for (const args of [["--exclude", "all"], ["--platform", "claud"], ["--window", "x"], ["--by-task", "--platform", "codex"]]) assert.equal(call(h, "--write-fits", ...args).rc, 2, args.join(" "));
   assert.ok(!fs.existsSync(path.join(h.home, ST, "routing", "fits.json")));
+}));
+
+test("--write-fits: a week meter that rises without local spend moves k75 away from the two fits, and the line says so", () => withHome((h) => {
+  const rows = [], main = [];
+  let usd = 0, other = 0;
+  for (let i = 0; i <= 40; i++) {
+    rows.push({ t: T + i * STEP, acct: A, used5: 0.5 * usd, reset5: T + 90 * STEP, used7: 0.05 * usd + other, reset: T + 300 * STEP });
+    if (i % 10 === 9) { other += 3; continue; } // another machine
+    usd += spent(i);
+    main.push(opus(T + i * STEP + 600, `k${i}`, spent(i)));
+  }
+  h.write(`${ST}/usage-log.jsonl`, jsonl(rows));
+  h.write(".claude/projects/p/main.jsonl", jsonl(main));
+  h.write(`${ST}/session-acct.jsonl`, jsonl([{ t: T - 9, session_id: "main", acct: A, cfg: ".claude", thread: "" }]));
+  h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: { [A]: { plan: "max5x" } } }));
+  const r = call(h, "--write-fits"), last = rows.at(-1), k = last.used7 / last.used5;
+  assert.equal(r.rc, 0, r.err);
+  assert.ok(r.lines.includes(`max5x: k75 ${k.toFixed(3)} ratio_of 1/R 10.00 [10.00..10.00] OUTSIDE (1/k=${(1 / k).toFixed(2)})`), r.lines.join("\n"));
+}));
+
+test("--write-fits, antigravity: a fit per group from T3's turns; gemini-4-hydrogen without its own takes neon's, marked borrowed", { skip: !process.getBuiltinModule?.("node:sqlite") && "needs node:sqlite" }, () => withHome((h) => {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite"), rows = [];
+  h.write(".t3/userdata/x", "");
+  const db = new DatabaseSync(path.join(h.home, ".t3", "userdata", "statev2.sqlite")), p = "orchestration_v2_projection_", iso = (t) => new Date(t * 1000).toISOString();
+  db.exec(`create table ${p}run_attempts (attempt_id, run_id, provider_instance_id); create table ${p}provider_turns (provider_turn_id, thread_id, run_attempt_id, started_at, completed_at, payload_json);
+    create table ${p}runs (run_id, payload_json); create table ${p}threads (thread_id, title); create table ${p}messages (thread_id, role, created_at, payload_json);`);
+  db.prepare(`insert into ${p}run_attempts values ('a', 'r', 'antigravity')`).run();
+  db.prepare(`insert into ${p}runs values ('r', ?)`).run(JSON.stringify({ modelSelection: { model: "gemini-4-neon" } }));
+  let units = 0;
+  for (let i = 0; i <= N; i++) {
+    for (const [window, used_pct] of [["5h", 0.5 * units], ["weekly", 0.05 * units]]) rows.push({ t: T + i * STEP, platform: "antigravity", group: "Gemini Models", window, used_pct, reset_t: T + 300 * STEP });
+    units += 1 + (i % 4);
+    db.prepare(`insert into ${p}provider_turns values (?, 't', 'a', ?, ?, ?)`).run(`u${i}`, iso(T + i * STEP + 600), iso(T + i * STEP + 660), JSON.stringify({ turnTokenUsage: { usageStatus: "complete", inputTokens: 20_000_000 * (1 + (i % 4)), outputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0 } }));
+  }
+  db.close();
+  h.write(`${ST}/usage-log.jsonl`, jsonl(rows));
+  const r = call(h, "--write-fits");
+  assert.equal(r.rc, 0, r.err);
+  const { "gemini-4-neon": neon, ...others } = JSON.parse(fs.readFileSync(path.join(h.home, ST, "routing", "fits.json"), "utf8")).plans["Gemini Models"];
+  assert.ok(neon.n === N && neon.w5 > 0);
+  near(neon.w7 / neon.w5, 0.1, "week over 5 h");
+  assert.deepEqual(others, { "gemini-4-hydrogen": { ...neon, borrowed: "gemini-4-neon" } });
 }));

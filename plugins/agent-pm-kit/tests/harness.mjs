@@ -38,7 +38,7 @@ export function withHome(fn) {
     const r = spawnSync(process.execPath, [file, ...argv], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
-  const exec = (cmd, args = [], { input, extraEnv = {}, cwd } = {}) => {  // any program (uv, python) under the same temp home
+  const exec = (cmd, args = [], { input, extraEnv = {}, cwd } = {}) => {  // any program (git, node) under the same temp home
     const r = spawnSync(cmd, args, { input, env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
@@ -57,8 +57,9 @@ export function withHome(fn) {
 
 export const rows = (f) => fs.readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
-// Time bound of a wait in these tests = its time measured quiet x TEST_LOAD_FACTOR (the one factor, derivation at its definition in _paths.py). Ends a hang; no performance gate.
-const LOAD_FACTOR = Number(/^TEST_LOAD_FACTOR = (\d+)/m.exec(fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "_paths.py"), "utf8"))[1]);
+// Time bound of a wait in these tests = its time measured quiet x this. Ends a hang; no performance gate.
+// Loaded / alone measured 2026-12-08 (20 cpus; load = other builds at --jobs 20): a whole test suite run serially 5.6x, one test of it 10.8x (185 s / 17 s). 15 = that worst ratio with headroom: a false timeout costs a CI rerun, a late one only minutes.
+const LOAD_FACTOR = 15;
 export const loadedMs = (quietS) => quietS * 1000 * LOAD_FACTOR;
-// One detached uv child of bootstrap (personal or setup sync): slowest whole test ending on one, quiet 3.0 s (2026-12-08, Windows 11, 20 cpus; the child alone 0.3-0.45 s).
+// One detached child of bootstrap (personal or setup sync): slowest whole test ending on one, quiet 3.0 s (2026-12-08, Windows 11, 20 cpus; the child alone 0.3-0.45 s).
 export const CHILD_WAIT_MS = loadedMs(3);

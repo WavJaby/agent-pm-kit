@@ -7,7 +7,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { diff, safeConfigState } from "../lib/pace.ts";
 import { RANGE_PRESETS } from "../lib/quota/report/data.ts";
-import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey, valid } from "../lib/config.ts";
+import { activeOverrides, activeTemps, configLine, effective, forFamily, localWhen, policyOf, storedKey, valid } from "../lib/config.ts";
+import { KINDS } from "../lib/routing/log.ts";
 import { PLUGIN, SOURCE_PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = "delegation-orchestrator";
@@ -90,7 +91,7 @@ test("policyOf: a live override keeps its end; a passed, equal or non-number end
   assert.deepEqual(policyOf({ policy: "burn", policy_until: "tomorrow" }, now), { policy: "pace" }); // fail-safe
   assert.deepEqual(policyOf({}, now), { policy: "pace" }); // unlisted
   assert.deepEqual(policyOf({ policy: "nope" }, now), { policy: "nope" }); // unknown name: as stored, as quota_lib.policy_of
-  assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now), { policy: "unlimited", until: now + 60 }); // twin case in tests/test_parity.py
+  assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now), { policy: "unlimited", until: now + 60 });
   assert.deepEqual(policyOf({ policy: "burn", policy_until: now + 60, policy_end: "7d_reset" }, now), { policy: "burn", until: now + 60, end: "7d_reset" }); // ends at the 7d reset
   assert.deepEqual(policyOf({ policy: "burn", policy_until: now - 60, policy_end: "7d_reset" }, now), { policy: "pace" }); // reset passed: pace, as quota_lib.policy_of
   assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now + 61), { policy: "pace" });
@@ -180,14 +181,12 @@ test("temporary config override: applied while live, listed with its end, then t
   });
 }));
 
-const SCRIPT = (name) => fs.readFileSync(path.join(PLUGIN, "skills", SKILL, "scripts", name), "utf8");
 const v = (k) => D[k].value;
 
-test("shipped route values: each ladder kind in one rung and known to route_log; bar, climb_n, trust keep their types", () => {
+test("shipped route values: each ladder kind in one rung and known to the routing log; bar, climb_n, trust keep their types", () => {
   const kinds = v("route.ladder").split("/").flatMap((rung) => rung.trim().split(/\s+/));
   assert.equal(new Set(kinds).size, kinds.length);
-  const known = [.../^KINDS = \((.+?)\)/m.exec(SCRIPT("route_log.py"))[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(kinds.filter((k) => !known.includes(k)), []);
+  assert.deepEqual(kinds.filter((k) => !KINDS.includes(k)), []);
   assert.ok(Number.isInteger(v("route.climb_n")) && v("route.climb_n") >= 1);
   assert.ok(v("route.bar") > 0 && v("route.bar") < 1);
   assert.ok(D["route.trust"].allow_off);
@@ -238,4 +237,21 @@ test("skill and rule text names config keys, not their default numbers", () => {
   assert.deepEqual(hits, [], "name the config key instead of its number");
   const byKey = Object.fromEntries(patterns); // the patterns catch the forms older text used
   for (const [k, text] of [["fit.min_intervals", "has >= 20 new intervals;"], ["worker.caps_k 300", "| ~300k |"], ["worker.wrap_up_pct", "about 70 % of it"], ["route.climb_n", "worth 5 own outcomes"]]) assert.match(text, new RegExp(byKey[k]), k);
+});
+
+test("effective: a user value of another type or shape, outside the choices, or for an unknown key is ignored; a map merges over the shipped entries; live temporary values come last", () => withHome(({ home, write }) => {
+  const end = Date.now() / 1000 + 3600;
+  const user = { "route.room_min": 0.8, "route.bar": "0.5", "context.bands_k": { default: [1, 2, 3], fable: "off" }, "worker.caps_k": { haiku: { impl: 9 }, opus: "off" }, "report.default_range": { "5h": "3d", "7d": "2d" }, "pace.check_s": 30, "route.climb_n": { a: 1 },
+    "worker.wrap_up_pct": true, "route.fallback": { design: "opus high" }, "no.such": 1,
+    _temp: { "route.bar": { value: 0.4, until: end }, "context.bands_k.opus": { value: "off", until: end }, "route.fallback.design": { value: "x", until: 1 }, "worker.caps_k.haiku": { value: "bad", until: end }, "no.such": { value: 1, until: end } } }; // live, live entry, expired, wrong type, unknown
+  write(`.agent-pm-kit/${SKILL}/config.json`, user);
+  const shipped = Object.fromEntries(Object.entries(D).map(([k, e]) => [k, e.value]));
+  assert.deepEqual(inHome(home, () => effective(SKILL)), { ...shipped, "route.room_min": 0.8, "pace.check_s": 30, "route.bar": 0.4, "route.fallback": { ...shipped["route.fallback"], design: "opus high" },
+    "context.bands_k": { ...shipped["context.bands_k"], ...user["context.bands_k"], opus: "off" }, "worker.caps_k": { ...shipped["worker.caps_k"], ...user["worker.caps_k"] } });
+}));
+
+test("forFamily: native entry over family entry over default, sub-keys merged; off at the first level present", () => {
+  const v = { default: { impl: 300, tooling: 200 }, haiku: { impl: 200 }, "haiku:native": { impl: 150 }, opus: "off", "opus:native": { impl: 90 }, "sonnet:native": "off" }, shipped = { impl: 300, tooling: 200 };
+  const rows = [["haiku", undefined, { impl: 200, tooling: 200 }], ["haiku", "native", { impl: 150, tooling: 200 }], ["opus", undefined, null], ["opus", "native", { impl: 90, tooling: 200 }], ["sonnet", undefined, shipped], ["sonnet", "native", null], ["fable", "native", shipped], [null, "native", shipped]];
+  for (const [fam, runtime, want] of rows) assert.deepEqual(forFamily(v, fam, runtime), want, `${fam} ${runtime}`);
 });

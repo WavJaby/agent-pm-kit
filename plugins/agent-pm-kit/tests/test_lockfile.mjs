@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-// lib/lockfile.ts renameRetry / writeFileAtomic: a refused rename is retried up to the bound, then the temp is removed and the error thrown (the JS half of _paths.replace; test_config.py has the Python side).
+// lib/lockfile.ts renameRetry / writeFileAtomic: a refused rename is retried up to the bound, then the temp is removed and the error thrown.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { acquire, LOCK_POLL_MS, LOCK_WAIT_MS, release, renameRetry, writeFileAtomic } from "../lib/lockfile.ts";
+import { acquire, LOCK_MODE, LOCK_POLL_MS, LOCK_WAIT_MS, locked, release, renameRetry, writeFileAtomic } from "../lib/lockfile.ts";
+import { LOCK_STALE_MS } from "../lib/paths.ts";
 
 const refused = (code) => Object.assign(new Error(code), { code });
 /** rename seam failing `times` times with `code`, then real; counts attempts and the sleeps between them. */
@@ -70,5 +71,19 @@ test("renameRetry: another error throws at once; dropTmp false keeps the source"
     fs.writeFileSync(a, "x");
     assert.throws(() => renameRetry(a, b, { ...seam(Infinity), dropTmp: false }), { code: "EPERM" });
     assert.ok(fs.existsSync(a));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("locked: a stale lock is taken over; a waiter throws past its bound and leaves a live lock; no permission bit beyond LOCK_MODE", () => {
+  const d = tmpDir(), lock = path.join(d, "x.lock"), old = (Date.now() - LOCK_STALE_MS - 1000) / 1000;
+  try {
+    fs.writeFileSync(lock, "");
+    fs.utimesSync(lock, old, old);
+    const mode = locked(lock, () => fs.statSync(lock).mode & 0o777);
+    if (process.platform !== "win32") assert.equal(mode & ~LOCK_MODE, 0);
+    assert.equal(fs.existsSync(lock), false);
+    fs.writeFileSync(lock, "");
+    assert.throws(() => locked(lock, () => assert.fail("ran beside the holder"), 2 * LOCK_POLL_MS));
+    assert.ok(fs.existsSync(lock));
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
