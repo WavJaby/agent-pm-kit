@@ -44,13 +44,23 @@ const weights5 = (fits: Fits, plan: string): Weights5 => Object.fromEntries(Obje
 export const levelLine = (plan: string, l: LevelNow): string => `${plan}: %/$ at ${l.factor.toFixed(2)} x its usual level since ${l.since === null ? "the first reading" : stamp(l.since)} (${l.n} intervals): the limits changed, the weights follow`;
 
 const FIT_SCRIPT = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts", "quota_fit.mjs");
-/** The line on a failed scheduled fit: its reason, the age of fits.json, the repair. null while the last run was good, a newer fits.json exists, or the sample job never ran a fit (no fit.log). = route.py fits_note. */
-export function fitNote(now: number, written = readFits().written): string | null {
+/** Age and last scheduled run of fits.json (written = its time, null = no file). failure: null while the last run was good, a newer fits.json exists, or the sample job never ran a fit (no fit.log). */
+export type FitState = { age_h: number | null; stale: boolean; failure: { t: number; msg: string } | null };
+export function fitState(now: number, written: number | null): FitState {
   let run: any;
   try { run = parseJson(fs.readFileSync(path.join(stateRoot(), "cache", "quota-sample", "fit.log"), "utf8")); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
-  if (typeof run?.t !== "number" || !run.rc || (written !== null && written >= run.t)) return null;
-  const age = written === null ? null : (now - written) / 3600, old = age !== null && age > effective("delegation-orchestrator")["fit.refresh_h"];
-  return `fits.json ${age === null ? "missing (no cost fit)" : `written ${age.toFixed(0)} h ago${old ? " (older than fit.refresh_h)" : ""}`}; the last scheduled fit failed ${stamp(run.t)}: ${run.msg ?? ""}: repair: ${nodeRun(FIT_SCRIPT, "--write-fits")}`;
+  const failed = typeof run?.t === "number" && run.rc && !(written !== null && written >= run.t), age_h = written === null ? null : (now - written) / 3600;
+  return { age_h, stale: age_h !== null && age_h > effective("delegation-orchestrator")["fit.refresh_h"], failure: failed ? { t: run.t, msg: String(run.msg ?? "") } : null };
+}
+/** The one line on fits.json: missing, old, or the scheduled fit's last failure, with the repair; null when it is fine. */
+export function fitLine({ age_h, stale, failure }: FitState): string | null {
+  if (age_h !== null && !stale && !failure) return null;
+  return `fits.json ${age_h === null ? "missing (no cost fit)" : `written ${age_h.toFixed(0)} h ago${stale ? " (older than fit.refresh_h)" : ""}`}${failure ? `; the last scheduled fit failed ${stamp(failure.t)}: ${failure.msg}` : ""}: repair: ${nodeRun(FIT_SCRIPT, "--write-fits")}`;
+}
+/** That line only after a failed run: quota_status and the pace hook. */
+export function fitNote(now: number, written = readFits().written): string | null {
+  const s = fitState(now, written);
+  return s.failure && fitLine(s);
 }
 
 // ---- accounts
@@ -183,19 +193,27 @@ export type AccountRow = ReturnType<typeof accountRow>;
 export const stateOf = (r: Pick<AccountRow, "closed" | "first">): string => (r.closed ? `closed ${r.closed}` : r.first ? "first" : "open");
 
 const metersOf = (platforms: readonly Platform[], now: number): Meters => Object.fromEntries(platforms.map((p) => [p, loadMeters(now - RATE_S["7d"], p)]));
-function rowsOf(meters: Meters, now: number, fits: Fits, spend?: Spend): AccountRow[] {
-  const accounts = buildAccounts(meters, now, fits, spend), run = running(accounts, readRows(), meters, fits, taskCosts(), now, spend);
+function rowsOf(accounts: readonly Account[], meters: Meters, now: number, fits: Fits, spend?: Spend): AccountRow[] {
+  const run = running(accounts, readRows(), meters, fits, taskCosts(), now, spend);
   return accounts.map((a) => accountRow(a, run.get(a.acct) ?? NO_RUN, fits.spread));
 }
 
 /** Rows from the meter readings alone: no transcript is opened, so no caller waits for the store. A used % is then the shown whole number, up to METER_ERR off the estimate of accountRows. */
-export const meterRows = (platforms: readonly Platform[], now: number): AccountRow[] => rowsOf(metersOf(platforms, now), now, readFits());
+export function meterRows(platforms: readonly Platform[], now: number): AccountRow[] {
+  const meters = metersOf(platforms, now), fits = readFits();
+  return rowsOf(buildAccounts(meters, now, fits), meters, now, fits);
+}
 
-/** Rows with live estimates between two meter steps, from the spend of the last 24 h (first read of a host: seconds to minutes). */
-export async function accountRows(platforms: readonly Platform[], now: number): Promise<AccountRow[]> {
-  const meters = metersOf(platforms, now), fits = readFits(), spend: Spend = {};
+/** Accounts with live estimates between two meter steps, from the spend of the last 24 h (first read of a host: seconds to minutes), and what they were read from. */
+export async function readAccounts(platforms: readonly Platform[], now: number, fits: Fits): Promise<{ accounts: Account[]; meters: Meters; spend: Spend }> {
+  const meters = metersOf(platforms, now), spend: Spend = {};
   if (Object.keys(fits.plans).length) for (const p of platforms) if (EST_ERR[p] > 0 && meters[p]!.length) spend[p] = (await loadUsage(now - RATE_S["7d"], p)).recs;
-  return rowsOf(meters, now, fits, spend);
+  return { accounts: buildAccounts(meters, now, fits, spend), meters, spend };
+}
+/** Their rows. */
+export async function accountRows(platforms: readonly Platform[], now: number): Promise<AccountRow[]> {
+  const fits = readFits(), { accounts, meters, spend } = await readAccounts(platforms, now, fits);
+  return rowsOf(accounts, meters, now, fits, spend);
 }
 
 // ---- quota_status

@@ -206,8 +206,8 @@ function newer(a: readonly number[], b: readonly number[]): boolean {
   return i >= 0 && (b[i] === undefined || a[i]! > b[i]!);
 }
 
-/** Attempts of each Claude family's newest dispatched version. A dispatch without an id counts as the version recorded before it, else the first after it. Other models, and a family with no recorded version, pass through. */
-export function currentAttempts(rows: readonly Row[]): Attempt[] {
+/** Version of each dispatch (one without an id counts as the version recorded before it, else the first after it), and each Claude family's newest. */
+function versions(rows: readonly Row[]): { at: Map<Dispatch, number[] | null>; latest: Map<string, number[]> } {
   const sent = rows.filter((r) => r.type === "dispatch"), at = new Map<Dispatch, number[] | null>(), latest = new Map<string, number[]>();
   for (const seq of [sent, [...sent].reverse()]) {
     const last = new Map<string, number[] | null>();
@@ -218,6 +218,13 @@ export function currentAttempts(rows: readonly Row[]): Attempt[] {
       if (v && newer(v, latest.get(r.candidate.model) ?? [])) latest.set(r.candidate.model, v);
     }
   }
+  return { at, latest };
+}
+/** Claude family -> its newest dispatched version. */
+export const currentVersions = (rows: readonly Row[]): Map<string, number[]> => versions(rows).latest;
+/** Attempts of each Claude family's newest dispatched version. Other models, and a family with no recorded version, pass through. */
+export function currentAttempts(rows: readonly Row[]): Attempt[] {
+  const { at, latest } = versions(rows);
   return attempts(rows).filter((a) => String((a.dispatch && at.get(a.dispatch)) ?? "") === String(latest.get(a.candidate.model) ?? ""));
 }
 
@@ -250,7 +257,7 @@ const field = (project: string): string | null => (project === LEGACY ? null : p
 // ---- dispatch hook
 
 // T3 providerInstanceId prefix -> harness, the id of its effort in target.options (orchestrator_capabilities, 2026-12-07). Prefix: T3 names extra instances of one provider <id>_<suffix>.
-const PROVIDERS = [["claudeAgent", "claude-code", "effort"], ["claude-code", "claude-code", "effort"], ["codex", "codex", "reasoningEffort"], ["antigravity", "antigravity", "thought_level"]] as const;
+export const PROVIDERS = [["claudeAgent", "claude-code", "effort"], ["claude-code", "claude-code", "effort"], ["codex", "codex", "reasoningEffort"], ["antigravity", "antigravity", "thought_level"]] as const;
 
 /** The candidate's budget: an Antigravity model's quota group; codex; for Claude the given acct (headless), else the account whose accounts.json t3_provider is the call's, else (a native Agent) the session's; `?` = unknown. */
 function budgetOf(harness: string, model: string, provider: unknown, session: unknown, acct: unknown, state: string): string {
@@ -290,7 +297,7 @@ export function dispatchBudget(id: string, state = stateRoot()): string | null {
 // ---- state notes
 
 /** Tasks of the project with an open attempt or a running ledger dispatch: their note is in use. Without a ledger no completion is recorded: open attempts alone decide. */
-function liveTasks(project: string, rows: readonly Row[]): Set<unknown> {
+export function liveTasks(project: string, rows: readonly Row[]): Set<unknown> {
   const ledger = project === LEGACY ? [] : readLedger(docsPaths(project).ledger);
   return new Set([...openAttempts(rows, project).map((a) => a.task), ...runningDispatches(ledger).map((r) => r.task)]);
 }
