@@ -10,6 +10,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - A worker that fails because the subscription ended, a payment is due or credit ran out now puts its account on policy `stop` and tells the PM once, with the command that undoes it (Claude and Codex). `worker_run` prints it as a `notice:` line.
 - The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) are now TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes and the docs tools use them.
 - The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap) with Python and Node test runs counted as test, the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
+- Importing the rules for Codex also links the kit skills Codex can use (`delegation-orchestrator`, `design-principles`, `project-docs`) into `~/.agents/skills` and keeps the links on the installed version. Links already there are taken over; anything else under those names is reported and never replaced. Skip and remove take out only the links. The doctor warns when a link is missing or points elsewhere.
 
 ### Changed
 - The plugin needs no Python and no `uv`: every tool runs on Node 22 or newer. Setup, the doctor and the scheduled jobs no longer look for them, and the install report no longer lists them. The one exception is the conversion of an old 0.1.x layout (see Action needed).
@@ -94,6 +95,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
 - Replace `lease.py`, `export_usage.py`, `quota_status.py`, `quota_series.py`, `quota_fit.py` and `route_log.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Remove the dropped `quota_fit` modes from them.
 - `docs_graph around req:<n>` alone lists the code its sections cite.
+- Codex rules imported but no kit skills in `~/.agents/skills`: rerun `/agent-pm-kit:setup` to add the links.
 
 ## [0.1.38] - 2026-12-25
 
