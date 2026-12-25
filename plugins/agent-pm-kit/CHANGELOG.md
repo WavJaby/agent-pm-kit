@@ -38,12 +38,14 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `context_usage.py` is replaced by `context_usage.mjs`, run with `node`. The pace hook and the session start read the context themselves instead of starting it: about 0.3 s per check instead of 1.0-1.3 s. When a reading fails, the last band is kept and the failure is logged.
 - The quota lines of the session start show each account's state, policy, room and early reset, and the Antigravity groups.
 - Recording a routed dispatch no longer starts Python. Setup downloads the benchmark values with `bench_fetch.mjs`.
-- `personal.mjs`, run with `node`, takes the place of `personal.py` for `check`, `sync`, `bound` and `import`: same limits, no uv. `check` and `sync` name an entry they cannot read, and accept a file with a byte order mark.
+- `setup.py` and `personal.py` are replaced by `setup.mjs` and `personal.mjs`, run with `node`: same commands and limits, no uv. `personal.mjs check` and `sync` name an entry they cannot read, and accept a file with a byte order mark. The header line of the personal memory index names the new tool, so every index is rewritten once at its next sync.
+- Every step of `setup.mjs` that fails while writing puts all files of that step back, and `links apply` no longer needs the launcher. `memory off --platform codex` leaves a `config.toml` it cannot edit safely unchanged and says so.
+- `quota_fit.mjs`, run with `node`, does the work of `quota_fit.py` without numpy, and the scheduled fit uses it. `--by-hour`, `--tz`, `--variants`, `--lsq`, `--backfill` and `--no-cache` exist only in the Python script.
 
 ### Removed
 - project-docs `docs_index.py` with `docs/.agent/.index.json`, the `docs_drift.py` checks `stale-symbol` and `index-vs-file`, its options `--symbol-limit` and `--source-root`, and the `griffe` dependency. A bare backticked name without a path is no longer checked; `docs_links.py check` judges path citations. Each project's drift baseline is re-seeded once.
 - `docs_state.py show --messages` and `project-state.mjs pending`: `show --clean --session <id>` covers both.
-- `--selftest` of `setup.py`, `personal.py` and `accounts.py`, and the doctor checks `selftest:setup` and `selftest:accounts`; the tests live in the repo.
+- `--selftest` of the setup, personal and accounts tools, and the doctor checks `selftest:setup` and `selftest:accounts`; the tests live in the repo.
 - Support for 0.1.x layouts, including the flat rules folder `~/.agent-pm-kit/rules`, and with it the migration runner `tools/migrate.py`, its session-start notice and the decline. On an old layout, session start, setup, personal sync and import, and ledger writes refuse and print one command; reads keep working, and the doctor warns.
 - `project-docs/tools/selftest.py` and its doctor check; the tests live in the repo.
 - `notes.py migrate-store` and the check for dotted-key note digests.
@@ -57,14 +59,14 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - A worker that T3 reported as finished could stay listed as running and block a new dispatch of its task; workers that end together are now all recorded.
 - Two tools writing the routing log at the same moment could lose a row.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
-- `setup.py own-rules scan` names the right rule when two kit rules share a heading.
+- `own-rules scan` of the setup tool names the right rule when two kit rules share a heading.
 - `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
 
 ### Action needed
 - In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date.
 - Replace `git_hooks.py` with `git_hooks.mjs` in your own scripts and project instructions, and call it with `node` instead of `uv run`.
 - Replace `notes.py` with `notes.mjs` in your own scripts, project instructions and permission rules, and call it with `node` instead of `uv run`.
-- Replace `context_usage.py`, `personal.py`, `tool_inventory.py` and `paper.py` with the `.mjs` names in your own scripts, project instructions and permission rules, and call them with `node`.
+- Replace `setup.py`, `personal.py`, `context_usage.py`, `tool_inventory.py` and `paper.py` with the `.mjs` names in your own scripts, project instructions and permission rules, and call them with `node`. A `personal-memory` rule you chose to keep in your own version still names `personal.py`: change it there too.
 - In a project with the pre-commit gate, a commit that adds or changes a JavaScript or TypeScript command-line tool is refused until the tool's first comment has a purpose line and `Default:`, as for Python tools. `tool_inventory.mjs --check` lists what is missing.
 - Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
