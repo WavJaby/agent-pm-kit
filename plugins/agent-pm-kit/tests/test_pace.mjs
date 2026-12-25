@@ -495,3 +495,21 @@ process.stdout.write(JSON.stringify({ first, broken, unwritable }));`);
   const o = JSON.parse(r.out);
   for (const text of Object.values(o)) assert.match(text, /pace: action needed/);
 }));
+
+test("failed fit: its line reaches the PM, once as a CHANGE; an unreadable record neither clears nor repeats it; a newer fits.json ends it", () => withHome(({ home, run, write }) => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  const f = write("drive-fit.mjs", `import fs from "node:fs";
+import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
+const root = ${JSON.stringify(`${home}/.agent-pm-kit`)}, log = root + "/cache/quota-sample/fit.log", out = [];
+for (const d of ["/cache/quota-sample", "/routing"]) fs.mkdirSync(root + d, { recursive: true });
+const failed = () => fs.writeFileSync(log, JSON.stringify({ t: 1_800_000_000, rc: 1, msg: "rc 1; boom" })), unreadable = () => { fs.rmSync(log); fs.mkdirSync(log); }, back = () => { fs.rmdirSync(log); failed(); };
+const repaired = () => fs.writeFileSync(root + "/routing/fits.json", JSON.stringify({ written: 1_800_000_001 }));
+for (const step of [() => {}, failed, unreadable, back, repaired]) { step(); out.push(await pace(claudeEvent({ session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" }), "prompt", async () => (${JSON.stringify(QUIET_CTX)}), () => [])); }
+process.stdout.write(JSON.stringify(out));`);
+  const out = JSON.parse(run(f).out);
+  assert.equal(out[0], "");
+  assert.match(out[1], /- fits\.json missing \(no cost fit\); the last scheduled fit failed .*: rc 1; boom: repair: node ".*quota_fit\.mjs" --write-fits\n+CHANGE the scheduled %\/\$ fit failed/s);
+  assert.doesNotMatch(out[2] + out[3], /CHANGE/);
+  assert.equal(out[4], "");
+}));

@@ -13,7 +13,7 @@ record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--proje
 audit [--all]: route_log audit.
 note TASK... [--project DIR] [--remove]: print each task's state-note path (_paths.state_note_path), which the PM writes into the brief; route_log deletes the file when the task ends (route_log.drop_notes). --remove deletes a leftover `docs_state.py show` lists; refused, nothing deleted, while a named task has an open attempt or a running dispatch.
 
-Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
+Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/cache/quota-sample/fit.log, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh, refresh); <state>/routing/notices.json (refresh: new models; notice: shown state)
 Default: mutating
 """
@@ -284,6 +284,11 @@ def read_fits(state=None):
     return doc, doc.get("written")
 
 
+def fit_failure(state, written):
+    """-> quota_sample.last_fit_failure of this state root: the sample job's last fit failed and fits.json (written epoch) is no newer; else None."""
+    return quota_sample.last_fit_failure(os.path.join(state or _paths.state_root(), "cache", "quota-sample"), written)
+
+
 def _latest_at(series, t):
     """Last row with row['t'] <= t, or None."""
     if not series:
@@ -548,7 +553,7 @@ def run_rank(a, now=None):
     keys = dict.fromkeys(rp.model_key(model) for model in models)
     res["notes"] = [note for key in keys if (note := model_note(key, a.state))]
     fits_age_h = None if i["fwritten"] is None else (i["now"] - i["fwritten"]) / 3600.0
-    return {"res": res, "now": i["now"], "bad": i["bad"], "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
+    return {"res": res, "now": i["now"], "bad": i["bad"], "fits_age_h": fits_age_h, "fit_failure": fit_failure(a.state, i["fwritten"]), "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
             "bench_local": i["bench_local"], "offer_missing": i["missing"], "bench_stale": bench_lib.stale(i["doc"], datetime.date.today())}
 
 
@@ -580,7 +585,7 @@ def report(run):
         **({"surplus": _json_surplus(res["surplus"])} if res.get("surplus") else {}),
         **({"trial": res["trial"]} if res.get("trial") else {}),
         "try": res.get("try"), "notes": res.get("notes", []), "quota_unknown": res.get("quota_unknown", False),
-        "fits_age_h": run["fits_age_h"], "fits_stale": run["fits_stale"], "bench_local": run["bench_local"],
+        "fits_age_h": run["fits_age_h"], "fits_stale": run["fits_stale"], "fit_failure": run.get("fit_failure"), "bench_local": run["bench_local"],
         "offer_missing": run["offer_missing"], "bench_stale": run["bench_stale"], "bad_rows": run["bad"],
         "quota_known": not res.get("quota_unknown", not run.get("quota_known", True)),
     }
@@ -598,15 +603,26 @@ def _cmd(script, args):
     return _run_cmd(os.path.join(HERE, script), args)
 
 
+def fits_note(age_h, stale, failure):
+    """The one line on an unusable fits.json: missing, old, or the scheduled fit's last failure with its reason. None when fine. = lib/routing/accounts.ts fitNote, which quota_status and the pace hook print."""
+    if age_h is None:
+        what = "missing (no cost fit)"
+    elif stale or failure:
+        what = f"written {age_h:.0f} h ago" + (" (older than fit.refresh_h)" if stale else "")
+    else:
+        return None
+    if failure:
+        what += f"; the last scheduled fit failed {datetime.datetime.fromtimestamp(failure['t']):%m-%d %H:%M}: {failure['msg']}"
+    return f'fits.json {what}: repair: node "{os.path.join(HERE, "quota_fit.mjs")}" --write-fits'
+
+
 def notes(rep):
     """Inputs missing or stale, each with its repair command (V1.2): the picks above are then uncosted or on the fallback."""
     out = []
     if not rep.get("quota_known", True):
         out.append("no quota readings (quota unknown); repair: /agent-pm-kit:setup step 7")
-    if rep["fits_age_h"] is None:
-        out.append(f"fits.json missing (no cost fit): repair: {_cmd('quota_fit.py', '--write-fits')}")
-    elif rep["fits_stale"]:
-        out.append(f"fits.json written {rep['fits_age_h']:.0f} h ago (older than fit.refresh_h): repair: {_cmd('quota_fit.py', '--write-fits')}")
+    if fits := fits_note(rep["fits_age_h"], rep["fits_stale"], rep.get("fit_failure")):
+        out.append(fits)
     if not rep["bench_local"]:
         out.append(f"no benchmark download (no prior): repair: {_cmd('bench_fetch.py', 'refresh')}")
     for w in rep["bench_stale"]:
