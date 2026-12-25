@@ -8,8 +8,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The stored quota weights follow a sudden change of a plan's limits, such as a provider doubling them for a while, usually within a day of normal use. `quota_fit` and `quota_status` name the factor and since when.
 - `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
 - A worker that fails because the subscription ended, a payment is due or credit ran out now puts its account on policy `stop` and tells the PM once, with the command that undoes it (Claude and Codex). `worker_run` prints it as a `notice:` line.
-- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes use them now; the docs tools move to them in later 0.2 changes and keep the Python parsers until then.
-- The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap), the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
+- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) are now TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes and the docs tools use them.
+- The PM learns the cost of a worker when it ends or is cancelled: cost by stage (intake, edit, test, gate, wrap) with Python and Node test runs counted as test, the largest tool results and anomalies. The ledger `report` row keeps it as `cost`.
 
 ### Changed
 - The plugin needs no Python and no `uv`: every tool runs on Node 22 or newer. Setup, the doctor and the scheduled jobs no longer look for them, and the install report no longer lists them. The one exception is the conversion of an old 0.1.x layout (see Action needed).

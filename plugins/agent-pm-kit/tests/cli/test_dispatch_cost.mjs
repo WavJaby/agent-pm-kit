@@ -119,3 +119,9 @@ test("dispatch_cost: parts of a ledger dispatch, joined with its routing attempt
 test("dispatch_cost: bad usage is 2", () => withHome((h) => {
   for (const args of [["--brief-file", "x"], ["--id", "a", "--transcript", "b"], ["--nope"]]) assert.equal(call(h, ...args).rc, 2, args.join(" "));
 }));
+
+test("cost.test_re: a runner of tests, in Python or Node; reading a test file is none", () => {
+  const { value } = JSON.parse(fs.readFileSync(new URL("../../skills/delegation-orchestrator/config.defaults.json", import.meta.url), "utf8"))["cost.test_re"], re = new RegExp(value);
+  for (const run of ["uv run tests/test_x.py", "python -m pytest -q", "python3 a.py --selftest", "node --test tests/", "node tools/test_plugin.mjs a.mjs", "cd x && node tests/test_a.mjs"]) assert.ok(re.test(run), run);
+  for (const other of ["cat tests/test_x.mjs", "sed -n 1,9p tests/test_x.py", "node tools/build_plugin.ts; cat test_a.mjs"]) assert.ok(!re.test(other), other);
+});
