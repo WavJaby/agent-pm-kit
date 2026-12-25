@@ -384,7 +384,7 @@ export class Coprocess {
         resolve(rc ?? -1);
       });
     });
-    for (const h of [child, child.stdin as Socket, child.stdout as Socket]) h.unref(); // idle, it never keeps this process alive; a running call holds it by its timer
+    for (const h of [child, child.stdin as Socket, child.stdout as Socket]) h.unref?.(); // idle, it never keeps this process alive; a running call holds it by its timer; Bun pipes lack unref
   }
 
   run(argv: readonly string[], input?: string): Promise<Ran | null> {
@@ -396,7 +396,7 @@ export class Coprocess {
   /** Ends the loop; -> its exit code. */
   close(): Promise<number> {
     this.#child.stdin.end();
-    for (const h of [this.#child, this.#child.stdin as Socket, this.#child.stdout as Socket]) h.ref(); // the pipes too: `close` follows them, and the child can be gone first
+    for (const h of [this.#child, this.#child.stdin as Socket, this.#child.stdout as Socket]) h.ref?.(); // the pipes too: `close` follows them, and the child can be gone first
     return this.#exit;
   }
 

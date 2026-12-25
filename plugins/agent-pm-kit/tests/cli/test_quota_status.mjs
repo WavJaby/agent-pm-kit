@@ -27,8 +27,8 @@ const reading = (acct, t, { used7 = 50, used5 = 10, reset7 = 84, reset5 = 2, ...
 function status(h, ...args) {
   return call(h, "quota_status", args);
 }
-function call(h, name, args, extra = {}) {
-  const [cmd, ...pre] = tool(name),
+function call(h, name, args, extra = {}, opts = {}) {
+  const [cmd, ...pre] = tool(name, PLUGIN, opts),
     env = { ...process.env, HOME: h.home, USERPROFILE: h.home, ...extra };
   for (const k of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_THREAD_ID"]) delete env[k];
   const r = spawnSync(cmd, [...pre, ...args], { env, encoding: "utf8" });
@@ -157,12 +157,12 @@ test("nothing to read: exit 1; the missing log and the setup step on stderr; an 
     assert.equal(status(h, "--platform", "other").rc, 2);
   }));
 
-test("a T3 database this Node cannot read is named on stderr, only where Antigravity is asked for", () =>
+test("a T3 database this runtime cannot read is named on stderr, only where Antigravity is asked for", () =>
   withHome((h) => {
     h.write(".t3/userdata/statev2.sqlite", "");
-    const without = { NODE_OPTIONS: `--import ${JSON.stringify(`data:text/javascript,${encodeURIComponent("process.getBuiltinModule = () => undefined;")}`)}` };
-    assert.match(call(h, "quota_status", ["--platform", "antigravity"], without).err, /^antigravity: T3 usage not read: needs Node 22\.13 or newer/);
-    assert.doesNotMatch(call(h, "quota_status", ["--platform", "claude"], without).err, /T3 usage/);
+    const preload = h.write("no-sqlite.mjs", "process.getBuiltinModule = () => undefined;\n");
+    assert.match(call(h, "quota_status", ["--platform", "antigravity"], {}, { preload }).err, /^antigravity: T3 usage not read: needs Node 22\.13\+ or bun with node:sqlite/);
+    assert.doesNotMatch(call(h, "quota_status", ["--platform", "claude"], {}, { preload }).err, /T3 usage/);
   }));
 
 test("quota_series: %/$ per interval above $3 with local and Pacific time, quartiles; antigravity: each changed reading; SINCE is required", () =>

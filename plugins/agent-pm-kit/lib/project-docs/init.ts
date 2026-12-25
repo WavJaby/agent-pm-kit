@@ -14,6 +14,22 @@ const OFF = "layout: off";
 const LISTED = 5; // live docs a refusal names
 
 const isFile = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
+/** Recursive rmSync that clears read-only bits on Windows when rmSync hits EPERM (Bun leaves git's read-only objects intact). */
+function rmForce(target: string): void {
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+    const chmodAll = (p: string): void => {
+      const st = fs.lstatSync(p, { throwIfNoEntry: false });
+      if (!st) return;
+      if (st.isDirectory()) for (const n of fs.readdirSync(p)) chmodAll(path.join(p, n));
+      if (!st.isSymbolicLink()) fs.chmodSync(p, 0o777);
+    };
+    chmodAll(target);
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+}
 /** text, ended by a newline unless empty, then line. */
 const withLine = (text: string, line: string): string => `${text}${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
 
@@ -88,7 +104,7 @@ export async function init(root: string, { gate, off }: { gate: boolean; off: bo
     else if (!off) out.push("pre-commit gate: not installed (`git_hooks.mjs --init` installs it)");
     return out;
   } catch (e) {
-    for (const p of created.reverse()) fs.rmSync(p, { recursive: true, force: true }); // only what was absent before this run
+    for (const p of created.reverse()) rmForce(p); // only what was absent before this run
     for (const [f, bytes] of had) if (fs.existsSync(path.dirname(f))) fs.writeFileSync(f, bytes);
     for (const f of touched) if (!had.has(f)) fs.rmSync(f, { force: true });
     throw refusal(`${(e as Error).message}; restored, nothing changed`);

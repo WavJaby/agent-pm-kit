@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import zlib from "node:zlib";
 import { PLUGIN, SOURCE_PLUGIN, withHome } from "../harness.mjs";
-import { tool } from "../tool.mjs";
+import { RUNTIME, tool } from "../tool.mjs";
 
 const PA = "66545049a73a730a";
 const PB = "0a8ff671bf05112e";
@@ -137,7 +137,7 @@ test("--since with an offset: the cut is wall time minus the offset", () =>
     assert.deepEqual(keptNames({ h, out: minus.out }), [`${PA}/subagents/${SUB1}.jsonl`]);
   }));
 
-test("released file on stdin from a directory outside the plugin: node reads it, archive unpacks", { skip: PLUGIN === SOURCE_PLUGIN && "built tree only: node tools/test_plugin.mjs --built" }, () =>
+test("released file on stdin from a directory outside the plugin: node reads it, archive unpacks", { skip: RUNTIME === "bun" ? "Node-only: --input-type=module - on stdin" : PLUGIN === SOURCE_PLUGIN && "built tree only: node tools/test_plugin.mjs --built" }, () =>
   withHome((h) => {
     seed(h);
     const file = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "export_usage.mjs");

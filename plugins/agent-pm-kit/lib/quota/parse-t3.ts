@@ -28,16 +28,17 @@ function tokensOf(u: Record<string, any>): Tokens {
 
 type Sqlite = typeof import("node:sqlite");
 const sqliteOf = (): Sqlite | undefined => process.getBuiltinModule?.("node:sqlite") as Sqlite | undefined; // getBuiltinModule itself: 22.3
-/** Why a T3 database that is there cannot be read by this Node; null = it can, or there is none. Opens nothing. */
-export const unreadReason = (db: string): string | null => (fs.existsSync(db) && !sqliteOf() ? `T3 usage not read: needs Node 22.13 or newer (node:sqlite), this is ${process.versions.node}` : null);
+const noSqlite = (): string => `T3 usage not read: needs Node 22.13+ or bun with node:sqlite, this is ${process.versions.bun ? `bun ${process.versions.bun}` : `Node ${process.versions.node}`}`;
+/** Why a T3 database that is there cannot be read by this runtime; null = it can, or there is none. Opens nothing. */
+export const unreadReason = (db: string): string | null => (fs.existsSync(db) && !sqliteOf() ? noSqlite() : null);
 
 /** Turns of one provider instance and the threads they belong to (first = the thread's first user message); none without a database.
- *  unread: why a database that is there was not read, null = it was. Node before 22.13 has no node:sqlite: the caller shows the reason, so missing usage never reads as no usage. */
+ *  unread: why a database that is there was not read, null = it was. Runtimes without node:sqlite (Node before 22.13): the caller shows the reason, so missing usage never reads as no usage. */
 export function loadTurns(db: string, instance: string): { turns: T3Turn[]; threads: Map<string, T3Thread>; unread: string | null } {
   const threads = new Map<string, T3Thread>();
   if (!fs.existsSync(db)) return { turns: [], threads, unread: null };
-  const sqlite = process.getBuiltinModule?.("node:sqlite") as typeof import("node:sqlite") | undefined; // getBuiltinModule itself: 22.3
-  if (!sqlite) return { turns: [], threads, unread: `T3 usage not read: needs Node 22.13 or newer (node:sqlite), this is ${process.versions.node}` };
+  const sqlite = sqliteOf();
+  if (!sqlite) return { turns: [], threads, unread: noSqlite() };
   const c = new sqlite.DatabaseSync(db, { readOnly: true });
   try {
     c.exec(`pragma busy_timeout = ${BUSY_MS}`);

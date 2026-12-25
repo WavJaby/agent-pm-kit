@@ -1,9 +1,9 @@
 // Run the source suite or, with --built, the hook and CLI suites against .build/plugin.
-// usage: node tools/test_plugin.mjs [--built | --source-only] [test files]
+// usage: node tools/test_plugin.mjs [--built | --source-only] [--runtime node|bun] [test files]
 // --source-only: the source suite without the files the built suite also runs (ci_local.ts, beside a --built run).
 // Whole suites run one at a time per OS user (run_limits.ts); named files start at once.
 // Default: mutating
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -46,7 +46,7 @@ const builtSuites = [
   "worker_run",
   "worktree_set",
 ];
-/** Test files of each suite, relative to root: { source, built, shared: in both, sourceOnly: the rest of source }. A new file is in source, and in built too when under cli/ or named in builtSuites. */
+/** Test files of each suite, relative to root: { source, built, cli, shared: in both, sourceOnly: the rest of source }. A new file is in source, and in built too when under cli/ or named in builtSuites. */
 export function suites(root = ROOT) {
   const tests = (dir) =>
     fs
@@ -57,7 +57,7 @@ export function suites(root = ROOT) {
   const cli = tests(`${TESTS}/cli`); // black-box tests through tests/tool.mjs
   const source = [...tests(TESTS), ...cli, "tools/test_repo_tools.mjs"];
   const built = [...builtSuites.map((suite) => `${TESTS}/test_${suite}.mjs`), ...cli, "tools/test_built_plugin.mjs"];
-  return { source, built, shared: source.filter((f) => built.includes(f)), sourceOnly: source.filter((f) => !built.includes(f)) };
+  return { source, built, cli, shared: source.filter((f) => built.includes(f)), sourceOnly: source.filter((f) => !built.includes(f)) };
 }
 const ARTIFACT = path.join(ROOT, ".build", "plugin");
 /** Relative path -> content hash of every file in the artifact. */
@@ -71,16 +71,24 @@ function artifactFiles() {
 
 async function main() {
   const {
-    values: { built, "source-only": sourceOnly },
+    values: { built, "source-only": sourceOnly, runtime },
     positionals,
-  } = parseArgs({ options: { built: { type: "boolean", default: false }, "source-only": { type: "boolean", default: false } }, allowPositionals: true });
-  if (sourceOnly && (built || positionals.length)) throw new Error("--source-only takes neither --built nor test files");
+  } = parseArgs({
+    options: { built: { type: "boolean", default: false }, "source-only": { type: "boolean", default: false }, runtime: { type: "string" } },
+    allowPositionals: true,
+  });
+  if (runtime && runtime !== "node" && runtime !== "bun") throw new Error(`--runtime: expected node or bun, got ${runtime}`);
+  if (sourceOnly && (built || positionals.length || runtime)) throw new Error("--source-only takes neither --built, --runtime nor test files");
   limitLoad();
   if (!positionals.length) takeTurn(ROOT);
   const before = built ? artifactFiles() : null;
   const env = { ...process.env }; // after limitLoad and takeTurn: both add to it
   if (built) env.AGENT_PM_KIT_TEST_ROOT = ARTIFACT;
-  const files = positionals.length ? positionals : suites()[built ? "built" : sourceOnly ? "sourceOnly" : "source"];
+  if (runtime === "bun") {
+    env.AGENT_PM_KIT_TEST_BUN = execSync("bun -p process.execPath", { encoding: "utf8" }).trim(); // through a shell: npm installs bun.cmd on Windows, which spawn cannot start; the tests start the binary
+    env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0"; // keep bun's transpiler cache out of temp test homes
+  } else delete env.AGENT_PM_KIT_TEST_BUN;
+  const files = positionals.length ? positionals : suites()[runtime === "bun" ? "cli" : built ? "built" : sourceOnly ? "sourceOnly" : "source"];
   const runner = spawn(process.execPath, ["--test", "--test-concurrency", CONCURRENT_FILES, ...files], {
     cwd: ROOT,
     env,

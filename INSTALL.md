@@ -3,7 +3,7 @@
 ## Requirements
 
 - Claude Code.
-- Node 22 or newer (hooks, launcher and tools).
+- Node 22 or newer (hooks, launcher and tools). Built CLI tools also run with Bun (tested with 1.4.3); the hooks still need Node.
 - git. On Windows, Git for Windows: its `sh` runs the pre-commit gate.
 - Only when you update from a 0.1.x layout: `uv`, once. The converter is part of the 0.1.x branch, whose tools are Python; `uv` fetches Python itself when none is installed.
 - Optional, a project whose code lives in WSL: `wsl.exe` on the host, `git` and `sh` inside the distro (see [Using project-docs in a project](#using-project-docs-in-a-project)).
