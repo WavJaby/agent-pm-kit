@@ -60,7 +60,7 @@ const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --p
 const hooksAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py hooks --platform antigravity.", owner: "agent-pm-kit" };
 const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
 const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.mjs install --job <job> on the user's yes.", owner: "agent-pm-kit" };
-const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
+const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.mjs sync.", owner: "user" };
 const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.mjs set, or install the CLI and sign in.", owner: "agent-pm-kit" };
 const routingOfferStaticFix: Fix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
 const replyLanguageStaticFix: Fix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
@@ -772,16 +772,16 @@ export function classifyPersonalStore(out: RunOutput, ctx?: FixCtx): Outcome {
     status: "warn",
     reason,
     detail: { entries, problems: data.problems.slice(0, 10) },
-    fix: { kind: "report", action: `Edit or delete the named entry, then run ${uvCmd(ctx, "tools/personal.py", ["sync"])}`, owner: "user" },
+    fix: { kind: "report", action: `Edit or delete the named entry, then run ${nodeCmd(ctx, "tools/personal.mjs", ["sync"])}`, owner: "user" },
   };
 }
 
-const runPersonalStore = needsUv(async (ctx) => {
+async function runPersonalStore(ctx: Ctx): Promise<Outcome> {
   const storeDir = path.join(ctx.state, "personal");
   if (!fs.existsSync(storeDir)) return { status: "not tested", reason: "no personal store" };
-  const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "personal.py"), ["check"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  const result = await runBounded([process.execPath, path.join(ctx.root, "tools", "personal.mjs"), "check"], { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyPersonalStore(result, ctx);
-});
+}
 
 export function classifyHarnesses(rows: readonly HarnessRow[], ctx?: FixCtx): Outcome {
   const broken = rows.filter((row) => row.on && row.missing);

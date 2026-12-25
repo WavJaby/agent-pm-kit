@@ -101,7 +101,7 @@ function kitToolsBlock(root: string): string {
   const rows: readonly [string, string][] = [
     ["worktree_set", nodeRun(t.worktreeSetMjs)],
     ["project_rules", nodeRun(t.projectRulesMjs)],
-    ["personal.py", uvRun(t.personalPy)],
+    ["personal", nodeRun(t.personalMjs)],
     ["config", nodeRun(t.configMjs)],
     ["docs_state.py", uvRun(t.docsStatePy)],
     ["docs_graph.py", uvRun(t.docsGraphPy)],
