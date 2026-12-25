@@ -9,7 +9,15 @@ export type Transcript = { custom_title: string | null; summary: string | null; 
 
 const PROMPT_CHARS = 90;
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-const joined = (c: unknown, keep: (x: Record<string, any>) => boolean): string => (Array.isArray(c) ? c.filter((x) => isObj(x) && keep(x)).map((x) => x.text ?? "").join(" ") : typeof c === "string" ? c : "");
+const joined = (c: unknown, keep: (x: Record<string, any>) => boolean): string =>
+  Array.isArray(c)
+    ? c
+        .filter((x) => isObj(x) && keep(x))
+        .map((x) => x.text ?? "")
+        .join(" ")
+    : typeof c === "string"
+      ? c
+      : "";
 
 /** A delegate_task tool_use (input.task) and its tool_result (childThreadId), joined by tool_use id. */
 function delegation(d: any, into: Transcript): void {
@@ -29,7 +37,8 @@ export const transcriptParser: Parser<Transcript> = {
   name: "transcript",
   empty: () => ({ custom_title: null, summary: null, prompt: null, first: null, uses: {}, results: {}, recs: [] }),
   line(line, into) {
-    const usage = line.includes('"usage"'), child = line.includes("delegate_task") || line.includes("childThreadId");
+    const usage = line.includes('"usage"'),
+      child = line.includes("delegate_task") || line.includes("childThreadId");
     const named = !usage && (line.includes('"customTitle"') || line.includes('"summary"') || (into.prompt === null && line.includes('"type":"user"')));
     if (!usage && !child && !named) return; // most bytes of a transcript: never parsed
     const d = parseJson(line);
@@ -40,11 +49,17 @@ export const transcriptParser: Parser<Transcript> = {
       else if (d.type === "summary") into.summary = text(d.summary) || into.summary;
       else if (d.type === "user" && into.prompt === null && !d.isMeta && isObj(d.message)) {
         const t = joined(d.message.content, (x) => x.type === "text").trim();
-        if (t && !t.startsWith("<")) { into.prompt = cut(t, PROMPT_CHARS); into.first = t; }
+        if (t && !t.startsWith("<")) {
+          into.prompt = cut(t, PROMPT_CHARS);
+          into.first = t;
+        }
       }
     }
     if (!usage) return;
-    const msg = d.message, u = isObj(msg) ? msg.usage : null, fam = isObj(msg) ? family(msg.model) : null, t = epoch(d.timestamp);
+    const msg = d.message,
+      u = isObj(msg) ? msg.usage : null,
+      fam = isObj(msg) ? family(msg.model) : null,
+      t = epoch(d.timestamp);
     if (!isObj(u) || !Object.keys(u).length || fam === null || t === null) return;
     const w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
     into.recs.push([msg.id ?? null, d.requestId ?? null, t, fam, [u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, (u.cache_creation_input_tokens ?? 0) - w1h, w1h]]);

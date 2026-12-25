@@ -11,7 +11,8 @@ import type { HookCall } from "./platform/types.ts";
 export function main(call: HookCall): string {
   try {
     const id = callEvent(call).sessionId;
-    if (/^[0-9a-f-]{36}$/.test(id ?? "")) { // id becomes a file name: nothing else passes
+    if (/^[0-9a-f-]{36}$/.test(id ?? "")) {
+      // id becomes a file name: nothing else passes
       const dir = join(stateRoot(), "last-stop");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, id!), String(Math.floor(Date.now() / 1000)));

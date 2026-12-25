@@ -15,61 +15,102 @@ import { epoch } from "../lib/quota/parse.ts";
 import { UNPRICED_COL, estimate, fitRatio, resolve, unpricedCheck } from "../lib/quota/pool.ts";
 import { lib } from "./harness.mjs";
 
-const T = 1_800_000_000, H = 3600;
+const T = 1_800_000_000,
+  H = 3600;
 function withDir(body) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "quota-lib-"));
   const done = () => fs.rmSync(d, { recursive: true, force: true });
   let r;
-  try { r = body(d); } catch (e) { done(); throw e; }
+  try {
+    r = body(d);
+  } catch (e) {
+    done();
+    throw e;
+  }
   return r instanceof Promise ? r.finally(done) : (done(), r);
 }
 const lines = (rows) => rows.map((r) => `${typeof r === "string" ? r : JSON.stringify(r)}\n`).join("");
 function stderrOf(body) {
   const real = process.stderr.write;
   let text = "";
-  process.stderr.write = (s) => { text += s; return true; };
-  try { return [body(), text]; } finally { process.stderr.write = real; }
+  process.stderr.write = (s) => {
+    text += s;
+    return true;
+  };
+  try {
+    return [body(), text];
+  } finally {
+    process.stderr.write = real;
+  }
 }
 
-test("linesBackward: every line once, newest first, over block borders, a BOM and multi-byte text", () => withDir((d) => {
-  const f = path.join(d, "x"), want = Array.from({ length: 4000 }, (_, i) => `${i} ${"額".repeat(i % 60)}`); // several 64 KiB blocks
-  fs.writeFileSync(f, `\uFEFF${want.join("\n")}\n\ntail`);
-  const got = [...linesBackward(f)];
-  assert.deepEqual(got.map((x) => x.line), ["tail", ...want.toReversed()]);
-  assert.deepEqual(got.map((x) => x.ended).slice(0, 2), [false, true]);
-  assert.equal(got.at(-1).fromEnd, fs.statSync(f).size);
-}));
+test("linesBackward: every line once, newest first, over block borders, a BOM and multi-byte text", () =>
+  withDir((d) => {
+    const f = path.join(d, "x"),
+      want = Array.from({ length: 4000 }, (_, i) => `${i} ${"額".repeat(i % 60)}`); // several 64 KiB blocks
+    fs.writeFileSync(f, `\uFEFF${want.join("\n")}\n\ntail`);
+    const got = [...linesBackward(f)];
+    assert.deepEqual(
+      got.map((x) => x.line),
+      ["tail", ...want.toReversed()],
+    );
+    assert.deepEqual(got.map((x) => x.ended).slice(0, 2), [false, true]);
+    assert.equal(got.at(-1).fromEnd, fs.statSync(f).size);
+  }));
 
-test("usage log: rows by kind, malformed rows counted once, a write in progress is none, since stops the read", () => withDir((d) => {
-  const log = path.join(d, "usage-log.jsonl");
-  const old = Array.from({ length: 2000 }, (_, i) => ({ t: T - 20_000 + i, used7: 1, reset: T, acct: "a" }));
-  const tail = [
-    { t: T + 15, used7: 21, reset: T + 9, acct: "a", scoped: { Fable: 30 } }, { t: T - 40, used7: 20, reset: T + 9 }, { t: T + 5, used7: 20, reset: T + 9 }, // out of order; no acct: the first logged one
-    { t: T + 10, platform: "codex", used7: 12, reset: T + 9, acct: "codex" },
-    { t: T + 30, platform: "antigravity", group: "G", window: "weekly", used_pct: 14.5, reset_t: T + 99 }, { t: T + 30, platform: "antigravity", group: "G", window: "5h", used_pct: 6.25, reset_t: null },
-    { t: T + 31, platform: "antigravity", group: "G", window: "5h", used_pct: "x", reset_t: null }, { t: "x", used7: 1 }, { t: T + 32, acct: "a" }, "{torn", // four malformed
-  ];
-  fs.writeFileSync(log, `\uFEFF${lines([...old, ...tail])}{"t": 9999999999, "used7": 50`);
-  const [rows, said] = stderrOf(() => q.loadSamples(T, "claude", log));
-  assert.deepEqual(rows, [{ t: T + 5, used7: 20, reset: T + 9, acct: "a", fable7: null }, { t: T + 15, used7: 21, reset: T + 9, acct: "a", scoped: { Fable: 30 }, fable7: 15 }]); // 30 % of a 50 % allowance
-  assert.match(said, /skipped 4 malformed/);
-  const [all, again] = stderrOf(() => q.loadSamples(0, "claude", log));
-  assert.deepEqual([all.length, again], [2003, ""]);
-  assert.deepEqual(q.loadMeters(T, "antigravity", log), [{ t: T + 30, platform: "antigravity", acct: "G", used5: 6.25, reset5: null, used7: 14.5, reset: T + 99 }]);
-  assert.deepEqual(q.loadMeters(T, "codex", log).map((r) => [r.t, r.used7]), [[T + 10, 12]]);
-  const latest = q.latest7d(["a", "G", "codex", "none"], null, log);
-  assert.deepEqual(Object.fromEntries(Object.entries(latest).map(([k, v]) => [k, [v.used, v.reset]])), { a: [21, T + 9], G: [14.5, T + 99], codex: [12, T + 9] });
-  assert.deepEqual([q.loadSamples(0, "claude", path.join(d, "none")), q.latest7d(["a"], null, path.join(d, "none"))], [[], {}]);
-}));
+test("usage log: rows by kind, malformed rows counted once, a write in progress is none, since stops the read", () =>
+  withDir((d) => {
+    const log = path.join(d, "usage-log.jsonl");
+    const old = Array.from({ length: 2000 }, (_, i) => ({ t: T - 20_000 + i, used7: 1, reset: T, acct: "a" }));
+    const tail = [
+      { t: T + 15, used7: 21, reset: T + 9, acct: "a", scoped: { Fable: 30 } },
+      { t: T - 40, used7: 20, reset: T + 9 },
+      { t: T + 5, used7: 20, reset: T + 9 }, // out of order; no acct: the first logged one
+      { t: T + 10, platform: "codex", used7: 12, reset: T + 9, acct: "codex" },
+      { t: T + 30, platform: "antigravity", group: "G", window: "weekly", used_pct: 14.5, reset_t: T + 99 },
+      { t: T + 30, platform: "antigravity", group: "G", window: "5h", used_pct: 6.25, reset_t: null },
+      { t: T + 31, platform: "antigravity", group: "G", window: "5h", used_pct: "x", reset_t: null },
+      { t: "x", used7: 1 },
+      { t: T + 32, acct: "a" },
+      "{torn", // four malformed
+    ];
+    fs.writeFileSync(log, `\uFEFF${lines([...old, ...tail])}{"t": 9999999999, "used7": 50`);
+    const [rows, said] = stderrOf(() => q.loadSamples(T, "claude", log));
+    assert.deepEqual(rows, [
+      { t: T + 5, used7: 20, reset: T + 9, acct: "a", fable7: null },
+      { t: T + 15, used7: 21, reset: T + 9, acct: "a", scoped: { Fable: 30 }, fable7: 15 },
+    ]); // 30 % of a 50 % allowance
+    assert.match(said, /skipped 4 malformed/);
+    const [all, again] = stderrOf(() => q.loadSamples(0, "claude", log));
+    assert.deepEqual([all.length, again], [2003, ""]);
+    assert.deepEqual(q.loadMeters(T, "antigravity", log), [{ t: T + 30, platform: "antigravity", acct: "G", used5: 6.25, reset5: null, used7: 14.5, reset: T + 99 }]);
+    assert.deepEqual(
+      q.loadMeters(T, "codex", log).map((r) => [r.t, r.used7]),
+      [[T + 10, 12]],
+    );
+    const latest = q.latest7d(["a", "G", "codex", "none"], null, log);
+    assert.deepEqual(Object.fromEntries(Object.entries(latest).map(([k, v]) => [k, [v.used, v.reset]])), { a: [21, T + 9], G: [14.5, T + 99], codex: [12, T + 9] });
+    assert.deepEqual([q.loadSamples(0, "claude", path.join(d, "none")), q.latest7d(["a"], null, path.join(d, "none"))], [[], {}]);
+  }));
 
-test("a since-bounded read leaves the old part of the log unread", () => withDir((d) => {
-  const log = path.join(d, "log"), real = fs.readSync;
-  fs.writeFileSync(log, lines(Array.from({ length: 40_000 }, (_, i) => ({ t: T - (40_000 - i) * 60, used7: 1, acct: "a" }))));
-  let bytes = 0;
-  fs.readSync = (...a) => { const n = real(...a); bytes += n; return n; };
-  try { assert.equal(q.loadSamples(T - H, "claude", log).length, 60); } finally { fs.readSync = real; }
-  assert.ok(bytes <= 2 * 65536, `${bytes} of ${fs.statSync(log).size} bytes`); // since - 1 h margin = 120 rows + 400 older ones of ~40 bytes: inside one or two 64 KiB blocks
-}));
+test("a since-bounded read leaves the old part of the log unread", () =>
+  withDir((d) => {
+    const log = path.join(d, "log"),
+      real = fs.readSync;
+    fs.writeFileSync(log, lines(Array.from({ length: 40_000 }, (_, i) => ({ t: T - (40_000 - i) * 60, used7: 1, acct: "a" }))));
+    let bytes = 0;
+    fs.readSync = (...a) => {
+      const n = real(...a);
+      bytes += n;
+      return n;
+    };
+    try {
+      assert.equal(q.loadSamples(T - H, "claude", log).length, 60);
+    } finally {
+      fs.readSync = real;
+    }
+    assert.ok(bytes <= 2 * 65536, `${bytes} of ${fs.statSync(log).size} bytes`); // since - 1 h margin = 120 rows + 400 older ones of ~40 bytes: inside one or two 64 KiB blocks
+  }));
 
 test("spans end at a reset and at a refill", () => {
   const r = (t, used7, reset = T + 9 * H) => ({ t, used7, reset, acct: "a" });
@@ -77,10 +118,13 @@ test("spans end at a reset and at a refill", () => {
   assert.equal(q.refilled(r(1, 50), r(2, 48), "7d"), true);
   assert.equal(q.refilled(r(1, 50), r(2, 0, T + 200 * H), "7d"), false); // a reset, no refill
   const rows = [r(1, 50), r(2, 60), r(3, 0), r(4, 2, T + 9 * H + 60), r(5, 3)]; // +60 s = endpoint jitter
-  assert.deepEqual(q.lastSpan(rows, "7d").map((x) => x.t), [3, 4, 5]);
+  assert.deepEqual(
+    q.lastSpan(rows, "7d").map((x) => x.t),
+    [3, 4, 5],
+  );
   assert.deepEqual(q.lastSpan([], "7d"), []);
   assert.equal(q.evenShare(T + 84 * H, T), 50); // half of 168 h left
-  assert.equal(q.evenShare(T + 84 * H, T, T + 16.8 * H), 100 * 84 / 100.8); // measured to an early reset
+  assert.equal(q.evenShare(T + 84 * H, T, T + 16.8 * H), (100 * 84) / 100.8); // measured to an early reset
   assert.equal(q.linearPct("5h", T, T), null);
 });
 
@@ -105,70 +149,137 @@ test("the sampler's ends: window reset, even rate", () => {
   assert.deepEqual(entries, { b: { plan: "pro", reset_at: T, reset_ref: T + H }, d: { policy: "burn", policy_until: T } });
   assert.equal(q.endAtWindowReset(entries, latest), false);
   const stop = () => ({ a: { policy: "stop", policy_end: "even", plan: "pro" } });
-  const at = (used) => { const e = stop(); return [q.endAtEvenRate(e, { a: { used, reset: T + 84 * H } }, T), e]; };
+  const at = (used) => {
+    const e = stop();
+    return [q.endAtEvenRate(e, { a: { used, reset: T + 84 * H } }, T), e];
+  };
   assert.deepEqual(at(51), [false, stop()]); // even share = 50 %
   assert.deepEqual(at(50), [true, { a: { plan: "pro" } }]);
 });
 
 test("intervals: stretches and clock hours, spend by minute, what gave none", () => {
-  const h0 = 500_000 * H, r = (min, used5, reset5 = h0 + 9 * H) => ({ t: h0 + min * 60, used5, used7: 0, reset5, acct: "a" });
-  const spend = q.spendBuckets([[1, 2], [59, 3], [60, 5]].map(([min, usd]) => ({ t: h0 + min * 60 + 30, fam: "opus", usd, acct: "a" })));
+  const h0 = 500_000 * H,
+    r = (min, used5, reset5 = h0 + 9 * H) => ({ t: h0 + min * 60, used5, used7: 0, reset5, acct: "a" });
+  const spend = q.spendBuckets(
+    [
+      [1, 2],
+      [59, 3],
+      [60, 5],
+    ].map(([min, usd]) => ({ t: h0 + min * 60 + 30, fam: "opus", usd, acct: "a" })),
+  );
   const rows = [r(0, 10), r(30, 12), r(60, 15), r(70, 16), r(80, 0, h0 + 20 * H), r(90, 1, h0 + 20 * H)];
   const s = q.intervalsByAcct(rows, spend, { window: 1800 });
-  assert.deepEqual(s.by.get("a"), [[h0, h0 + 1800, { opus: 2 }, 2], [h0 + 1800, h0 + H, { opus: 3 }, 3]]);
-  assert.deepEqual(s.skipped.map((x) => [(x.t0 - h0) / 60, (x.t1 - h0) / 60, x.why]), [[60, 70, "cut by quota reset (< window)"], [80, 90, "open: last sample < window after start"]]);
+  assert.deepEqual(s.by.get("a"), [
+    [h0, h0 + 1800, { opus: 2 }, 2],
+    [h0 + 1800, h0 + H, { opus: 3 }, 3],
+  ]);
+  assert.deepEqual(
+    s.skipped.map((x) => [(x.t0 - h0) / 60, (x.t1 - h0) / 60, x.why]),
+    [
+      [60, 70, "cut by quota reset (< window)"],
+      [80, 90, "open: last sample < window after start"],
+    ],
+  );
   const c = q.intervalsByAcct(rows, spend, { clock: true });
   assert.deepEqual(c.by.get("a"), [[h0, h0 + H, { opus: 5 }, 5]]);
-  assert.deepEqual(c.skipped.map((x) => x.why), ["partial clock hour: cut by quota reset", "partial clock hour: window starts mid-hour (reset)"]);
+  assert.deepEqual(
+    c.skipped.map((x) => x.why),
+    ["partial clock hour: cut by quota reset", "partial clock hour: window starts mid-hour (reset)"],
+  );
   const recs = [{ t: h0 + 60, fam: "x", usd: null }];
   assert.deepEqual(q.splitPriced(s.by.get("a"), recs), { kept: [s.by.get("a")[1]], left: [s.by.get("a")[0]] });
 });
 
-test("codex: guardian and probe sessions keep their $ and are no workers; the newest reading and context", () => withDir(async (d) => {
-  const home = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-  Object.assign(process.env, { HOME: d, USERPROFILE: d });
-  try {
-    const sender = '[T3 Code: the agent in T3 thread "pm-1" sent this message, not the user.]\n\n';
-    const write = (name, meta, prompt, extra = []) => {
-      const f = path.join(d, "sessions", "2027", name), at = (s) => new Date((T + s) * 1000).toISOString();
-      fs.mkdirSync(path.dirname(f), { recursive: true });
-      fs.writeFileSync(f, lines([{ timestamp: at(0), type: "session_meta", payload: meta }, { timestamp: at(1), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>" }, { type: "input_text", text: prompt }] } },
-        { timestamp: at(2), type: "turn_context", payload: { turn_id: "t", model: "gpt-6-luna" } }, { timestamp: at(3), type: "token_usage_record", payload: { turn_id: "t", response_id: name, usage: { input_tokens: 100_000, cached_input_tokens: 0, output_tokens: 0 } } }, ...extra]));
-      return f;
-    };
-    const limits = (id, used) => ({ timestamp: new Date((T + used) * 1000).toISOString(), type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: used }, model_context_window: 400 }, rate_limits: { limit_id: id, primary: { window_minutes: 10080, used_percent: used, resets_at: 5 }, secondary: { window_minutes: 43200 } } } });
-    const files = [
-      write("rollout-g.jsonl", { id: "g", source: { subagent: {} }, thread_source: "guardian_review", cwd: "C:\\w\\p" }, "Act as the reviewer sub-agent.\nTask: quoted"),
-      write("rollout-p.jsonl", { id: "p", cwd: "C:\\t\\agent-pm-kit-tmp-1\\repo" }, `${sender}Task: probe`),
-      write("rollout-s.jsonl", { id: "s", source: { subagent: {} }, parent_thread_id: "w", cwd: "/w/p" }, "Task: sub\nKind: review\n"),
-      write("rollout-w.jsonl", { id: "w", cwd: "/w/p/" }, `${sender}Task: real\nPhase: plan\n`, [limits("codex", 11), limits("codex", 12), limits("premium", 99)]),
-    ];
-    const { recs, sessions } = await q.codexUsage(0, { root: d, auth: null });
-    assert.deepEqual(recs.map((r) => r.usd), [0.01, 0.01, 0.01, 0.01]);
-    assert.deepEqual(files.map((f) => { const s = sessions.get(f); return [s.scope, s.child, s.delegated, s.task, s.phase, s.task_kind, s.project]; }), [
-      ["guardian", false, false, null, null, null, "p"], ["probe", false, false, null, null, null, "repo"], ["subagent", true, false, "sub", null, "review", "p"], ["delegated", false, true, "real", "plan", null, "p"]]);
-    assert.deepEqual(await latestReading(d), { t: T + 12, windows: { "7d": [12, 5] } });
-    assert.deepEqual(contextOf(files[3]), { t: T + 99, tokens: 99, window: 400, model: "gpt-6-luna" });
-    assert.equal(contextOf(files[0]), null);
-  } finally {
-    for (const [k, v] of Object.entries(home)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
-}));
-
-test("antigravity usage on a Node without node:sqlite: no rows and one reason, no throw; nothing to read is no reason", () => withDir((d) => {
-  const db = path.join(d, "statev2.sqlite"), real = process.getBuiltinModule;
-  try {
-    for (const without of [undefined, () => undefined]) { // before 22.3; 22.3 to 22.12
-      process.getBuiltinModule = without;
-      fs.rmSync(db, { force: true });
-      assert.equal(q.t3Usage(0, { db }).unread, null);
-      fs.writeFileSync(db, "");
-      const { recs, sessions, left, unread } = q.t3Usage(0, { db });
-      assert.deepEqual([recs, sessions.size, left], [[], 0, {}]);
-      assert.equal(unread, `T3 usage not read: needs Node 22.13 or newer (node:sqlite), this is ${process.versions.node}`);
+test("codex: guardian and probe sessions keep their $ and are no workers; the newest reading and context", () =>
+  withDir(async (d) => {
+    const home = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    Object.assign(process.env, { HOME: d, USERPROFILE: d });
+    try {
+      const sender = '[T3 Code: the agent in T3 thread "pm-1" sent this message, not the user.]\n\n';
+      const write = (name, meta, prompt, extra = []) => {
+        const f = path.join(d, "sessions", "2027", name),
+          at = (s) => new Date((T + s) * 1000).toISOString();
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(
+          f,
+          lines([
+            { timestamp: at(0), type: "session_meta", payload: meta },
+            {
+              timestamp: at(1),
+              type: "response_item",
+              payload: {
+                type: "message",
+                role: "user",
+                content: [
+                  { type: "input_text", text: "<environment_context>" },
+                  { type: "input_text", text: prompt },
+                ],
+              },
+            },
+            { timestamp: at(2), type: "turn_context", payload: { turn_id: "t", model: "gpt-6-luna" } },
+            { timestamp: at(3), type: "token_usage_record", payload: { turn_id: "t", response_id: name, usage: { input_tokens: 100_000, cached_input_tokens: 0, output_tokens: 0 } } },
+            ...extra,
+          ]),
+        );
+        return f;
+      };
+      const limits = (id, used) => ({
+        timestamp: new Date((T + used) * 1000).toISOString(),
+        type: "event_msg",
+        payload: { type: "token_count", info: { last_token_usage: { input_tokens: used }, model_context_window: 400 }, rate_limits: { limit_id: id, primary: { window_minutes: 10080, used_percent: used, resets_at: 5 }, secondary: { window_minutes: 43200 } } },
+      });
+      const files = [
+        write("rollout-g.jsonl", { id: "g", source: { subagent: {} }, thread_source: "guardian_review", cwd: "C:\\w\\p" }, "Act as the reviewer sub-agent.\nTask: quoted"),
+        write("rollout-p.jsonl", { id: "p", cwd: "C:\\t\\agent-pm-kit-tmp-1\\repo" }, `${sender}Task: probe`),
+        write("rollout-s.jsonl", { id: "s", source: { subagent: {} }, parent_thread_id: "w", cwd: "/w/p" }, "Task: sub\nKind: review\n"),
+        write("rollout-w.jsonl", { id: "w", cwd: "/w/p/" }, `${sender}Task: real\nPhase: plan\n`, [limits("codex", 11), limits("codex", 12), limits("premium", 99)]),
+      ];
+      const { recs, sessions } = await q.codexUsage(0, { root: d, auth: null });
+      assert.deepEqual(
+        recs.map((r) => r.usd),
+        [0.01, 0.01, 0.01, 0.01],
+      );
+      assert.deepEqual(
+        files.map((f) => {
+          const s = sessions.get(f);
+          return [s.scope, s.child, s.delegated, s.task, s.phase, s.task_kind, s.project];
+        }),
+        [
+          ["guardian", false, false, null, null, null, "p"],
+          ["probe", false, false, null, null, null, "repo"],
+          ["subagent", true, false, "sub", null, "review", "p"],
+          ["delegated", false, true, "real", "plan", null, "p"],
+        ],
+      );
+      assert.deepEqual(await latestReading(d), { t: T + 12, windows: { "7d": [12, 5] } });
+      assert.deepEqual(contextOf(files[3]), { t: T + 99, tokens: 99, window: 400, model: "gpt-6-luna" });
+      assert.equal(contextOf(files[0]), null);
+    } finally {
+      for (const [k, v] of Object.entries(home))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
     }
-  } finally { process.getBuiltinModule = real; }
-}));
+  }));
+
+test("antigravity usage on a Node without node:sqlite: no rows and one reason, no throw; nothing to read is no reason", () =>
+  withDir((d) => {
+    const db = path.join(d, "statev2.sqlite"),
+      real = process.getBuiltinModule;
+    try {
+      for (const without of [undefined, () => undefined]) {
+        // before 22.3; 22.3 to 22.12
+        process.getBuiltinModule = without;
+        fs.rmSync(db, { force: true });
+        assert.equal(q.t3Usage(0, { db }).unread, null);
+        fs.writeFileSync(db, "");
+        const { recs, sessions, left, unread } = q.t3Usage(0, { db });
+        assert.deepEqual([recs, sessions.size, left], [[], 0, {}]);
+        assert.equal(unread, `T3 usage not read: needs Node 22.13 or newer (node:sqlite), this is ${process.versions.node}`);
+      }
+    } finally {
+      process.getBuiltinModule = real;
+    }
+  }));
 
 test("times: ISO with zone, a bare date is local", () => {
   assert.equal(epoch("2027-01-15T08:00:00.123456789Z"), 1_800_000_000.123456);
@@ -180,67 +291,139 @@ test("times: ISO with zone, a bare date is local", () => {
   assert.throws(() => q.parseSince("soon"), /not a time/);
 });
 
-test("appendRows: four processes, each row once, each line whole; a torn last line keeps to itself", () => withDir(async (d) => {
-  const PROCS = 4, ROWS = 100, log = path.join(d, "log"), gate = path.join(d, "go");
-  fs.writeFileSync(log, "{torn");
-  q.appendRows(log, [{ w: -1 }]);
-  assert.equal(fs.readFileSync(log, "utf8"), '{torn\n{"w":-1}\n');
-  const code = `import fs from "node:fs"; import { appendRows } from ${JSON.stringify(pathToFileURL(lib("quota/lib.ts")).href)}; const [log, gate, w] = process.argv.slice(1);
+test("appendRows: four processes, each row once, each line whole; a torn last line keeps to itself", () =>
+  withDir(async (d) => {
+    const PROCS = 4,
+      ROWS = 100,
+      log = path.join(d, "log"),
+      gate = path.join(d, "go");
+    fs.writeFileSync(log, "{torn");
+    q.appendRows(log, [{ w: -1 }]);
+    assert.equal(fs.readFileSync(log, "utf8"), '{torn\n{"w":-1}\n');
+    const code = `import fs from "node:fs"; import { appendRows } from ${JSON.stringify(pathToFileURL(lib("quota/lib.ts")).href)}; const [log, gate, w] = process.argv.slice(1);
     process.stdout.write("ready"); while (!fs.existsSync(gate)) ; for (let i = 0; i < ${ROWS}; i++) appendRows(log, [{ w: Number(w), i, pad: "x".repeat(150) }]);`;
-  const kids = Array.from({ length: PROCS }, (_, w) => {
-    const p = spawn(process.execPath, ["--input-type=module", "-e", code, log, gate, String(w)], { stdio: ["ignore", "pipe", "inherit"] });
-    return { ready: new Promise((r) => p.stdout.once("data", r)), done: new Promise((r) => p.on("close", r)) };
-  });
-  await Promise.all(kids.map((k) => k.ready));
-  fs.writeFileSync(gate, "");
-  assert.deepEqual(await Promise.all(kids.map((k) => k.done)), Array(PROCS).fill(0));
-  const rows = fs.readFileSync(log, "utf8").split("\n").slice(2).filter(Boolean).map((l) => JSON.parse(l)); // after the torn line and its successor
-  assert.deepEqual(rows.map((r) => `${r.w}.${r.i}`).sort(), Array.from({ length: PROCS * ROWS }, (_, n) => `${Math.floor(n / ROWS)}.${n % ROWS}`).sort());
-}));
+    const kids = Array.from({ length: PROCS }, (_, w) => {
+      const p = spawn(process.execPath, ["--input-type=module", "-e", code, log, gate, String(w)], { stdio: ["ignore", "pipe", "inherit"] });
+      return { ready: new Promise((r) => p.stdout.once("data", r)), done: new Promise((r) => p.on("close", r)) };
+    });
+    await Promise.all(kids.map((k) => k.ready));
+    fs.writeFileSync(gate, "");
+    assert.deepEqual(await Promise.all(kids.map((k) => k.done)), Array(PROCS).fill(0));
+    const rows = fs
+      .readFileSync(log, "utf8")
+      .split("\n")
+      .slice(2)
+      .filter(Boolean)
+      .map((l) => JSON.parse(l)); // after the torn line and its successor
+    assert.deepEqual(rows.map((r) => `${r.w}.${r.i}`).sort(), Array.from({ length: PROCS * ROWS }, (_, n) => `${Math.floor(n / ROWS)}.${n % ROWS}`).sort());
+  }));
 
 test("codex-auto-review is free under a ChatGPT sign-in from 2026-10-06 on; free and unpriced responses decide which intervals a fit keeps", () => {
-  const noon = (d) => new Date(2026, 9, d, 12).getTime() / 1000, free = "codex-auto-review";
-  assert.deepEqual([[free, T, "chatgpt"], [free, noon(6), "chatgpt"], [free, noon(5), "chatgpt"], [free, T, "apikey"], ["gpt-6.1-sol", T, "chatgpt"]].map((a) => isFree(...a)), [true, true, false, false, false]);
-  const ivs = [[T, T + 1800, {}, 1]], split = (usd, rule) => { const { kept, left } = q.splitPriced(ivs, [{ t: T + 100, fam: free, usd }], rule); return [kept.length, left.length]; };
-  assert.deepEqual([split(0, "exclude"), split(0, "keep"), split(null, "exclude"), split(null, "keep")], [[0, 1], [1, 0], [0, 1], [0, 1]]);
+  const noon = (d) => new Date(2026, 9, d, 12).getTime() / 1000,
+    free = "codex-auto-review";
+  assert.deepEqual(
+    [
+      [free, T, "chatgpt"],
+      [free, noon(6), "chatgpt"],
+      [free, noon(5), "chatgpt"],
+      [free, T, "apikey"],
+      ["gpt-6.1-sol", T, "chatgpt"],
+    ].map((a) => isFree(...a)),
+    [true, true, false, false, false],
+  );
+  const ivs = [[T, T + 1800, {}, 1]],
+    split = (usd, rule) => {
+      const { kept, left } = q.splitPriced(ivs, [{ t: T + 100, fam: free, usd }], rule);
+      return [kept.length, left.length];
+    };
+  assert.deepEqual(
+    [split(0, "exclude"), split(0, "keep"), split(null, "exclude"), split(null, "keep")],
+    [
+      [0, 1],
+      [1, 0],
+      [0, 1],
+      [0, 1],
+    ],
+  );
 });
 
 test("taskRows: cost, plan share, kind and model mix per task; what has no task, by worker and machine", () => {
-  const sessions = new Map(), recs = [];
-  const add = (task, items, o = {}) => items.forEach(([t, fam, usd, phase = null, task_kind = null]) => { const path = `${task}-${recs.length}`; sessions.set(path, { id: path, parent: null, machine: q.LOCAL, scope: "delegated", task, phase, task_kind, ...o }); recs.push({ t, fam, usd, path }); });
-  add("planned", [[1, "opus", 14, "plan", "bounded"], [9, "haiku", 1, null, "bounded"], [5, "haiku", 5]]);
-  add("climbed", [[1, "haiku", 2, null, "research"], [2, "opus", 4, null, "design"]]);
-  add("mixed", [[1, "opus", 2], [2, "haiku", 1]]);
+  const sessions = new Map(),
+    recs = [];
+  const add = (task, items, o = {}) =>
+    items.forEach(([t, fam, usd, phase = null, task_kind = null]) => {
+      const path = `${task}-${recs.length}`;
+      sessions.set(path, { id: path, parent: null, machine: q.LOCAL, scope: "delegated", task, phase, task_kind, ...o });
+      recs.push({ t, fam, usd, path });
+    });
+  add("planned", [
+    [1, "opus", 14, "plan", "bounded"],
+    [9, "haiku", 1, null, "bounded"],
+    [5, "haiku", 5],
+  ]);
+  add("climbed", [
+    [1, "haiku", 2, null, "research"],
+    [2, "opus", 4, null, "design"],
+  ]);
+  add("mixed", [
+    [1, "opus", 2],
+    [2, "haiku", 1],
+  ]);
   add("one", [[1, "fable", 1]]);
   add(null, [[1, "opus", 3]], { scope: "main" });
   add(null, [[1, "opus", 4]]);
   add(null, [[1, "opus", 5]], { scope: "main", machine: "box" });
   const { tasks, untagged } = taskRows(recs, sessions);
-  assert.deepEqual(tasks.map((t) => [t.task, t.total, t.usd, t.plan, t.kind, t.mix, t.sessions.length, t.first, t.last]), [
-    ["planned", 20, { opus: 14, haiku: 6 }, 0.7, "bounded", "plan+haiku", 3, 1, 9], ["climbed", 6, { haiku: 2, opus: 4 }, 0, "mixed", "haiku->opus escalation", 2, 1, 2],
-    ["mixed", 3, { opus: 2, haiku: 1 }, 0, null, "mixed", 2, 1, 2], ["one", 1, { fable: 1 }, 0, null, "fable-only", 1, 1, 1]]);
+  assert.deepEqual(
+    tasks.map((t) => [t.task, t.total, t.usd, t.plan, t.kind, t.mix, t.sessions.length, t.first, t.last]),
+    [
+      ["planned", 20, { opus: 14, haiku: 6 }, 0.7, "bounded", "plan+haiku", 3, 1, 9],
+      ["climbed", 6, { haiku: 2, opus: 4 }, 0, "mixed", "haiku->opus escalation", 2, 1, 2],
+      ["mixed", 3, { opus: 2, haiku: 1 }, 0, null, "mixed", 2, 1, 2],
+      ["one", 1, { fable: 1 }, 0, null, "fable-only", 1, 1, 1],
+    ],
+  );
   assert.deepEqual(untagged, { sessions: 3, usd: 12, worker: 1, workerUsd: 4, remoteUsd: 5 });
 });
 
 test("estimate: an unusable own weight falls back to the pooled one, a missing week weight is derived over k, a model without any leaves the sum unknown", () => {
   const near = (got, want) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-9, `${got} vs ${want}`));
-  const five = { opus: [0.5, 0.48, 0.52], fable: [0.2, 0.19, 0.21] }, week = { opus: [0.05, 0.048, 0.052], fable: [0.04, -0.01, 0.09] }; // fable's week band reaches 0
-  const quota = (pool, own = new Map()) => ({ pool, own, samples: {}, free: [0, 0, 0] }), ratio = [1 / 0.136, 1 / 0.14, 1 / 0.13]; // k = 0.136, band 0.130..0.140
+  const five = { opus: [0.5, 0.48, 0.52], fable: [0.2, 0.19, 0.21] },
+    week = { opus: [0.05, 0.048, 0.052], fable: [0.04, -0.01, 0.09] }; // fable's week band reaches 0
+  const quota = (pool, own = new Map()) => ({ pool, own, samples: {}, free: [0, 0, 0] }),
+    ratio = [1 / 0.136, 1 / 0.14, 1 / 0.13]; // k = 0.136, band 0.130..0.140
   const ctx = { "5h": quota(five, new Map([["A", { opus: [0.6, -0.3, 0.9] }]])), "7d": quota(week), ref: "opus", ratio, fitRatio: null, kinds: {}, min: 20 };
-  const terms = [{ acct: "A", fam: "opus", amount: 2 }, { acct: "A", fam: "fable", amount: 5 }], of = (k, more = []) => estimate(ctx, k, [...terms, ...more]);
+  const terms = [
+      { acct: "A", fam: "opus", amount: 2 },
+      { acct: "A", fam: "fable", amount: 5 },
+    ],
+    of = (k, more = []) => estimate(ctx, k, [...terms, ...more]);
   near([of("5h").value, of("7d").value], [2 * 0.5 + 5 * 0.2, 2 * 0.05 + 5 * 0.2 * 0.136]);
-  assert.deepEqual([of("5h").bases, of("7d").bases], [["fallback", "pooled"], ["derived", "pooled"]]);
+  assert.deepEqual(
+    [of("5h").bases, of("7d").bases],
+    [
+      ["fallback", "pooled"],
+      ["derived", "pooled"],
+    ],
+  );
   near(resolve({ ...ctx, "7d": quota({}) }, "7d", "A", "opus").row, [0.5 * 0.136, 0.48 * 0.13, 0.52 * 0.14]);
-  assert.deepEqual(["5h", "7d"].map((k) => of(k, [{ acct: "A", fam: "sonnet", amount: 1 }]).value), [null, null]);
+  assert.deepEqual(
+    ["5h", "7d"].map((k) => of(k, [{ acct: "A", fam: "sonnet", amount: 1 }]).value),
+    [null, null],
+  );
   near(fitRatio(five.opus, week.opus), [10, 0.48 / 0.052, 0.52 / 0.048]);
 });
 
 test("unpriced responses count as a fitted column only when it is separable and the priced weights agree with the intervals without them", () => {
-  const run = (n, clean, mixed, mtok) => { // one row per 1800 s: sol at `clean` or `mixed` %/$, the unpriced model at 0.8 %/MTok
-    const rows = [], recs = [];
+  const run = (n, clean, mixed, mtok) => {
+    // one row per 1800 s: sol at `clean` or `mixed` %/$, the unpriced model at 0.8 %/MTok
+    const rows = [],
+      recs = [];
     let used5 = 0;
     for (let k = 0; k <= n; k++) {
-      const m = mtok(k), usd = 4 + (k % 5) * 0.5, t = T + 1800 * k;
+      const m = mtok(k),
+        usd = 4 + (k % 5) * 0.5,
+        t = T + 1800 * k;
       rows.push({ t, acct: "c", used5, reset5: T + 1e7, used7: 0, reset: T + 1e7 });
       recs.push({ t: t + 900, fam: "sol", path: "f", tokens: [0, 0, 0, 0, 0], usd, acct: "c" });
       if (m) recs.push({ t: t + 900, fam: "rev", path: "f", tokens: [m * 1e6, 0, 0, 0, 0], usd: null, acct: "c" });
@@ -248,7 +431,8 @@ test("unpriced responses count as a fitted column only when it is separable and 
     }
     return unpricedCheck(rows, recs, "5h", 1800, 20);
   };
-  const odd = (k) => (k % 2 ? ((k >> 1) % 3) + 1 : 0), good = run(80, 0.5, 0.5, odd);
+  const odd = (k) => (k % 2 ? ((k >> 1) % 3) + 1 : 0),
+    good = run(80, 0.5, 0.5, odd);
   assert.deepEqual([good.why, good.n, good.clean.sol.n], [[], 80, 40]);
   assert.ok(Math.abs(good.fit.sol[0] - 0.5) < 1e-6 && Math.abs(good.fit[UNPRICED_COL][0] - 0.8) < 1e-6, JSON.stringify(good.fit));
   assert.ok(run(80, 1, 0.3, odd).why.some(([key, model]) => key === "differs" && model === "sol"));

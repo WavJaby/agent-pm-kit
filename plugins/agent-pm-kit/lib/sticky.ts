@@ -81,7 +81,7 @@ export function citationParts(text: string): { text: string; quotes: Quote[] } {
         const comment = typeof c?.citation?.comment === "string" ? c.citation.comment : "";
         if (quote || comment) quotes.push({ text: quote, comment });
       }
-    } catch { }
+    } catch {}
     return "";
   });
   return { text: rest, quotes };

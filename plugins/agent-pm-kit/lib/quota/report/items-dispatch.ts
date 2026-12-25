@@ -20,22 +20,36 @@ const isStage = (key: PartKey): key is Stage => (STAGES as readonly string[]).in
 /** What a median may use: the worker's own part is partial while it runs. */
 const settled = (ds: readonly Dispatched[], key: PartKey): Part[] => ds.flatMap((d) => (d.running && (key === "total" || isStage(key)) ? [] : (partOf(d, key) ?? [])));
 const shown = (key: PartKey, tok: number): string => (key === "brief" ? tok.toFixed(0) : ktok(tok));
-const median = (key: PartKey, ds: readonly Dispatched[]): string => { const m = medianOf(settled(ds, key).map((x) => x.tok)); return "median" in m ? shown(key, m.median) : NONE; };
+const median = (key: PartKey, ds: readonly Dispatched[]): string => {
+  const m = medianOf(settled(ds, key).map((x) => x.tok));
+  return "median" in m ? shown(key, m.median) : NONE;
+};
 
 export function dispatchItem(tab: Tab, { texts: { t, list }, dispatch, ledger }: Env): Item {
-  const pools = tab.views.map((v) => v.pool).filter((p) => CAPS[p.platform].dispatch), files = new Set(pools.flatMap((p) => p.recs.map((r) => r.path))), ds = dispatch.filter((d) => files.has(d.pm));
+  const pools = tab.views.map((v) => v.pool).filter((p) => CAPS[p.platform].dispatch),
+    files = new Set(pools.flatMap((p) => p.recs.map((r) => r.path))),
+    ds = dispatch.filter((d) => files.has(d.pm));
   if (!pools.length) return cannot("why_nodispatch");
   if (!ds.length) return few("u_dispatch");
   const inStages = sum(STAGES.flatMap((s) => settled(ds, s).map((x) => x.tok)));
   const summary = PARTS.map((key): Cell[] => {
-    const parts = settled(ds, key), m = medianOf(parts.map((x) => x.tok)), usd = medianOf(parts.flatMap((x) => x.usd ?? []));
+    const parts = settled(ds, key),
+      m = medianOf(parts.map((x) => x.tok)),
+      usd = medianOf(parts.flatMap((x) => x.usd ?? []));
     return [t(`dph_${key}`), m.n, ...("median" in m ? [m.median, m.min, m.max].map((v) => shown(key, v)) : [NONE, NONE, NONE]), "median" in usd ? usd.median.toFixed(2) : NONE, isStage(key) && inStages ? share(sum(parts.map((x) => x.tok)) / inStages) : NONE];
   });
   const days = [...group(ds, (d) => (d.t === null ? "?" : when(d.t, "d")))].map(([day, mine]): Cell[] => [day, mine.length, ...PARTS.map((key) => median(key, mine))]);
   const rows = [...ds].reverse().map((d): Cell[] => {
-    const [lookup, ...own] = PARTS.map((key) => { const x = partOf(d, key); return x === null ? NONE : shown(key, x.tok) + (key === "total" && d.running ? ` (${t("d_running")})` : ""); });
+    const [lookup, ...own] = PARTS.map((key) => {
+      const x = partOf(d, key);
+      return x === null ? NONE : shown(key, x.tok) + (key === "total" && d.running ? ` (${t("d_running")})` : "");
+    });
     return [d.t === null ? NONE : when(d.t), d.task ?? "?", d.role ?? "?", d.model ?? "?", lookup!, d.shared ?? NONE, ...own, d.calls ?? NONE, d.wall_s === null ? NONE : `${d.wall_s.toFixed(0)} s`];
   });
-  return ok(pooled("dispatch", muted(escapeHtml(t("d_cap", { ledger: ledger ?? "", cpt: CHARS_PER_TOKEN }))) + table(list.th_dsum, summary, { cls: "dsum" })
-    + table(list.th_dday, days, { cls: "dday", summary: t("dday_open", { n: days.length }) }) + table(list.th_drow, rows, { cls: "drow", summary: t("drow_open", { n: rows.length }) })));
+  return ok(
+    pooled(
+      "dispatch",
+      muted(escapeHtml(t("d_cap", { ledger: ledger ?? "", cpt: CHARS_PER_TOKEN }))) + table(list.th_dsum, summary, { cls: "dsum" }) + table(list.th_dday, days, { cls: "dday", summary: t("dday_open", { n: days.length }) }) + table(list.th_drow, rows, { cls: "drow", summary: t("drow_open", { n: rows.length }) }),
+    ),
+  );
 }

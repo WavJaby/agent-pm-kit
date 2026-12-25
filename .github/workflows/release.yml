@@ -5,11 +5,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release  # one run at a time over all tags: each reads the published versions, then moves `release` and the latest mark
+  group: release # one run at a time over all tags: each reads the published versions, then moves `release` and the latest mark
   cancel-in-progress: false
-  queue: max  # default keeps one waiting run and cancels the others: a third tag would drop the second's release
+  queue: max # default keeps one waiting run and cancels the others: a third tag would drop the second's release
 jobs:
-  ci:  # the tagged commit's own CI, in this run: `release` needs it, so a red or cancelled CI publishes nothing (ci.yml skips tag pushes, so it runs once)
+  ci: # the tagged commit's own CI, in this run: `release` needs it, so a red or cancelled CI publishes nothing (ci.yml skips tag pushes, so it runs once)
     uses: ./.github/workflows/ci.yml
   release:
     needs: ci
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"
-      - name: CHANGELOG section as the release body  # plugins/agent-pm-kit/CHANGELOG.md; fails, creating nothing, when the section is missing or plugin.json names another version
+      - name: CHANGELOG section as the release body # plugins/agent-pm-kit/CHANGELOG.md; fails, creating nothing, when the section is missing or plugin.json names another version
         run: node tools/version_check.ts --notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
       - run: npm ci --ignore-scripts
       - name: Build and test the distribution
@@ -39,7 +39,7 @@ jobs:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: node tools/release_branch.ts publish "$GITHUB_REF_NAME" "$TESTED_TREE"
-      - name: Create or update the GitHub Release  # the one release path: an existing Release (re-run, re-pushed tag) gets title + notes rewritten, never a `tag_name already exists` failure
+      - name: Create or update the GitHub Release # the one release path: an existing Release (re-run, re-pushed tag) gets title + notes rewritten, never a `tag_name already exists` failure
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

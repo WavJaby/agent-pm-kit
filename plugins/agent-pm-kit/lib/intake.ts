@@ -50,14 +50,21 @@ export function ensureTmpExclude(cwd: string | null | undefined): boolean {
   if (!cwd) return false;
   try {
     const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd, encoding: "utf8", windowsHide: true, timeout: GIT_TIMEOUT_MS,
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: GIT_TIMEOUT_MS,
     });
     if (r.status !== 0) return false;
     const common = r.stdout.trim();
     if (!common) return false;
     const excludeFile = path.join(common, "info", "exclude");
     let existing = "";
-    try { existing = fs.readFileSync(excludeFile, "utf8"); } catch (e) { if (errorCode(e) !== "ENOENT") throw e; }
+    try {
+      existing = fs.readFileSync(excludeFile, "utf8");
+    } catch (e) {
+      if (errorCode(e) !== "ENOENT") throw e;
+    }
     if (existing.split(/\r?\n/).some((line) => line.trim() === "/.tmp/")) return false;
     fs.mkdirSync(path.dirname(excludeFile), { recursive: true });
     const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";

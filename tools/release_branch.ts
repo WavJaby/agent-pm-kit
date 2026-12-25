@@ -89,7 +89,7 @@ export function publish(repo: string, tag: string, testedTree: string): string {
   const { release, dists } = published(repo);
   const existing = dists.find((d) => compareVersions(d.version, current) === 0)?.oid;
   const newest = dists.every((d) => compareVersions(current, d.version) >= 0);
-  const parent = newest ? release : dists.findLast((d) => compareVersions(d.version, current) < 0)?.oid ?? null;
+  const parent = newest ? release : (dists.findLast((d) => compareVersions(d.version, current) < 0)?.oid ?? null);
   const needed = new Set([parent, existing].filter((oid) => oid != null));
   if (needed.size) git(repo, ["fetch", "--no-tags", "origin", ...needed]);
   if (existing) {
@@ -108,7 +108,9 @@ export function driftTag(repo: string): string | null {
   const branch = runGit(repo, ["show-ref", "--verify", "--quiet", TRACKING_REF]);
   if (branch.status === 1) return null;
   if (branch.status !== 0) throw failure(branch, "show-ref");
-  const tag = git(repo, ["tag", "--list", "--sort=-version:refname"]).split("\n").find((t) => SOURCE_TAG.test(t));
+  const tag = git(repo, ["tag", "--list", "--sort=-version:refname"])
+    .split("\n")
+    .find((t) => SOURCE_TAG.test(t));
   if (!tag) throw new ReleaseError("release branch exists but no vX.Y.Z source tag was fetched");
   return tag;
 }

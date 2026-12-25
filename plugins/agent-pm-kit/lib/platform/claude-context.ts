@@ -16,9 +16,17 @@ const sessionOf = (file: string): string => path.parse(file).name;
 const prompt = (u: any): number => (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
 
 /** <cfg>/projects of every local config dir, CLAUDE_CONFIG_DIR first. */
-const localRoots = (): string[] => usageRoots(process.env.CLAUDE_CONFIG_DIR ? path.resolve(process.env.CLAUDE_CONFIG_DIR) : undefined).filter((r) => r.machine === LOCAL).map((r) => r.dir);
+const localRoots = (): string[] =>
+  usageRoots(process.env.CLAUDE_CONFIG_DIR ? path.resolve(process.env.CLAUDE_CONFIG_DIR) : undefined)
+    .filter((r) => r.machine === LOCAL)
+    .map((r) => r.dir);
 const allProjects = (): string[] => localRoots().flatMap((r) => names(r).map((p) => path.join(r, p)));
-const filesOf = (dirs: readonly string[]): string[] => dirs.flatMap((d) => names(d).filter((n) => n.endsWith(".jsonl")).map((n) => path.join(d, n)));
+const filesOf = (dirs: readonly string[]): string[] =>
+  dirs.flatMap((d) =>
+    names(d)
+      .filter((n) => n.endsWith(".jsonl"))
+      .map((n) => path.join(d, n)),
+  );
 const fileIn = (dirs: readonly string[], session: string): string | null => dirs.map((d) => path.join(d, `${session}.jsonl`)).find((f) => fs.existsSync(f)) ?? null;
 
 /** The project dir of cwd in every config dir that has one, else of its nearest ancestor with one: a shell that moved into a subdirectory still names the project its session started in. */
@@ -38,7 +46,8 @@ function measure(file: string, agent = false): ContextReading | null {
     if (!line.includes('"usage"')) continue;
     const o = parseJson(line);
     if (o?.type !== "assistant" || Boolean(o.isSidechain) !== agent || !o.message?.usage) continue;
-    const tokens = prompt(o.message.usage), model = o.message.model ?? null;
+    const tokens = prompt(o.message.usage),
+      model = o.message.model ?? null;
     return { session: sessionOf(file), model, at: o.timestamp ?? null, tokens, window: WINDOW, readCostUsd: Number(((tokens * PRICE[family(model) ?? "opus"]![2]) / 1e6).toFixed(3)) };
   }
   return null;
@@ -46,7 +55,9 @@ function measure(file: string, agent = false): ContextReading | null {
 
 /** A compaction newer than any usage counts as its postTokens: /compact appends to the same file. */
 function main(file: string): MainThread {
-  let tokens: number | null = null, model: string | null = null, ended: boolean | null = null;
+  let tokens: number | null = null,
+    model: string | null = null,
+    ended: boolean | null = null;
   for (const line of tail(file)) {
     if (tokens !== null && model !== null && ended !== null) break;
     const boundary = tokens === null && line.includes('"compact_boundary"');
@@ -56,21 +67,30 @@ function main(file: string): MainThread {
     if (boundary && isCompaction(o)) tokens = o.compactMetadata?.postTokens ?? 0;
     else if (o.type === "assistant") {
       ended ??= o.message?.stop_reason === "end_turn";
-      if (isObj(o.message?.usage)) { tokens ??= prompt(o.message.usage); model ??= o.message.model ?? null; }
+      if (isObj(o.message?.usage)) {
+        tokens ??= prompt(o.message.usage);
+        model ??= o.message.model ?? null;
+      }
     } else if (o.type === "user") ended ??= false;
   }
   return { tokens, model, ended: ended ?? false };
 }
 
-const compactions = (file: string): Compaction[] => fs.readFileSync(file, "utf8").split("\n").flatMap((l): Compaction[] => {
-  const o = l.includes('"compact_boundary"') ? parseJson(l) : null, m = o?.compactMetadata ?? {};
-  return o?.subtype === "compact_boundary" ? [[o.timestamp ?? "?", m.trigger ?? null, m.preTokens ?? null, m.postTokens ?? null]] : [];
-});
+const compactions = (file: string): Compaction[] =>
+  fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .flatMap((l): Compaction[] => {
+      const o = l.includes('"compact_boundary"') ? parseJson(l) : null,
+        m = o?.compactMetadata ?? {};
+      return o?.subtype === "compact_boundary" ? [[o.timestamp ?? "?", m.trigger ?? null, m.preTokens ?? null, m.postTokens ?? null]] : [];
+    });
 
 function lastCompaction(file: string, agent = false): number | null {
   for (const { line } of linesBackward(file)) {
     if (!line.includes('"compact_boundary"')) continue;
-    const o = parseJson(line), t = isCompaction(o, agent) ? epoch(o.timestamp) : null;
+    const o = parseJson(line),
+      t = isCompaction(o, agent) ? epoch(o.timestamp) : null;
     if (t !== null) return t;
   }
   return null;
@@ -89,6 +109,9 @@ export const claudeContext: ContextReader = {
   projects: { dirs: projectDirs, files: filesOf, file: fileIn },
   agents: {
     file: (parent, agent) => agentIn(path.join(path.dirname(parent), sessionOf(parent)), agent),
-    find: (agent) => allProjects().flatMap((p) => names(p).map((s) => agentIn(path.join(p, s), agent))).find((f) => fs.existsSync(f)) ?? null,
+    find: (agent) =>
+      allProjects()
+        .flatMap((p) => names(p).map((s) => agentIn(path.join(p, s), agent)))
+        .find((f) => fs.existsSync(f)) ?? null,
   },
 };

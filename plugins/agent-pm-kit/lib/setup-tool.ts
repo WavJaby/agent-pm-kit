@@ -60,16 +60,42 @@ Reads: rules/, settings/snippets.json, .claude-plugin/plugin.json, every Claude 
 Writes: <state>/{rules,personal,backup,setup.json,config-links.json,config-links.state,options.json,tools.json}, <config>/{settings.json,rules/agent-pm-kit*} and the linked items, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml,hooks.json}, ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json}, <T3 instance>/config/hooks.json, <project>/.agents/rules/agent-pm-kit-memory.md; drop-old: AGENTS.md, GEMINI.md
 Default: mutating
 `;
-const text = { type: "string" } as const, texts = { type: "string", multiple: true } as const;
+const text = { type: "string" } as const,
+  texts = { type: "string", multiple: true } as const;
 // --fake-modules, --fake-volume, --fail-write: tests only
-const OPTIONS = { platform: text, "writable-root": texts, sections: text, remove: { type: "boolean" }, "config-dir": text, choice: text, modules: text, keep: text, keys: text, take: text, primary: text, share: text, project: text, files: text, "fake-modules": text, "fake-volume": texts, "fail-write": texts, help: { type: "boolean", short: "h" } } satisfies ParseArgsConfig["options"];
+const OPTIONS = {
+  platform: text,
+  "writable-root": texts,
+  sections: text,
+  remove: { type: "boolean" },
+  "config-dir": text,
+  choice: text,
+  modules: text,
+  keep: text,
+  keys: text,
+  take: text,
+  primary: text,
+  share: text,
+  project: text,
+  files: text,
+  "fake-modules": text,
+  "fake-volume": texts,
+  "fail-write": texts,
+  help: { type: "boolean", short: "h" },
+} satisfies ParseArgsConfig["options"];
 
 const isPlatform = (s: string): s is PlatformName => Object.hasOwn(PLATFORMS, s);
 
-const say = (s: string): void => { process.stdout.write(`${s}\n`); };
+const say = (s: string): void => {
+  process.stdout.write(`${s}\n`);
+};
 const emit = (v: unknown): void => say(JSON.stringify(v, null, 1));
 const names = (s: string | undefined): string[] | null => (s === undefined ? null : split(s));
-const split = (s: string): string[] => s.split(",").map((x) => x.trim()).filter(Boolean);
+const split = (s: string): string[] =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
 /** Before a write: an old 0.1.x layout on this host stops it. */
 function refuseOldLayout(): void {
   const why = refuseOld(owed(null, { scope: "global" }), null);
@@ -91,7 +117,9 @@ function report(out: Json): number {
 }
 /** An apply that fails has put its files back: says so. */
 function applying(what: string, step: () => Json): number {
-  try { return report(step()); } catch (e) {
+  try {
+    return report(step());
+  } catch (e) {
     if (e instanceof Refusal || !isFailure(e)) throw e;
     throw new Refusal(`failed, every ${what} put back as it was: ${message(e)}`);
   }
@@ -102,44 +130,72 @@ const isFailure = (e: unknown): boolean => e instanceof Error && (e.constructor 
 /** --writable-root NAME=yes|no, each a name p knows. */
 function answers(p: PlatformSetup, items: readonly string[]): Record<string, boolean> {
   if (items.length && !p.rootNames) throw new Refusal("--writable-root: Codex only (a Codex sandbox grant)");
-  return Object.fromEntries(items.map((item) => {
-    const m = /^(.*?)=(yes|no)$/.exec(item);
-    if (!m || !p.rootNames!.includes(m[1]!)) throw new Refusal(`--writable-root ${item}: want NAME=yes|no, NAME one of ${p.rootNames!.join(", ")}`);
-    return [m[1]!, m[2] === "yes"];
-  }));
+  return Object.fromEntries(
+    items.map((item) => {
+      const m = /^(.*?)=(yes|no)$/.exec(item);
+      if (!m || !p.rootNames!.includes(m[1]!)) throw new Refusal(`--writable-root ${item}: want NAME=yes|no, NAME one of ${p.rootNames!.join(", ")}`);
+      return [m[1]!, m[2] === "yes"];
+    }),
+  );
 }
 
 function links(step: string | undefined, { primary: given, share: items }: { primary?: string | undefined; share?: string | undefined }): number {
   if (step !== "plan" && step !== "apply") throw new UsageError("links needs plan or apply");
-  const share = split(items ?? "").length ? split(items!) : DEFAULT_SHARE, bad = share.filter((n) => !SHAREABLE.includes(n)), dirs = candidates().map((c) => c.dir);
+  const share = split(items ?? "").length ? split(items!) : DEFAULT_SHARE,
+    bad = share.filter((n) => !SHAREABLE.includes(n)),
+    dirs = candidates().map((c) => c.dir);
   if (bad.length) throw new UsageError(`--share: not shareable: ${bad.join(", ")}; allowed: ${SHAREABLE.join(", ")} (login state is never linked)`);
-  if (dirs.length < 2) { emit({ needed: false, dirs }); return 0; }
+  if (dirs.length < 2) {
+    emit({ needed: false, dirs });
+    return 0;
+  }
   if (!given) {
     if (step === "apply") throw new UsageError("links apply needs --primary DIR (see links plan)");
     emit({ needed: true, dirs, primary: null });
     return 0;
   }
   const primary = findDir(dirs, given);
-  if (step === "plan") { emit({ needed: true, dirs, primary, share, mirrors: linkPlan(primary, dirs, share) }); return 0; }
+  if (step === "plan") {
+    emit({ needed: true, dirs, primary, share, mirrors: linkPlan(primary, dirs, share) });
+    return 0;
+  }
   return applying("link", () => applyLinks(primary, dirs, share));
 }
 
 function memory(step: string | undefined, platform: PlatformName, root: string, cfg: string, files: readonly string[]): number {
   switch (step) {
-    case "status": emit(memoryStatus(root)); return 0;
-    case "list": emit(memoryList(root)); return 0;
-    case "off": return applying("file", () => memoryOff(platform, root, cfg));
-    case "delete": return applying("file", () => memoryDelete(root, files));
-    case "remove": return applying("file", () => memoryRemove());
-    default: throw new UsageError("memory needs status, off, list, delete or remove");
+    case "status":
+      emit(memoryStatus(root));
+      return 0;
+    case "list":
+      emit(memoryList(root));
+      return 0;
+    case "off":
+      return applying("file", () => memoryOff(platform, root, cfg));
+    case "delete":
+      return applying("file", () => memoryDelete(root, files));
+    case "remove":
+      return applying("file", () => memoryRemove());
+    default:
+      throw new UsageError("memory needs status, off, list, delete or remove");
   }
 }
 
 function run(argv: string[]): number {
   let parsed;
-  try { parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true }); } catch (e) { throw new UsageError(message(e)); }
-  const { values: v, positionals: [mode, arg, ...more] } = parsed;
-  if (v.help) { process.stdout.write(HELP); return 0; }
+  try {
+    parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+  } catch (e) {
+    throw new UsageError(message(e));
+  }
+  const {
+    values: v,
+    positionals: [mode, arg, ...more],
+  } = parsed;
+  if (v.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
   if (mode === undefined || !MODES.includes(mode) || more.length) throw new UsageError(mode === undefined ? "mode required" : `invalid arguments: ${[mode, ...more].join(" ")}`);
   for (const k of ["modules", "keep"] as const) if (v[k] !== undefined && mode !== "apply") throw new UsageError(`--${k} goes with apply`);
   if (v["fake-modules"]) useModules(v["fake-modules"]);
@@ -147,35 +203,57 @@ function run(argv: string[]): number {
   if (v.remove && mode !== "hooks") throw new UsageError("--remove goes with hooks");
   v["fake-volume"]?.forEach(fakeVolume);
   if (!isPlatform(v.platform ?? "claude")) throw new UsageError(`--platform takes ${Object.keys(PLATFORMS).join(", ")}`);
-  const cfg = v["config-dir"] || configDir(), platform = (v.platform ?? "claude") as PlatformName, p = PLATFORMS[platform];
-  if (p) switch (mode) {
-    case "backup": say(backupPlatform(p)); return 0;
-    case "compare": emit(p.present() ? p.compare() : { present: false }); return 0;
-    case "apply": {
-      const choice = picked(v.choice);
-      if (v.modules !== undefined) throw new Refusal("apply --platform takes no --modules: the set is one per person, chosen by `apply` (Claude) and recorded in setup.json");
-      const roots = answers(p, v["writable-root"] ?? []);
-      if (!p.present()) { emit({ present: false }); return 0; }
-      refuseOldLayout();
-      return applying("file", () => applyPlatform(p, choice, names(v.keep), roots));
+  const cfg = v["config-dir"] || configDir(),
+    platform = (v.platform ?? "claude") as PlatformName,
+    p = PLATFORMS[platform];
+  if (p)
+    switch (mode) {
+      case "backup":
+        say(backupPlatform(p));
+        return 0;
+      case "compare":
+        emit(p.present() ? p.compare() : { present: false });
+        return 0;
+      case "apply": {
+        const choice = picked(v.choice);
+        if (v.modules !== undefined) throw new Refusal("apply --platform takes no --modules: the set is one per person, chosen by `apply` (Claude) and recorded in setup.json");
+        const roots = answers(p, v["writable-root"] ?? []);
+        if (!p.present()) {
+          emit({ present: false });
+          return 0;
+        }
+        refuseOldLayout();
+        return applying("file", () => applyPlatform(p, choice, names(v.keep), roots));
+      }
+      case "remove":
+        refuseOldLayout();
+        emit(removePlatform(p));
+        return 0;
+      case "settings":
+        if (!p.settings) throw new Refusal(`settings --platform: ${p.name} has no counterpart`);
+        return report(p.settings());
+      case "drop-old":
+        emit(dropOld(p, split(v.sections ?? "")));
+        return 0;
+      case "hooks":
+        return report(platformHooks(p, v.remove ?? false));
     }
-    case "remove": refuseOldLayout(); emit(removePlatform(p)); return 0;
-    case "settings":
-      if (!p.settings) throw new Refusal(`settings --platform: ${p.name} has no counterpart`);
-      return report(p.settings());
-    case "drop-old": emit(dropOld(p, split(v.sections ?? ""))); return 0;
-    case "hooks": return report(platformHooks(p, v.remove ?? false));
-  }
   switch (mode) {
-    case "drop-old": case "hooks": throw new UsageError(`${mode} needs --platform antigravity or codex`);
-    case "backup": say(backupConfig(cfg, ["CLAUDE.md", "settings.json"])); break;
+    case "drop-old":
+    case "hooks":
+      throw new UsageError(`${mode} needs --platform antigravity or codex`);
+    case "backup":
+      say(backupConfig(cfg, ["CLAUDE.md", "settings.json"]));
+      break;
     case "restore": {
       if (!arg) throw new UsageError("restore needs the backup dir");
       const m = readManifest(arg);
       emit(m.kind === "links" ? restoreLinks(arg, m) : restore(arg, m));
       break;
     }
-    case "compare": emit(compare(cfg)); break;
+    case "compare":
+      emit(compare(cfg));
+      break;
     case "apply": {
       const choice = picked(v.choice);
       refuseOldLayout();
@@ -185,30 +263,48 @@ function run(argv: string[]): number {
       refuseOldLayout();
       emit({ rules_link: unlink(cfg, "rules"), personal_link: unlink(cfg, "personal"), settings: revertSettings(cfg) });
       break;
-    case "settings": emit(mergeSettings(cfg, split(v.keys ?? ""), split(v.take ?? ""))); break;
+    case "settings":
+      emit(mergeSettings(cfg, split(v.keys ?? ""), split(v.take ?? "")));
+      break;
     case "sync":
       if (record().installed) refuseOldLayout(); // no rule set yet: sync does nothing, silently
-      emit(syncRules((delivered) => { const overrides = syncPlatform(codex, delivered); syncPlatform(antigravity, delivered); return overrides; }));
+      emit(
+        syncRules((delivered) => {
+          const overrides = syncPlatform(codex, delivered);
+          syncPlatform(antigravity, delivered);
+          return overrides;
+        }),
+      );
       break;
     case "own-rules":
       if (arg !== "scan") throw new UsageError("own-rules needs scan");
       emit(scan());
       break;
-    case "links": return links(arg, v);
-    case "memory": return memory(arg, platform, path.resolve(v.project ?? "."), cfg, split(v.files ?? ""));
+    case "links":
+      return links(arg, v);
+    case "memory":
+      return memory(arg, platform, path.resolve(v.project ?? "."), cfg, split(v.files ?? ""));
     case "language":
       if (arg !== undefined && !isTag(arg.trim())) throw new UsageError('language takes a BCP-47 tag (en, zh-TW) or "" for none');
       return applying("file", () => language(arg?.trim()));
-    case "t3": emit(recordT3(yesNo("t3", arg)!)); break;
-    case "antigravity": return applying("file", () => recordAntigravity(yesNo("antigravity", arg, true)));
+    case "t3":
+      emit(recordT3(yesNo("t3", arg)!));
+      break;
+    case "antigravity":
+      return applying("file", () => recordAntigravity(yesNo("antigravity", arg, true)));
   }
   return 0;
 }
 
 /** CLI: argv after the script name -> exit code (1 = refused or a conflict, 2 = usage). */
 export function main(argv: string[]): number {
-  try { return run(argv); } catch (e) {
-    if (e instanceof UsageError) { process.stderr.write(`usage: setup.mjs {${MODES.join(",")}} [path] [options]\nsetup.mjs: error: ${e.message}\n`); return 2; }
+  try {
+    return run(argv);
+  } catch (e) {
+    if (e instanceof UsageError) {
+      process.stderr.write(`usage: setup.mjs {${MODES.join(",")}} [path] [options]\nsetup.mjs: error: ${e.message}\n`);
+      return 2;
+    }
     if (!(e instanceof Refusal)) throw e;
     process.stderr.write(`${NAME}: ${e.message}\n`);
     return 1;

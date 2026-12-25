@@ -28,13 +28,25 @@ function repo() {
   const put = (files) => {
     for (const [rel, text] of Object.entries(files)) {
       const file = path.join(root, rel);
-      if (text === null) { fs.rmSync(file); continue; }
+      if (text === null) {
+        fs.rmSync(file);
+        continue;
+      }
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, text);
     }
   };
-  const commit = (files) => { put(files); git("add", "-A"); git("commit", "-q", "-m", "c"); return git("rev-parse", "HEAD").slice(0, 7); };
-  const lint = (...args) => { const out = []; const rc = main(args, root, (line) => out.push(line)); return { rc, out }; };
+  const commit = (files) => {
+    put(files);
+    git("add", "-A");
+    git("commit", "-q", "-m", "c");
+    return git("rev-parse", "HEAD").slice(0, 7);
+  };
+  const lint = (...args) => {
+    const out = [];
+    const rc = main(args, root, (line) => out.push(line));
+    return { rc, out };
+  };
   fs.mkdirSync(root);
   git("init", "-q", "-b", "main");
   return { root, git, put, commit, lint };
@@ -76,14 +88,20 @@ test("denylist: default file, --denylist, comments, a pattern that does not comp
   r.put({ ".gitignore": "docs/.agent/\n", "a.txt": "The Quux and the zork\n", "docs/.agent/.public-denylist": "# words\n\nquux\n", "other": "zork\n", "bad": "ok\n(secret\n" });
   assert.deepEqual(r.lint().out, ["a.txt:1: denylist line 3: Quux", verdict(1, "4 files, denylist read")]);
   assert.deepEqual(r.lint("--denylist", path.join(r.root, "other")).out, ["a.txt:1: denylist line 1: zork", "other:1: denylist line 1: zork", verdict(2, "4 files, denylist read")]);
-  assert.throws(() => r.lint("--denylist", path.join(r.root, "bad")), (e) => e.message.includes("denylist line 2") && !e.message.includes("secret"));
+  assert.throws(
+    () => r.lint("--denylist", path.join(r.root, "bad")),
+    (e) => e.message.includes("denylist line 2") && !e.message.includes("secret"),
+  );
 });
 
 test("a public doc citing the private corpus, by path or by an id only a private doc defines", () => {
   const r = repo();
   r.put({
-    ".gitignore": "docs/.agent/\n", "docs/.agent/plan/x.md": "## R7 Private\n## R8 Both\n", "docs/own.md": "## R8 Public\n",
-    "docs/guide.md": "# Guide\nSee [plan](.agent/plan/x.md).\nPer R7 and R8.\n", "src.md": "docs/.agent/plan/x.md, R7\n",
+    ".gitignore": "docs/.agent/\n",
+    "docs/.agent/plan/x.md": "## R7 Private\n## R8 Both\n",
+    "docs/own.md": "## R8 Public\n",
+    "docs/guide.md": "# Guide\nSee [plan](.agent/plan/x.md).\nPer R7 and R8.\n",
+    "src.md": "docs/.agent/plan/x.md, R7\n",
   });
   assert.deepEqual(r.lint().out, ["docs/guide.md:2: private ref: .agent/plan/x.md", "docs/guide.md:3: private ref: R7", verdict(2, "4 files, denylist absent")]);
 });
@@ -129,7 +147,8 @@ test("--history covers a merged branch and content only the merge commit holds",
 
 test("command line: an unknown option exits 2, --help 0", () => {
   const cli = (...args) => spawnSync(process.execPath, [path.join(import.meta.dirname, "../../../tools/lint_public.ts"), ...args], { encoding: "utf8" });
-  const bad = cli("--nope"), help = cli("--help");
+  const bad = cli("--nope"),
+    help = cli("--help");
   assert.deepEqual([bad.status, bad.stdout, help.status], [2, "", 0]);
   assert.match(help.stdout, /--history \[REV\]/);
 });

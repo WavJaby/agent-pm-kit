@@ -20,8 +20,13 @@ const max0 = (v: number): number => Math.max(0, v);
 const num = (v: unknown): v is number => typeof v === "number";
 /** Index of the first ascending value > x. */
 function upperBound(v: readonly number[], x: number): number {
-  let lo = 0, hi = v.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (v[m]! <= x) lo = m + 1; else hi = m; }
+  let lo = 0,
+    hi = v.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (v[m]! <= x) lo = m + 1;
+    else hi = m;
+  }
   return lo;
 }
 
@@ -37,7 +42,8 @@ type Burn = { ts: number[]; pct: number[]; bad: number[] };
 function burnOf(recs: readonly UsageRecord[], w5: Weights5): Burn {
   const out: Burn = { ts: [], pct: [0], bad: [0] };
   for (const r of [...recs].sort((a, b) => a.t - b.t)) {
-    const w = w5[r.fam], known = r.usd === 0 || (r.usd !== null && w !== undefined);
+    const w = w5[r.fam],
+      known = r.usd === 0 || (r.usd !== null && w !== undefined);
     out.ts.push(r.t);
     out.pct.push(out.pct.at(-1)! + (known && r.usd ? w! * r.usd : 0));
     out.bad.push(out.bad.at(-1)! + (known ? 0 : 1));
@@ -47,10 +53,14 @@ function burnOf(recs: readonly UsageRecord[], w5: Weights5): Burn {
 
 /** Time the meter stepped onto the value of own[n - 1], within its window: midway between the last lower reading (or the refill) and the first equal one; the window's start for a 0 from the start on; null = not seen. */
 function crossing(own: readonly Sample[], n: number, quota: QuotaKey): number | null {
-  const { used, reset } = QUOTAS[quota], last = own[n - 1]!, value = last[used]!, end = last[reset] ?? null;
+  const { used, reset } = QUOTAS[quota],
+    last = own[n - 1]!,
+    value = last[used]!,
+    end = last[reset] ?? null;
   let first = last;
   for (let i = n - 1; i >= 0; i--) {
-    const r = own[i]!, v = r[used]!;
+    const r = own[i]!,
+      v = r[used]!;
     if (!sameWindow(r[reset], end)) break;
     if (v < value || (i + 1 < n && refilled(r, own[i + 1]!, quota))) return 0.5 * (r.t + first.t);
     if (v === value) first = r;
@@ -62,9 +72,11 @@ type LiveOptions = { quota?: QuotaKey; since?: number | null };
 /** crossing of one list, asked with rising n: a reading that repeats the one before it (value, reset time, no refill between) crossed when that one did. Scanning back at every reading of a long flat stretch is quadratic. */
 function crossings(own: readonly Sample[], quota: QuotaKey): (n: number) => number | null {
   const { used, reset } = QUOTAS[quota];
-  let at = 0, known: number | null = null; // known = crossing(own, at)
+  let at = 0,
+    known: number | null = null; // known = crossing(own, at)
   return (n) => {
-    const r = own[n - 1]!, prev = own[n - 2];
+    const r = own[n - 1]!,
+      prev = own[n - 2];
     if (!(at === n - 1 && prev && prev[used] === r[used] && (prev[reset] ?? null) === (r[reset] ?? null) && !refilled(prev, r, quota))) known = crossing(own, n, quota);
     at = n;
     return known;
@@ -79,13 +91,19 @@ function estimate(own: readonly Sample[], n: number, crossed: (n: number) => num
   if (!burn || !k || k <= 0) return [v, METER_ERR];
   const from = crossed(n);
   if (from === null || (since !== null && from < since)) return [v, METER_ERR];
-  const a = upperBound(burn.ts, from), b = Math.max(a, upperBound(burn.ts, t));
+  const a = upperBound(burn.ts, from),
+    b = Math.max(a, upperBound(burn.ts, t));
   if (burn.bad[b]! > burn.bad[a]!) return [v, METER_ERR];
   return [Math.min((v === 0 ? 0 : v - METER_BASE) + k * (burn.pct[b]! - burn.pct[a]!), v + 0.5), err];
 }
 
 const weighed = (spend: readonly UsageRecord[] | null, w5: Weights5 | null, acct: string | null): Burn | null =>
-  spend && w5 && Object.keys(w5).length ? burnOf(spend.filter((r) => acct === null || r.acct === acct), w5) : null;
+  spend && w5 && Object.keys(w5).length
+    ? burnOf(
+        spend.filter((r) => acct === null || r.acct === acct),
+        w5,
+      )
+    : null;
 
 /** Live estimate at t of one account from its meter rows (oldest first) and spend; k = the 7d/5h ratio, read for "7d" only; err = EST_ERR of its platform. null without a reading at or before t. */
 export function liveUsed(rows: readonly Sample[], spend: readonly UsageRecord[] | null, w5: Weights5 | null, k: number | null, err: number, t: number, { quota = "5h", since = null }: LiveOptions = {}): Estimate | null {
@@ -95,28 +113,50 @@ export function liveUsed(rows: readonly Sample[], spend: readonly UsageRecord[] 
 
 export const byAcct = <T extends { acct?: string | null }>(items: Iterable<T>): Map<string | null, T[]> => {
   const out = new Map<string | null, T[]>();
-  for (const x of items) { const mine = out.get(x.acct ?? null); if (mine) mine.push(x); else out.set(x.acct ?? null, [x]); }
+  for (const x of items) {
+    const mine = out.get(x.acct ?? null);
+    if (mine) mine.push(x);
+    else out.set(x.acct ?? null, [x]);
+  }
   return out;
 };
 
 /** Every reading of every account with its live estimate, + one row per account at `now` when its newest reading is older. spend null = none loaded: the bare readings. */
 export function liveRows(rows: readonly Sample[], spend: readonly UsageRecord[] | null, w5Of: (acct: string | null) => Weights5 | null, kOf: (acct: string | null) => number | null, platform: Platform, now: number, since: number | null = null): LiveRow[] {
-  const err = EST_ERR[platform], mine = byAcct(spend ?? []), out: LiveRow[] = [];
+  const err = EST_ERR[platform],
+    mine = byAcct(spend ?? []),
+    out: LiveRow[] = [];
   for (const [acct, unsorted] of byAcct(rows)) {
-    const own = [...unsorted].sort((a, b) => a.t - b.t), burn = weighed(spend && (mine.get(acct) ?? []), w5Of(acct), null), k = kOf(acct);
-    const read = { "5h": own.filter((r) => r.used5 != null), "7d": own.filter((r) => r.used7 != null) }, at = { "5h": 0, "7d": 0 }, crossed = { "5h": crossings(read["5h"], "5h"), "7d": crossings(read["7d"], "7d") };
+    const own = [...unsorted].sort((a, b) => a.t - b.t),
+      burn = weighed(spend && (mine.get(acct) ?? []), w5Of(acct), null),
+      k = kOf(acct);
+    const read = { "5h": own.filter((r) => r.used5 != null), "7d": own.filter((r) => r.used7 != null) },
+      at = { "5h": 0, "7d": 0 },
+      crossed = { "5h": crossings(read["5h"], "5h"), "7d": crossings(read["7d"], "7d") };
     const est = (quota: QuotaKey, n: number, t: number): Estimate => estimate(read[quota], n, crossed[quota], burn, quota === "7d" ? k : 1, err, t, quota, since);
     const fill = (r: LiveRow, t: number, n5: number, n7: number): void => {
-      if (n5) { r.meter5 = read["5h"][n5 - 1]!.used5!; [r.used5, r.err5] = est("5h", n5, t); }
-      if (n7) { r.meter7 = read["7d"][n7 - 1]!.used7!; [r.used7, r.err7] = est("7d", n7, t); }
+      if (n5) {
+        r.meter5 = read["5h"][n5 - 1]!.used5!;
+        [r.used5, r.err5] = est("5h", n5, t);
+      }
+      if (n7) {
+        r.meter7 = read["7d"][n7 - 1]!.used7!;
+        [r.used7, r.err7] = est("7d", n7, t);
+      }
     };
-    let past: Sample | null = null, n5 = 0, n7 = 0; // the newest reading at or before now, and how many carry each quota by then
+    let past: Sample | null = null,
+      n5 = 0,
+      n7 = 0; // the newest reading at or before now, and how many carry each quota by then
     for (const r of own) {
       const live: LiveRow = { ...r };
       if (r.used5 != null) at["5h"]++;
       if (r.used7 != null) at["7d"]++;
       fill(live, r.t, r.used5 != null ? at["5h"] : 0, r.used7 != null ? at["7d"] : 0);
-      if (r.t <= now) { past = r; n5 = at["5h"]; n7 = at["7d"]; }
+      if (r.t <= now) {
+        past = r;
+        n5 = at["5h"];
+        n7 = at["7d"];
+      }
       out.push(live);
     }
     if (!past || past.t >= now) continue;
@@ -142,14 +182,21 @@ export type Forecast = { acct: string | null; quota: QuotaKey; used: number; t: 
 
 /** Run-out forecast of one account's quota at its recent rate. Base = the newest reading of this span (lastSpan) at least rateS old, else the span's first. null without a reading. */
 export function forecast(rows: readonly LiveRow[], acct: string | null, quota: QuotaKey, rateS: number = RATE_S[quota]): Forecast | null {
-  const { used, reset } = QUOTAS[quota], errOf = (r: LiveRow): number | null => (quota === "5h" ? r.err5 : r.err7) ?? null;
-  const own = rows.filter((r) => (r.acct ?? null) === acct && r[used] != null), last = own.at(-1);
+  const { used, reset } = QUOTAS[quota],
+    errOf = (r: LiveRow): number | null => (quota === "5h" ? r.err5 : r.err7) ?? null;
+  const own = rows.filter((r) => (r.acct ?? null) === acct && r[used] != null),
+    last = own.at(-1);
   if (!last) return null;
-  const span = lastSpan(own, quota) as LiveRow[], base = span.findLast((r) => r.t <= last.t - rateS) ?? span[0]!, u = last[used]!, u0 = base[used]!, end = last[reset] ?? null;
+  const span = lastSpan(own, quota) as LiveRow[],
+    base = span.findLast((r) => r.t <= last.t - rateS) ?? span[0]!,
+    u = last[used]!,
+    u0 = base[used]!,
+    end = last[reset] ?? null;
   const f = { acct, quota, used: u, t: last.t, reset: end, t0: base.t, u0, err: errOf(last), err0: errOf(base), rate: null, out: null, at_reset: null };
   if (u >= 100) return { ...f, status: "full" };
   if (last.t - base.t < MIN_RATE_SPAN_S) return { ...f, status: "short" };
-  const perS = (u - u0) / (last.t - base.t), rate = perS * 3600;
+  const perS = (u - u0) / (last.t - base.t),
+    rate = perS * 3600;
   if (perS <= 0) return { ...f, rate, status: "idle", at_reset: u };
   const out = last.t + (100 - u) / perS;
   return end !== null && out >= end ? { ...f, rate, out, status: "lasts", at_reset: Math.min(100, u + perS * (end - last.t)) } : { ...f, rate, out, status: "out" };
@@ -165,7 +212,8 @@ export const kValue = (k: Partial<Ratio> | null | undefined): number | null => (
 
 /** Quantile of sorted values, linear between the two nearest (inclusive method). */
 function quantile(v: readonly number[], p: number): number {
-  const x = p * (v.length - 1), i = Math.min(Math.floor(x), v.length - 1);
+  const x = p * (v.length - 1),
+    i = Math.min(Math.floor(x), v.length - 1);
   return v[i]! + (x - i) * ((v[i + 1] ?? v[i]!) - v[i]!);
 }
 function ratioOf(d: readonly (readonly [d5: number, d7: number])[]): Ratio | null {
@@ -175,14 +223,17 @@ function ratioOf(d: readonly (readonly [d5: number, d7: number])[]): Ratio | nul
 }
 /** Meter rows -> k per account and over all of them. A window counts from a 5 h rise of WINDOW_RATIO_MIN_D5 on; a span of both quotas is one window. */
 export function windowRatios(rows: readonly Sample[]): { by: Map<string | null, Ratio>; pooled: Ratio | null } {
-  const by = new Map<string | null, Ratio>(), all: [number, number][] = [];
+  const by = new Map<string | null, Ratio>(),
+    all: [number, number][] = [];
   for (const [acct, unsorted] of byAcct(rows.filter((r) => r.used5 != null && r.used7 != null && r.reset5 != null))) {
     const spans: Sample[][] = [];
     for (const r of [...unsorted].sort((a, b) => a.t - b.t)) {
       const span = spans.at(-1);
-      if (span && sameSpan(r, span.at(-1)!, "5h") && sameSpan(r, span.at(-1)!, "7d")) span.push(r); else spans.push([r]);
+      if (span && sameSpan(r, span.at(-1)!, "5h") && sameSpan(r, span.at(-1)!, "7d")) span.push(r);
+      else spans.push([r]);
     }
-    const d = spans.map((s): [number, number] => [s.at(-1)!.used5! - s[0]!.used5!, s.at(-1)!.used7! - s[0]!.used7!]).filter(([d5, d7]) => d5 >= WINDOW_RATIO_MIN_D5 && d7 >= 0), k = ratioOf(d);
+    const d = spans.map((s): [number, number] => [s.at(-1)!.used5! - s[0]!.used5!, s.at(-1)!.used7! - s[0]!.used7!]).filter(([d5, d7]) => d5 >= WINDOW_RATIO_MIN_D5 && d7 >= 0),
+      k = ratioOf(d);
     if (k) by.set(acct, k);
     all.push(...d);
   }
@@ -194,31 +245,44 @@ export function windowRatios(rows: readonly Sample[]): { by: Map<string | null, 
 /** The windows in force at one time, hours left in each; a window over or not started reads 0 % used (5 h: none left of it, h5 0). */
 export type Windows = { used7: number; h7: number; used5: number; h5: number };
 export type Projection = {
-  k: number | null; k_n: number; r5: number | null; r5_hi: number | null; // 5 h rate %/h and its upper bound from the reading errors
-  target7: number | null; cap7: number | null; clamp7: number | null; // %/h that ends the week at 100; 7 d % the 5 h windows still let through; min(left, cap7) per hour
-  pace_added7: number | null; at_reset7: number | null; full_at7: number | null; now7: number | null; // at the present rate: 7 d % added by the reset, the total there (at most 100), when it is full, %/h
-  surplus: boolean; bind5: boolean; // even the upper rate leaves quota unused; the 5 h window fills before it resets
+  k: number | null;
+  k_n: number;
+  r5: number | null;
+  r5_hi: number | null; // 5 h rate %/h and its upper bound from the reading errors
+  target7: number | null;
+  cap7: number | null;
+  clamp7: number | null; // %/h that ends the week at 100; 7 d % the 5 h windows still let through; min(left, cap7) per hour
+  pace_added7: number | null;
+  at_reset7: number | null;
+  full_at7: number | null;
+  now7: number | null; // at the present rate: 7 d % added by the reset, the total there (at most 100), when it is full, %/h
+  surplus: boolean;
+  bind5: boolean; // even the upper rate leaves quota unused; the 5 h window fills before it resets
 };
 
 /** The windows in force at now, from an account's newest reading of each quota and its early 7 d reset (null = none): the one place that decides whether a window is over. reset = the 7 d end that counts. */
 export function windowsAt(r7: LiveRow, r5: LiveRow | undefined, resetAt: number | null, now: number): Windows & { reset: number | null; open7: boolean; open5: boolean } {
-  const reset = resetAt !== null && resetAt > now ? resetAt : (r7.reset ?? null), end5 = r5?.reset5 ?? null, open7 = reset !== null && reset > now, open5 = end5 !== null && end5 > now;
+  const reset = resetAt !== null && resetAt > now ? resetAt : (r7.reset ?? null),
+    end5 = r5?.reset5 ?? null,
+    open7 = reset !== null && reset > now,
+    open5 = end5 !== null && end5 > now;
   return { reset, open7, open5, used7: open7 ? r7.used7! : 0, h7: (open7 ? Math.max(reset - now, 1) : WINDOW_S["7d"]) / 3600, used5: open5 ? r5!.used5! : 0, h5: open5 ? (end5 - now) / 3600 : 0 };
 }
 
 /** 7 d % added by the reset at a 5 h rate, each 5 h window capped at 100 %. */
-const added7 = (k: number, w: Windows, rate: number): number =>
-  k * ((w.h5 > 0 ? Math.min(max0(100 - w.used5), max0(rate) * Math.min(w.h5, w.h7)) : 0) + (max0(w.h7 - w.h5) / H5) * Math.min(100, H5 * max0(rate)));
+const added7 = (k: number, w: Windows, rate: number): number => k * ((w.h5 > 0 ? Math.min(max0(100 - w.used5), max0(rate) * Math.min(w.h5, w.h7)) : 0) + (max0(w.h7 - w.h5) / H5) * Math.min(100, H5 * max0(rate)));
 
 /** When 7 d is full at that rate; null = not before the reset. */
 function fullAt7(k: number, w: Windows, rate: number, now: number): number | null {
-  const end = now + w.h7 * 3600, before = (t: number): number | null => (t < end ? t : null);
+  const end = now + w.h7 * 3600,
+    before = (t: number): number | null => (t < end ? t : null);
   let need = (100 - w.used7) / k;
   if (need <= 0) return before(now);
   if (rate <= 0) return null;
   let start = now;
   if (w.h5 > 0) {
-    const h = Math.min(w.h5, w.h7), got = Math.min(max0(100 - w.used5), rate * h);
+    const h = Math.min(w.h5, w.h7),
+      got = Math.min(max0(100 - w.used5), rate * h);
     if (need <= got) return before(now + (need / rate) * 3600);
     need -= got;
     start += h * 3600;
@@ -234,16 +298,21 @@ function fullAt7(k: number, w: Windows, rate: number, now: number): number | nul
 
 /** Pace of one account from its windows, its 5 h forecast, k and the 24 h rate of the 7 d meter (%7d/h). The present rate = the higher of the 5 h rate and the 24 h rate turned into 5 h % by k. canSurplus: policy pace and a fresh reading. */
 export function projection(w: Windows, fc5: Forecast | null, k: Partial<Ratio> | null | undefined, r7: number | null, now: number, canSurplus: boolean): Projection {
-  const kv = kValue(k), r5 = fc5?.rate ?? null, left7 = max0(100 - w.used7);
-  const hours = fc5 ? (fc5.t - fc5.t0) / 3600 : 0, r5_hi = r5 === null ? null : hours > 0 ? r5 + ((fc5!.err ?? METER_ERR) + (fc5!.err0 ?? METER_ERR)) / hours : r5;
+  const kv = kValue(k),
+    r5 = fc5?.rate ?? null,
+    left7 = max0(100 - w.used7);
+  const hours = fc5 ? (fc5.t - fc5.t0) / 3600 : 0,
+    r5_hi = r5 === null ? null : hours > 0 ? r5 + ((fc5!.err ?? METER_ERR) + (fc5!.err0 ?? METER_ERR)) / hours : r5;
   const out: Projection = { k: kv, k_n: k?.n ?? 0, r5, r5_hi, target7: left7 / w.h7, cap7: null, clamp7: null, pace_added7: null, at_reset7: null, full_at7: null, now7: null, surplus: false, bind5: w.h5 > 0 && (w.used5 >= 100 || (r5 !== null && r5 * w.h5 >= 100 - w.used5)) };
   if (kv === null) return out;
   out.cap7 = kv * ((w.h5 > 0 ? max0(100 - w.used5) : 0) + (100 * max0(w.h7 - w.h5)) / H5);
   const deliverable = Math.min(left7, out.cap7);
   out.clamp7 = deliverable / w.h7;
-  const r24 = r7 === null ? null : r7 / kv, rates = [r5, r24].filter(num);
+  const r24 = r7 === null ? null : r7 / kv,
+    rates = [r5, r24].filter(num);
   if (!rates.length) return out;
-  const rate = max0(Math.max(...rates)), added = added7(kv, w, rate);
+  const rate = max0(Math.max(...rates)),
+    added = added7(kv, w, rate);
   Object.assign(out, { pace_added7: added, at_reset7: Math.min(100, w.used7 + added), full_at7: fullAt7(kv, w, rate, now), now7: added / w.h7 });
   out.surplus = canSurplus && w.used7 < 100 && w.used5 < 100 && [r5_hi, r24].filter(num).every((r) => added7(k!.hi ?? kv, w, r) < deliverable);
   return out;

@@ -23,10 +23,10 @@ export function hookError(hook: string, e: unknown): void {
     msg = oneLine((e as { message?: unknown } | null | undefined)?.message ?? e).slice(0, MSG_MAX);
     append(hookErrorLog(), `${JSON.stringify({ t: new Date().toISOString(), hook, msg, frame: frameOf(e).slice(0, FRAME_MAX), version: pluginVersion() })}\n`);
     logged = true;
-  } catch { } // no channel left: the note below says "log not written"
+  } catch {} // no channel left: the note below says "log not written"
   try {
     process.stderr.write(`${hook} hook: ${msg} (ignored${logged ? `; logged to ${hookErrorLog()}` : "; log not written"})\n`);
-  } catch { }
+  } catch {}
 }
 
 /** Log rows newer than the mark, oldest first; undefined when none. floor: all KEEP rows are new, so older new rows may be trimmed and the count is a floor. */
@@ -50,35 +50,56 @@ function append(file: string, line: string): void {
   try {
     const rows = readFileSync(file, "utf8").split("\n").filter(Boolean);
     if (rows.length > KEEP) writeFileSync(file, `${rows.slice(-KEEP).join("\n")}\n`);
-  } catch { } // not logged: a row here would call the same trim again; the next append retries
+  } catch {} // not logged: a row here would call the same trim again; the next append retries
 }
 
 // Unreadable mark = none: the rows come back and are reported again, so the failure stays visible.
 function readMark(): string {
-  try { return readFileSync(hookErrorMark(), "utf8").trim(); } catch { return ""; }
+  try {
+    return readFileSync(hookErrorMark(), "utf8").trim();
+  } catch {
+    return "";
+  }
 }
 
 // No log = no errors; any other read failure propagates to the caller.
 function readLog(): string {
-  try { return readFileSync(hookErrorLog(), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; }
+  try {
+    return readFileSync(hookErrorLog(), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw e;
+  }
 }
 
 function parseRows(text: string): HookErrorRow[] {
   const out: HookErrorRow[] = [];
   for (const l of text.split("\n")) {
     if (!l) continue;
-    try { const o = JSON.parse(l) as { t?: unknown } | null; if (typeof o?.t === "string") out.push(o as HookErrorRow); } catch { } // torn line from a concurrent append: skipped
+    try {
+      const o = JSON.parse(l) as { t?: unknown } | null;
+      if (typeof o?.t === "string") out.push(o as HookErrorRow);
+    } catch {} // torn line from a concurrent append: skipped
   }
   return out;
 }
 
 function pluginVersion(): string {
-  try { return JSON.parse(readFileSync(PLUGIN_JSON, "utf8")).version ?? ""; } catch { return ""; } // no manifest in this copy: version unknown
+  try {
+    return JSON.parse(readFileSync(PLUGIN_JSON, "utf8")).version ?? "";
+  } catch {
+    return "";
+  } // no manifest in this copy: version unknown
 }
 
 /** First "at ..." line of an Error's stack; "" for a value without one. */
 function frameOf(e: unknown): string {
-  return String((e as { stack?: unknown } | null | undefined)?.stack ?? "").split("\n").find((l) => /^\s+at /.test(l))?.trim() ?? "";
+  return (
+    String((e as { stack?: unknown } | null | undefined)?.stack ?? "")
+      .split("\n")
+      .find((l) => /^\s+at /.test(l))
+      ?.trim() ?? ""
+  );
 }
 
 const oneLine = (s: unknown): string => String(s).replace(/\s+/g, " ").trim();

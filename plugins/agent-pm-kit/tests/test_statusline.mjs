@@ -105,22 +105,31 @@ test("tokens: k.25 / k.75 exact ties go half-even, the rest one decimal", () => 
 });
 
 test("roundHalfEven: exact .5 to the even neighbour (PowerShell [math]::Round ToEven)", () => {
-  for (const [x, r] of [[12.5, 12], [13.5, 14], [0.5, 0], [1.4999, 1], [2.5000001, 3], [-2.5, -2]]) assert.equal(roundHalfEven(x), r, String(x));
+  for (const [x, r] of [
+    [12.5, 12],
+    [13.5, 14],
+    [0.5, 0],
+    [1.4999, 1],
+    [2.5000001, 3],
+    [-2.5, -2],
+  ])
+    assert.equal(roundHalfEven(x), r, String(x));
 });
 
 test("elapsedText: s / m / h m, negatives kept as printed", () => {
-  for (const [s, t] of [[-5, "-5s"], [59, "59s"], [60, "1m"], [3599, "59m"], [3600, "1h0m"], [7300, "2h1m"]]) assert.equal(elapsedText(s), t, String(s));
+  for (const [s, t] of [
+    [-5, "-5s"],
+    [59, "59s"],
+    [60, "1m"],
+    [3599, "59m"],
+    [3600, "1h0m"],
+    [7300, "2h1m"],
+  ])
+    assert.equal(elapsedText(s), t, String(s));
 });
 
 test("ancestorArgs: nearest first, stops at init, capped on a loop, junk lines ignored", () => {
-  const ps = [
-    "    1     0 /sbin/launchd",
-    "  100     1 claude --dangerously-skip-permissions",
-    "  200   100 /bin/sh -c node launch.mjs statusline",
-    "  300   200 node /state/launch.mjs statusline",
-    "  500   500 loop",
-    "garbage line",
-  ].join("\n");
+  const ps = ["    1     0 /sbin/launchd", "  100     1 claude --dangerously-skip-permissions", "  200   100 /bin/sh -c node launch.mjs statusline", "  300   200 node /state/launch.mjs statusline", "  500   500 loop", "garbage line"].join("\n");
   assert.deepEqual(ancestorArgs(ps, 300), ["node /state/launch.mjs statusline", "/bin/sh -c node launch.mjs statusline", "claude --dangerously-skip-permissions"]);
   assert.equal(ancestorArgs(ps, 500).length, 8);
   assert.deepEqual(ancestorArgs(ps, 999), []);

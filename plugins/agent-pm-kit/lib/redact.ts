@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\\/-]/g, (c) => c === "-" ? "\\x2d" : "\\" + c);
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\\/-]/g, (c) => (c === "-" ? "\\x2d" : "\\" + c));
 const word = "[\\p{L}\\p{N}_]";
 
 export function nameRe(n: string): RegExp {
@@ -14,12 +14,28 @@ export function redactor(opts: { home?: string; env?: NodeJS.ProcessEnv; host?: 
   const env = opts.env ?? process.env;
   const host = opts.host ?? os.hostname();
   const homes = new Set([home]);
-  try { homes.add(fs.realpathSync.native(home)); } catch { /* Home may not exist. */ }
+  try {
+    homes.add(fs.realpathSync.native(home));
+  } catch {
+    /* Home may not exist. */
+  }
   const subs = new Set<string>();
   for (const h of homes) for (const v of [h, h.replace(/\\/g, "/"), h.replace(/\\/g, "\\\\"), h.replace(/\\/g, "/").toLowerCase(), h.toLowerCase()]) if (v.length > 3) subs.add(v);
-  const accounts = new Set([home.replace(/[\\/]+$/, "").split(/[\\/]/).pop(), env.USERNAME, env.USER].filter((v): v is string => v !== undefined && v.length >= 3));
+  const accounts = new Set(
+    [
+      home
+        .replace(/[\\/]+$/, "")
+        .split(/[\\/]/)
+        .pop(),
+      env.USERNAME,
+      env.USER,
+    ].filter((v): v is string => v !== undefined && v.length >= 3),
+  );
   const hosts = new Set([host, host.split(".")[0] ?? ""].filter((v) => v.length >= 3));
-  const alt = [...accounts].sort((a, b) => b.length - a.length).map(esc).join("|");
+  const alt = [...accounts]
+    .sort((a, b) => b.length - a.length)
+    .map(esc)
+    .join("|");
   const boundary = `(?<!${word})`;
   const end = `(?!${word})`;
   const patterns: [RegExp, string][] = [

@@ -28,8 +28,20 @@ export type PageParts = { lang: string; title: string; gen: string; icons: strin
 /** One pass over the frame, so an inserted text is never searched for placeholders. */
 export function pageHtml(p: PageParts): string {
   const places: Record<string, string> = {
-    LANG: p.lang, TITLE: p.title, GEN: p.gen, ICONS: p.icons, MODE: p.mode, TABS: p.tabs, TABCSS: p.tabCss, CONTROLS: p.controls, BODY: p.body, DATA: inScript(JSON.stringify(p.qdata)),
-    CSS: asset("page.css") + HIDE_TOK + TOK_CSS, JS: asset("page.js"), ULIBCSS: uplot("uplot.min.css"), ULIBJS: uplot("uplot.min.js"),
+    LANG: p.lang,
+    TITLE: p.title,
+    GEN: p.gen,
+    ICONS: p.icons,
+    MODE: p.mode,
+    TABS: p.tabs,
+    TABCSS: p.tabCss,
+    CONTROLS: p.controls,
+    BODY: p.body,
+    DATA: inScript(JSON.stringify(p.qdata)),
+    CSS: asset("page.css") + HIDE_TOK + TOK_CSS,
+    JS: asset("page.js"),
+    ULIBCSS: uplot("uplot.min.css"),
+    ULIBJS: uplot("uplot.min.js"),
   };
   return asset("page.html").replace(/%([A-Z]+)%/g, (whole, name: string) => places[name] ?? whole);
 }

@@ -50,7 +50,12 @@ function head(n: Node): string {
   return n.type === "type_identifier" || n.type === "identifier" ? nameOf(n) : full(n);
 }
 
-const docLine = (n: Node): string => n.text.replace(/[\r\n]+$/, "").slice(3).replace(/^ /, "").trimEnd();
+const docLine = (n: Node): string =>
+  n.text
+    .replace(/[\r\n]+$/, "")
+    .slice(3)
+    .replace(/^ /, "")
+    .trimEnd();
 
 function docOf(run: Node[]): Doc | null {
   if (!run.length) return null;
@@ -114,8 +119,10 @@ class Reader {
   }
 
   #lead(node: Node): Lead {
-    const run: Node[] = [], cfgs: string[] = [];
-    let line = startLine(node), closed = false;
+    const run: Node[] = [],
+      cfgs: string[] = [];
+    let line = startLine(node),
+      closed = false;
     for (let p = node.previousSibling; p; p = p.previousSibling) {
       if (p.type === "attribute_item") {
         const c = cfgOf(p);
@@ -139,12 +146,16 @@ class Reader {
       return item;
     };
     for (const n of container.namedChildren) {
-      const t = n.type, name = nameOf(field(n, "name")), body = field(n, "body");
+      const t = n.type,
+        name = nameOf(field(n, "name")),
+        body = field(n, "body");
       const members = (body?.namedChildren ?? []).map((m) => ({ m, name: nameOf(field(m, "name")) })).filter((x) => x.name);
       if (t === "impl_item") {
-        const type = field(n, "type"), trait = field(n, "trait");
+        const type = field(n, "type"),
+          trait = field(n, "trait");
         if (!body || !type) continue;
-        const simple = head(type) + (trait ? `<${head(trait)}>` : ""), exact = full(type) + (trait ? `<${full(trait)}>` : "");
+        const simple = head(type) + (trait ? `<${head(trait)}>` : ""),
+          exact = full(type) + (trait ? `<${full(trait)}>` : "");
         const base = [...inherited, ...this.#lead(n).cfgs]; // the impl's own `cfg` is every member's: `#[cfg(a)] impl X { fn f }` / `#[cfg(b)] impl X { fn f }` must tell apart
         for (const { m, name: mn } of members) if (FN.has(m.type) || ASSOC.has(m.type)) add(`${simple}.${mn}`, FN.has(m.type) ? "function" : "attribute", m, null, base, `${exact}.${mn}`);
       } else if (t === "foreign_mod_item") {
@@ -187,7 +198,8 @@ class Reader {
 function errors(root: Node): [number, number][] {
   const out: [number, number][] = [];
   const visit = (n: Node): void => {
-    if (n.isError || n.isMissing) out.push([startLine(n), Math.max(startLine(n), n.endPosition.row + (n.endPosition.column ? 1 : 0))]); // ends at column 0 = the previous line's newline
+    if (n.isError || n.isMissing)
+      out.push([startLine(n), Math.max(startLine(n), n.endPosition.row + (n.endPosition.column ? 1 : 0))]); // ends at column 0 = the previous line's newline
     else if (n.hasError) n.children.forEach(visit);
   };
   visit(root);
@@ -214,7 +226,8 @@ class RustBackend implements Backend {
 
   /** Whole lines: every doc line of a cut is alone on its row, so the note half goes with the empty doc lines just above it. A `\r` stays on its line. */
   strip(text: string, cuts: readonly Cut[]): string {
-    const lines = text.split("\n"), drop = new Set<number>();
+    const lines = text.split("\n"),
+      drop = new Set<number>();
     for (const { first, last, marker } of cuts) {
       for (let i = first; i <= last; i++) if (!/^\s*\/\/[/!]/.test(lines[i - 1] ?? "")) throw new Error(`line ${i}: no doc comment here; the file changed under the extract`);
       let keep = marker - 1;

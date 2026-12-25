@@ -33,7 +33,8 @@ const STEP_ALONE_S = 519; // slowest step (2026-12-25, Windows 11, 20 cpus): nod
 const STEP_TIMEOUT_S = loadedMs(STEP_ALONE_S) / 1000; // ends a hang; no performance gate
 const SETUP_PREFIX = "npm install -g"; // validate's installer step: skipped, claude is already on PATH
 export const NODE_SETUP = "npm ci --ignore-scripts";
-export const SOURCE_SUITE = "node tools/test_plugin.mjs", BUILT_SUITE = "npm run build:test"; // the two whole-suite steps
+export const SOURCE_SUITE = "node tools/test_plugin.mjs",
+  BUILT_SUITE = "npm run build:test"; // the two whole-suite steps
 
 export class CiError extends Error {}
 
@@ -76,7 +77,8 @@ function kv(content: string, where: string): [key: string, value: string] {
 export function parse(text: string): { env: Env; jobs: Map<string, Job> } {
   const env: Env = {};
   const jobs = new Map<string, Job>();
-  let top = "", sub = "";
+  let top = "",
+    sub = "";
   let job: Job | null = null;
   let stepIndent: number | null = null;
   text.split(/\r\n|\r|\n/).forEach((raw, i) => {
@@ -130,7 +132,8 @@ export function parse(text: string): { env: Env; jobs: Map<string, Job> } {
 /** What a local run executes, and notes on what it skips; CiError when the workflow and the job lists above disagree. */
 export function plan(text: string, haveClaude: boolean): { steps: Step[]; notes: string[] } {
   const { env, jobs } = parse(text);
-  const steps: Step[] = [], notes: string[] = [];
+  const steps: Step[] = [],
+    notes: string[] = [];
   let nodeSetup = false;
   for (const name of JOBS) if (!jobs.has(name)) throw new CiError(`job \`${name}\` not found in ci.yml`);
   for (const [name, job] of jobs) {
@@ -193,23 +196,28 @@ function ensureExclude(root: string): void {
 /** Deletes earlier run dirs under base, best-effort -> one note per dir still held open.
  *  An orphan of an earlier run (a step's backgrounded grandchild, or a run ended by Ctrl-C) may hold one; Windows then refuses the delete. Never fatal: this run writes a fresh dir. */
 function pruneRuns(base: string, root: string): string[] {
-  return fs.readdirSync(base).sort().flatMap((name) => {
-    const p = path.join(base, name);
-    try {
-      fs.rmSync(p, { recursive: true });
-      return [];
-    } catch {
-      return [`kept: ${path.relative(root, p)} (in use)`];
-    }
-  });
+  return fs
+    .readdirSync(base)
+    .sort()
+    .flatMap((name) => {
+      const p = path.join(base, name);
+      try {
+        fs.rmSync(p, { recursive: true });
+        return [];
+      } catch {
+        return [`kept: ${path.relative(root, p)} (in use)`];
+      }
+    });
 }
 
 /** POSIX process groups of pid's live descendants. A step's own test runner starts its children in new groups, which killing the step's group misses. */
 function descendantGroups(pid: number): number[] {
   const rows = (spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], { encoding: "utf8" }).stdout ?? "")
-    .split("\n").map((l) => l.trim().split(/\s+/).map(Number)).filter((r) => r.length === 3) as [number, number, number][];
+    .split("\n")
+    .map((l) => l.trim().split(/\s+/).map(Number))
+    .filter((r) => r.length === 3) as [number, number, number][];
   const family = new Set([pid]);
-  for (let size = 0; size !== family.size;) {
+  for (let size = 0; size !== family.size; ) {
     size = family.size;
     for (const [child, parent] of rows) if (family.has(parent)) family.add(child);
   }
@@ -244,7 +252,7 @@ function runStep(bash: string, cmd: string, env: Env, root: string, log: string,
     child.on("exit", (code, signal) => {
       clearTimeout(timer);
       if (timedOut) fs.appendFileSync(log, `\nci: timeout after ${timeoutS} s, killed: ${cmd}\n`);
-      resolve({ rc: timedOut ? "timeout" : code ?? signal!, seconds: (performance.now() - start) / 1000 });
+      resolve({ rc: timedOut ? "timeout" : (code ?? signal!), seconds: (performance.now() - start) / 1000 });
     });
   });
 }
@@ -266,7 +274,8 @@ async function pool<T, R>(items: T[], limit: number, run: (item: T) => Promise<R
 const two = (n: number): string => String(n).padStart(2, "0");
 
 function fmtDur(seconds: number): string {
-  const total = Math.round(seconds), m = Math.floor(total / 60);
+  const total = Math.round(seconds),
+    m = Math.floor(total / 60);
   return m ? `${m}m${two(total % 60)}s` : `${total}s`;
 }
 
@@ -287,7 +296,7 @@ export async function runSteps(steps: Step[], notes: string[], root: string, tas
   const logOf = (st: Step): string => path.join(logDir, `${two(st.nn)}.log`);
   const npm = !which("npm") && which("bunx") ? "bunx npm@11 " : "npm ";
   const isNode = (st: Step): boolean => NODE_JOBS.includes(st.job);
-  const run = async (st: Step) => ({ st, ...await runStep(bash, st.cmd.replace(/^npm /, npm), st.env, root, logOf(st), timeoutS) });
+  const run = async (st: Step) => ({ st, ...(await runStep(bash, st.cmd.replace(/^npm /, npm), st.env, root, logOf(st), timeoutS)) });
 
   let chosen = chosenBy(steps, only);
   const setup = steps.find((st) => st.cmd === NODE_SETUP);
@@ -303,7 +312,7 @@ export async function runSteps(steps: Step[], notes: string[], root: string, tas
       chosen = chosen.filter((st) => !isNode(st));
     }
   }
-  results.push(...await pool(chosen, Math.max(1, jobs), run));
+  results.push(...(await pool(chosen, Math.max(1, jobs), run)));
   const wall = (performance.now() - start) / 1000;
   fs.writeFileSync(path.join(logDir, "times.txt"), results.map(({ st, rc, seconds }) => `${two(st.nn)} ${seconds.toFixed(1).padStart(7)}s rc=${rc} ${st.cmd.slice(0, 100)}\n`).join(""));
   const failed = results.filter((r) => r.rc !== 0);
@@ -363,7 +372,8 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const local = values["both-trees"] ? { steps: planned.steps, notes: [] } : oneTree(planned.steps, values.only);
-  const steps = local.steps, notes = [...planned.notes, ...local.notes];
+  const steps = local.steps,
+    notes = [...planned.notes, ...local.notes];
   if (values.list) {
     for (const line of [...steps.map((st) => `${two(st.nn)} [${st.job}] ${st.cmd}`), ...notes]) console.log(line);
     return 0;

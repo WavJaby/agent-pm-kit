@@ -72,7 +72,10 @@ test("git_hooks refuses a project that is no git checkout and one git cannot rea
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-pm-kit-gate-"));
   try {
     const env = { ...process.env, HOME: tmp, USERPROFILE: tmp, GIT_CEILING_DIRECTORIES: tmp };
-    for (const [name, broken] of [["bare", false], ["broken", true]]) {
+    for (const [name, broken] of [
+      ["bare", false],
+      ["broken", true],
+    ]) {
       const proj = path.join(tmp, name);
       fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
       if (broken) fs.mkdirSync(path.join(proj, ".git")); // an empty .git
@@ -88,4 +91,3 @@ test("git_hooks refuses a project that is no git checkout and one git cannot rea
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
-

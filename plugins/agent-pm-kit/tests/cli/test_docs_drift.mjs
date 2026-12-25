@@ -10,7 +10,9 @@ const MARKER = "<!-- index:begin -->\n<!-- index:end -->\n";
 /** A document with frontmatter lines. */
 const doc = (front, body = "# x\n") => `---\n${front}\n---\n\n${body}`;
 /** Files of project proj, no git: { "docs/a.md": text }. */
-const seed = (r, files) => { for (const [rel, text] of Object.entries({ "pyproject.toml": '[project]\nname = "demo"\n', ...files })) r.put(`proj/${rel}`, text); };
+const seed = (r, files) => {
+  for (const [rel, text] of Object.entries({ "pyproject.toml": '[project]\nname = "demo"\n', ...files })) r.put(`proj/${rel}`, text);
+};
 /** docs_drift with only these checks -> its output; each check's header must be there, so a silent run is no pass. */
 const drift = async (r, checks, ...args) => {
   const d = await r.run("docs_drift", "proj", ...checks.flatMap((c) => ["--only", c]), ...args);
@@ -24,14 +26,20 @@ cases("docs_drift", {
     r.put("outside.md", "beside the repo, not in it\n");
     seed(r, {
       "plugins/skill/references/guide.md": "guide\n",
-      [`${PRIVATE}/plan/x/M1.md`]: "Link [guide](../../../../plugins/skill/references/guide.md) and [gone](../../../../plugins/skill/references/gone.md).\n"
-        + "Link [out](../../../../../outside.md) leaves the repo.\nMention `plugins/skill/references/guide.md`, bare `guide.md`, and `nowhere.md`.\n",
+      [`${PRIVATE}/plan/x/M1.md`]: "Link [guide](../../../../plugins/skill/references/guide.md) and [gone](../../../../plugins/skill/references/gone.md).\n" + "Link [out](../../../../../outside.md) leaves the repo.\nMention `plugins/skill/references/guide.md`, bare `guide.md`, and `nowhere.md`.\n",
       "docs/pub/cite.md": "See [the plan](../.agent/plan/x/M1.md).\n",
     });
     const out = await drift(r, ["dangling", "leak"]);
-    has(out, "links to `../../../../plugins/skill/references/gone.md`, which does not exist", "links to `../../../../../outside.md`, which does not exist",
-      "names `guide.md`, and no file of that name in the corpus or a declared root", "names `nowhere.md`", "=== dangling: 4 ===",
-      "=== leak: 1 ===", "pub/cite.md:1: cites private `.agent/plan/x/M1.md`");
+    has(
+      out,
+      "links to `../../../../plugins/skill/references/gone.md`, which does not exist",
+      "links to `../../../../../outside.md`, which does not exist",
+      "names `guide.md`, and no file of that name in the corpus or a declared root",
+      "names `nowhere.md`",
+      "=== dangling: 4 ===",
+      "=== leak: 1 ===",
+      "pub/cite.md:1: cites private `.agent/plan/x/M1.md`",
+    );
     lacks(out, "links to `../../../../plugins/skill/references/guide.md`", "names `plugins/skill/references/guide.md`", "pub/cite.md: ");
   },
 
@@ -39,8 +47,7 @@ cases("docs_drift", {
     r.put("ext/AGENTS.md", "rules\n");
     r.put("ext/tooling/flaky.md", "flaky\n");
     r.put("other/only-flag.md", "flag\n");
-    seed(r, { [`${PRIVATE}/report/R1.md`]: "Rules in `AGENTS.md`. Link [flaky](tooling/flaky.md) and mention `tooling/flaky.md`.\n"
-      + "Bare `flaky.md` is not searched for under a root. Shorthand `state/x.md`, a file nowhere `nowhere.md`,\nand a flag-only name `only-flag.md`.\n" });
+    seed(r, { [`${PRIVATE}/report/R1.md`]: "Rules in `AGENTS.md`. Link [flaky](tooling/flaky.md) and mention `tooling/flaky.md`.\n" + "Bare `flaky.md` is not searched for under a root. Shorthand `state/x.md`, a file nowhere `nowhere.md`,\nand a flag-only name `only-flag.md`.\n" });
     const bare = await drift(r, ["dangling"]);
     has(bare, "names `AGENTS.md`", "names `tooling/flaky.md`", "names `only-flag.md`");
     const flagged = await drift(r, ["dangling"], "--external-root", r.at("ext"));
@@ -151,9 +158,19 @@ cases("docs_drift", {
     seed(r, Object.fromEntries(Object.entries(docs).map(([rel, front]) => [`${PRIVATE}/${rel}`, doc(front)])));
     r.put(`${A}/plan/t/README.md`, doc("kind: plan\none_line: working-set README", `# t\n\n${MARKER}`)); // markers, but below a live top dir: writes its own kind
     const out = await drift(r, ["kind", "archive-mirror"]);
-    has(out, "=== kind: 7 ===", ".agent/report/R3.md: kind `unscheduled-finding` restates its path", ".agent/report/R1.md: kind `plan` contradicts its path (`unscheduled-finding`)",
-      ".agent/report/R4.md: kind `plan` contradicts", ".agent/report/R4.md: status `done` is not one of", ".agent/plan/t/a.md: kind `run-evidence` is not one of", ".agent/plan/t/b.md: status `stale`", ".agent/papers/p/README.md: kind `paper-study` restates",
-      "=== archive-mirror: 1 ===", ".agent/archive/scratch/x.md");
+    has(
+      out,
+      "=== kind: 7 ===",
+      ".agent/report/R3.md: kind `unscheduled-finding` restates its path",
+      ".agent/report/R1.md: kind `plan` contradicts its path (`unscheduled-finding`)",
+      ".agent/report/R4.md: kind `plan` contradicts",
+      ".agent/report/R4.md: status `done` is not one of",
+      ".agent/plan/t/a.md: kind `run-evidence` is not one of",
+      ".agent/plan/t/b.md: status `stale`",
+      ".agent/papers/p/README.md: kind `paper-study` restates",
+      "=== archive-mirror: 1 ===",
+      ".agent/archive/scratch/x.md",
+    );
     lacks(out, ...["report/R2.md", "plan/t/c.md", "reference/t/evidence/e.md", "archive/plan/t/old.md", "archive/legacy/scratch/y.md"].map((f) => `.agent/${f}:`), ".agent/plan/t/README.md");
   },
 
@@ -198,16 +215,35 @@ cases("docs_drift", {
 
   "stale-date, paper-source, module-size, module-data, module-path, plan-path: one finding each, a clean neighbour silent; an unknown check is refused": async (r) => {
     const big = "x".repeat(400);
-    await r.repo("proj", {
-      "pyproject.toml": '[project]\nname = "demo"\n', "src/a/one.py": `one = 1  # ${"y".repeat(150)}\n`, "src/b/two.py": `two = "${"z".repeat(900)}"\n`,
-      [`${PRIVATE}/reference/src/a/README.md`]: doc("one_line: a", `${big}\n`), [`${PRIVATE}/reference/src/b/README.md`]: doc("one_line: b\nmeasured: 2026-12-01", "# b\n"), [`${PRIVATE}/reference/src/gone/README.md`]: doc("one_line: gone", "# g\n"),
-      [`${PRIVATE}/plan/src/a/p.md`]: doc("kind: plan", "Updated: 2026-12-01\n\n- 2026-12-05 later\n"), [`${PRIVATE}/plan/topic/p.md`]: doc("kind: plan", "Updated: 2026-12-05\n\n- 2026-12-01 earlier\n"),
-      [`${PRIVATE}/papers/none/README.md`]: "# n\n", [`${PRIVATE}/papers/said/README.md`]: "no-source: paywalled\n", [`${PRIVATE}/papers/has/README.md`]: "# h\n", [`${PRIVATE}/papers/has/source/main.tex`]: "x\n",
-    }, { commit: true });
+    await r.repo(
+      "proj",
+      {
+        "pyproject.toml": '[project]\nname = "demo"\n',
+        "src/a/one.py": `one = 1  # ${"y".repeat(150)}\n`,
+        "src/b/two.py": `two = "${"z".repeat(900)}"\n`,
+        [`${PRIVATE}/reference/src/a/README.md`]: doc("one_line: a", `${big}\n`),
+        [`${PRIVATE}/reference/src/b/README.md`]: doc("one_line: b\nmeasured: 2026-12-01", "# b\n"),
+        [`${PRIVATE}/reference/src/gone/README.md`]: doc("one_line: gone", "# g\n"),
+        [`${PRIVATE}/plan/src/a/p.md`]: doc("kind: plan", "Updated: 2026-12-01\n\n- 2026-12-05 later\n"),
+        [`${PRIVATE}/plan/topic/p.md`]: doc("kind: plan", "Updated: 2026-12-05\n\n- 2026-12-01 earlier\n"),
+        [`${PRIVATE}/papers/none/README.md`]: "# n\n",
+        [`${PRIVATE}/papers/said/README.md`]: "no-source: paywalled\n",
+        [`${PRIVATE}/papers/has/README.md`]: "# h\n",
+        [`${PRIVATE}/papers/has/source/main.tex`]: "x\n",
+      },
+      { commit: true },
+    );
     const out = await drift(r, ["stale-date", "paper-source", "module-size", "module-data", "module-path", "plan-path"]);
-    has(out, ...["stale-date", "paper-source", "module-size", "module-data", "module-path", "plan-path"].map((c) => `=== ${c}: 1 ===`),
-      "docs/.agent/plan/src/a/p.md: header says 2026-12-01, body has 2026-12-05", ".agent/papers/none/README.md: paper-study with no source", "chars of its code `src/a/`",
-      ".agent/reference/src/b/README.md: `measured:` field", ".agent/reference/src/gone/README.md: no code `src/gone/` at HEAD, never deleted", ".agent/plan/topic/p.md: `topic/` is no code path");
+    has(
+      out,
+      ...["stale-date", "paper-source", "module-size", "module-data", "module-path", "plan-path"].map((c) => `=== ${c}: 1 ===`),
+      "docs/.agent/plan/src/a/p.md: header says 2026-12-01, body has 2026-12-05",
+      ".agent/papers/none/README.md: paper-study with no source",
+      "chars of its code `src/a/`",
+      ".agent/reference/src/b/README.md: `measured:` field",
+      ".agent/reference/src/gone/README.md: no code `src/gone/` at HEAD, never deleted",
+      ".agent/plan/topic/p.md: `topic/` is no code path",
+    );
     const unknown = await r.run("docs_drift", "proj", "--only", "nope");
     assert.notEqual(unknown.rc, 0);
     has(unknown.err, "unknown check(s): nope; known: stale-date, dangling");
@@ -219,6 +255,9 @@ cases("docs_drift", {
     const d = await r.traced("docs_drift", "proj", "--only", "plan-closed", "--only", "plan-path"); // plan-path reads HEAD: a run without any git call would prove nothing
     has(d.all, "=== plan-closed: 1 ===", ".agent/plan/t/a.md: candidate");
     assert.ok(d.gits.length > 0);
-    assert.deepEqual(d.gits.filter((argv) => argv.includes("status")), []);
+    assert.deepEqual(
+      d.gits.filter((argv) => argv.includes("status")),
+      [],
+    );
   },
 });

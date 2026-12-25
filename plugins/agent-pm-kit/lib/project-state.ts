@@ -32,8 +32,10 @@ const SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const BLOCKED_LOCK_WAIT_MS = 5000; // half the Stop hook's 10 s limit (lib/hook-handlers.ts): a holder does one read + one write (ms), and the wait must end before the hook is killed
 // PreCompact stdout becomes summary instructions (10,000-character cap per hook).
 function guidance(paths: EntryPaths): string {
-  return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${nodeRun(paths.docsStateMjs, "show")}\` and from the session by \`${nodeRun(paths.contextUsageMjs, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `
-    + "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
+  return (
+    `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${nodeRun(paths.docsStateMjs, "show")}\` and from the session by \`${nodeRun(paths.contextUsageMjs, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. ` +
+    "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it."
+  );
 }
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
 const REC_SHAPE = '{"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "new"?: "<why>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}';
@@ -63,18 +65,26 @@ function firstBlocks<T extends { key: string }>(session: string, missing: T[]): 
   if (!missing.length) return missing;
   const file = blockedFile();
   mkdirSync(dirname(file), { recursive: true });
-  return locked(`${file}.lock`, () => {
-    let seen: Blocked = {};
-    try { seen = JSON.parse(readFileSync(file, "utf8")) ?? {}; } catch { /* absent or unreadable */ }
-    const before = seen[session]?.keys ?? [];
-    const fresh = missing.filter((m) => !before.includes(m.key));
-    if (fresh.length) {
-      const now = Date.now();
-      const live = Object.entries(seen).filter(([, s]) => s !== undefined && now - s.t <= SESSION_RETENTION_MS);
-      writeFileAtomic(file, JSON.stringify({ ...Object.fromEntries(live), [session]: { t: now, keys: [...before, ...fresh.map((m) => m.key)] } }));
-    }
-    return fresh;
-  }, BLOCKED_LOCK_WAIT_MS);
+  return locked(
+    `${file}.lock`,
+    () => {
+      let seen: Blocked = {};
+      try {
+        seen = JSON.parse(readFileSync(file, "utf8")) ?? {};
+      } catch {
+        /* absent or unreadable */
+      }
+      const before = seen[session]?.keys ?? [];
+      const fresh = missing.filter((m) => !before.includes(m.key));
+      if (fresh.length) {
+        const now = Date.now();
+        const live = Object.entries(seen).filter(([, s]) => s !== undefined && now - s.t <= SESSION_RETENTION_MS);
+        writeFileAtomic(file, JSON.stringify({ ...Object.fromEntries(live), [session]: { t: now, keys: [...before, ...fresh.map((m) => m.key)] } }));
+      }
+      return fresh;
+    },
+    BLOCKED_LOCK_WAIT_MS,
+  );
 }
 
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
@@ -105,7 +115,11 @@ const DOCS_SITE = [/^mkdocs\.ya?ml$/, /^docusaurus\.config\./]; // + docs/conf.p
 /** Does the project keep its own docs: Markdown tracked under docs/ (outside docs/.agent) or a docs-site config? -> recommend dispatch-only. */
 function ownDocs(root: string): boolean {
   if (existsSync(join(root, "docs", "conf.py"))) return true;
-  try { if (readdirSync(root).some((n) => DOCS_SITE.some((re) => re.test(n)))) return true; } catch { /* unreadable root: no evidence */ }
+  try {
+    if (readdirSync(root).some((n) => DOCS_SITE.some((re) => re.test(n)))) return true;
+  } catch {
+    /* unreadable root: no evidence */
+  }
   const r = spawnSync("git", ["ls-files", "-z", "--", "docs"], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 5000 });
   return (r.stdout ?? "").split("\0").some((f) => f.endsWith(".md") && !f.startsWith(`docs/${DOCS_TABLE.PRIVATE}/`));
 }
@@ -116,9 +130,11 @@ export function offerText(dispatchFirst: boolean, docsStateMjs: string): string 
   const disp = "dispatch-only: request ledger, item state and the Stop gate only, in `docs/.agent/` (git-ignored, no Markdown); your `docs/` and docs tooling are never read as ours or written";
   const [a, b] = dispatchFirst ? [`${disp} (recommended: this project keeps its own docs)`, full] : [`${full} (recommended)`, disp];
   const cmd = (o: string) => (o === full ? `\`${nodeRun(docsStateMjs, "init")}\` (+ \`--gate\` on a yes to the gate)` : `\`${nodeRun(docsStateMjs, "init --layout off")}\``);
-  return "agent-pm-kit: this project has no project state yet (no `docs/.agent/.project-docs`), so no request ledger, item state or Stop gate on unrecorded messages runs here. "
-    + `The manager picks one; ask in this turn's closing message: (1) ${a}; (2) ${b}; (3) neither. On (1): ${cmd(dispatchFirst ? disp : full)}; on (2): ${cmd(dispatchFirst ? full : disp)}. `
-    + "Nothing is created without the answer. Asked once per project.";
+  return (
+    "agent-pm-kit: this project has no project state yet (no `docs/.agent/.project-docs`), so no request ledger, item state or Stop gate on unrecorded messages runs here. " +
+    `The manager picks one; ask in this turn's closing message: (1) ${a}; (2) ${b}; (3) neither. On (1): ${cmd(dispatchFirst ? disp : full)}; on (2): ${cmd(dispatchFirst ? full : disp)}. ` +
+    "Nothing is created without the answer. Asked once per project."
+  );
 }
 
 /** The I6 notice for a git project with no marker, once per project (ASK_VERSION); else undefined. Cheapest test first. */
@@ -126,7 +142,11 @@ export function offer(cwd: string | null | undefined, paths: EntryPaths): string
   const root = projectRoot(resolve(cwd ?? process.cwd()));
   if (root === null || stateOn(root) || !existsSync(join(root, ".git"))) return undefined;
   let asked: Record<string, any> = {};
-  try { asked = JSON.parse(readFileSync(askedFile(), "utf8")); } catch { /* absent or unreadable: nothing asked yet */ }
+  try {
+    asked = JSON.parse(readFileSync(askedFile(), "utf8"));
+  } catch {
+    /* absent or unreadable: nothing asked yet */
+  }
   if (asked[root]?.v >= ASK_VERSION) return undefined;
   mkdirSync(stateRoot(), { recursive: true });
   writeFileSync(askedFile(), JSON.stringify({ ...asked, [root]: { v: ASK_VERSION, date: new Date().toISOString().slice(0, 10) } }));
@@ -153,12 +173,17 @@ function blockChanges(previous: string, current: string): string {
     for (const line of other) counts.set(line, (counts.get(line) ?? 0) + 1);
     return lines.filter((line) => {
       const n = counts.get(line) ?? 0;
-      if (n) { counts.set(line, n - 1); return false; }
+      if (n) {
+        counts.set(line, n - 1);
+        return false;
+      }
       return true;
     });
   };
-  const oldLines = previous.split(/\r?\n/), newLines = current.split(/\r?\n/);
-  const added = unmatched(newLines, oldLines), gone = unmatched(oldLines, newLines);
+  const oldLines = previous.split(/\r?\n/),
+    newLines = current.split(/\r?\n/);
+  const added = unmatched(newLines, oldLines),
+    gone = unmatched(oldLines, newLines);
   if (!added.length && !gone.length) return "Project state: unchanged since the previous SessionStart.";
   const changes = ["Project state changes since the previous SessionStart:", ...added.map((line) => `+ ${line}`), ...gone.map((line) => `gone: ${line}`)].join("\n");
   return changes.length > current.length * SESSION_BLOCK_DIFF_LIMIT ? current : changes;
@@ -174,14 +199,18 @@ export function sessionBlock(sessionId: string | null | undefined, source: strin
     try {
       const state = JSON.parse(readFileSync(file, "utf8"));
       if (typeof state?.block === "string") previous = state.block;
-    } catch { /* missing or broken state means the full block */ }
+    } catch {
+      /* missing or broken state means the full block */
+    }
   }
   const output = source === "resume" && previous !== null ? blockChanges(previous, current) : current;
   if (file) {
     try {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify({ block: current }));
-    } catch { /* state failure must not silence the derived block */ }
+    } catch {
+      /* state failure must not silence the derived block */
+    }
   }
   cleanSessionBlocks(dir, valid ? sessionId : null, Date.now());
   return output;
@@ -189,20 +218,26 @@ export function sessionBlock(sessionId: string | null | undefined, source: strin
 
 function cleanSessionBlocks(dir: string, currentSessionId: string | null | undefined, now: number): void {
   let names;
-  try { names = readdirSync(dir); } catch { return; }
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
   for (const name of names) {
     if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
     if (name === `${currentSessionId}.json`) continue;
     const file = join(dir, name);
     try {
       if (now - statSync(file).mtimeMs > SESSION_RETENTION_MS) unlinkSync(file);
-    } catch { /* stale cleanup is best effort */ }
+    } catch {
+      /* stale cleanup is best effort */
+    }
   }
 }
 
 /** context_usage --state of this session, or the reason there is none (fails open as docsState does). Claude: by session id alone, its transcript is not written yet at a startup. */
 async function contextState(p: HookEvent, root: string): Promise<string> {
-  const session = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? p.sessionId as string : undefined;
+  const session = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? (p.sessionId as string) : undefined;
   try {
     return (await stateLines({ platform: p.platform, cwd: root, session, transcript: p.platform === "claude" ? undefined : p.transcript?.ref || undefined })).join("\n");
   } catch (e) {
@@ -214,10 +249,11 @@ async function contextState(p: HookEvent, root: string): Promise<string> {
 /** SessionStart: project state and the clean-point check command naming this session. */
 export async function sessionStart(p: HookEvent, root: string, paths: EntryPaths): Promise<string> {
   if (p.source !== "resume") resetPromptState(p.sessionId!);
-  const lead = p.source === "compact"
-    ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
-    : "Project state for the PM, derived from the docs graph, git and the ledger.";
-  const parts = [lead, `$ ${nodeRun(paths.docsStateMjs, "show")}` + "\n" + await docsState(root), `$ ${nodeRun(paths.contextUsageMjs, "--state")}` + "\n" + await contextState(p, root)];
+  const lead =
+    p.source === "compact"
+      ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
+      : "Project state for the PM, derived from the docs graph, git and the ledger.";
+  const parts = [lead, `$ ${nodeRun(paths.docsStateMjs, "show")}` + "\n" + (await docsState(root)), `$ ${nodeRun(paths.contextUsageMjs, "--state")}` + "\n" + (await contextState(p, root))];
   if (p.sessionId) parts.push(`This session's id: ${p.sessionId}. Clean-point check: \`${nodeRun(paths.docsStateMjs, `show --clean --session ${p.sessionId}`)}\``);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }

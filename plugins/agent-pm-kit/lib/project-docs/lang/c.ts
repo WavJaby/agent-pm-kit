@@ -16,7 +16,11 @@ type Site = { site: Node; guards: Guards; decl: Node | null };
 const isDoc = (n: Node | null | undefined): n is Node => n?.type === "comment" && n.text.startsWith("/**") && !/^\/\*\*[</]/.test(n.text);
 
 /** Percent-encodes UTF-8 bytes, `!&|` and unreserved characters excepted: a condition as one readable, citable token. */
-const quote = (s: string): string => encodeURIComponent(s).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%26/g, "&").replace(/%7C/g, "|");
+const quote = (s: string): string =>
+  encodeURIComponent(s)
+    .replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/%26/g, "&")
+    .replace(/%7C/g, "|");
 
 /** Descends only through file-scope containers. A damaged declaration comes whole, never its recovery children. */
 function* scope(node: Node, guards: Guards = []): Generator<{ site: Node; guards: Guards }> {
@@ -36,7 +40,8 @@ function* scope(node: Node, guards: Guards = []): Generator<{ site: Node; guards
 
 /** The declared name and its nearest operator, which tells f returning a pointer from a pointer to f. */
 function binding(declarator: Node): { name: string; operator: string | null } | null {
-  let node = declarator, operator: string | null = null;
+  let node = declarator,
+    operator: string | null = null;
   while (!NAMES.has(node.type)) {
     let child = field(node, "declarator");
     if (node.type === "parenthesized_declarator" || node.type === "attributed_declarator") child = node.namedChildren.find((c) => c.type.endsWith("declarator") || NAMES.has(c.type)) ?? null;
@@ -97,7 +102,8 @@ function readable(site: Node, decl: Node | null): boolean {
   if (!site.hasError) return true;
   if (decl?.type !== "function_definition") return false;
   if (site.id !== decl.id && site.children.some((c) => c.id !== decl.id && c.hasError)) return false;
-  const body = field(decl, "body"), declarator = field(decl, "declarator");
+  const body = field(decl, "body"),
+    declarator = field(decl, "declarator");
   if (!body || !declarator || binding(declarator)?.operator !== "function_declarator") return false;
   // Attribute macros appear as extra words among return and parameter types. A missing token or a larger recovery can swallow a previous declaration.
   for (const child of decl.children) {
@@ -123,7 +129,8 @@ function collect(root: Node): Map<string, Entry[]> {
     if (!decl) continue;
     const names = namesOf(decl);
     if (!names.size) continue;
-    const prev = site.previousNamedSibling, next = TAGS.has(site.type) ? site.nextSibling : null;
+    const prev = site.previousNamedSibling,
+      next = TAGS.has(site.type) ? site.nextSibling : null;
     let doc: Doc | null = isDoc(prev) ? blockDoc(prev) : null;
     const end = endLine(next?.type === ";" ? next : site);
     for (const [name, { namespace, body }] of names) {
@@ -169,9 +176,7 @@ class CBackend implements Backend {
   }
 
   partial(text: string): [number, number][] {
-    return withTree(this.#parser, text, (root) => (root.hasError ? declarations(root) : [])
-      .filter(({ site, decl }) => !decl && site.hasError)
-      .map(({ site: n }) => [startLine(n), Math.max(startLine(n), n.endPosition.row + (n.endPosition.column ? 1 : 0))]));
+    return withTree(this.#parser, text, (root) => (root.hasError ? declarations(root) : []).filter(({ site, decl }) => !decl && site.hasError).map(({ site: n }) => [startLine(n), Math.max(startLine(n), n.endPosition.row + (n.endPosition.column ? 1 : 0))]));
   }
 
   strip(text: string, cuts: readonly Cut[]): string {

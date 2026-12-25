@@ -64,8 +64,9 @@ export const release = (lock: string): void => fs.rmSync(lock, { force: true });
 
 export function alive(pid: number | null): boolean {
   if (!pid) return false;
-  try { return process.kill(pid, 0); }
-  catch (e) {
+  try {
+    return process.kill(pid, 0);
+  } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ESRCH") return false;
     if (code === "EPERM") return true;
@@ -90,7 +91,8 @@ export function processStart(pid: number): string | null {
     return result.status === 0 && started && /^\d+$/.test(started) ? started : null;
   }
   const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-    ...opts, env: { ...process.env, LC_ALL: "C", TZ: "UTC0" },
+    ...opts,
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC0" },
   });
   const started = result.stdout?.trim();
   return result.status === 0 && started && /\d{2}:\d{2}:\d{2}/.test(started) ? started : null;
@@ -99,7 +101,11 @@ export function processStart(pid: number): string | null {
 /** body under `lock` held in this process's name, waiting waitMs; throws when still busy. */
 export function locked<T>(lock: string, body: () => T, waitMs = LOCK_WAIT_MS): T {
   if (!acquire(lock, waitMs, alive)) throw new Error(`lock busy: ${lock}`);
-  try { return body(); } finally { release(lock); }
+  try {
+    return body();
+  } finally {
+    release(lock);
+  }
 }
 
 const REFUSED = new Set<string>(["EPERM", "EACCES", "EBUSY"]); // Windows refuses to rename over a file another process holds open

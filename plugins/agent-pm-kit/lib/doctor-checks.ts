@@ -108,7 +108,7 @@ function failOutput(out: RunOutput): Outcome {
 function readJsonFile(file: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }
@@ -119,11 +119,20 @@ type VersionedTool = (typeof VERSIONED_TOOLS)[number];
 type ToolVersion = { version: string; warning: string | null; found: boolean; shim: boolean };
 
 function lastLine(text: string): string {
-  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
+  return (
+    text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .at(-1) ?? ""
+  );
 }
 
 function lines(text: string): string[] {
-  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 async function commandVersion(exe: string | null, shim: string | null, args: string[], ctx: Ctx): Promise<ToolVersion> {
@@ -143,11 +152,7 @@ async function runPrereq(ctx: Ctx): Promise<Outcome> {
     git: findExecutable("git"),
     node: findExecutable("node"),
   };
-  const [claude, git, node] = await Promise.all([
-    commandVersion(tools.claude.exe, tools.claude.shim, ["--version"], ctx),
-    commandVersion(tools.git.exe, tools.git.shim, ["--version"], ctx),
-    commandVersion(tools.node.exe, tools.node.shim, ["--version"], ctx),
-  ]);
+  const [claude, git, node] = await Promise.all([commandVersion(tools.claude.exe, tools.claude.shim, ["--version"], ctx), commandVersion(tools.git.exe, tools.git.shim, ["--version"], ctx), commandVersion(tools.node.exe, tools.node.shim, ["--version"], ctx)]);
   const versions: Record<VersionedTool, ToolVersion> = { claude, git, node };
   const missing = VERSIONED_TOOLS.filter((name) => !versions[name].found);
   const warnings = VERSIONED_TOOLS.filter((name) => versions[name].warning).map((name) => `${name}: ${versions[name].warning}`);
@@ -160,7 +165,7 @@ async function runPrereq(ctx: Ctx): Promise<Outcome> {
   if (nodeMajor !== null && nodeMajor < NODE_MIN) missing.push("node");
 
   const osName = `${os.type()} ${os.release()} (${os.machine()})`;
-  const versionText = (value: ToolVersion) => value.version === "missing" ? "missing" : value.version;
+  const versionText = (value: ToolVersion) => (value.version === "missing" ? "missing" : value.version);
   const detail = {
     os: osName,
     node: `v${process.versions.node}`,
@@ -211,8 +216,9 @@ const worktreeFix: Fix = { kind: "report", action: "Inspect the worktree sets, t
 
 async function notesHookErrors(file: string, since: string | null): Promise<string[]> {
   let text: string;
-  try { text = await fs.promises.readFile(file, "utf8"); }
-  catch (error) {
+  try {
+    text = await fs.promises.readFile(file, "utf8");
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     return [`${file}: ${error instanceof Error ? error.message : String(error)}`];
   }
@@ -222,7 +228,11 @@ async function notesHookErrors(file: string, since: string | null): Promise<stri
   for (const line of text.split("\n")) {
     if (!line) continue;
     let row: { outcome?: unknown; time?: unknown } | null;
-    try { row = JSON.parse(line); } catch { continue; } // last row can be in flight
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    } // last row can be in flight
     if (typeof row?.outcome !== "string" || !row.outcome.startsWith("error:")) continue;
     if (cutoff !== null && !(typeof row.time === "string" && Date.parse(row.time) >= cutoff)) continue;
     count++;
@@ -237,26 +247,26 @@ async function runWorktreeSets(ctx: Ctx): Promise<Outcome> {
   const main = mainCheckout(checkout);
   const { repos, live, unlocked, unmerged } = inventory(main);
   const roots = [main, ...live];
-  const staleRules = repos.includes(".claude") ? roots.flatMap((root) => {
-    try {
-      const { written, removed, problems } = generate(root, { check: true });
-      return [...written, ...removed, ...problems].map((item) => `${root}: ${item}`);
-    } catch (error) {
-      return [`${root}: ${error instanceof Error ? error.message : String(error)}`];
-    }
-  }) : [];
-  const hookLogs = (await Promise.all(roots.flatMap((root) => {
-    const file = docsPaths(root).hookLog;
-    return [`${file}.1`, file].map((log) => notesHookErrors(log, ctx.since));
-  }))).flat();
-  const warnings = [
-    unlocked.length && "unlocked outer worktrees",
-    Object.keys(unmerged).length && "unlanded member branches",
-    staleRules.length && "stale project rules outputs",
-    hookLogs.length && "project hook logs with errors",
-  ].filter(Boolean);
-  return warnings.length ? { status: "warn", reason: warnings.join(", "), detail: { unlocked, unmerged, staleRules, hookLogs } }
-    : { status: "pass", reason: "no worktree set warnings" };
+  const staleRules = repos.includes(".claude")
+    ? roots.flatMap((root) => {
+        try {
+          const { written, removed, problems } = generate(root, { check: true });
+          return [...written, ...removed, ...problems].map((item) => `${root}: ${item}`);
+        } catch (error) {
+          return [`${root}: ${error instanceof Error ? error.message : String(error)}`];
+        }
+      })
+    : [];
+  const hookLogs = (
+    await Promise.all(
+      roots.flatMap((root) => {
+        const file = docsPaths(root).hookLog;
+        return [`${file}.1`, file].map((log) => notesHookErrors(log, ctx.since));
+      }),
+    )
+  ).flat();
+  const warnings = [unlocked.length && "unlocked outer worktrees", Object.keys(unmerged).length && "unlanded member branches", staleRules.length && "stale project rules outputs", hookLogs.length && "project hook logs with errors"].filter(Boolean);
+  return warnings.length ? { status: "warn", reason: warnings.join(", "), detail: { unlocked, unmerged, staleRules, hookLogs } } : { status: "pass", reason: "no worktree set warnings" };
 }
 
 async function runHookErrors(ctx: Ctx): Promise<Outcome> {
@@ -273,15 +283,18 @@ async function runHookErrors(ctx: Ctx): Promise<Outcome> {
     try {
       const row = JSON.parse(line) as HookErrorRow;
       return typeof row.t === "string" ? [row] : [];
-    } catch { return []; }
+    } catch {
+      return [];
+    }
   });
   const sinceMs = ctx.since ? Date.parse(ctx.since) : null;
-  const matched = sinceMs !== null
-    ? rows.filter((row) => {
-      const t = Date.parse(row.t);
-      return Number.isFinite(t) && t >= sinceMs;
-    })
-    : rows.filter((row) => row.version === plugin.version);
+  const matched =
+    sinceMs !== null
+      ? rows.filter((row) => {
+          const t = Date.parse(row.t);
+          return Number.isFinite(t) && t >= sinceMs;
+        })
+      : rows.filter((row) => row.version === plugin.version);
   const current = matched.slice(-HOOK_LOG_KEEP).sort((a, b) => Date.parse(a.t) - Date.parse(b.t) || a.t.localeCompare(b.t));
   if (!current.length) return { status: "pass", reason: ctx.since ? `no hook errors since ${ctx.since}` : "no hook errors for this version" };
   const oldest = current[0]!;
@@ -315,12 +328,18 @@ function selftestCheck(spec: SelftestSpec): Check {
       else if (spec.nodeTests) {
         const testDir = path.join(ctx.root, "tests");
         let tests: string[] = [];
-        try { tests = fs.readdirSync(testDir).filter((file) => file.endsWith(".mjs") && file !== "harness.mjs").sort().map((file) => path.join(testDir, file)); } catch { }
+        try {
+          tests = fs
+            .readdirSync(testDir)
+            .filter((file) => file.endsWith(".mjs") && file !== "harness.mjs")
+            .sort()
+            .map((file) => path.join(testDir, file));
+        } catch {}
         if (!tests.length) return { status: "not tested", reason: "no shipped tests" };
         argv = [process.execPath, "--test", ...tests];
       } else argv = [process.execPath, path.join(ctx.root, spec.script!), ...(spec.args ?? [])];
       const result = await runBounded(argv, { cwd: os.tmpdir(), timeoutMs: SELFTEST_TIMEOUT_MS, signal: ctx.signal });
-      const rc: number | "timeout" | "error" = result.timedOut ? "timeout" : result.status ?? "error";
+      const rc: number | "timeout" | "error" = result.timedOut ? "timeout" : (result.status ?? "error");
       const outLines = lines(result.stdout);
       const errLines = lines(result.stderr);
       const allLines = [...outLines, ...errLines];
@@ -411,7 +430,7 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
   const recorded = data.recorded as Record<string, unknown> | null | undefined;
   if (!recorded) return { status: "pass", reason: "not chosen in setup" };
   if (recorded.choice === "skip") return { status: "pass", reason: "declined in setup" };
-  const homes = Array.isArray(data.homes) ? data.homes as Array<Record<string, unknown>> : [];
+  const homes = Array.isArray(data.homes) ? (data.homes as Array<Record<string, unknown>>) : [];
   const conflicts = homes.filter((home) => home?.override === "conflict");
   if (conflicts.length) {
     const dirs = conflicts.map((home) => String(home.dir ?? "unknown"));
@@ -425,14 +444,20 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
   const changed = homes.filter((home) => home?.inputs_changed === true).map((home) => String(home.dir ?? "unknown"));
   const absent = homes.filter((home) => home?.override === "absent").map((home) => String(home.dir ?? "unknown"));
   const olderSame = homes.flatMap((home) => {
-    const list = Array.isArray(home?.older_pm_kit) ? home.older_pm_kit as Array<Record<string, unknown>> : [];
+    const list = Array.isArray(home?.older_pm_kit) ? (home.older_pm_kit as Array<Record<string, unknown>>) : [];
     return list.filter((row) => row?.match === "same").map((row) => ({ dir: String(home.dir ?? "unknown"), section: String(row.section ?? "") }));
   });
   if (changed.length || absent.length || olderSame.length) {
     const parts: string[] = [];
     if (changed.length) parts.push("AGENTS.override.md inputs changed since it was generated");
     if (absent.length) parts.push("AGENTS.override.md absent");
-    if (olderSame.length) parts.push(`older pm-kit section(s) in AGENTS.md: ${olderSame.slice(0, 3).map((row) => row.section).join(", ")}`);
+    if (olderSame.length)
+      parts.push(
+        `older pm-kit section(s) in AGENTS.md: ${olderSame
+          .slice(0, 3)
+          .map((row) => row.section)
+          .join(", ")}`,
+      );
     const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "codex"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "codex", "--choice", "import"])}`;
     return { status: "warn", reason: parts.join("; "), detail: { changed, absent, olderSame: olderSame.slice(0, 10) }, fix: { kind: "offer", action, owner: "agent-pm-kit" } };
   }
@@ -449,14 +474,20 @@ const CODEX_EVENT_SNAKE: Record<string, string> = { SessionStart: "session_start
 
 /** config.toml text -> [hooks.state] key -> trusted_hash (non-empty). Both TOML shapes: `[hooks.state."<key>"]` tables and `"<key>" = { trusted_hash = "..." }` under [hooks.state]. */
 export function codexTrustedKeys(toml: string): Map<string, string> {
-  const unq = (k: string): string => (k.startsWith('"') ? JSON.parse(k) as string : k.slice(1, -1));
+  const unq = (k: string): string => (k.startsWith('"') ? (JSON.parse(k) as string) : k.slice(1, -1));
   const out = new Map<string, string>();
   let table: string | null = null;
   for (const raw of toml.split(/\r?\n/)) {
     const line = raw.trim();
     const sub = line.match(/^\[\s*hooks\.state\.("(?:[^"\\]|\\.)*"|'[^']*')\s*\]$/);
-    if (sub) { table = unq(sub[1]!); continue; }
-    if (/^\[/.test(line)) { table = /^\[\s*hooks\.state\s*\]$/.test(line) ? "" : null; continue; }
+    if (sub) {
+      table = unq(sub[1]!);
+      continue;
+    }
+    if (/^\[/.test(line)) {
+      table = /^\[\s*hooks\.state\s*\]$/.test(line) ? "" : null;
+      continue;
+    }
     if (table === null) continue;
     const hash = table ? line.match(/^trusted_hash\s*=\s*["']([^"']+)["']/) : null;
     if (table && hash) out.set(table, hash[1]!);
@@ -474,7 +505,16 @@ export type CodexHome = { home: string; hooks: unknown; toml: string };
 // Checked 9/9 against Codex-stored [hooks.state] trusted_hash on codex-cli 0.177.4 (2026-12-15), incl. matcher, additionalContextLimit 12000, timeout 140.
 const CODEX_MATCHER_EVENTS = new Set(["PreToolUse", "PostToolUse", "SessionStart", "PreCompact"]);
 const CODEX_HOOK_HASH = /^sha256:[0-9a-f]{64}$/;
-const sortKeys = (v: unknown): unknown => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])])) : v;
+const sortKeys = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(sortKeys)
+    : v && typeof v === "object"
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]),
+        )
+      : v;
 
 /** Codex trust hash of handler `handlerIndex` of a hooks.json `group` under `event`. Command handlers only: any other type or event -> null (a setup bug, reported by classifyCodexHooks). */
 export function codexHookHash(event: string, group: Record<string, unknown>, handlerIndex: number): string | null {
@@ -492,30 +532,58 @@ export function codexHookHash(event: string, group: Record<string, unknown>, han
   if (h.additionalContextLimit !== undefined && h.additionalContextLimit !== 2500) handler.additionalContextLimit = h.additionalContextLimit;
   const identity: Record<string, unknown> = { event_name: snake, hooks: [handler] };
   if (CODEX_MATCHER_EVENTS.has(event) && typeof group.matcher === "string") identity.matcher = group.matcher;
-  return "sha256:" + crypto.createHash("sha256").update(JSON.stringify(sortKeys(identity))).digest("hex");
+  return (
+    "sha256:" +
+    crypto
+      .createHash("sha256")
+      .update(JSON.stringify(sortKeys(identity)))
+      .digest("hex")
+  );
 }
 
 /** Own groups (setup.json platforms."codex-hooks" {home: {event: group}}) present in each home's hooks.json; each handler trusted under `<hooks file>:<event_snake>:<i>:<j>` with a stored hash equal to codexHookHash.
  * A stored hash not in sha256:<hex> form is unverifiable (Codex may have changed its hashing), never a pass. */
 export function classifyCodexHooks(recorded: Record<string, unknown> | null, homes: readonly CodexHome[]): Outcome {
   if (!homes.length) return { status: "not tested", reason: "no Codex home" };
-  const fold = (p: string): string => { const n = path.resolve(p).replace(/\\/g, "/"); return process.platform === "win32" ? n.toLowerCase() : n; };
+  const fold = (p: string): string => {
+    const n = path.resolve(p).replace(/\\/g, "/");
+    return process.platform === "win32" ? n.toLowerCase() : n;
+  };
   const rec = new Map(Object.entries(recorded ?? {}).map(([h, g]) => [fold(h), g as Record<string, unknown>]));
-  const missing: string[] = [], untrusted: string[] = [], stale: string[] = [], unverifiable: string[] = [], setupBug: string[] = [], unset: string[] = [];
+  const missing: string[] = [],
+    untrusted: string[] = [],
+    stale: string[] = [],
+    unverifiable: string[] = [],
+    setupBug: string[] = [],
+    unset: string[] = [];
   for (const h of homes) {
     const own = rec.get(fold(h.home));
-    if (!own) { unset.push(h.home); continue; }
+    if (!own) {
+      unset.push(h.home);
+      continue;
+    }
     const file = path.join(h.home, "hooks.json");
-    const trusted = new Map([...codexTrustedKeys(h.toml)].map(([k, hash]) => { const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/); return [m ? `${fold(m[1]!)}:${m[2]}` : k, hash] as const; }));
+    const trusted = new Map(
+      [...codexTrustedKeys(h.toml)].map(([k, hash]) => {
+        const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/);
+        return [m ? `${fold(m[1]!)}:${m[2]}` : k, hash] as const;
+      }),
+    );
     const events = (h.hooks as { hooks?: Record<string, unknown> } | null)?.hooks ?? {};
     for (const [ev, group] of Object.entries(own)) {
-      const arr = Array.isArray(events[ev]) ? events[ev] as unknown[] : [];
+      const arr = Array.isArray(events[ev]) ? (events[ev] as unknown[]) : [];
       const i = arr.findIndex((g) => isDeepStrictEqual(g, group));
-      if (i < 0) { missing.push(`${file} ${ev}`); continue; }
+      if (i < 0) {
+        missing.push(`${file} ${ev}`);
+        continue;
+      }
       const handlers = (group as { hooks?: unknown[] }).hooks ?? [];
       for (let j = 0; j < handlers.length; j++) {
         const hash = codexHookHash(ev, group as Record<string, unknown>, j);
-        if (hash === null) { setupBug.push(`${file} ${ev}`); continue; }
+        if (hash === null) {
+          setupBug.push(`${file} ${ev}`);
+          continue;
+        }
         const stored = trusted.get(`${fold(file)}:${CODEX_EVENT_SNAKE[ev]}:${i}:${j}`);
         if (stored === undefined) untrusted.push(`${file} ${ev}`);
         else if (!CODEX_HOOK_HASH.test(stored)) unverifiable.push(`${file} ${ev}`);
@@ -535,7 +603,13 @@ export function classifyCodexHooks(recorded: Record<string, unknown> | null, hom
 }
 
 async function runHooksCodex(ctx: Ctx): Promise<Outcome> {
-  const read = (f: string): string => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
+  const read = (f: string): string => {
+    try {
+      return fs.readFileSync(f, "utf8");
+    } catch {
+      return "";
+    }
+  };
   const homes = codexHomes().map((h) => ({ home: h, hooks: readJsonFile(path.join(h, "hooks.json")), toml: read(path.join(h, "config.toml")) }));
   const platforms = readJsonFile(path.join(ctx.state, "setup.json"))?.platforms as Record<string, unknown> | undefined;
   return classifyCodexHooks((platforms?.["codex-hooks"] as Record<string, unknown> | undefined) ?? null, homes);
@@ -553,12 +627,10 @@ export function classifyRulesAntigravity(out: RunOutput, ctx?: FixCtx): Outcome 
   const recorded = data.recorded as Record<string, unknown> | null | undefined;
   if (!recorded) return { status: "pass", reason: "not chosen in setup" };
   if (recorded.choice === "skip") return { status: "pass", reason: "declined in setup" };
-  const files = Array.isArray(data.files) ? data.files as Array<Record<string, unknown>> : [];
+  const files = Array.isArray(data.files) ? (data.files as Array<Record<string, unknown>>) : [];
   // agy_paths() lists every shared rule and every module (including unselected or pm/ ones, which stay absent); check absent only for recorded shared/ stems + personal.
   // An own shared/ file (compare: own) is delivered without a record: absent -> warn whatever the record says.
-  const expected = Array.isArray(recorded.rules) && recorded.rules.length
-    ? new Set([...recorded.rules.filter((name): name is string => typeof name === "string" && name.startsWith("shared/")).map((name) => name.slice("shared/".length)), "personal"])
-    : null;
+  const expected = Array.isArray(recorded.rules) && recorded.rules.length ? new Set([...recorded.rules.filter((name): name is string => typeof name === "string" && name.startsWith("shared/")).map((name) => name.slice("shared/".length)), "personal"]) : null;
   const fileConflicts = files.filter((row) => row?.status === "conflict");
   if (fileConflicts.length) {
     const names = fileConflicts.map((row) => String(row.rule ?? row.path ?? "unknown"));
@@ -573,8 +645,20 @@ export function classifyRulesAntigravity(out: RunOutput, ctx?: FixCtx): Outcome 
   const absentFiles = files.filter((row) => row?.status === "absent" && row?.own !== true && (expected === null || expected.has(String(row.rule ?? ""))));
   if (absentFiles.length || ownAbsent.length) {
     const parts: string[] = [];
-    if (absentFiles.length) parts.push(`absent rule(s): ${absentFiles.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
-    if (ownAbsent.length) parts.push(`own rule(s) without import file: ${ownAbsent.slice(0, 5).map((row) => String(row.rule ?? "unknown")).join(", ")}`);
+    if (absentFiles.length)
+      parts.push(
+        `absent rule(s): ${absentFiles
+          .slice(0, 5)
+          .map((row) => String(row.rule ?? "unknown"))
+          .join(", ")}`,
+      );
+    if (ownAbsent.length)
+      parts.push(
+        `own rule(s) without import file: ${ownAbsent
+          .slice(0, 5)
+          .map((row) => String(row.rule ?? "unknown"))
+          .join(", ")}`,
+      );
     const action = `${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "antigravity"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "antigravity", "--choice", "import"])}`;
     return {
       status: "warn",
@@ -596,16 +680,31 @@ export type AntigravityHome = { home: string; hooks: Record<string, unknown> | n
 /** Own `agent-pm-kit` key (setup.json platforms."antigravity-hooks" {home: def}) present and enabled in each Antigravity home's config/hooks.json (~/.gemini and every T3 Code instance). */
 export function classifyAntigravityHooks(recorded: Record<string, unknown> | null, homes: readonly AntigravityHome[]): Outcome {
   if (!homes.length) return { status: "not tested", reason: "no Antigravity home" };
-  const fold = (p: string): string => { const n = path.resolve(p).replace(/\\/g, "/"); return process.platform === "win32" ? n.toLowerCase() : n; };
+  const fold = (p: string): string => {
+    const n = path.resolve(p).replace(/\\/g, "/");
+    return process.platform === "win32" ? n.toLowerCase() : n;
+  };
   const rec = new Map(Object.entries(recorded ?? {}).map(([h, def]) => [fold(h), def]));
-  const missing: string[] = [], drifted: string[] = [], disabled: string[] = [], unset: string[] = [];
+  const missing: string[] = [],
+    drifted: string[] = [],
+    disabled: string[] = [],
+    unset: string[] = [];
   for (const h of homes) {
     const own = rec.get(fold(h.home));
-    if (!own) { unset.push(h.home); continue; }
+    if (!own) {
+      unset.push(h.home);
+      continue;
+    }
     const file = path.join(h.home, "config", "hooks.json");
     const cur = h.hooks && typeof h.hooks === "object" && !Array.isArray(h.hooks) ? (h.hooks as Record<string, unknown>)[NAME] : undefined;
-    if (cur === undefined) { missing.push(file); continue; }
-    if (cur && typeof cur === "object" && !Array.isArray(cur) && (cur as Record<string, unknown>).enabled === false) { disabled.push(file); continue; }
+    if (cur === undefined) {
+      missing.push(file);
+      continue;
+    }
+    if (cur && typeof cur === "object" && !Array.isArray(cur) && (cur as Record<string, unknown>).enabled === false) {
+      disabled.push(file);
+      continue;
+    }
     if (!isDeepStrictEqual(cur, own)) drifted.push(file);
   }
   const detail = { missing, drifted, disabled, not_installed: unset };
@@ -644,12 +743,14 @@ export function classifyConfigLinks(out: RunOutput, hasManifest: boolean, ctx?: 
   const dirs = Array.isArray(data.dirs) ? data.dirs : [];
   if (!data.needed) return { status: "pass", reason: "one config dir", detail: { dirs: dirs.length } };
   if (!hasManifest) return { status: "pass", reason: `${dirs.length} config dirs, not linked (setup step 6)`, detail: { dirs: dirs.length, linked: false } };
-  const mirrors = Array.isArray(data.mirrors) ? data.mirrors as Array<Record<string, unknown>> : [];
+  const mirrors = Array.isArray(data.mirrors) ? (data.mirrors as Array<Record<string, unknown>>) : [];
   const excluded = mirrors.filter((mirror) => Boolean(mirror?.excluded)).map((mirror) => ({ dir: String(mirror.dir ?? "unknown"), reason: String(mirror.excluded) }));
-  const unlinked = mirrors.filter((mirror) => !mirror?.excluded).flatMap((mirror) => {
-    const items = Array.isArray(mirror?.items) ? mirror.items as Array<Record<string, unknown>> : [];
-    return items.filter((item) => item?.status !== "linked").map((item) => ({ dir: String(mirror.dir ?? "unknown"), item: String(item.item ?? "unknown"), status: String(item.status ?? "unknown") }));
-  });
+  const unlinked = mirrors
+    .filter((mirror) => !mirror?.excluded)
+    .flatMap((mirror) => {
+      const items = Array.isArray(mirror?.items) ? (mirror.items as Array<Record<string, unknown>>) : [];
+      return items.filter((item) => item?.status !== "linked").map((item) => ({ dir: String(mirror.dir ?? "unknown"), item: String(item.item ?? "unknown"), status: String(item.status ?? "unknown") }));
+    });
   if (!excluded.length && !unlinked.length) return { status: "pass", reason: "all config links intact", detail: { mirrors: mirrors.length } };
   const parts: string[] = [];
   if (unlinked.length) {
@@ -736,7 +837,10 @@ export function classifyPersonalStore(out: RunOutput, ctx?: FixCtx): Outcome {
   const data = parsed.value as { entries?: unknown; problems: Array<Record<string, unknown>> };
   const entries = typeof data.entries === "number" ? data.entries : 0;
   if (out.status === 0 && !data.problems.length) return { status: "pass", reason: `${entries} entries valid`, detail: { entries } };
-  const first = data.problems.slice(0, 3).map((row) => `${String(row?.file ?? "unknown")}: ${String(row?.problem ?? "invalid")}`).join("; ");
+  const first = data.problems
+    .slice(0, 3)
+    .map((row) => `${String(row?.file ?? "unknown")}: ${String(row?.problem ?? "invalid")}`)
+    .join("; ");
   const reason = data.problems.length ? `${data.problems.length} problems: ${first}` : "personal store check failed";
   return {
     status: "warn",
@@ -794,7 +898,7 @@ export type ReplyLanguageSaved = "tag" | "empty" | "absent" | "malformed";
 /** Row for <state>/options.json reply_language, the kit's one source (setup writes it). */
 export function classifyReplyLanguage(saved: ReplyLanguageSaved, tag = ""): Outcome {
   if (saved === "absent") {
-    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: "Run the setup skill's reply language step (setup.mjs language <tag>, or \"\" for none).", owner: "user" } };
+    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: 'Run the setup skill\'s reply language step (setup.mjs language <tag>, or "" for none).', owner: "user" } };
   }
   if (saved === "malformed") {
     return { status: "warn", reason: "reply_language in options.json is not a BCP-47 tag: ignored", detail: {}, fix: { kind: "report", action: "Rerun setup.mjs language <tag> with a BCP-47 tag (en, zh-TW).", owner: "user" } };
@@ -863,16 +967,12 @@ export function recentSamplerAccts(jsonlText: string, nowSec: number = Date.now(
       if (obj && typeof obj === "object" && typeof obj.acct === "string" && obj.acct && nowSec - Number(obj.t ?? 0) < SAMPLER_WINDOW_SECONDS) {
         accts.add(obj.acct);
       }
-    } catch { }
+    } catch {}
   }
   return accts;
 }
 
-export function classifySamplerRows(
-  jsonlText: string,
-  accounts: readonly AccountEntry[],
-  options: { nowSec?: number; platform?: string; scheduleWarn?: boolean; ctx?: FixCtx } = {},
-): Outcome {
+export function classifySamplerRows(jsonlText: string, accounts: readonly AccountEntry[], options: { nowSec?: number; platform?: string; scheduleWarn?: boolean; ctx?: FixCtx } = {}): Outcome {
   const loggedIn = accounts.filter((entry) => entry.acct && entry.acct !== "-");
   const recent = recentSamplerAccts(jsonlText, options.nowSec);
   const missing = loggedIn.filter((entry) => !recent.has(entry.acct));
@@ -921,7 +1021,11 @@ async function runSamplerRows(ctx: Ctx): Promise<Outcome> {
 }
 
 function isDirectoryPath(target: string): boolean {
-  try { return fs.statSync(target).isDirectory(); } catch { return false; }
+  try {
+    return fs.statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 async function runOtherPlugins(ctx: Ctx): Promise<Outcome> {
@@ -933,7 +1037,10 @@ async function runOtherPlugins(ctx: Ctx): Promise<Outcome> {
       const parsed = JSON.parse(fs.readFileSync(settingsFile, "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
       const plugins = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed.enabledPlugins : null;
       if (plugins && typeof plugins === "object" && !Array.isArray(plugins)) {
-        enabled = Object.entries(plugins as Record<string, unknown>).filter(([, v]) => v === true).map(([k]) => k).sort();
+        enabled = Object.entries(plugins as Record<string, unknown>)
+          .filter(([, v]) => v === true)
+          .map(([k]) => k)
+          .sort();
       }
     } catch {
       settingsUnparseable = true;
@@ -952,14 +1059,15 @@ async function runOtherPlugins(ctx: Ctx): Promise<Outcome> {
   }
   const skillsDir = path.join(ctx.cfg, "skills");
   try {
-    const names = fs.readdirSync(skillsDir).filter((name) => !name.startsWith(".") && isDirectoryPath(path.join(skillsDir, name))).sort();
+    const names = fs
+      .readdirSync(skillsDir)
+      .filter((name) => !name.startsWith(".") && isDirectoryPath(path.join(skillsDir, name)))
+      .sort();
     for (const name of names) conflictLines.push(`- skill dir: \`${name}\``);
-  } catch { }
+  } catch {}
   if (!conflictLines.length) conflictLines.push("- none detected");
 
-  const detail = conflictLines.length > DETAIL_LINES_MAX
-    ? { lines: conflictLines.slice(0, DETAIL_LINES_MAX), total: conflictLines.length }
-    : { lines: conflictLines };
+  const detail = conflictLines.length > DETAIL_LINES_MAX ? { lines: conflictLines.slice(0, DETAIL_LINES_MAX), total: conflictLines.length } : { lines: conflictLines };
 
   if (hasCm || hasKg || settingsUnparseable) {
     const reasons: string[] = [];
@@ -993,79 +1101,175 @@ async function runOtherPlugins(ctx: Ctx): Promise<Outcome> {
 
 const CORE_CHECKS: Check[] = [
   {
-    id: "prereq", group: "base", cost: "ro", timeoutMs: PREREQ_TIMEOUT_MS, symptoms: [], fix: prereqFix, run: runPrereq,
+    id: "prereq",
+    group: "base",
+    cost: "ro",
+    timeoutMs: PREREQ_TIMEOUT_MS,
+    symptoms: [],
+    fix: prereqFix,
+    run: runPrereq,
   },
   {
-    id: "plugin-validate", group: "base", cost: "ro", timeoutMs: PLUGIN_VALIDATE_TIMEOUT_MS,
-    symptoms: ["rules-not-followed", "session-note-missing"], fix: validateFix, run: runPluginValidate,
+    id: "plugin-validate",
+    group: "base",
+    cost: "ro",
+    timeoutMs: PLUGIN_VALIDATE_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "session-note-missing"],
+    fix: validateFix,
+    run: runPluginValidate,
   },
   {
-    id: "hook-errors", group: "base", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
-    symptoms: ["session-note-missing", "stop-loop-or-block", "slow-session", "language", "docs-state-wrong"], fix: hookFix, run: runHookErrors,
+    id: "hook-errors",
+    group: "base",
+    cost: "ro",
+    timeoutMs: VERSION_TIMEOUT_MS,
+    symptoms: ["session-note-missing", "stop-loop-or-block", "slow-session", "language", "docs-state-wrong"],
+    fix: hookFix,
+    run: runHookErrors,
   },
   {
-    id: "migrations", group: "base", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed", "docs-state-wrong", "memory-wrong"], fix: migrationsStaticFix, run: runMigrations,
+    id: "migrations",
+    group: "base",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "docs-state-wrong", "memory-wrong"],
+    fix: migrationsStaticFix,
+    run: runMigrations,
   },
   {
-    id: "worktree-sets", group: "routing", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed", "routing-or-dispatch", "docs-state-wrong"], fix: worktreeFix, run: runWorktreeSets,
+    id: "worktree-sets",
+    group: "routing",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "routing-or-dispatch", "docs-state-wrong"],
+    fix: worktreeFix,
+    run: runWorktreeSets,
   },
   {
-    id: "rules-claude", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed"], fix: rulesClaudeStaticFix, run: runRulesClaude,
+    id: "rules-claude",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed"],
+    fix: rulesClaudeStaticFix,
+    run: runRulesClaude,
   },
   {
-    id: "rules-codex", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed"], fix: rulesCodexStaticFix, run: runRulesCodex,
+    id: "rules-codex",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed"],
+    fix: rulesCodexStaticFix,
+    run: runRulesCodex,
   },
   {
-    id: "hooks-codex", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed", "session-note-missing"], fix: hooksCodexStaticFix, run: runHooksCodex,
+    id: "hooks-codex",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "session-note-missing"],
+    fix: hooksCodexStaticFix,
+    run: runHooksCodex,
   },
   {
-    id: "rules-antigravity", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed"], fix: rulesAgyStaticFix, run: runRulesAntigravity,
+    id: "rules-antigravity",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed"],
+    fix: rulesAgyStaticFix,
+    run: runRulesAntigravity,
   },
   {
-    id: "hooks-antigravity", group: "rules", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed", "session-note-missing"], fix: hooksAgyStaticFix, run: runHooksAntigravity,
+    id: "hooks-antigravity",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "session-note-missing"],
+    fix: hooksAgyStaticFix,
+    run: runHooksAntigravity,
   },
   {
-    id: "config-links", group: "links", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["links-broken"], fix: configLinksStaticFix, run: runConfigLinks,
+    id: "config-links",
+    group: "links",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["links-broken"],
+    fix: configLinksStaticFix,
+    run: runConfigLinks,
   },
   {
-    id: "scheduled-jobs", group: "jobs", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["quota-wrong"], fix: scheduledJobsStaticFix, run: runScheduledJobs,
+    id: "scheduled-jobs",
+    group: "jobs",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["quota-wrong"],
+    fix: scheduledJobsStaticFix,
+    run: runScheduledJobs,
   },
   {
-    id: "personal-store", group: "store", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["memory-wrong"], fix: personalStoreStaticFix, run: runPersonalStore,
+    id: "personal-store",
+    group: "store",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["memory-wrong"],
+    fix: personalStoreStaticFix,
+    run: runPersonalStore,
   },
   {
-    id: "harnesses", group: "routing", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
-    symptoms: ["routing-or-dispatch"], fix: harnessesStaticFix, run: runHarnesses,
+    id: "harnesses",
+    group: "routing",
+    cost: "ro",
+    timeoutMs: VERSION_TIMEOUT_MS,
+    symptoms: ["routing-or-dispatch"],
+    fix: harnessesStaticFix,
+    run: runHarnesses,
   },
   {
-    id: "routing-offer", group: "routing", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["routing-or-dispatch"], fix: routingOfferStaticFix, run: runRoutingOffer,
+    id: "routing-offer",
+    group: "routing",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["routing-or-dispatch"],
+    fix: routingOfferStaticFix,
+    run: runRoutingOffer,
   },
   {
-    id: "reply-language", group: "quota", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
-    symptoms: ["language"], fix: replyLanguageStaticFix, run: runReplyLanguage,
+    id: "reply-language",
+    group: "quota",
+    cost: "ro",
+    timeoutMs: VERSION_TIMEOUT_MS,
+    symptoms: ["language"],
+    fix: replyLanguageStaticFix,
+    run: runReplyLanguage,
   },
   {
-    id: "poll-hooks", group: "quota", cost: "poll", timeoutMs: POLL_TIMEOUT_MS,
-    symptoms: ["quota-wrong"], fix: pollHooksStaticFix, run: runPollHooks,
+    id: "poll-hooks",
+    group: "quota",
+    cost: "poll",
+    timeoutMs: POLL_TIMEOUT_MS,
+    symptoms: ["quota-wrong"],
+    fix: pollHooksStaticFix,
+    run: runPollHooks,
   },
   {
-    id: "sampler-rows", group: "quota", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS * 2,
-    symptoms: ["quota-wrong"], fix: samplerRowsStaticFix, run: runSamplerRows,
+    id: "sampler-rows",
+    group: "quota",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS * 2,
+    symptoms: ["quota-wrong"],
+    fix: samplerRowsStaticFix,
+    run: runSamplerRows,
   },
   {
-    id: "other-plugins", group: "conflicts", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
-    symptoms: ["memory-wrong", "intake-or-search", "stop-loop-or-block", "session-note-missing"], fix: otherPluginsStaticFix, run: runOtherPlugins,
+    id: "other-plugins",
+    group: "conflicts",
+    cost: "ro",
+    timeoutMs: VERSION_TIMEOUT_MS,
+    symptoms: ["memory-wrong", "intake-or-search", "stop-loop-or-block", "session-note-missing"],
+    fix: otherPluginsStaticFix,
+    run: runOtherPlugins,
   },
 ];
 
@@ -1075,19 +1279,23 @@ export function checksForRoot(root: string, fakeSelftests: string[] = []): Check
   if (fakeSelftests.length) {
     const fakes = fakeSelftests.map((file) => {
       const label = path.basename(file, path.extname(file));
-      const id = label.toLowerCase().replace(/[^a-z0-9:-]+/g, "-").replace(/^-+|-+$/g, "");
+      const id = label
+        .toLowerCase()
+        .replace(/[^a-z0-9:-]+/g, "-")
+        .replace(/^-+|-+$/g, "");
       return selftestCheck({ label, id, fakePath: path.resolve(file) });
     });
     return [...CORE_CHECKS, ...fakes];
   }
   const testsDir = path.join(root, "tests");
   const nodeTestFiles = (() => {
-    try { return fs.readdirSync(testsDir).filter((file) => file.endsWith(".mjs") && file !== "harness.mjs"); } catch { return []; }
+    try {
+      return fs.readdirSync(testsDir).filter((file) => file.endsWith(".mjs") && file !== "harness.mjs");
+    } catch {
+      return [];
+    }
   })();
-  return [
-    ...CORE_CHECKS,
-    ...SHIPPED_SELFTESTS.filter((spec) => spec.nodeTests ? nodeTestFiles.length > 0 : fs.existsSync(path.join(root, spec.script!))).map(selftestCheck),
-  ];
+  return [...CORE_CHECKS, ...SHIPPED_SELFTESTS.filter((spec) => (spec.nodeTests ? nodeTestFiles.length > 0 : fs.existsSync(path.join(root, spec.script!)))).map(selftestCheck)];
 }
 
 export function validateRegistry(checks: readonly Check[]): void {

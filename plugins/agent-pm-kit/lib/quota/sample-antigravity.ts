@@ -23,14 +23,19 @@ function resetEpoch(s: unknown): number | null {
 /** /usage JSON -> one row per bucket at time t; throws unless the status is SUCCESS and the shape is the one read here. */
 function usageRows(doc: Record<string, any>, t: number): WindowRow[] {
   if (doc.status !== "SUCCESS") throw new SampleError(`agy status ${JSON.stringify(doc.status)}`);
-  const list = (v: unknown, what: string): any[] => { if (!Array.isArray(v)) throw new SampleError(`unexpected /usage shape: no ${what}`); return v; };
-  const rows = list(doc.command?.data?.groups, "groups").flatMap((g) => list(g?.buckets, "buckets").map((b): WindowRow => {
-    const left = b?.remaining_fraction;
-    if (typeof left !== "number" || left < 0 || left > 1) throw new SampleError(`remaining_fraction ${JSON.stringify(left)} outside 0..1`);
-    if (typeof b.window !== "string" || !Object.hasOwn(WINDOW_QUOTAS, b.window)) throw new SampleError(`window ${JSON.stringify(b.window)} not in ${Object.keys(WINDOW_QUOTAS).join(", ")}`);
-    if (typeof g.name !== "string" || !g.name) throw new SampleError("group without a name");
-    return { t: Math.trunc(t), platform: "antigravity", group: g.name, window: b.window, used_pct: Number(((1 - left) * 100).toFixed(4)), reset_t: resetEpoch(b.reset_time) };
-  }));
+  const list = (v: unknown, what: string): any[] => {
+    if (!Array.isArray(v)) throw new SampleError(`unexpected /usage shape: no ${what}`);
+    return v;
+  };
+  const rows = list(doc.command?.data?.groups, "groups").flatMap((g) =>
+    list(g?.buckets, "buckets").map((b): WindowRow => {
+      const left = b?.remaining_fraction;
+      if (typeof left !== "number" || left < 0 || left > 1) throw new SampleError(`remaining_fraction ${JSON.stringify(left)} outside 0..1`);
+      if (typeof b.window !== "string" || !Object.hasOwn(WINDOW_QUOTAS, b.window)) throw new SampleError(`window ${JSON.stringify(b.window)} not in ${Object.keys(WINDOW_QUOTAS).join(", ")}`);
+      if (typeof g.name !== "string" || !g.name) throw new SampleError("group without a name");
+      return { t: Math.trunc(t), platform: "antigravity", group: g.name, window: b.window, used_pct: Number(((1 - left) * 100).toFixed(4)), reset_t: resetEpoch(b.reset_time) };
+    }),
+  );
   if (!rows.length || new Set(rows.map((r) => JSON.stringify([r.group, r.window]))).size !== rows.length) throw new SampleError(`${rows.length} bucket(s): need at least one, with unique (group, window)`);
   return rows;
 }
@@ -58,23 +63,43 @@ const OPTIONS = { write: { type: "boolean" }, log: { type: "string" }, help: { t
 
 /** Command line -> exit code: 0, 1 = no reading or rows not written, 2 = usage. boundS: test seam. */
 export async function run(argv: string[], { boundS = AGY_TIMEOUT_S }: { boundS?: number } = {}): Promise<number> {
-  const say = (line: string): void => { process.stdout.write(`${line}\n`); }, complain = (line: string): void => { process.stderr.write(`${line}\n`); };
+  const say = (line: string): void => {
+      process.stdout.write(`${line}\n`);
+    },
+    complain = (line: string): void => {
+      process.stderr.write(`${line}\n`);
+    };
   let v;
-  try { v = parseArgs({ args: argv, options: OPTIONS }).values; } catch (e) {
+  try {
+    v = parseArgs({ args: argv, options: OPTIONS }).values;
+  } catch (e) {
     complain(`quota_antigravity_sample: ${(e as Error).message}`);
     return 2;
   }
-  if (v.help) { process.stdout.write(HELP); return 0; }
+  if (v.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
   const log = v.log ?? usageLog();
   let rows: WindowRow[];
-  try { rows = await sample(boundS); } catch (e) {
+  try {
+    rows = await sample(boundS);
+  } catch (e) {
     if (!(e instanceof SampleError || e instanceof AgyError)) throw e;
     complain(`error: ${e.message}`);
     return 1;
   }
   for (const row of rows) say(JSON.stringify(row));
-  if (!v.write) { say("dry-run: nothing written (add --write)"); return 0; }
-  try { appendLocked(log, rows); } catch (e) { complain(`error: rows not written: ${(e as Error).message}`); return 1; }
+  if (!v.write) {
+    say("dry-run: nothing written (add --write)");
+    return 0;
+  }
+  try {
+    appendLocked(log, rows);
+  } catch (e) {
+    complain(`error: rows not written: ${(e as Error).message}`);
+    return 1;
+  }
   say(`appended ${rows.length} row(s) to ${log}`);
   return 0;
 }

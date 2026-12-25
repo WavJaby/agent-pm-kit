@@ -9,7 +9,9 @@ export function findExecutable(name: string, { toolsJson = false } = {}): { exe:
     try {
       const stored = (JSON.parse(fs.readFileSync(path.join(stateRoot(), "tools.json"), "utf8")) as Record<string, unknown>)?.[name];
       if (typeof stored === "string" && stored && fs.statSync(stored).isFile()) return { exe: stored, shim: null };
-    } catch { /* missing, malformed or stale: fall back to PATH */ }
+    } catch {
+      /* missing, malformed or stale: fall back to PATH */
+    }
   }
   const win = process.platform === "win32";
   const dirs = (process.env.PATH ?? "").split(path.delimiter);
@@ -21,7 +23,9 @@ export function findExecutable(name: string, { toolsJson = false } = {}): { exe:
       try {
         fs.accessSync(file, win ? fs.constants.F_OK : fs.constants.X_OK);
         if (fs.statSync(file).isFile()) return file;
-      } catch { /* next PATH entry */ }
+      } catch {
+        /* next PATH entry */
+      }
     }
     return null;
   };

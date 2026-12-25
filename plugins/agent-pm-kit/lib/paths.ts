@@ -32,7 +32,11 @@ export function stateNotePath(root: string, task: string, state?: string): strin
 
 // Plugin tool scripts under a resolved plugin root, forward-slashed so one command string works in PowerShell, Git Bash and POSIX shells.
 export function pluginTools(root: string) {
-  const at = (...parts: string[]): string => path.join(root, ...parts).split(path.sep).join("/");
+  const at = (...parts: string[]): string =>
+    path
+      .join(root, ...parts)
+      .split(path.sep)
+      .join("/");
   return {
     docsStateMjs: at("skills", "project-docs", "tools", "docs_state.mjs"),
     docsGraphMjs: at("skills", "project-docs", "tools", "docs_graph.mjs"),
@@ -56,11 +60,22 @@ export const nodeRun = (script: string, args = ""): string => (args ? `node "${s
 // existing dirs only, deduplicated. Name match and dedup ignore case on Windows.
 export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
   const fold = (s: string): string => (process.platform === "win32" ? s.toLowerCase() : s);
-  const is = (p: string, kind: "isFile" | "isDirectory"): boolean => { try { return statSync(p)[kind](); } catch { return false; } };
+  const is = (p: string, kind: "isFile" | "isDirectory"): boolean => {
+    try {
+      return statSync(p)[kind]();
+    } catch {
+      return false;
+    }
+  };
   let names: string[] = [];
-  try { names = readdirSync(home()); } catch { }
-  const siblings = names.filter((n) => fold(n).startsWith(".codex-")).map((n) => path.join(home(), n))
-    .filter((d) => ["config.toml", "auth.json"].some((f) => is(path.join(d, f), "isFile"))).sort();
+  try {
+    names = readdirSync(home());
+  } catch {}
+  const siblings = names
+    .filter((n) => fold(n).startsWith(".codex-"))
+    .map((n) => path.join(home(), n))
+    .filter((d) => ["config.toml", "auth.json"].some((f) => is(path.join(d, f), "isFile")))
+    .sort();
   const out = new Map<string, string>();
   for (const d of [env.CODEX_HOME, path.join(home(), ".codex"), ...siblings]) {
     if (!d || !is(d, "isDirectory")) continue;
@@ -74,7 +89,10 @@ export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
 export function t3AntigravityInstances(): { id: string; dir: string }[] {
   const base = path.join(home(), ".t3", "userdata", "providers", "antigravity");
   try {
-    return readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => ({ id: d.name, dir: path.join(base, d.name) })).sort((a, b) => a.id.localeCompare(b.id));
+    return readdirSync(base, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => ({ id: d.name, dir: path.join(base, d.name) }))
+      .sort((a, b) => a.id.localeCompare(b.id));
   } catch {
     return [];
   }
@@ -83,7 +101,13 @@ export function t3AntigravityInstances(): { id: string; dir: string }[] {
 /** Antigravity homes that carry config/hooks.json: ~/.gemini (when present) plus each T3 Code Antigravity instance. */
 export function antigravityHomes(): string[] {
   const global = path.join(home(), ".gemini");
-  const hasDir = (p: string): boolean => { try { return statSync(p).isDirectory(); } catch { return false; } };
+  const hasDir = (p: string): boolean => {
+    try {
+      return statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
   return [...(hasDir(global) ? [global] : []), ...t3AntigravityInstances().map((i) => i.dir)];
 }
 
@@ -197,13 +221,21 @@ export function mainCheckout(checkout: string): string {
 // docs/.agent/.project-docs lines, `#` comments stripped: a keyed line `<key>: <value>` is a setting (owner, migration), every other line an area `<prefix> <owner>`.
 export const KEYED_LINE = /^[A-Za-z][\w-]*:/;
 export const MIGRATION_LINE = /^migration:\s*(\S+)$/i; // `incremental` = L11 incremental docs migration
-export const optInLines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
+export const optInLines = (text: string): string[] =>
+  text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/#.*/, "").trim())
+    .filter(Boolean);
 
 export const LAYOUT_LINE = /^layout:\s*(\S+)$/i; // `off` = dispatch-only, absent = on
 
 /** PM state store on (ledger, requests, Stop gate): the .project-docs marker exists. The one state gate; a bare docs/.agent dir gates nothing. */
 export function stateOn(root: string): boolean {
-  try { return statSync(docsPaths(root).optIn).isFile(); } catch { return false; }
+  try {
+    return statSync(docsPaths(root).optIn).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** Opt-in instant: ts of the last `optin` row of the ledger rows: where the Stop gate starts checking manager messages; null = no row (a pre-0.1.22 project). */
@@ -215,14 +247,22 @@ export function optInAt(rows: readonly { t?: unknown; ts?: unknown }[]): string 
 export function layoutOn(root: string): boolean {
   if (!stateOn(root)) return false;
   let text;
-  try { text = readFileSync(docsPaths(root).optIn, "utf8"); } catch { return false; }
+  try {
+    text = readFileSync(docsPaths(root).optIn, "utf8");
+  } catch {
+    return false;
+  }
   return !optInLines(text).some((l) => LAYOUT_LINE.exec(l)?.[1]!.toLowerCase() === "off");
 }
 
 /** Value of the `migration:` line of the project's .project-docs, lower-cased; null = none or no file. */
 export function migrationMode(root: string): string | null {
   let text;
-  try { text = readFileSync(docsPaths(root).optIn, "utf8"); } catch { return null; }
+  try {
+    text = readFileSync(docsPaths(root).optIn, "utf8");
+  } catch {
+    return null;
+  }
   for (const l of optInLines(text)) {
     const m = MIGRATION_LINE.exec(l);
     if (m) return m[1]!.toLowerCase();
@@ -245,8 +285,12 @@ export function docsPaths(root: string, prefix = "") {
     notesHashes: path.join(docs, DOCS_TABLE.NOTES_HASHES),
     optIn: path.join(docs, DOCS_TABLE.OPT_IN),
     // main checkout's, never a worktree's tracked copy; getters: only a ledger user pays the .git walk
-    get ledger(): string { return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER); },
-    get ledgerLock(): string { return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER_LOCK); },
+    get ledger(): string {
+      return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER);
+    },
+    get ledgerLock(): string {
+      return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER_LOCK);
+    },
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),
     hookLog: path.join(docs, PRIVATE, ".hook-log"), // notes-context rows; rotated to .hook-log.1
   };
@@ -355,7 +399,12 @@ function nearestCheckout(file: string, bound: string | null = null): string | nu
 export function codeRootEntry(root: string): string | null {
   const f = `${root}/docs/${DOCS_TABLE.CODE_ROOT}`;
   if (!existsSync(f)) return null;
-  return readFileSync(f, "utf8").split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#")) ?? null;
+  return (
+    readFileSync(f, "utf8")
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l && !l.startsWith("#")) ?? null
+  );
 }
 
 // Canonical code root of the project at base: the checkout .code-root names, else base. null: none declared and base holds no .git.

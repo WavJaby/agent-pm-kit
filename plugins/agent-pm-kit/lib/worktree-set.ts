@@ -29,7 +29,7 @@ export type Commits = { commits: Record<string, string>; errors: Record<string, 
 export type Landed = { landed: Record<string, string>; unchanged: string[] };
 
 class UsageError extends Error {}
-const message = (e: unknown) => e instanceof Error ? e.message : String(e);
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const run = (dir: string, args: string[], input?: string) => spawnSync("git", args, { cwd: dir, input, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
 
@@ -47,10 +47,13 @@ const dirty = (dir: string): boolean => git(dir, "status", "--porcelain", "--unt
 
 // absolute, symlinks and 8.3 names resolved (the form git reports); a missing path only made absolute
 const real = (p: string): string => {
-  try { return fs.realpathSync.native(p); }
-  catch { return path.resolve(p); }
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
 };
-const fold = (p: string): string => process.platform === "win32" ? real(p).toLowerCase() : real(p);
+const fold = (p: string): string => (process.platform === "win32" ? real(p).toLowerCase() : real(p));
 const samePath = (a: string, b: string): boolean => fold(a) === fold(b);
 const under = (p: string, dir: string): boolean => fold(p).startsWith(fold(dir) + path.sep);
 const commonDir = (dir: string): string => git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir");
@@ -97,9 +100,19 @@ function privateDefault(repo: string): string {
 // Ignored dirs of main with their own .git dir (a .git file is someone's worktree or submodule), repo-relative posix paths.
 // The listings and their readers are exported: project-docs/git-state.ts finds the same sets through its own git, async and into a WSL checkout.
 export const LIST_NESTED = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"];
-export const nestedIn = (listing: string): string[] => listing.split("\0").filter((e) => e.endsWith("/")).map((e) => e.slice(0, -1));
+export const nestedIn = (listing: string): string[] =>
+  listing
+    .split("\0")
+    .filter((e) => e.endsWith("/"))
+    .map((e) => e.slice(0, -1));
 function nestedRepos(main: string): string[] {
-  return nestedIn(git(main, ...LIST_NESTED)).filter((p) => { try { return fs.statSync(path.join(main, p, ".git")).isDirectory(); } catch { return false; } });
+  return nestedIn(git(main, ...LIST_NESTED)).filter((p) => {
+    try {
+      return fs.statSync(path.join(main, p, ".git")).isDirectory();
+    } catch {
+      return false;
+    }
+  });
 }
 
 const isPrivate = (repo: string): boolean => git(repo, "remote") === "";
@@ -110,15 +123,19 @@ export function privateRepos(main: string): string[] {
 
 // The .git test comes first: git run in a plain dir would answer for the outer repo.
 function isMember(dir: string, repo: string): boolean {
-  try { return fs.statSync(path.join(dir, ".git")).isFile() && samePath(commonDir(dir), commonDir(repo)); }
-  catch { return false; }
+  try {
+    return fs.statSync(path.join(dir, ".git")).isFile() && samePath(commonDir(dir), commonDir(repo));
+  } catch {
+    return false;
+  }
 }
 
 // Member paths of the set at wt. Read from main's nested repos, not only the private ones: a repo that gained a remote since the set was made is still in it.
 // Content at a private repo's path that is no worktree of it throws: commit would skip it and removing the outer would delete it, both silently.
 function members(main: string, wt: string): string[] {
   return nestedRepos(main).filter((p) => {
-    const dir = path.join(wt, p), repo = path.join(main, p);
+    const dir = path.join(wt, p),
+      repo = path.join(main, p);
     if (isMember(dir, repo)) return true;
     if (fs.existsSync(dir) && fs.readdirSync(dir).length && isPrivate(repo)) {
       throw new Error(`${dir} is no worktree of ${repo}: move what it holds there, then delete it`);
@@ -131,14 +148,17 @@ export const LIST_TREES = ["worktree", "list", "--porcelain", "-z"];
 const worktrees = (repo: string): Tree[] => treesIn(git(repo, ...LIST_TREES));
 /** The worktrees of a listing, the main one first. */
 export function treesIn(listing: string): Tree[] {
-  return listing.split("\0\0").filter(Boolean).map((record) => {
-    const fields = record.split("\0");
-    const value = (key: string): string | null => {
-      const hit = fields.find((f) => f === key || f.startsWith(`${key} `));
-      return hit === undefined ? null : hit.slice(key.length + 1);
-    };
-    return { path: value("worktree")!, head: value("HEAD"), branch: value("branch")?.slice("refs/heads/".length) ?? null, locked: value("locked") };
-  });
+  return listing
+    .split("\0\0")
+    .filter(Boolean)
+    .map((record) => {
+      const fields = record.split("\0");
+      const value = (key: string): string | null => {
+        const hit = fields.find((f) => f === key || f.startsWith(`${key} `));
+        return hit === undefined ? null : hit.slice(key.length + 1);
+      };
+      return { path: value("worktree")!, head: value("HEAD"), branch: value("branch")?.slice("refs/heads/".length) ?? null, locked: value("locked") };
+    });
 }
 
 /** -> {set, main}: the set's outer worktree (real path) and its main checkout. Throws unless arg is a linked worktree. */
@@ -168,7 +188,9 @@ function projectRules(root: string, repos: string[]): void {
 function copyIncluded(main: string, wt: string): void {
   const list = path.join(main, INCLUDE_FILE);
   if (!fs.existsSync(list)) return;
-  const matched = git(main, "ls-files", "-z", "--others", "--ignored", `--exclude-from=${list}`).split("\0").filter((e) => e && !e.endsWith("/"));
+  const matched = git(main, "ls-files", "-z", "--others", "--ignored", `--exclude-from=${list}`)
+    .split("\0")
+    .filter((e) => e && !e.endsWith("/"));
   if (!matched.length) return;
   const r = spawnSync("git", ["check-ignore", "-z", "--stdin"], { cwd: main, input: matched.join("\0") + "\0", encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
   if (r.status !== 0 && r.status !== 1) throw new Error(`git check-ignore: ${(r.stderr || "").trim() || `exit ${r.status}`}`);
@@ -195,8 +217,11 @@ function addMember(repo: string, dir: string, branch: string, sparse: boolean, a
     gitInput(dir, SPARSE_MEMBER.join("\n") + "\n", "sparse-checkout", "set", "--no-cone", "--stdin");
     git(dir, "checkout", "-q", branch);
   } catch (e) {
-    try { git(repo, "worktree", "remove", "--force", dir); }
-    catch (cleanup) { throw new Error(`${message(e)}; removing ${dir} failed: ${message(cleanup)}`); }
+    try {
+      git(repo, "worktree", "remove", "--force", dir);
+    } catch (cleanup) {
+      throw new Error(`${message(e)}; removing ${dir} failed: ${message(cleanup)}`);
+    }
     throw e;
   }
 }
@@ -227,7 +252,8 @@ export function create(project: string, id: string, from?: string): string {
       if (tree.locked === null) git(main, "worktree", "lock", "--reason", LOCK_REASON, wt);
       if (fresh) copyIncluded(main, wt);
       for (const p of repos) {
-        const dir = path.join(wt, p), repo = path.join(main, p);
+        const dir = path.join(wt, p),
+          repo = path.join(main, p);
         if (isMember(dir, repo)) continue;
         // tracked ignore rules only reach a worktree once committed: unignored, the outer's `add -A` would record the member as a gitlink
         if (!succeeds(wt, "check-ignore", "-q", `${p}/`)) throw new Error(`${p}/ is not ignored in the set: commit the ignore rule first`);
@@ -243,7 +269,9 @@ export function create(project: string, id: string, from?: string): string {
         try {
           if (worktrees(main).some((t) => samePath(t.path, wt))) removeSet(main, wt);
           for (const repo of made) if (branchExists(repo, id)) git(repo, "branch", "-D", "--", id);
-        } catch (cleanup) { throw new Error(`${message(e)}; cleanup failed: ${message(cleanup)}`); }
+        } catch (cleanup) {
+          throw new Error(`${message(e)}; cleanup failed: ${message(cleanup)}`);
+        }
       }
       throw e;
     }
@@ -274,27 +302,33 @@ export function commit(set: string, subject: string): Commits {
   const out: Commits = { commits: {}, errors: {} };
   for (const p of [".", ...members(main, wt)]) {
     const dir = path.join(wt, p);
-    try { commitDirty(dir, subject); }
-    catch (e) { out.errors[p] = message(e); }
+    try {
+      commitDirty(dir, subject);
+    } catch (e) {
+      out.errors[p] = message(e);
+    }
     out.commits[p] = git(dir, "rev-parse", "HEAD");
   }
   return out;
 }
 
 // Files of the PM state inside the private repo at p: main's copy is the only one written, so a branch must not carry a change to them.
-const stateFiles = (p: string): string[] =>
-  isPrivateRepo(p) ? [DOCS_TABLE.LEDGER, DOCS_TABLE.LEDGER_LOCK].map((f) => path.posix.relative(DOCS_TABLE.PRIVATE, f)) : [];
+const stateFiles = (p: string): string[] => (isPrivateRepo(p) ? [DOCS_TABLE.LEDGER, DOCS_TABLE.LEDGER_LOCK].map((f) => path.posix.relative(DOCS_TABLE.PRIVATE, f)) : []);
 
 /** Lands the private repos of the set: snapshot main's copy, merge it into the member, fast-forward main. Nothing is fast-forwarded unless every member passed. */
 export function land(set: string): Landed {
   const { wt, main } = openSet(set);
   const out: Landed = { landed: {}, unchanged: [] };
   const todo = members(main, wt).flatMap((p) => {
-    const dir = path.join(wt, p), repo = path.join(main, p);
+    const dir = path.join(wt, p),
+      repo = path.join(main, p);
     const branch = git(dir, "symbolic-ref", "--short", "HEAD");
     const base = privateDefault(repo);
     if (dirty(dir)) throw new Error(`${p}: uncommitted changes in the set; commit first`);
-    if (git(dir, "rev-list", "--count", `${base}..${branch}`) === "0") { out.unchanged.push(p); return []; }
+    if (git(dir, "rev-list", "--count", `${base}..${branch}`) === "0") {
+      out.unchanged.push(p);
+      return [];
+    }
     const state = stateFiles(p);
     const touched = state.length ? git(dir, "diff", "--name-only", `${base}...${branch}`, "--", ...state) : "";
     if (touched) throw new Error(`${p}: ${branch} changes PM state (${touched.split("\n").join(", ")}), which only main writes; restore it from the merge base`);
@@ -325,15 +359,27 @@ export function land(set: string): Landed {
 // `git worktree remove` deletes recursively and on Windows follows a junction: one into the set fails it half-way ("Directory not empty"), one out of it
 // empties the original. A tracked symlink stays: git knows it is a link. checkouts: "." + member paths. Keys unresolved: real() would follow the link.
 function unlinkUntracked(wt: string, checkouts: string[]): void {
-  const key = (p: string): string => process.platform === "win32" ? path.normalize(p).toLowerCase() : path.normalize(p);
-  const tracked = new Set(checkouts.flatMap((p) => git(path.join(wt, p), "ls-files", "-s", "-z").split("\0")
-    .filter((e) => e.startsWith("120000 ")).map((e) => key(path.join(wt, p, e.slice(e.indexOf("\t") + 1))))));
+  const key = (p: string): string => (process.platform === "win32" ? path.normalize(p).toLowerCase() : path.normalize(p));
+  const tracked = new Set(
+    checkouts.flatMap((p) =>
+      git(path.join(wt, p), "ls-files", "-s", "-z")
+        .split("\0")
+        .filter((e) => e.startsWith("120000 "))
+        .map((e) => key(path.join(wt, p, e.slice(e.indexOf("\t") + 1)))),
+    ),
+  );
   const walk = (dir: string): void => {
     let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
     for (const e of entries) {
       const p = path.join(dir, e.name);
-      if (e.isSymbolicLink()) { if (!tracked.has(key(p))) fs.unlinkSync(p); } // Node lists a junction as a symlink
+      if (e.isSymbolicLink()) {
+        if (!tracked.has(key(p))) fs.unlinkSync(p);
+      } // Node lists a junction as a symlink
       else if (e.isDirectory() && e.name !== ".git") walk(p);
     }
   };
@@ -351,8 +397,9 @@ function removeSet(main: string, wt: string): void {
   unlinkUntracked(wt, [".", ...nested]);
   for (const p of nested) git(path.join(main, p), "worktree", "remove", path.join(wt, p));
   if (tree.locked !== null) git(main, "worktree", "unlock", wt);
-  try { git(main, "worktree", "remove", wt); }
-  catch (e) {
+  try {
+    git(main, "worktree", "remove", wt);
+  } catch (e) {
     run(main, ["worktree", "lock", "--reason", LOCK_REASON, wt]); // best effort: git may have dropped the entry already
     throw e;
   }
@@ -374,7 +421,9 @@ const linkedTrees = (main: string): Tree[] => worktrees(main).filter((tree) => !
 const unlockedTrees = (trees: Tree[]): string[] => trees.filter((tree) => tree.locked === null && !under(tree.path, t3Worktrees())).map((tree) => tree.path);
 
 function branchList(repo: string, ...options: string[]): string[] {
-  return git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", ...options, "refs/heads/").split("\n").filter(Boolean);
+  return git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", ...options, "refs/heads/")
+    .split("\n")
+    .filter(Boolean);
 }
 
 function unmergedBranches(main: string, repos: string[]): Record<string, string[]> {
@@ -438,23 +487,36 @@ export function main(argv: string[]): void {
       options: { project: { type: "string" }, from: { type: "string" }, help: { type: "boolean", short: "h" } },
     });
     const [command, ...args] = positionals;
-    if (values.help) { console.log(USAGE); return; }
+    if (values.help) {
+      console.log(USAGE);
+      return;
+    }
     const project = () => projectMain(values.project ?? process.cwd());
     const arity: Record<string, number> = { create: 1, commit: 2, land: 1, remove: 1, prune: 0, repos: 0 };
     if (command === undefined || arity[command] !== args.length) throw new UsageError(USAGE);
     const print = (value: unknown) => console.log(JSON.stringify(value));
     switch (command) {
-      case "create": console.log(create(values.project ?? process.cwd(), args[0]!, values.from)); break;
+      case "create":
+        console.log(create(values.project ?? process.cwd(), args[0]!, values.from));
+        break;
       case "commit": {
         const out = commit(args[0]!, args[1]!);
         print(out);
         if (Object.keys(out.errors).length) process.exitCode = 1;
         break;
       }
-      case "land": print(land(args[0]!)); break;
-      case "remove": console.log(`removed ${remove(args[0]!)}`); break;
-      case "prune": print(prune(project())); break;
-      case "repos": print(privateRepos(project())); break;
+      case "land":
+        print(land(args[0]!));
+        break;
+      case "remove":
+        console.log(`removed ${remove(args[0]!)}`);
+        break;
+      case "prune":
+        print(prune(project()));
+        break;
+      case "repos":
+        print(privateRepos(project()));
+        break;
     }
   } catch (e) {
     console.error(`worktree_set: ${message(e)}`);

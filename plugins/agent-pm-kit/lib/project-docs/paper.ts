@@ -87,7 +87,9 @@ class Paper {
     this.tex = walkTree(this.source, [".tex"]).files;
   }
 
-  rel(file: string): string { return relPosix(file, this.source); }
+  rel(file: string): string {
+    return relPosix(file, this.source);
+  }
 
   figures(): string[] {
     return walkTree(this.source).files.filter((f) => /\.(?:pdf|png|jpe?g|eps)$/i.test(f));
@@ -95,7 +97,8 @@ class Paper {
 
   /** Main file first, then each \input / \include where it is pulled in, then the rest: an appendix or a commented-out section shows where it sits. */
   ordered(): string[] {
-    const known = new Set(this.tex), seen = new Set<string>();
+    const known = new Set(this.tex),
+      seen = new Set<string>();
     const walk = (file: string): void => {
       if (seen.has(file)) return;
       seen.add(file);
@@ -114,7 +117,9 @@ class Paper {
     return this.ordered().flatMap((file) => {
       const text = read(file);
       return [...text.matchAll(/\\begin\{(table\*?|figure\*?|algorithm)\}/g)].map((m) => {
-        const start = m.index + m[0].length, end = text.indexOf(`\\end{${m[1]}}`, start), body = text.slice(start, end < 0 ? undefined : end);
+        const start = m.index + m[0].length,
+          end = text.indexOf(`\\end{${m[1]}}`, start),
+          body = text.slice(start, end < 0 ? undefined : end);
         const caption = body.indexOf("\\caption");
         return { file: this.rel(file), line: text.slice(0, m.index).split("\n").length, env: m[1]!, label: /\\label\{([^}]+)\}/.exec(body)?.[1] ?? "", caption: caption < 0 ? "" : braceAfter(body, caption) };
       });
@@ -139,7 +144,8 @@ async function findPaper(root: string, name: string): Promise<Paper> {
   for (const dir of [path.resolve(home, name), path.resolve(name)]) {
     if ((path.dirname(dir) === home && papers.has(path.basename(dir))) || isDir(path.join(dir, "source"))) return opened(root, dir);
   }
-  const all = [...papers].sort(), matches = all.filter((p) => p.toLowerCase().includes(name.toLowerCase()));
+  const all = [...papers].sort(),
+    matches = all.filter((p) => p.toLowerCase().includes(name.toLowerCase()));
   if (matches.length === 1) return opened(root, path.join(home, matches[0]!));
   const listed = (names: string[]): string => names.map((n) => `\n  ${n}`).join("") || "\n  (none)";
   throw new Refusal(matches.length ? `'${name}' matches ${matches.length} papers:${listed(matches)}` : `no paper source for '${name}'. Fetched papers:${listed(all)}`);
@@ -153,7 +159,9 @@ function unpack(payload: Buffer): Member[] {
   if (payload[0] === 0x1f && payload[1] === 0x8b) {
     try {
       data = gunzipSync(payload, { maxOutputLength: UNPACKED_MAX });
-    } catch (e) { throw new Refusal(`the e-print does not unpack: ${(e as Error).message}`); }
+    } catch (e) {
+      throw new Refusal(`the e-print does not unpack: ${(e as Error).message}`);
+    }
   }
   if (isTar(data)) return readTar(data);
   if (data.subarray(0, 5).toString("latin1") === "%PDF-") throw new Refusal("the e-print is a PDF: the authors published no LaTeX source. Read it with a remote PDF reader.");
@@ -212,8 +220,10 @@ async function fetchPaper(root: string, identifier: string, slug: string | undef
 // --- reports ---
 
 function status(paper: Paper): void {
-  const body = paper.tex.map(read).join("\n"), count = (re: RegExp): number => body.match(re)?.length ?? 0;
-  const includes = count(/\\includegraphics/g), plots = count(/\\begin\{(?:tikzpicture|axis|semilogxaxis|loglogaxis|ybar)/g);
+  const body = paper.tex.map(read).join("\n"),
+    count = (re: RegExp): number => body.match(re)?.length ?? 0;
+  const includes = count(/\\includegraphics/g),
+    plots = count(/\\begin\{(?:tikzpicture|axis|semilogxaxis|loglogaxis|ybar)/g);
   say(`${paper.name}: ${paper.tex.length} tex, ${paper.floats().length} floats, ${plots} inline plot envs, ${includes} includegraphics, ${paper.figures().length} figure files`);
   say(includes ? `  tier 1 for text and tables; ${includes} figures need \`figures\` (tier 2/3)` : "  tier 1 -- every figure is inline TikZ/pgfplots; coordinates are in the source");
 }
@@ -222,12 +232,14 @@ const DEPTH: Record<string, number> = { section: 0, subsection: 1, subsubsection
 
 function outline(paper: Paper): void {
   for (const file of paper.ordered()) {
-    const lines = read(file).split("\n"), out: string[] = [];
+    const lines = read(file).split("\n"),
+      out: string[] = [];
     for (const [i, line] of lines.entries()) {
       // The command opens the line: `\titleformat{\section}` in a preamble names it as an argument.
       const m = /^\s*\\(section|subsection|subsubsection|appendix)\*?(?=[{\s]|$)/.exec(line);
       if (!m) continue;
-      const kind = m[1]!, title = kind === "appendix" ? "(appendix)" : braceAfter(line, m[0].length);
+      const kind = m[1]!,
+        title = kind === "appendix" ? "(appendix)" : braceAfter(line, m[0].length);
       const label = /\\label\{([^}]+)\}/.exec(line + (lines[i + 1] ?? ""))?.[1]; // on the heading's line or the next
       out.push(`  ${"  ".repeat(DEPTH[kind]!)}${String(i + 1).padStart(5)}  ${title}${label ? `  [${label}]` : ""}`);
     }
@@ -245,7 +257,7 @@ function tables(paper: Paper, captions: boolean): void {
 
 // Share of extracted tokens that are whole words or decimals, not loose glyphs: a text layer scores ~1, a figure without one 0. Between them: a chart whose glyphs are placed one by one, or a tool that ordered them badly.
 const WHOLE = /[A-Za-z]{3,}|\d+\.\d+/g;
-const SCRAMBLED_BELOW = 0.20;
+const SCRAMBLED_BELOW = 0.2;
 const READABLE_ABOVE = 0.35;
 
 const PYMUPDF = "uv run --no-project --with pymupdf python -c";
@@ -254,14 +266,19 @@ const RENDER_COMMAND = (file: string, out: string, dpi: number): string => `${PY
 
 /** stdout of a PDF tool, or why there is none. */
 async function pdfTool(name: "pdftotext" | "pdftoppm", args: string[]): Promise<{ out: string } | { failed: string }> {
-  const { exe, shim } = findExecutable(name), found = exe ?? shim;
+  const { exe, shim } = findExecutable(name),
+    found = exe ?? shim;
   if (!found) return { failed: `no ${name} on PATH` };
   const argv = cmdArgv(found, args);
   if (!argv) return { failed: `${name} is a .cmd shim that cannot take this path` };
   return new Promise((resolve) => {
     const child = spawn(argv[0]!, argv.slice(1), { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: argv[0] !== found, timeout: PDF_TOOL_MS });
     const text = ["", ""];
-    [child.stdout, child.stderr].forEach((s, i) => s.setEncoding("utf8").on("data", (d: string) => { text[i] += d; }));
+    [child.stdout, child.stderr].forEach((s, i) =>
+      s.setEncoding("utf8").on("data", (d: string) => {
+        text[i] += d;
+      }),
+    );
     child.on("error", (e) => resolve({ failed: `${name}: ${e.message}` }));
     child.on("close", (rc, signal) => resolve(rc === 0 ? { out: text[0]! } : { failed: `${name}: ${oneLine(text[1]!) || `exit ${rc ?? signal}`}` }));
   });
@@ -278,13 +295,16 @@ async function figures(root: string, paper: Paper, extract: boolean, dpi: number
   const selected = paper.figures().filter((f) => !match || paper.rel(f).includes(match));
   if (!selected.length) return say(`no figure files under ${relPosix(paper.source, root)}${match ? ` matching '${match}'` : ""}`);
   for (const file of selected) {
-    const rel = paper.rel(file), suffix = path.extname(file).toLowerCase(), base = path.basename(file);
+    const rel = paper.rel(file),
+      suffix = path.extname(file).toLowerCase(),
+      base = path.basename(file);
     say(`${rel}  [${cited.get(base) ?? cited.get(path.parse(base).name) ?? "(not cited)"}]`);
     if (suffix === ".eps") {
       say("    tier 3  EPS -- convert it first (epstopdf, ps2pdf), then read the PDF");
       continue;
     }
-    let text = "", share = 0;
+    let text = "",
+      share = 0;
     if (suffix === ".pdf") {
       const layer = await pdfTool("pdftotext", ["-enc", "UTF-8", file, "-"]);
       if ("failed" in layer) {
@@ -294,14 +314,20 @@ async function figures(root: string, paper: Paper, extract: boolean, dpi: number
       }
       text = layer.out;
       const tokens = text.split(/\s+/).filter(Boolean).length;
-      share = tokens ? text.match(WHOLE)?.length ?? 0 : 0;
+      share = tokens ? (text.match(WHOLE)?.length ?? 0) : 0;
       if (tokens) share /= tokens;
     }
     const readable = share >= READABLE_ABOVE;
-    say(`    ${readable ? "tier 2  text layer readable" : !text.trim() ? "tier 3  no text layer -- render it"
-      : share <= SCRAMBLED_BELOW ? "tier 3  text layer shattered -- render it" : `tier ?  ambiguous (${share.toFixed(2)}) -- read both`}`);
+    say(`    ${readable ? "tier 2  text layer readable" : !text.trim() ? "tier 3  no text layer -- render it" : share <= SCRAMBLED_BELOW ? "tier 3  text layer shattered -- render it" : `tier ?  ambiguous (${share.toFixed(2)}) -- read both`}`);
     if (!extract) continue;
-    if (readable) say(text.split(/[\n\f]/).filter((l) => l.trim()).map((l) => `      ${l.trimEnd()}`).join("\n"));
+    if (readable)
+      say(
+        text
+          .split(/[\n\f]/)
+          .filter((l) => l.trim())
+          .map((l) => `      ${l.trimEnd()}`)
+          .join("\n"),
+      );
     else await render();
 
     async function render(): Promise<void> {
@@ -317,24 +343,29 @@ async function figures(root: string, paper: Paper, extract: boolean, dpi: number
   }
 }
 
-export const main = (argv: readonly string[]): Promise<number> => exitCode(async () => {
-  const parsed = parseCommand(argv, COMMANDS);
-  if (!parsed) {
-    process.stdout.write(HELP);
+export const main = (argv: readonly string[]): Promise<number> =>
+  exitCode(async () => {
+    const parsed = parseCommand(argv, COMMANDS);
+    if (!parsed) {
+      process.stdout.write(HELP);
+      return 0;
+    }
+    const {
+        args: [name],
+        values: v,
+      } = parsed,
+      command = parsed.command as keyof typeof COMMANDS;
+    const dpi = Number(v.dpi ?? 150);
+    if (!Number.isInteger(dpi) || dpi <= 0) throw new UsageError(`--dpi ${v.dpi}: a whole number above 0`);
+    const root = requireRoot();
+    if (command === "fetch") {
+      await fetchPaper(root, name!, v.slug as string | undefined, Boolean(v.force));
+      return 0;
+    }
+    const paper = await findPaper(root, name!);
+    if (command === "status") status(paper);
+    else if (command === "outline") outline(paper);
+    else if (command === "tables") tables(paper, Boolean(v.captions));
+    else await figures(root, paper, Boolean(v.extract), dpi, v.match as string | undefined);
     return 0;
-  }
-  const { args: [name], values: v } = parsed, command = parsed.command as keyof typeof COMMANDS;
-  const dpi = Number(v.dpi ?? 150);
-  if (!Number.isInteger(dpi) || dpi <= 0) throw new UsageError(`--dpi ${v.dpi}: a whole number above 0`);
-  const root = requireRoot();
-  if (command === "fetch") {
-    await fetchPaper(root, name!, v.slug as string | undefined, Boolean(v.force));
-    return 0;
-  }
-  const paper = await findPaper(root, name!);
-  if (command === "status") status(paper);
-  else if (command === "outline") outline(paper);
-  else if (command === "tables") tables(paper, Boolean(v.captions));
-  else await figures(root, paper, Boolean(v.extract), dpi, v.match as string | undefined);
-  return 0;
-});
+  });

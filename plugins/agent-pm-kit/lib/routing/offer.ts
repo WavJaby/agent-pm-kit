@@ -38,11 +38,17 @@ const slugs = (file: string, keep: (m: Record<string, any>) => boolean = () => t
 
 /** Harness -> the ids of its T3 provider caches; a harness without any is absent. */
 function t3Lists(): Map<string, string[]> {
-  const dir = path.join(home(), ".t3", "caches"), out = new Map<string, string[]>();
+  const dir = path.join(home(), ".t3", "caches"),
+    out = new Map<string, string[]>();
   let names: string[];
-  try { names = fs.readdirSync(dir); } catch { return out; }
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return out;
+  }
   for (const name of names.filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort()) {
-    const harness = PROVIDERS.find(([prefix]) => name.startsWith(prefix))?.[1], ids = harness ? slugs(path.join(dir, name)) : [];
+    const harness = PROVIDERS.find(([prefix]) => name.startsWith(prefix))?.[1],
+      ids = harness ? slugs(path.join(dir, name)) : [];
     if (harness && ids.length) out.set(harness, [...(out.get(harness) ?? []), ...ids]);
   }
   return out;
@@ -60,7 +66,14 @@ const others = (ids: readonly string[]): string[] => ids.filter((i) => !i.toLowe
 /** Runs `agy models` and caches its ids -> their count. AgyError, cache untouched, when agy is absent, fails or lists no usable id. */
 export async function refreshAgy(): Promise<number> {
   const out = await runAgy((log) => ["--log-file", log, "models"], "agy-models.log"); // --log-file is agy's own flag: `models` takes none
-  const ids = [...new Set(out.split(/\r?\n/).filter((l) => l.includes("\t")).map((l) => l.split("\t")[0]!.trim().replace(EFFORT_SUFFIX, "")))]; // a line without a tab is progress text
+  const ids = [
+    ...new Set(
+      out
+        .split(/\r?\n/)
+        .filter((l) => l.includes("\t"))
+        .map((l) => l.split("\t")[0]!.trim().replace(EFFORT_SUFFIX, "")),
+    ),
+  ]; // a line without a tab is progress text
   if (!others(ids).length) throw new AgyError("agy models listed no usable id");
   writeJson(agyCache(), { fetched: Math.trunc(Date.now() / 1000), models: ids });
   return ids.length;
@@ -75,18 +88,25 @@ export async function refreshStaleAgy(now = Date.now() / 1000): Promise<void> {
   await refreshAgy();
 }
 
-const version = (id: string): number[] => id.split(/[-.]/).filter((t) => /^\d+$/.test(t)).map(Number);
+const version = (id: string): number[] =>
+  id
+    .split(/[-.]/)
+    .filter((t) => /^\d+$/.test(t))
+    .map(Number);
 /** By version, a longer one above its prefix, then by id. */
 function compare(a: string, b: string): number {
-  const [x, y] = [version(a), version(b)], i = x.findIndex((v, k) => v !== y[k]);
+  const [x, y] = [version(a), version(b)],
+    i = x.findIndex((v, k) => v !== y[k]);
   if (i >= 0) return y[i] === undefined ? 1 : x[i]! - y[i]!;
   return x.length - y.length || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 /** Ids per family, the newest first, and the sources without a usable list. {} = no filter. */
 export function discover(): { offer: Offer; missing: string[] } {
-  const t3 = t3Lists(), listed = (harness: string, fallback: () => string[]): string[] => others(t3.get(harness) ?? fallback());
-  const codex = listed("codex", () => codexHomes().flatMap((h) => slugs(path.join(h, "models_cache.json"), (m) => m.visibility !== "hide"))), agy = listed("antigravity", () => agyCached().ids);
+  const t3 = t3Lists(),
+    listed = (harness: string, fallback: () => string[]): string[] => others(t3.get(harness) ?? fallback());
+  const codex = listed("codex", () => codexHomes().flatMap((h) => slugs(path.join(h, "models_cache.json"), (m) => m.visibility !== "hide"))),
+    agy = listed("antigravity", () => agyCached().ids);
   const offer: Offer = {};
   for (const id of [...new Set([...codex, ...agy, ...(t3.get("claude-code") ?? []).filter((i) => offeredFamily(i))])].sort((a, b) => compare(b, a))) (offer[offeredFamily(id)!] ??= []).push(id);
   return { offer, missing: [...(codex.length ? [] : ["codex (no T3 cache and no readable models_cache.json in a Codex home)"]), ...(agy.length ? [] : ["antigravity (no T3 cache and no cached list: route.mjs offer --refresh)"])] };
@@ -102,6 +122,7 @@ export const writeNotices = (n: Notices): void => writeJson(noticesFile(), n);
 
 /** n with the offered ids it has not seen added to new_models. The first list only fills seen. */
 export function withNew(n: Notices): Notices {
-  const ids = Object.values(discover().offer).flat(), fresh = n.seen === null ? [] : ids.filter((i) => !n.seen!.includes(i));
+  const ids = Object.values(discover().offer).flat(),
+    fresh = n.seen === null ? [] : ids.filter((i) => !n.seen!.includes(i));
   return ids.length ? { ...n, new_models: [...new Set([...n.new_models, ...fresh])], seen: [...new Set([...(n.seen ?? []), ...ids])].sort() } : n;
 }

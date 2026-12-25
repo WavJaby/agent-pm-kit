@@ -19,12 +19,41 @@ const TESTS = "plugins/agent-pm-kit/tests";
 const CONCURRENT_FILES = "2";
 // Hook and CLI subprocesses use the artifact. Module imports and fixtures come from the checkout.
 const builtSuites = [
-  "account", "codex_pm", "config", "config_links", "dispatch_log", "docs_snap", "doctor", "hook_errors", "hooks", "lang", "language",
-  "memory", "notes_stop", "pace", "personal", "plugin_root", "project_rules", "project_state", "quota_report_data", "quota_report_skill", "quota_sample", "run_tool", "statusline", "update", "worker_run", "worktree_set",
+  "account",
+  "codex_pm",
+  "config",
+  "config_links",
+  "dispatch_log",
+  "docs_snap",
+  "doctor",
+  "hook_errors",
+  "hooks",
+  "lang",
+  "language",
+  "memory",
+  "notes_stop",
+  "pace",
+  "personal",
+  "plugin_root",
+  "project_rules",
+  "project_state",
+  "quota_report_data",
+  "quota_report_skill",
+  "quota_sample",
+  "run_tool",
+  "statusline",
+  "update",
+  "worker_run",
+  "worktree_set",
 ];
 /** Test files of each suite, relative to root: { source, built, shared: in both, sourceOnly: the rest of source }. A new file is in source, and in built too when under cli/ or named in builtSuites. */
 export function suites(root = ROOT) {
-  const tests = (dir) => fs.readdirSync(path.join(root, dir)).filter((f) => /^test_.*\.mjs$/.test(f)).sort().map((f) => `${dir}/${f}`);
+  const tests = (dir) =>
+    fs
+      .readdirSync(path.join(root, dir))
+      .filter((f) => /^test_.*\.mjs$/.test(f))
+      .sort()
+      .map((f) => `${dir}/${f}`);
   const cli = tests(`${TESTS}/cli`); // black-box tests through tests/tool.mjs
   const source = [...tests(TESTS), ...cli, "tools/test_repo_tools.mjs"];
   const built = [...builtSuites.map((suite) => `${TESTS}/test_${suite}.mjs`), ...cli, "tools/test_built_plugin.mjs"];
@@ -33,12 +62,18 @@ export function suites(root = ROOT) {
 const ARTIFACT = path.join(ROOT, ".build", "plugin");
 /** Relative path -> content hash of every file in the artifact. */
 function artifactFiles() {
-  const files = fs.readdirSync(ARTIFACT, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
+  const files = fs
+    .readdirSync(ARTIFACT, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => path.join(e.parentPath, e.name));
   return new Map(files.map((f) => [path.relative(ARTIFACT, f), createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
 }
 
 async function main() {
-  const { values: { built, "source-only": sourceOnly }, positionals } = parseArgs({ options: { built: { type: "boolean", default: false }, "source-only": { type: "boolean", default: false } }, allowPositionals: true });
+  const {
+    values: { built, "source-only": sourceOnly },
+    positionals,
+  } = parseArgs({ options: { built: { type: "boolean", default: false }, "source-only": { type: "boolean", default: false } }, allowPositionals: true });
   if (sourceOnly && (built || positionals.length)) throw new Error("--source-only takes neither --built nor test files");
   limitLoad();
   if (!positionals.length) takeTurn(ROOT);
@@ -54,7 +89,8 @@ async function main() {
   const ended = once(runner, "exit"); // rejects when node cannot start
   if (!positionals.length && runner.pid) joinTurn(runner.pid); // it outlives this process when that is killed
   process.exitCode = (await ended)[0] ?? 1;
-  if (before) {  // release publishes only the tree it tested: a test that writes into it must fail here, not at the tag
+  if (before) {
+    // release publishes only the tree it tested: a test that writes into it must fail here, not at the tag
     const after = artifactFiles();
     const changed = [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f)).sort();
     if (changed.length) {

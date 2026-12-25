@@ -30,14 +30,16 @@ const validSession = (id: string | null | undefined): id is string => /^[0-9a-f-
 // pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = routing/accounts.ts STALE_MIN.
 const quietBand = (b: any): boolean => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the PM)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
-const WRAP = 1, CAP = 2; // wrapUp levels, said once each
+const WRAP = 1,
+  CAP = 2; // wrapUp levels, said once each
 type RowReader = (now: number) => AccountRow[];
 const claudeRows: RowReader = (now) => meterRows(["claude"], now);
 
 /** args[0] = prompt | tool. */
 export async function main(call: HookCall): Promise<string> {
   try {
-    const p = callEvent(call), mode = call.args[0]!;
+    const p = callEvent(call),
+      mode = call.args[0]!;
     const r = role(p);
     if (r === WORKER && mode === "tool") {
       // a Worker's own wrap-up; no replyIsRead gate: the text goes to the worker's context, never to a parsed reply
@@ -53,7 +55,6 @@ export async function main(call: HookCall): Promise<string> {
   return "";
 }
 
-
 /** False: this call ends after a few small file reads. True: it measures, which reads a whole transcript and the usage log. */
 export function measures(p: HookEvent, mode: string): boolean {
   if (role(p) === WORKER) return mode === "tool" && wrapUpDue(p) !== null;
@@ -66,7 +67,10 @@ type Due = { file: string; old: any; now: number; cfg: Record<string, any> };
 function paceDue(p: HookEvent, mode: string): Due | null {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
   if (!existsSync(usageLog())) return null;
-  const file = join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`), old = readState(file), now = Date.now() / 1000, cfg = effective(SKILL, now);
+  const file = join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`),
+    old = readState(file),
+    now = Date.now() / 1000,
+    cfg = effective(SKILL, now);
   return mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"] ? null : { file, old, now, cfg };
 }
 
@@ -87,7 +91,11 @@ export async function pace(p: HookEvent, mode: string, readContext: typeof pmCon
     mkdirSync(STATE_DIR, { recursive: true });
     writeFileSync(file, JSON.stringify(cur));
   } catch (e) {
-    try { hookError("pace", e); } catch { /* state failure must not silence the prompt */ }
+    try {
+      hookError("pace", e);
+    } catch {
+      /* state failure must not silence the prompt */
+    }
   }
   return text ? sticky("pace", PM, text) : "";
 }
@@ -101,7 +109,9 @@ export function resetPromptState(sessionId: string): void {
     if (!state || typeof state !== "object" || Array.isArray(state) || !Object.hasOwn(state, "promptKey")) return;
     delete state.promptKey;
     writeFileSync(file, JSON.stringify(state));
-  } catch { /* missing or broken state already fails open on the next prompt */ }
+  } catch {
+    /* missing or broken state already fails open on the next prompt */
+  }
 }
 
 /** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said, ext}: last measure time + highest level said under extension ext (null = none). */
@@ -111,8 +121,8 @@ export async function wrapUp(p: HookEvent, readReport: typeof contextReport = co
   const { file, old, now, cfg, agent, sid, sub } = due;
   const m = await ownContext(p, agent, readReport);
   const caps = m && forFamily(cfg["worker.caps_k"], family(m.model), agent ? "native" : undefined);
-  const ext = m ? m.ext : old.ext ?? null;
-  const said = ext === (old.ext ?? null) ? old.said ?? 0 : 0; // a granted, changed or ended extension re-arms the levels
+  const ext = m ? m.ext : (old.ext ?? null);
+  const said = ext === (old.ext ?? null) ? (old.said ?? 0) : 0; // a granted, changed or ended extension re-arms the levels
   const w = m && caps ? wrapNote(m.tokens, caps[sub], cfg["worker.wrap_up_pct"], m.model, said, ext, agent || sid, sub) : { said, text: "" };
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(file, JSON.stringify({ t: now, said: w.said, ext }));
@@ -127,7 +137,10 @@ function wrapUpDue(p: HookEvent): (Due & { agent: string; sid: string; sub: stri
   const sub = brief.role === "researcher" ? null : capSub(brief.kind as string);
   if (!sub) return null;
   const sid = validSession(p.sessionId) ? p.sessionId : "unknown";
-  const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`), old = readState(file), now = Date.now() / 1000, cfg = effective(SKILL, now);
+  const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`),
+    old = readState(file),
+    now = Date.now() / 1000,
+    cfg = effective(SKILL, now);
   return now - (old.t ?? 0) < cfg["pace.check_s"] ? null : { file, old, now, cfg, agent, sid, sub };
 }
 
@@ -163,9 +176,10 @@ export function wrapNote(tokens: number, capK: any, pct: number, model: string, 
   const level = ext ? (tokens >= ext * 1000 ? CAP : 0) : tokens >= capK * 1000 ? CAP : tokens >= (capK * 1000 * pct) / 100 ? WRAP : 0;
   if (level <= said) return { said, text: "" };
   const atCap = `At the cap (rules section Worker): commit, write the state note (done / next / traps) at \`.tmp/<Task>/state.md\`, then stop, or hand back \`need <K>K: <reason>\` (K = total context to finish; id ${id}) for the PM to extend or decline; never extend yourself; do not run the definition of done.`;
-  const text = level === CAP
-    ? `Context ${k}K reached ${ext ? `the ${ext}K extension the PM granted (${model})` : `your ${capK}K ${sub} soft cap (${model})`}. ${atCap}`
-    : `Context ${k}K, past ${pct} % of your ${capK}K ${sub} soft cap (${model}): start wrapping up -- finish the current step, start nothing new, head for the report (rules section Worker).`;
+  const text =
+    level === CAP
+      ? `Context ${k}K reached ${ext ? `the ${ext}K extension the PM granted (${model})` : `your ${capK}K ${sub} soft cap (${model})`}. ${atCap}`
+      : `Context ${k}K, past ${pct} % of your ${capK}K ${sub} soft cap (${model}): start wrapping up -- finish the current step, start nothing new, head for the report (rules section Worker).`;
   return { said: level, text };
 }
 
@@ -181,19 +195,32 @@ async function measure(p: HookEvent, old: any, readContext: typeof pmContext): P
 }
 
 /** Account rows -> {acct: {label, state, closed, room, stale, age}}; room to the 2 decimals the text shows. Pure. */
-export const accountsOf = (rows: readonly AccountRow[]): Record<string, any> => Object.fromEntries(rows.map((r) => {
-  const age = /^stale (\d+)m/.exec(r.closed);
-  return [r.acct, { label: labelOf(r), state: stateOf(r), closed: r.closed !== "", room: r.room === null ? null : Number(r.room.toFixed(2)), stale: age !== null, age: age ? Number(age[1]) : null }];
-}));
+export const accountsOf = (rows: readonly AccountRow[]): Record<string, any> =>
+  Object.fromEntries(
+    rows.map((r) => {
+      const age = /^stale (\d+)m/.exec(r.closed);
+      return [r.acct, { label: labelOf(r), state: stateOf(r), closed: r.closed !== "", room: r.room === null ? null : Number(r.room.toFixed(2)), stale: age !== null, age: age ? Number(age[1]) : null }];
+    }),
+  );
 
 /** Accounts now; a failed read is logged and keeps the last measure: no change is announced from a missing reading. */
 function accountsAt(now: number, old: any, read: RowReader): Record<string, any> {
-  try { return accountsOf(read(now)); } catch (e) { hookError("pace", e); return old.accts ?? {}; }
+  try {
+    return accountsOf(read(now));
+  } catch (e) {
+    hookError("pace", e);
+    return old.accts ?? {};
+  }
 }
 
 /** The failed scheduled fit's line (routing/accounts.ts fitNote), null without one; a failed read is logged and keeps the last: neither cleared nor announced again. */
 function fitAt(now: number, old: any): string | null {
-  try { return fitNote(now); } catch (e) { hookError("pace", e); return old.fit ?? null; }
+  try {
+    return fitNote(now);
+  } catch (e) {
+    hookError("pace", e);
+    return old.fit ?? null;
+  }
 }
 
 /** Account as routing names it: hash + its [name, t3_provider] label when it has one. */
@@ -218,10 +245,14 @@ export function line(s: any): string {
 /** Newest row of <state>/cache/quota-sample/overruns.jsonl ({t, pid, started, due}), null when missing or unreadable (the STALE text then stays as it was). */
 export function lastOverrun(): any {
   try {
-    const rows = readFileSync(join(stateRoot(), "cache", "quota-sample", "overruns.jsonl"), "utf8").split("\n").filter((l) => l.trim());
+    const rows = readFileSync(join(stateRoot(), "cache", "quota-sample", "overruns.jsonl"), "utf8")
+      .split("\n")
+      .filter((l) => l.trim());
     const r = JSON.parse(rows.at(-1) as string);
     return typeof r?.t === "number" ? r : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 /** "; last sampler run did not finish (...)" when the newest overrun is newer than the account's reading (reading time = s.t - age); "" otherwise. */
@@ -233,7 +264,11 @@ export function overrunNote(s: any, x: any): string {
 
 /** Config part of the state: display line, stored change key, live overrides. {} when config cannot be read: a broken file must not silence the quota line. */
 export function safeConfigState(now: number): any {
-  try { return { cfg: configLine(now), key: storedKey(), ovr: activeOverrides(now), tmp: activeTemps(now) }; } catch { return {}; }
+  try {
+    return { cfg: configLine(now), key: storedKey(), ovr: activeOverrides(now), tmp: activeTemps(now) };
+  } catch {
+    return {};
+  }
 }
 
 /** Transition lines old -> cur, each naming the rule to follow. An override that passed since old: one expiry line; the stored key does not move at expiry, so no CHANGE config for it. */
@@ -247,7 +282,8 @@ export function diff(old: any, cur: any): string[] {
     const byTime = o.until <= cur.t && cur.ovr?.[name]?.until !== o.until;
     const byWindow = !byTime && !cur.ovr?.[name] && (reset || o.end === "7d_reset" || o.end === "even");
     if (!byWindow && !byTime) continue;
-    const at = localWhen(byTime ? o.until : cur.t, cur.t), who = reset ? name.slice("reset-at:".length) : name;
+    const at = localWhen(byTime ? o.until : cur.t, cur.t),
+      who = reset ? name.slice("reset-at:".length) : name;
     if (reset) out.push(`CHANGE ${who}: early 7d reset ${byTime ? `time ${at} passed` : `seen at ${at}`} -> reset-at cleared, pacing to the provider's reset`);
     else if (o.end === "7d_reset") out.push(`CHANGE ${who}: 7d reset at ${at} -> policy ${o.policy} ended, now pace`);
     else if (o.end === "even") out.push(`CHANGE ${who}: even rate or 7d reset at ${at} -> policy ${o.policy} ended, now pace`);
@@ -261,7 +297,7 @@ export function diff(old: any, cur: any): string[] {
     const o = old.accts?.[id];
     if (!o) continue;
     if (o.closed !== x.closed) out.push(x.closed ? `CHANGE ${who(id, x)} ${x.state}: no new worker on this account` : `CHANGE ${who(id, x)} open again (${x.state}): workers may be dispatched here`);
-    if (o.room !== null && x.room !== null && (o.room < cur.roomMin) !== (x.room < cur.roomMin)) {
+    if (o.room !== null && x.room !== null && o.room < cur.roomMin !== x.room < cur.roomMin) {
       out.push(`CHANGE ${who(id, x)} room ${x.room.toFixed(2)} ${x.room < cur.roomMin ? "below" : "back at or above"} route.room_min ${cur.roomMin}: ${x.room < cur.roomMin ? "fewer workers here" : "room is back"}`);
     }
     if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it${overrunNote(cur, x)}`);
@@ -281,5 +317,7 @@ function readState(file: string): any {
   try {
     const state = JSON.parse(readFileSync(file, "utf8"));
     return state && typeof state === "object" && !Array.isArray(state) ? state : {};
-  } catch { return {}; }
+  } catch {
+    return {};
+  }
 }

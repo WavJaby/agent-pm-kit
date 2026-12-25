@@ -55,7 +55,7 @@ async function newParser(language: Language): Promise<Parser> {
 /** The parser of a language, its grammar loaded once per process. */
 function parserOf(language: Language): Promise<Parser> {
   let parser = parsers.get(language);
-  if (!parser) parsers.set(language, parser = newParser(language));
+  if (!parser) parsers.set(language, (parser = newParser(language)));
   return parser;
 }
 
@@ -65,7 +65,7 @@ export async function backendFor(file: string): Promise<Backend | null> {
   if (!language) return null;
   const parser = await parserOf(language);
   let backend = opened.get(language);
-  if (!backend) opened.set(language, backend = language.open(parser));
+  if (!backend) opened.set(language, (backend = language.open(parser)));
   return backend;
 }
 

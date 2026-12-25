@@ -19,11 +19,7 @@ const TOOL_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostTool
  * Translate a tool matcher of HOOKS (Claude tool names separated by `|`) via sourceTools -> ToolKind -> targetTools.
  * Kinds the target platform lacks are dropped; an empty result means the group has no matching tools on that platform.
  */
-export function translateToolMatcher(
-  matcher: string,
-  targetTools: Readonly<Record<ToolKind, readonly string[]>>,
-  sourceTools: Readonly<Record<ToolKind, readonly string[]>> = platformTools("claude"),
-): string[] {
+export function translateToolMatcher(matcher: string, targetTools: Readonly<Record<ToolKind, readonly string[]>>, sourceTools: Readonly<Record<ToolKind, readonly string[]>> = platformTools("claude")): string[] {
   const nameToKind = new Map<string, ToolKind>();
   for (const [kind, names] of Object.entries(sourceTools) as [ToolKind, readonly string[]][]) {
     for (const name of names) nameToKind.set(name, kind);
@@ -61,13 +57,7 @@ function eventGroups(event: HookEventName, moveEditToPost: boolean): HookGroup[]
   return [...own];
 }
 
-function matchesGroup(
-  event: HookEventName,
-  group: HookGroup,
-  ev: HookEvent,
-  payload: Record<string, unknown>,
-  targetTools: Readonly<Record<ToolKind, readonly string[]>>,
-): boolean {
+function matchesGroup(event: HookEventName, group: HookGroup, ev: HookEvent, payload: Record<string, unknown>, targetTools: Readonly<Record<ToolKind, readonly string[]>>): boolean {
   if (!group.matcher) return true;
   if (TOOL_EVENTS.has(event)) {
     const translated = translateToolMatcher(group.matcher, targetTools);
@@ -116,7 +106,7 @@ const labelOf = (e: HookEntry): string => [e.name, ...e.args].join(" ");
 const startHandler: Runner = async (entry, platform) => {
   const call: HookCall = { platform, stdin: entry.stdin, args: entry.args };
   const handler: Handler = HANDLERS[entry.name];
-  if (!await handler.blocks?.(callEvent(call), call.args)) return runHandler(entry.name, call);
+  if (!(await handler.blocks?.(callEvent(call), call.args))) return runHandler(entry.name, call);
   const r = await runInWorker<HookResult>("lib/hook-handlers.ts", "runHandler", [entry.name, call], entry.timeoutS * 1000);
   if (r.ok) return r.value;
   throw new Error(r.failure === "timeout" ? timedOut(entry) : r.error);
@@ -136,7 +126,12 @@ export function runEntry(entry: SelectedEntry, platform: PlatformName, start: Ru
       resolve(out);
     };
     const timer = setTimeout(() => finish("", timedOut(entry)), entry.timeoutS * 1000);
-    Promise.resolve().then(() => start(entry, platform)).then((out) => finish(out), (e) => finish("", String((e as Error)?.message ?? e)));
+    Promise.resolve()
+      .then(() => start(entry, platform))
+      .then(
+        (out) => finish(out),
+        (e) => finish("", String((e as Error)?.message ?? e)),
+      );
   });
 }
 
@@ -145,13 +140,22 @@ export async function runEntries(entries: readonly SelectedEntry[], platform: Pl
   const results = await Promise.all(entries.map((e) => runEntry(e, platform, start)));
   const outs = results.map((r) => (typeof r === "string" ? r : r.out));
   // Always through merge with the payload: Antigravity's overwriteResult must carry payload.result, also for one entry.
-  return { out: platformAdapter(platform).merge(outs, final.event, final.payload), delivered: () => { for (const r of results) if (typeof r !== "string") r.delivered(); } };
+  return {
+    out: platformAdapter(platform).merge(outs, final.event, final.payload),
+    delivered: () => {
+      for (const r of results) if (typeof r !== "string") r.delivered();
+    },
+  };
 }
 
 /** Writes, then marks as delivered, then ends the process: a handler past its limit may still hold a timer or a socket. */
 function finishProcess(out: string, delivered: () => void): void {
-  const end = (): void => { delivered(); process.exit(0); };
-  if (out) process.stdout.write(out, end); else end();
+  const end = (): void => {
+    delivered();
+    process.exit(0);
+  };
+  if (out) process.stdout.write(out, end);
+  else end();
 }
 
 function parsePayloadObject(stdin: string): Record<string, unknown> {

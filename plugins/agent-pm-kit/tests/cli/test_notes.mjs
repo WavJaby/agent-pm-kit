@@ -13,8 +13,18 @@ const HOST_JAVA = "package host;\n\npublic class Host {\n    public void go() {}
 const hostMarked = (note) => HOST_JAVA.replace("    public void go", `    /** @@ ${note} */\n    public void go`);
 const def = (name, note, body = "    return 1\n") => `def ${name}():\n${note ? `    """@@ ${note}"""\n` : ""}${body}`;
 /** Keys an `extract` dry run would file, sorted. */
-const appended = (out) => out.split("\n").filter((l) => l.startsWith("append")).map((l) => l.split(/\s+/)[1]).sort();
-const noteFiles = (at) => fs.readdirSync(at(`proj/${NOTES}`), { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => f.endsWith(".note")).sort();
+const appended = (out) =>
+  out
+    .split("\n")
+    .filter((l) => l.startsWith("append"))
+    .map((l) => l.split(/\s+/)[1])
+    .sort();
+const noteFiles = (at) =>
+  fs
+    .readdirSync(at(`proj/${NOTES}`), { recursive: true })
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => f.endsWith(".note"))
+    .sort();
 
 const MODULE = `"""What the module does.
 
@@ -89,14 +99,18 @@ cases("notes", {
     assert.equal(appended(await ok("notes", "proj", "extract")).length, 9); // 8 in thing.py, two of them in one docstring, 1 in cli.py
     assert.equal(read("proj/src/demo/thing.py"), MODULE); // the dry run wrote nothing
     assert.match(await ok("notes", "proj", "extract", "--write"), /wrote 2 \.note files/);
-    assert.equal(read(`proj/${NOTES}/src/demo/thing.py.note`), [
-      "## <module>\nmodule-level note: measured 41.2 ms on the reference host\n",
-      "## WINDOW\nattribute note\n",
-      "## widen\nfirst note about widen\n\nsecond note about widen\n",
-      "## _private\na note on a private symbol\n",
-      "## Reader.read\na note on a method\n",
-      "## Reader.size\na note on a property\n",
-      "## Config.flag\na note on a defaulted field\n"].join("\n"));
+    assert.equal(
+      read(`proj/${NOTES}/src/demo/thing.py.note`),
+      [
+        "## <module>\nmodule-level note: measured 41.2 ms on the reference host\n",
+        "## WINDOW\nattribute note\n",
+        "## widen\nfirst note about widen\n\nsecond note about widen\n",
+        "## _private\na note on a private symbol\n",
+        "## Reader.read\na note on a method\n",
+        "## Reader.size\na note on a property\n",
+        "## Config.flag\na note on a defaulted field\n",
+      ].join("\n"),
+    );
     assert.equal(read(`proj/${NOTES}/src/demo/cli.py.note`), "## <module>\na trap about this tool\n");
     const source = read("proj/src/demo/thing.py");
     assert.ok(!source.includes("@@"), source);
@@ -113,23 +127,30 @@ cases("notes", {
     put("proj/src/main/java/host/Host.java", hostMarked("host trap"));
     await ok("notes", "proj", "extract", "--write");
     // max renamed in the source, its note rewritten with the file: it goes last. Host.java is gone.
-    put(`code/${THING}`, 'package demo;\n\npublic class Thing {\n    private int limit = 3;\n\n    public void run() {}\n\n    /** @@replace stop trap 2 */\n    public void stop() {}\n}\n');
+    put(`code/${THING}`, "package demo;\n\npublic class Thing {\n    private int limit = 3;\n\n    public void run() {}\n\n    /** @@replace stop trap 2 */\n    public void stop() {}\n}\n");
     fs.rmSync(at("proj/src/main/java/host/Host.java"));
     await ok("notes", "proj", "extract", "--write");
     const host = `proj/${NOTES}/src/main/java/host/Host.java.note`;
     assert.equal(read(`proj/${NOTES}/@code/${THING}.note`), "## Thing.run\nrun trap\n\\## not a heading\n\\\\## already escaped\n\n## Thing.stop\nstop trap 2\n\n## Thing.max\nretry bound\n");
     assert.equal(read(`proj/${NOTES}/scripts/tool.py.note`), "## <module>\nmodule trap: cold start 3 s\n\n## second\nsecond trap\n\n## first\nfirst trap\n\\## not a heading\n");
     assert.equal(read(host), "## Host.go\nhost trap\n");
-    assert.deepEqual((await ok("notes", "proj", "query", "--all")).split(/^(?==== )/m).sort(), [
-      `=== @code/${THING}#Thing.max ===\nretry bound\n\n`,
-      `=== @code/${THING}#Thing.run ===\nrun trap\n## not a heading\n\\## already escaped\n\n`,
-      `=== @code/${THING}#Thing.stop ===\nstop trap 2\n\n`,
-      "=== scripts/tool.py ===\nmodule trap: cold start 3 s\n\n",
-      "=== scripts/tool.py#first ===\nfirst trap\n## not a heading\n\n",
-      "=== scripts/tool.py#second ===\nsecond trap\n\n",
-      "=== src/main/java/host/Host.java#Host.go ===\nhost trap\n\n"].sort());
+    assert.deepEqual(
+      (await ok("notes", "proj", "query", "--all")).split(/^(?==== )/m).sort(),
+      [
+        `=== @code/${THING}#Thing.max ===\nretry bound\n\n`,
+        `=== @code/${THING}#Thing.run ===\nrun trap\n## not a heading\n\\## already escaped\n\n`,
+        `=== @code/${THING}#Thing.stop ===\nstop trap 2\n\n`,
+        "=== scripts/tool.py ===\nmodule trap: cold start 3 s\n\n",
+        "=== scripts/tool.py#first ===\nfirst trap\n## not a heading\n\n",
+        "=== scripts/tool.py#second ===\nsecond trap\n\n",
+        "=== src/main/java/host/Host.java#Host.go ===\nhost trap\n\n",
+      ].sort(),
+    );
     assert.match(await ok("notes", "proj", "stale"), /^STRANDED src\/main\/java\/host\/Host\.java/m);
-    for (const [bad, message] of [["## Host.go\na\n\n## Host.go\nb\n", /appears twice/], ["stray\n## Host.go\na\n", /before the first/]]) {
+    for (const [bad, message] of [
+      ["## Host.go\na\n\n## Host.go\nb\n", /appears twice/],
+      ["stray\n## Host.go\na\n", /before the first/],
+    ]) {
       put(host, bad);
       const r = await run("notes", "proj", "query", "--all");
       assert.notEqual(r.rc, 0, r.all);
@@ -150,7 +171,9 @@ cases("notes", {
     await repo("proj", { "doc.md": "text\n" }, { commit: true });
     put("proj/src/old.py", def("f", "the note", `${body}    return 1\n`));
     await ok("notes", "proj", "extract", "--write"); // stamps a HEAD that does not hold old.py yet, as an extract before the commit does
-    const index = `proj/${NOTES}/.notes-index.json`, hashes = `proj/${NOTES}/.notes-hashes.json`, note = `proj/${NOTES}/src/old.py.note`;
+    const index = `proj/${NOTES}/.notes-index.json`,
+      hashes = `proj/${NOTES}/.notes-hashes.json`,
+      note = `proj/${NOTES}/src/old.py.note`;
     fs.rmSync(at(index));
     assert.ok((await ok("notes", "proj", "stale")).includes(CLEAN));
     assert.ok(exists(index));
@@ -200,7 +223,8 @@ cases("notes", {
     await repo("proj", { "src/m.py": `${def("größe", "note one")}\n\n${def("寬度", "note two")}` });
     await ok("notes", "proj", "extract", "--write");
     put("proj/src/m.py", `${def("höhe")}\n\n${def("高度")}`);
-    const [cmd, ...pre] = tool("notes"), move = (input) => exec(cmd, [...pre, "move", "--stdin", "--write"], { cwd: "proj", input });
+    const [cmd, ...pre] = tool("notes"),
+      move = (input) => exec(cmd, [...pre, "move", "--stdin", "--write"], { cwd: "proj", input });
     const odd = await move("src/m.py#größe src/m.py#höhe src/m.py#寬度");
     assert.notEqual(odd.rc, 0, odd.all);
     assert.match(odd.err, /3 words/);
@@ -241,8 +265,7 @@ cases("notes", {
     assert.ok(staged.out.includes("@code/scripts/Host.java") && !staged.out.includes("Thing"), staged.out);
     put(`wt/${THING}`, THING_JAVA);
     await ok("notes", "proj", "extract", "--checkout", at("wt"), "--write");
-    assert.deepEqual([index()["scripts/Host.java"], index()["@code/scripts/Host.java"]],
-      [{ "scripts/Host.java#Host.go": "host trap: the exit code is swallowed" }, { "@code/scripts/Host.java#Host.go": "code-root note" }]);
+    assert.deepEqual([index()["scripts/Host.java"], index()["@code/scripts/Host.java"]], [{ "scripts/Host.java#Host.go": "host trap: the exit code is swallowed" }, { "@code/scripts/Host.java#Host.go": "code-root note" }]);
   },
 
   "code root: stale judges the primary checkout only; a rename there is proposed and accepted under @code/": async ({ repo, put, git, ok, at }) => {

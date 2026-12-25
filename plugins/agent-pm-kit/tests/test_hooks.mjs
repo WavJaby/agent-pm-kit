@@ -13,170 +13,193 @@ import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, hook, rows, 
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
 
-test("session-acct: default dir, then a named dir inside T3, one row each", () => withHome(({ home, state, run, write }) => {
-  write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
-  fs.mkdirSync(path.join(home, ".claude"));
-  write(".claude-b/.claude.json", { oauthAccount: { accountUuid: "uuid-b" } });
-  const t0 = Math.floor(Date.now() / 1000);
-  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home) }).rc, 0);
-  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home, "resume"), extraEnv: { CLAUDE_CONFIG_DIR: path.join(home, ".claude-b"), T3CODE_THREAD_ID: "thread:delegated-task:x" } }).rc, 0);
-  const [a, b] = rows(path.join(state, "session-acct.jsonl"));
-  assert.ok(a.t >= t0 && a.t <= Math.floor(Date.now() / 1000));
-  assert.deepEqual({ ...a, t: 0 }, { t: 0, session_id: SID, acct: KEY, cfg: ".claude", source: "startup", thread: "" });
-  assert.deepEqual(Object.keys(b), ["t", "session_id", "acct", "cfg", "source", "thread"]);
-  assert.equal(b.cfg, ".claude-b");
-  assert.match(b.acct, /^[0-9a-f]{12}$/);
-  assert.notEqual(b.acct, KEY);
-  assert.equal(b.source, "resume");
-  assert.equal(b.thread, "thread:delegated-task:x");
-  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home), extraEnv: { AGENT_PM_KIT_WORKER: "run-1", T3CODE_THREAD_ID: "parent" } }).rc, 0);
-  assert.equal(rows(path.join(state, "session-acct.jsonl"))[2].thread, "thread:delegated-task:worker-run:run-1");
-}));
+test("session-acct: default dir, then a named dir inside T3, one row each", () =>
+  withHome(({ home, state, run, write }) => {
+    write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
+    fs.mkdirSync(path.join(home, ".claude"));
+    write(".claude-b/.claude.json", { oauthAccount: { accountUuid: "uuid-b" } });
+    const t0 = Math.floor(Date.now() / 1000);
+    assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home) }).rc, 0);
+    assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home, "resume"), extraEnv: { CLAUDE_CONFIG_DIR: path.join(home, ".claude-b"), T3CODE_THREAD_ID: "thread:delegated-task:x" } }).rc, 0);
+    const [a, b] = rows(path.join(state, "session-acct.jsonl"));
+    assert.ok(a.t >= t0 && a.t <= Math.floor(Date.now() / 1000));
+    assert.deepEqual({ ...a, t: 0 }, { t: 0, session_id: SID, acct: KEY, cfg: ".claude", source: "startup", thread: "" });
+    assert.deepEqual(Object.keys(b), ["t", "session_id", "acct", "cfg", "source", "thread"]);
+    assert.equal(b.cfg, ".claude-b");
+    assert.match(b.acct, /^[0-9a-f]{12}$/);
+    assert.notEqual(b.acct, KEY);
+    assert.equal(b.source, "resume");
+    assert.equal(b.thread, "thread:delegated-task:x");
+    assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home), extraEnv: { AGENT_PM_KIT_WORKER: "run-1", T3CODE_THREAD_ID: "parent" } }).rc, 0);
+    assert.equal(rows(path.join(state, "session-acct.jsonl"))[2].thread, "thread:delegated-task:worker-run:run-1");
+  }));
 
-test("session-acct: no login -> acct null; malformed payload -> exit 0, no row", () => withHome(({ home, state, run }) => {
-  assert.equal(run(hook("session-acct.mjs"), [], { input: "{not json" }).rc, 0);
-  assert.equal(fs.existsSync(path.join(state, "session-acct.jsonl")), false);
-  run(hook("session-acct.mjs"), [], { input: startPayload(home, "compact") });
-  assert.equal(rows(path.join(state, "session-acct.jsonl"))[0].acct, null);
-}));
+test("session-acct: no login -> acct null; malformed payload -> exit 0, no row", () =>
+  withHome(({ home, state, run }) => {
+    assert.equal(run(hook("session-acct.mjs"), [], { input: "{not json" }).rc, 0);
+    assert.equal(fs.existsSync(path.join(state, "session-acct.jsonl")), false);
+    run(hook("session-acct.mjs"), [], { input: startPayload(home, "compact") });
+    assert.equal(rows(path.join(state, "session-acct.jsonl"))[0].acct, null);
+  }));
 
-test("session-acct --platform codex: the Codex budget key and CODEX_HOME's dir name, never the Claude login", () => withHome(({ home, state, run, write }) => {
-  write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
-  const extraEnv = { CODEX_HOME: path.join(home, ".codex-b") };
-  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home), extraEnv, platform: "codex" }).rc, 0);
-  assert.deepEqual({ ...rows(path.join(state, "session-acct.jsonl"))[0], t: 0 }, { t: 0, session_id: SID, acct: "codex", cfg: ".codex-b", source: "startup", thread: "" });
-}));
+test("session-acct --platform codex: the Codex budget key and CODEX_HOME's dir name, never the Claude login", () =>
+  withHome(({ home, state, run, write }) => {
+    write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
+    const extraEnv = { CODEX_HOME: path.join(home, ".codex-b") };
+    assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home), extraEnv, platform: "codex" }).rc, 0);
+    assert.deepEqual({ ...rows(path.join(state, "session-acct.jsonl"))[0], t: 0 }, { t: 0, session_id: SID, acct: "codex", cfg: ".codex-b", source: "startup", thread: "" });
+  }));
 
-test("session-acct --platform antigravity: the session model's quota group and the config dir's name, never the Claude login", () => withHome(({ home, state, run, write }) => {
-  write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
-  const conv = "55555555-5555-4555-8555-555555555555";
-  for (const modelName of ["gemini-4-neon-low", "claude-opus-5-5", undefined]) {
-    const payload = { hookEventName: "SessionStart", conversationId: conv, rootConversationId: conv, cwd: home, ...(modelName ? { modelName } : {}) };
-    assert.equal(run(hook("session-acct.mjs"), [], { input: payload, platform: "antigravity" }).rc, 0);
-  }
-  assert.deepEqual(rows(path.join(state, "session-acct.jsonl")).map(({ t, ...r }) => r), [
-    { session_id: conv, acct: "Gemini Models", cfg: "config", source: "startup", thread: "" },
-    { session_id: conv, acct: "Claude and GPT models", cfg: "config", source: "startup", thread: "" },
-    { session_id: conv, acct: "(no group)", cfg: "config", source: "startup", thread: "" },
-  ]);
-}));
+test("session-acct --platform antigravity: the session model's quota group and the config dir's name, never the Claude login", () =>
+  withHome(({ home, state, run, write }) => {
+    write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
+    const conv = "55555555-5555-4555-8555-555555555555";
+    for (const modelName of ["gemini-4-neon-low", "claude-opus-5-5", undefined]) {
+      const payload = { hookEventName: "SessionStart", conversationId: conv, rootConversationId: conv, cwd: home, ...(modelName ? { modelName } : {}) };
+      assert.equal(run(hook("session-acct.mjs"), [], { input: payload, platform: "antigravity" }).rc, 0);
+    }
+    assert.deepEqual(
+      rows(path.join(state, "session-acct.jsonl")).map(({ t, ...r }) => r),
+      [
+        { session_id: conv, acct: "Gemini Models", cfg: "config", source: "startup", thread: "" },
+        { session_id: conv, acct: "Claude and GPT models", cfg: "config", source: "startup", thread: "" },
+        { session_id: conv, acct: "(no group)", cfg: "config", source: "startup", thread: "" },
+      ],
+    );
+  }));
 
-test("last-stop: epoch seconds per session; ids that are not a UUID write nothing", () => withHome(({ home, state, run }) => {
-  const t0 = Math.floor(Date.now() / 1000);
-  assert.equal(run(hook("last-stop.mjs"), [], { input: stopPayload(home) }).rc, 0);
-  const t = Number(fs.readFileSync(path.join(state, "last-stop", SID), "utf8"));
-  assert.ok(t >= t0 && t <= Math.floor(Date.now() / 1000));
-  for (const input of [stopPayload(home, { session_id: "../../evil-0000-0000-0000-000000000000" }), "", "{bad"]) assert.equal(run(hook("last-stop.mjs"), [], { input }).rc, 0);
-  assert.deepEqual(fs.readdirSync(path.join(state, "last-stop")), [SID]);
-}));
+test("last-stop: epoch seconds per session; ids that are not a UUID write nothing", () =>
+  withHome(({ home, state, run }) => {
+    const t0 = Math.floor(Date.now() / 1000);
+    assert.equal(run(hook("last-stop.mjs"), [], { input: stopPayload(home) }).rc, 0);
+    const t = Number(fs.readFileSync(path.join(state, "last-stop", SID), "utf8"));
+    assert.ok(t >= t0 && t <= Math.floor(Date.now() / 1000));
+    for (const input of [stopPayload(home, { session_id: "../../evil-0000-0000-0000-000000000000" }), "", "{bad"]) assert.equal(run(hook("last-stop.mjs"), [], { input }).rc, 0);
+    assert.deepEqual(fs.readdirSync(path.join(state, "last-stop")), [SID]);
+  }));
 
-test("session-note: PM by default (Kit tools block, no worker note), Worker for a subagent or a brief, English header", () => withHome(({ home, run, write }) => {
-  const ctx = (input, extraEnv) => {
-    const r = run(hook("session-note.mjs"), [], { input, extraEnv });
-    assert.equal(r.rc, 0);
-    const o = JSON.parse(r.out).hookSpecificOutput;
-    assert.equal(o.hookEventName, "SessionStart");
-    return o.additionalContext;
-  };
-  const pm = ctx(startPayload(home));
-  assert.match(pm, /-> PM;/);
-  assert.match(pm, /^Kit tools:\n/m);
-  assert.doesNotMatch(pm, /Follow your brief/);
-  assert.match(ctx(startPayload(home, "startup", { agent_id: "a1" })), /-> Worker;/);
-  assert.match(ctx(startPayload(home), { T3CODE_THREAD_ID: "thread:delegated-task:x" }), /-> Worker;/);
-  assert.match(ctx(startPayload(home), { AGENT_PM_KIT_WORKER: "run-1" }), /-> Worker;/);
-  assert.match(ctx(startPayload(home), { AGENT_PM_KIT_WORKER: "" }), /-> PM;/);
-  write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Role: implementer\nTask: x" } }) + "\n");
-  assert.match(ctx(startPayload(home, "compact")), /-> Worker;/);
-  assert.doesNotMatch(ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
-}));
+test("session-note: PM by default (Kit tools block, no worker note), Worker for a subagent or a brief, English header", () =>
+  withHome(({ home, run, write }) => {
+    const ctx = (input, extraEnv) => {
+      const r = run(hook("session-note.mjs"), [], { input, extraEnv });
+      assert.equal(r.rc, 0);
+      const o = JSON.parse(r.out).hookSpecificOutput;
+      assert.equal(o.hookEventName, "SessionStart");
+      return o.additionalContext;
+    };
+    const pm = ctx(startPayload(home));
+    assert.match(pm, /-> PM;/);
+    assert.match(pm, /^Kit tools:\n/m);
+    assert.doesNotMatch(pm, /Follow your brief/);
+    assert.match(ctx(startPayload(home, "startup", { agent_id: "a1" })), /-> Worker;/);
+    assert.match(ctx(startPayload(home), { T3CODE_THREAD_ID: "thread:delegated-task:x" }), /-> Worker;/);
+    assert.match(ctx(startPayload(home), { AGENT_PM_KIT_WORKER: "run-1" }), /-> Worker;/);
+    assert.match(ctx(startPayload(home), { AGENT_PM_KIT_WORKER: "" }), /-> PM;/);
+    write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Role: implementer\nTask: x" } }) + "\n");
+    assert.match(ctx(startPayload(home, "compact")), /-> Worker;/);
+    assert.doesNotMatch(ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
+  }));
 
-test("session-note: a Worker note has no report-language line, module language on or off (the module's own text carries it)", () => withHome(({ home, run, write }) => {
-  const worker = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1" }) }).out).hookSpecificOutput.additionalContext;
-  assert.doesNotMatch(worker(), /in English/); // no setup yet: module on
-  write(".agent-pm-kit/setup.json", { choice: "import", rules: ["roles"], modules: [] });
-  assert.doesNotMatch(worker(), /in English/);
-}));
+test("session-note: a Worker note has no report-language line, module language on or off (the module's own text carries it)", () =>
+  withHome(({ home, run, write }) => {
+    const worker = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1" }) }).out).hookSpecificOutput.additionalContext;
+    assert.doesNotMatch(worker(), /in English/); // no setup yet: module on
+    write(".agent-pm-kit/setup.json", { choice: "import", rules: ["roles"], modules: [] });
+    assert.doesNotMatch(worker(), /in English/);
+  }));
 
-test("session-note: Worker notes (SessionStart, SubagentStart) and PM notes carry no intake command line (intake is delivered by hooks/intake.mjs)", () => withHome(({ home, run }) => {
-  const lines = (input) => JSON.parse(run(hook("session-note.mjs"), [], { input }).out).hookSpecificOutput.additionalContext.split("\n");
-  assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l.startsWith("Intake command:")).length, 0);
-  assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l.startsWith("Intake command:")).length, 0);
-  assert.equal(lines(startPayload(home)).filter((l) => l.startsWith("Intake command:")).length, 0);
-}));
+test("session-note: Worker notes (SessionStart, SubagentStart) and PM notes carry no intake command line (intake is delivered by hooks/intake.mjs)", () =>
+  withHome(({ home, run }) => {
+    const lines = (input) => JSON.parse(run(hook("session-note.mjs"), [], { input }).out).hookSpecificOutput.additionalContext.split("\n");
+    assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l.startsWith("Intake command:")).length, 0);
+    assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l.startsWith("Intake command:")).length, 0);
+    assert.equal(lines(startPayload(home)).filter((l) => l.startsWith("Intake command:")).length, 0);
+  }));
 
-test("session-note: sandbox-exit line appears on sandboxed platforms (antigravity, codex) and not on claude; WSL line appears on antigravity only", () => withHome(({ home, run }) => {
-  const sandboxLine = /^Sandbox: commands that read or write outside your worktree .*rules section Reach\); make it, never skip the command\.$/m;
-  const wslLine = /^WSL: run WSL commands as `wsl\.exe -d <distro> -e \.\.\.` with the sandbox-exit request; read WSL files the same way \(`wsl\.exe -d <distro> -e cat <linux path>`\), never with the file-read tool on a `\\\\wsl\.localhost\\` path \(it prompts the manager\)\.$/m;
-  const agy = run(hook("session-note.mjs"), ["--platform", "antigravity"], {
-    input: { hookEventName: "SessionStart", conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, lastUserInput: "Role: implementer\nTask: x" },
-    platform: null,
-  });
-  assert.equal(agy.rc, 0, agy.err);
-  const agyText = JSON.parse(agy.out).injectSteps[0].systemMessage.systemMessage;
-  assert.match(agyText, sandboxLine);
-  assert.match(agyText, wslLine);
-  const agyLines = agyText.split("\n");
-  assert.equal(agyLines.findIndex((l) => wslLine.test(l)), agyLines.findIndex((l) => sandboxLine.test(l)) + 1);
+test("session-note: sandbox-exit line appears on sandboxed platforms (antigravity, codex) and not on claude; WSL line appears on antigravity only", () =>
+  withHome(({ home, run }) => {
+    const sandboxLine = /^Sandbox: commands that read or write outside your worktree .*rules section Reach\); make it, never skip the command\.$/m;
+    const wslLine = /^WSL: run WSL commands as `wsl\.exe -d <distro> -e \.\.\.` with the sandbox-exit request; read WSL files the same way \(`wsl\.exe -d <distro> -e cat <linux path>`\), never with the file-read tool on a `\\\\wsl\.localhost\\` path \(it prompts the manager\)\.$/m;
+    const agy = run(hook("session-note.mjs"), ["--platform", "antigravity"], {
+      input: { hookEventName: "SessionStart", conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, lastUserInput: "Role: implementer\nTask: x" },
+      platform: null,
+    });
+    assert.equal(agy.rc, 0, agy.err);
+    const agyText = JSON.parse(agy.out).injectSteps[0].systemMessage.systemMessage;
+    assert.match(agyText, sandboxLine);
+    assert.match(agyText, wslLine);
+    const agyLines = agyText.split("\n");
+    assert.equal(
+      agyLines.findIndex((l) => wslLine.test(l)),
+      agyLines.findIndex((l) => sandboxLine.test(l)) + 1,
+    );
 
-  const codex = run(hook("session-note.mjs"), ["--platform", "codex"], {
-    input: { session_id: SID, cwd: home, hook_event_name: "SessionStart", source: "startup", prompt: "Role: implementer\nTask: x" },
-    platform: null,
-  });
-  assert.equal(codex.rc, 0, codex.err);
-  const codexText = JSON.parse(codex.out).hookSpecificOutput.additionalContext;
-  assert.match(codexText, sandboxLine);
-  assert.doesNotMatch(codexText, wslLine);
-  assert.doesNotMatch(codexText, /wsl\.localhost/);
+    const codex = run(hook("session-note.mjs"), ["--platform", "codex"], {
+      input: { session_id: SID, cwd: home, hook_event_name: "SessionStart", source: "startup", prompt: "Role: implementer\nTask: x" },
+      platform: null,
+    });
+    assert.equal(codex.rc, 0, codex.err);
+    const codexText = JSON.parse(codex.out).hookSpecificOutput.additionalContext;
+    assert.match(codexText, sandboxLine);
+    assert.doesNotMatch(codexText, wslLine);
+    assert.doesNotMatch(codexText, /wsl\.localhost/);
 
-  const claude = run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1" }) });
-  assert.equal(claude.rc, 0, claude.err);
-  const claudeText = JSON.parse(claude.out).hookSpecificOutput.additionalContext;
-  assert.doesNotMatch(claudeText, sandboxLine);
-  assert.doesNotMatch(claudeText, /sandbox-exit/);
-  assert.doesNotMatch(claudeText, wslLine);
-  assert.doesNotMatch(claudeText, /wsl\.localhost/);
-}));
+    const claude = run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1" }) });
+    assert.equal(claude.rc, 0, claude.err);
+    const claudeText = JSON.parse(claude.out).hookSpecificOutput.additionalContext;
+    assert.doesNotMatch(claudeText, sandboxLine);
+    assert.doesNotMatch(claudeText, /sandbox-exit/);
+    assert.doesNotMatch(claudeText, wslLine);
+    assert.doesNotMatch(claudeText, /wsl\.localhost/);
+  }));
 
-test("session-note dispatch-only (state store on, layout: off): a Worker gets no project-docs and no @@ notes; a full project keeps the project-docs line", () => withHome(({ home, run, write }) => {
-  const project = (name, marker) => {
-    write(`${name}/.git/HEAD`, "ref: refs/heads/main\n");
-    write(`${name}/docs/.agent/.project-docs`, marker);
-    return path.join(home, name);
-  };
-  const dispatch = project("dispatch", "layout: off\n");
-  const full = project("full", "");
-  const ctx = (cwd, extra = {}) => {
-    const r = run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, hook_event_name: "SessionStart", source: "startup", ...extra } });
-    assert.equal(r.rc, 0);
-    return JSON.parse(r.out).hookSpecificOutput.additionalContext;
-  };
-  const w = ctx(dispatch, { agent_id: "a1" });
-  assert.match(w, /Do not load project-docs/);
-  assert.doesNotMatch(w, /delegation-orchestrator/);
-  assert.doesNotMatch(w, /Load agent-pm-kit:project-docs/);
-  assert.match(w, /Write no `@@` hidden notes/);
-  assert.doesNotMatch(w, /^Intake command/m);
-  const wf = ctx(full, { agent_id: "a1" });
-  assert.match(wf, /Load agent-pm-kit:project-docs only before creating/);
-  assert.doesNotMatch(wf, /@@/);
-  assert.doesNotMatch(wf, /^Intake command/m);
-  const sub = (cwd) => JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
-  const sd = sub(dispatch);
-  assert.doesNotMatch(sd, /skills[\\/]project-docs[\\/]SKILL\.md/);
-  assert.match(sd, /write no @@ hidden notes/);
-  assert.doesNotMatch(sd, /^Intake command/m);
-  assert.match(sub(full), /skills[\\/]project-docs[\\/]SKILL\.md/);
-  assert.doesNotMatch(sub(full), /^Intake command/m);
-}));
+test("session-note dispatch-only (state store on, layout: off): a Worker gets no project-docs and no @@ notes; a full project keeps the project-docs line", () =>
+  withHome(({ home, run, write }) => {
+    const project = (name, marker) => {
+      write(`${name}/.git/HEAD`, "ref: refs/heads/main\n");
+      write(`${name}/docs/.agent/.project-docs`, marker);
+      return path.join(home, name);
+    };
+    const dispatch = project("dispatch", "layout: off\n");
+    const full = project("full", "");
+    const ctx = (cwd, extra = {}) => {
+      const r = run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, hook_event_name: "SessionStart", source: "startup", ...extra } });
+      assert.equal(r.rc, 0);
+      return JSON.parse(r.out).hookSpecificOutput.additionalContext;
+    };
+    const w = ctx(dispatch, { agent_id: "a1" });
+    assert.match(w, /Do not load project-docs/);
+    assert.doesNotMatch(w, /delegation-orchestrator/);
+    assert.doesNotMatch(w, /Load agent-pm-kit:project-docs/);
+    assert.match(w, /Write no `@@` hidden notes/);
+    assert.doesNotMatch(w, /^Intake command/m);
+    const wf = ctx(full, { agent_id: "a1" });
+    assert.match(wf, /Load agent-pm-kit:project-docs only before creating/);
+    assert.doesNotMatch(wf, /@@/);
+    assert.doesNotMatch(wf, /^Intake command/m);
+    const sub = (cwd) => JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
+    const sd = sub(dispatch);
+    assert.doesNotMatch(sd, /skills[\\/]project-docs[\\/]SKILL\.md/);
+    assert.match(sd, /write no @@ hidden notes/);
+    assert.doesNotMatch(sd, /^Intake command/m);
+    assert.match(sub(full), /skills[\\/]project-docs[\\/]SKILL\.md/);
+    assert.doesNotMatch(sub(full), /^Intake command/m);
+  }));
 
 // Rules fixtures. Expectations are read from the shipped tree by literal file names, never through lib/rules.ts.
 const ruleText = (f) => fs.readFileSync(path.join(PLUGIN, "rules", f), "utf8").trim();
-const PM_CORE = ["decision-gate", "execution", "git", "personal-memory", "roles"], WORKER_CORE = ["worker"], SHARED_CORE = ["decision-gate", "execution", "git", "project-rules", "role-rules", "roles"];
+const PM_CORE = ["decision-gate", "execution", "git", "personal-memory", "roles"],
+  WORKER_CORE = ["worker"],
+  SHARED_CORE = ["decision-gate", "execution", "git", "project-rules", "role-rules", "roles"];
 const SHARED_MODS = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto", "web-research"]; // binds all, the fresh-install set
 const OFFERED = [...SHARED_MODS.slice(0, 1), "reply-shape", ...SHARED_MODS.slice(1, 7), "code-search-builtin", "web-research"]; // manifest order
-const SPLIT_SET = { ...Object.fromEntries(PM_CORE.map((n) => [`pm/${n}`, `pm/${n}.md`])), ...Object.fromEntries(SHARED_CORE.map((n) => [`shared/${n}`, `shared/${n}.md`])), ...Object.fromEntries(WORKER_CORE.map((n) => [`worker/${n}`, `worker/${n}.md`])),
-  ...Object.fromEntries(SHARED_MODS.map((n) => [`shared/${n}`, `modules/${n}.md`])), "pm/reply-shape": "modules/reply-shape.md" };
+const SPLIT_SET = {
+  ...Object.fromEntries(PM_CORE.map((n) => [`pm/${n}`, `pm/${n}.md`])),
+  ...Object.fromEntries(SHARED_CORE.map((n) => [`shared/${n}`, `shared/${n}.md`])),
+  ...Object.fromEntries(WORKER_CORE.map((n) => [`worker/${n}`, `worker/${n}.md`])),
+  ...Object.fromEntries(SHARED_MODS.map((n) => [`shared/${n}`, `modules/${n}.md`])),
+  "pm/reply-shape": "modules/reply-shape.md",
+};
 const HOOK_LIMIT = 9_000; // characters of one hook note, header included; Claude Code cuts at 10,000
 const directoryLink = (target, link) => {
   fs.mkdirSync(path.dirname(link), { recursive: true });
@@ -210,110 +233,130 @@ function installSplit({ home, write }, rec = {}) {
 }
 test("shared rules leave the default worker role in worker/", () => {
   const shared = path.join(PLUGIN, "rules", "shared");
-  const texts = fs.readdirSync(shared).filter((name) => name.endsWith(".md")).map((name) => fs.readFileSync(path.join(shared, name), "utf8"));
+  const texts = fs
+    .readdirSync(shared)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => fs.readFileSync(path.join(shared, name), "utf8"));
   assert.ok(texts.some((text) => /start note that says Worker/.test(text) && /otherwise you are the PM/.test(text)));
   for (const text of texts) assert.doesNotMatch(text, /No role line:/i);
   assert.match(ruleText("worker/worker.md"), /No role line: implementer\./);
 });
 
-test("role-rules: a PM gets pm/, a worker worker/, each whole in one note under the limit; a file the person added loads; no shared text twice", () => withHome((h) => {
-  installSplit(h);
-  const pm = roleNote(h, startPayload(h.home));
-  assert.match(pm, /^\[hook:role-rules -> PM; not from the Manager\]\n/);
-  for (const f of [...PM_CORE.map((n) => `pm/${n}.md`), "modules/reply-shape.md"]) assert.ok(pm.includes(ruleText(f)), f);
-  const worker = roleNote(h, startPayload(h.home), { T3CODE_THREAD_ID: "thread:delegated-task:x" });
-  assert.match(worker, /^\[hook:role-rules -> Worker; not from the Manager\]\n/);
-  for (const f of WORKER_CORE.map((n) => `worker/${n}.md`)) assert.ok(worker.includes(ruleText(f)), f);
-  for (const [who, note] of Object.entries({ pm, worker })) {
-    assert.ok(note.length < HOOK_LIMIT, `${who}: ${note.length}`);
-    assert.doesNotMatch(note, /Rules past the note limit/, who);
-    for (const n of SHARED_CORE) assert.ok(!note.includes(ruleText(`shared/${n}.md`)), `${who} ${n}`);
-  }
-  assert.ok(!pm.includes(ruleText("worker/worker.md")) && !worker.includes(ruleText("pm/personal-memory.md")));
-  h.write(`.${NAME}/rules/pm/mine.md`, "# Mine\n\n- my PM rule\n");
-  assert.ok(roleNote(h, startPayload(h.home)).includes("- my PM rule"));
-}));
+test("role-rules: a PM gets pm/, a worker worker/, each whole in one note under the limit; a file the person added loads; no shared text twice", () =>
+  withHome((h) => {
+    installSplit(h);
+    const pm = roleNote(h, startPayload(h.home));
+    assert.match(pm, /^\[hook:role-rules -> PM; not from the Manager\]\n/);
+    for (const f of [...PM_CORE.map((n) => `pm/${n}.md`), "modules/reply-shape.md"]) assert.ok(pm.includes(ruleText(f)), f);
+    const worker = roleNote(h, startPayload(h.home), { T3CODE_THREAD_ID: "thread:delegated-task:x" });
+    assert.match(worker, /^\[hook:role-rules -> Worker; not from the Manager\]\n/);
+    for (const f of WORKER_CORE.map((n) => `worker/${n}.md`)) assert.ok(worker.includes(ruleText(f)), f);
+    for (const [who, note] of Object.entries({ pm, worker })) {
+      assert.ok(note.length < HOOK_LIMIT, `${who}: ${note.length}`);
+      assert.doesNotMatch(note, /Rules past the note limit/, who);
+      for (const n of SHARED_CORE) assert.ok(!note.includes(ruleText(`shared/${n}.md`)), `${who} ${n}`);
+    }
+    assert.ok(!pm.includes(ruleText("worker/worker.md")) && !worker.includes(ruleText("pm/personal-memory.md")));
+    h.write(`.${NAME}/rules/pm/mine.md`, "# Mine\n\n- my PM rule\n");
+    assert.ok(roleNote(h, startPayload(h.home)).includes("- my PM rule"));
+  }));
 
-test("role-rules: registered for startup, clear and compact, not for resume (the transcript still holds the copy); every registered start gives the whole text again", () => withHome((h) => {
-  installSplit(h);
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")).hooks.SessionStart.filter((g) => g.hooks.some((x) => x.args.includes("role-rules")));
-  assert.equal(groups.length, 1);
-  const runs = (source) => new RegExp(`^(${groups[0].matcher})$`).test(source);
-  assert.deepEqual(["startup", "resume", "clear", "compact"].filter(runs), ["startup", "clear", "compact"]);
-  const first = roleNote(h, startPayload(h.home));
-  for (const source of ["clear", "compact"]) assert.equal(roleNote(h, startPayload(h.home, source)), first, source);
-}));
+test("role-rules: registered for startup, clear and compact, not for resume (the transcript still holds the copy); every registered start gives the whole text again", () =>
+  withHome((h) => {
+    installSplit(h);
+    const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")).hooks.SessionStart.filter((g) => g.hooks.some((x) => x.args.includes("role-rules")));
+    assert.equal(groups.length, 1);
+    const runs = (source) => new RegExp(`^(${groups[0].matcher})$`).test(source);
+    assert.deepEqual(["startup", "resume", "clear", "compact"].filter(runs), ["startup", "clear", "compact"]);
+    const first = roleNote(h, startPayload(h.home));
+    for (const source of ["clear", "compact"]) assert.equal(roleNote(h, startPayload(h.home, source)), first, source);
+  }));
 
-test("role-rules: silent when this config dir does not load the rules: no setup, declined, not linked", () => withHome((h) => {
-  const silent = (why, extraEnv) => {
-    assert.equal(roleNote(h, startPayload(h.home), extraEnv), "", why);
-    assert.equal(roleNote(h, startPayload(h.home), { ...extraEnv, T3CODE_THREAD_ID: "thread:delegated-task:x" }), "", `${why}, worker`);
-  };
-  silent("no setup");
-  installSplit(h, { choice: "skip" });
-  silent("declined");
-  installSplit(h);
-  silent("config dir without the link", { CLAUDE_CONFIG_DIR: path.join(h.home, ".claude-b") });
-  assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
-}));
+test("role-rules: silent when this config dir does not load the rules: no setup, declined, not linked", () =>
+  withHome((h) => {
+    const silent = (why, extraEnv) => {
+      assert.equal(roleNote(h, startPayload(h.home), extraEnv), "", why);
+      assert.equal(roleNote(h, startPayload(h.home), { ...extraEnv, T3CODE_THREAD_ID: "thread:delegated-task:x" }), "", `${why}, worker`);
+    };
+    silent("no setup");
+    installSplit(h, { choice: "skip" });
+    silent("declined");
+    installSplit(h);
+    silent("config dir without the link", { CLAUDE_CONFIG_DIR: path.join(h.home, ".claude-b") });
+    assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
+  }));
 
-test("role-rules: a link to another installed audience does not count as the shared rules link", () => withHome((h) => {
-  installSplit(h);
-  const link = path.join(h.home, ".claude", "rules", NAME);
-  removeDirectoryLink(link);
-  directoryLink(path.join(h.state, "rules", "pm"), link);
-  assert.equal(roleNote(h, startPayload(h.home)), "");
-}));
+test("role-rules: a link to another installed audience does not count as the shared rules link", () =>
+  withHome((h) => {
+    installSplit(h);
+    const link = path.join(h.home, ".claude", "rules", NAME);
+    removeDirectoryLink(link);
+    directoryLink(path.join(h.state, "rules", "pm"), link);
+    assert.equal(roleNote(h, startPayload(h.home)), "");
+  }));
 
-test("role-rules: rules past the note limit are named by path, never cut; the note stays under the limit", () => withHome((h) => {
-  installSplit(h);
-  const big = h.write(`.${NAME}/rules/pm/aaa.md`, `# Big\n\n${"- a long line of mine\n".repeat(400)}`);
-  const pm = roleNote(h, startPayload(h.home));
-  assert.ok(pm.length < HOOK_LIMIT, String(pm.length));
-  assert.ok(pm.endsWith(`Rules past the note limit, read first: ${big}`), pm.slice(-200));
-  assert.ok(!pm.includes("a long line of mine") && pm.includes(ruleText("pm/personal-memory.md")));
-}));
+test("role-rules: rules past the note limit are named by path, never cut; the note stays under the limit", () =>
+  withHome((h) => {
+    installSplit(h);
+    const big = h.write(`.${NAME}/rules/pm/aaa.md`, `# Big\n\n${"- a long line of mine\n".repeat(400)}`);
+    const pm = roleNote(h, startPayload(h.home));
+    assert.ok(pm.length < HOOK_LIMIT, String(pm.length));
+    assert.ok(pm.endsWith(`Rules past the note limit, read first: ${big}`), pm.slice(-200));
+    assert.ok(!pm.includes("a long line of mine") && pm.includes(ruleText("pm/personal-memory.md")));
+  }));
 
-test("session-note SubagentStart: a pm-kit worker agent gets worker/ when the shared rules load globally; any other agent type gets nothing", () => withHome((h) => {
-  installSplit(h);
-  const c = agentStart(h, "agent-pm-kit:reviewer");
-  assert.match(c, /^\[hook:session-note -> Worker; not from the Manager\]\n/);
-  for (const n of WORKER_CORE) assert.ok(c.includes(ruleText(`worker/${n}.md`)), n);
-  for (const n of SHARED_CORE) assert.ok(!c.includes(ruleText(`shared/${n}.md`)), n);
-  for (const n of SHARED_MODS) assert.ok(!c.includes(ruleText(`modules/${n}.md`)), n);
-  assert.ok(c.length < HOOK_LIMIT, String(c.length));
-  assert.doesNotMatch(c, /Rules past the note limit|no CLAUDE\.md is loaded|Project instructions/); // CLAUDE.md files load as in any session
-  assert.match(c, /^Context cap, soft .*model not known here/m);
-  assert.ok(c.includes(path.join(PLUGIN, "skills", "project-docs", "SKILL.md")));
-  for (const t of ["general-purpose", "Explore", "other-plugin:reviewer"]) assert.equal(agentStart(h, t), "", t);
-}));
+test("session-note SubagentStart: a pm-kit worker agent gets worker/ when the shared rules load globally; any other agent type gets nothing", () =>
+  withHome((h) => {
+    installSplit(h);
+    const c = agentStart(h, "agent-pm-kit:reviewer");
+    assert.match(c, /^\[hook:session-note -> Worker; not from the Manager\]\n/);
+    for (const n of WORKER_CORE) assert.ok(c.includes(ruleText(`worker/${n}.md`)), n);
+    for (const n of SHARED_CORE) assert.ok(!c.includes(ruleText(`shared/${n}.md`)), n);
+    for (const n of SHARED_MODS) assert.ok(!c.includes(ruleText(`modules/${n}.md`)), n);
+    assert.ok(c.length < HOOK_LIMIT, String(c.length));
+    assert.doesNotMatch(c, /Rules past the note limit|no CLAUDE\.md is loaded|Project instructions/); // CLAUDE.md files load as in any session
+    assert.match(c, /^Context cap, soft .*model not known here/m);
+    assert.ok(c.includes(path.join(PLUGIN, "skills", "project-docs", "SKILL.md")));
+    for (const t of ["general-purpose", "Explore", "other-plugin:reviewer"]) assert.equal(agentStart(h, t), "", t);
+  }));
 
-test("session-note SubagentStart: rules not global -> worker/ whole, then shared/ as far as the note holds, the rest by path; modules follow the choice", () => withHome((h) => {
-  const paths = (c) => (/Rules past the note limit, read first: (.*)$/.exec(c)?.[1] ?? "").split(", ").filter(Boolean);
-  const given = (c, f) => c.includes(ruleText(f)) || paths(c).some((p) => fs.readFileSync(p, "utf8").trim() === ruleText(f));
-  const check = (why, on, off) => {
-    const c = agentStart(h);
-    assert.ok(c.length < HOOK_LIMIT, `${why}: ${c.length}`);
-    for (const n of WORKER_CORE) assert.ok(c.includes(ruleText(`worker/${n}.md`)), `${why}: ${n}`);
-    for (const f of [...SHARED_CORE.map((n) => `shared/${n}.md`), ...on.map((n) => `modules/${n}.md`)]) assert.ok(given(c, f), `${why}: ${f} missing`);
-    for (const n of off) assert.ok(!given(c, `modules/${n}.md`), `${why}: ${n} given`);
-  };
-  check("no setup: the fresh-install set, from the plugin", SHARED_MODS, ["code-search-builtin", "reply-shape"]);
-  h.write(`.${NAME}/setup.json`, { choice: "import", modules: ["commits", "code-search-builtin"], offered: OFFERED }); // no link in this config dir
-  check("Built-in answered", ["commits", "code-search-builtin"], ["code-search-auto", "language", "reply-shape"]);
-  installSplit(h, { choice: "skip", modules: [] }); // copies there for another platform, rules declined here
-  fs.rmSync(path.join(h.home, ".claude"), { recursive: true, force: true });
-  check("declined: no module", [], [...SHARED_MODS, "reply-shape"]);
-}));
+test("session-note SubagentStart: rules not global -> worker/ whole, then shared/ as far as the note holds, the rest by path; modules follow the choice", () =>
+  withHome((h) => {
+    const paths = (c) => (/Rules past the note limit, read first: (.*)$/.exec(c)?.[1] ?? "").split(", ").filter(Boolean);
+    const given = (c, f) => c.includes(ruleText(f)) || paths(c).some((p) => fs.readFileSync(p, "utf8").trim() === ruleText(f));
+    const check = (why, on, off) => {
+      const c = agentStart(h);
+      assert.ok(c.length < HOOK_LIMIT, `${why}: ${c.length}`);
+      for (const n of WORKER_CORE) assert.ok(c.includes(ruleText(`worker/${n}.md`)), `${why}: ${n}`);
+      for (const f of [...SHARED_CORE.map((n) => `shared/${n}.md`), ...on.map((n) => `modules/${n}.md`)]) assert.ok(given(c, f), `${why}: ${f} missing`);
+      for (const n of off) assert.ok(!given(c, `modules/${n}.md`), `${why}: ${n} given`);
+    };
+    check("no setup: the fresh-install set, from the plugin", SHARED_MODS, ["code-search-builtin", "reply-shape"]);
+    h.write(`.${NAME}/setup.json`, { choice: "import", modules: ["commits", "code-search-builtin"], offered: OFFERED }); // no link in this config dir
+    check("Built-in answered", ["commits", "code-search-builtin"], ["code-search-auto", "language", "reply-shape"]);
+    installSplit(h, { choice: "skip", modules: [] }); // copies there for another platform, rules declined here
+    fs.rmSync(path.join(h.home, ".claude"), { recursive: true, force: true });
+    check("declined: no module", [], [...SHARED_MODS, "reply-shape"]);
+  }));
 
 test("agents/: one worker agent per role, CLAUDE.md files loaded (shared rules, project rules), Skill + Agent + AskUserQuestion denied, PowerShell denied for the roles that run no Windows-native work", () => {
   const dir = path.join(PLUGIN, "agents");
   // Literal expectation: the five roles of rules/shared/roles.md and lib/sticky.ts ROLE_LINE; PowerShell kept where a role builds or runs apps.
   const want = { implementer: ["Skill", "Agent", "AskUserQuestion"], researcher: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], designer: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], reviewer: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], tester: ["Skill", "Agent", "AskUserQuestion"] };
-  assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(want).map((r) => `${r}.md`).sort());
+  assert.deepEqual(
+    fs.readdirSync(dir).sort(),
+    Object.keys(want)
+      .map((r) => `${r}.md`)
+      .sort(),
+  );
   for (const [r, deny] of Object.entries(want)) {
     const t = fs.readFileSync(path.join(dir, `${r}.md`), "utf8").replace(/\r\n/g, "\n"); // a core.autocrlf checkout writes CRLF
-    const fm = Object.fromEntries(/^---\n([\s\S]*?)\n---\n/.exec(t)[1].split("\n").map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]));
+    const fm = Object.fromEntries(
+      /^---\n([\s\S]*?)\n---\n/
+        .exec(t)[1]
+        .split("\n")
+        .map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]),
+    );
     assert.equal(fm.name, r);
     assert.equal(fm.omitClaudeMd, undefined, r);
     assert.deepEqual(fm.disallowedTools.split(/,\s*/), deny, r);
@@ -322,196 +365,214 @@ test("agents/: one worker agent per role, CLAUDE.md files loaded (shared rules, 
   }
 });
 
-test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: line) mark a Worker; a person's 'Act as the ...' / 'Role:' prose stays PM (#1)", () => withHome(({ home, run, write }) => {
-  for (const t of ["Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: x", "Act as the test sub-agent for this task.\r\n\r\nsay hi", "Role: reviewer\nTask: x", "  Role: tester", "Role: designer \r\nTask: y"])
-    assert.equal(isBrief(t), true, t);
-  for (const t of ["Act as the reviewer for this repo and tell me what is wrong with it.", "Act as the PM.", "Act as the implementer sub-agent for this task and also fix X", "Role: you are my reviewer", "Role: implementer of the new parser\nok", "Role:implementer", "role: implementer", "hello\nRole: implementer"])
-    assert.equal(isBrief(t), false, t);
-  const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
-  write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer for this repo and tell me what is wrong with it." } }) + "\n");
-  assert.match(who(), /^\[hook:session-note -> PM; not from the Manager\]\n/);
-  assert.match(who(), /\nAfter this compaction the skill bodies are not reloaded: re-invoke skill `agent-pm-kit:delegation-orchestrator` before the next dispatch or docs write\.$/); // PM after a compaction: Kit tools + skill re-invocation line
-  write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer sub-agent for this task.\n\nRole: reviewer\nTask: x" } }) + "\n");
-  assert.match(who(), /-> Worker;/);
-}));
+test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: line) mark a Worker; a person's 'Act as the ...' / 'Role:' prose stays PM (#1)", () =>
+  withHome(({ home, run, write }) => {
+    for (const t of ["Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: x", "Act as the test sub-agent for this task.\r\n\r\nsay hi", "Role: reviewer\nTask: x", "  Role: tester", "Role: designer \r\nTask: y"]) assert.equal(isBrief(t), true, t);
+    for (const t of ["Act as the reviewer for this repo and tell me what is wrong with it.", "Act as the PM.", "Act as the implementer sub-agent for this task and also fix X", "Role: you are my reviewer", "Role: implementer of the new parser\nok", "Role:implementer", "role: implementer", "hello\nRole: implementer"])
+      assert.equal(isBrief(t), false, t);
+    const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
+    write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer for this repo and tell me what is wrong with it." } }) + "\n");
+    assert.match(who(), /^\[hook:session-note -> PM; not from the Manager\]\n/);
+    assert.match(who(), /\nAfter this compaction the skill bodies are not reloaded: re-invoke skill `agent-pm-kit:delegation-orchestrator` before the next dispatch or docs write\.$/); // PM after a compaction: Kit tools + skill re-invocation line
+    write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer sub-agent for this task.\n\nRole: reviewer\nTask: x" } }) + "\n");
+    assert.match(who(), /-> Worker;/);
+  }));
 
-test("role() from the transcript: a first prompt with the T3 sender line (t3_thread_launch / t3_thread_send) reads Worker for a brief, PM for ordinary text", () => withHome(({ home, run, write }) => {
-  const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
-  const SENDER = '[T3 Code: the agent in T3 thread "thread-1" sent this message, not the user.]';
-  write("t.jsonl", JSON.stringify({ type: "user", message: { content: `${SENDER}\n\nRole: researcher\nTask: x` } }) + "\n");
-  assert.match(who(), /-> Worker;/);
-  write("t.jsonl", JSON.stringify({ type: "user", message: { content: `${SENDER}\n\nPlease check the release notes.` } }) + "\n");
-  assert.match(who(), /-> PM;/);
-}));
+test("role() from the transcript: a first prompt with the T3 sender line (t3_thread_launch / t3_thread_send) reads Worker for a brief, PM for ordinary text", () =>
+  withHome(({ home, run, write }) => {
+    const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
+    const SENDER = '[T3 Code: the agent in T3 thread "thread-1" sent this message, not the user.]';
+    write("t.jsonl", JSON.stringify({ type: "user", message: { content: `${SENDER}\n\nRole: researcher\nTask: x` } }) + "\n");
+    assert.match(who(), /-> Worker;/);
+    write("t.jsonl", JSON.stringify({ type: "user", message: { content: `${SENDER}\n\nPlease check the release notes.` } }) + "\n");
+    assert.match(who(), /-> PM;/);
+  }));
 
-test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stale ones replaced", () => withHome(({ state, run }) => {
-  assert.equal(run(hook("bootstrap.mjs"), [], { input: "{}" }).rc, 0);
-  const root = path.join(state, "root"), launch = path.join(state, "launch.mjs");
-  assert.equal(fs.readFileSync(root, "utf8"), PLUGIN);
-  assert.ok(fs.readFileSync(launch).equals(fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"))));
-  const old = new Date(2000, 0, 1);
-  fs.utimesSync(launch, old, old);
-  run(hook("bootstrap.mjs"), [], { input: "{}" });
-  assert.equal(fs.statSync(launch).mtimeMs, old.getTime());
-  fs.writeFileSync(root, "/gone");
-  run(hook("bootstrap.mjs"), [], { input: "{}" });
-  assert.equal(fs.readFileSync(root, "utf8"), PLUGIN);
-  assert.deepEqual(fs.readdirSync(state).sort(), ["launch.mjs", "root"]); // no temp file left; "{}" is no SessionStart: no nudge marker
-}));
+test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stale ones replaced", () =>
+  withHome(({ state, run }) => {
+    assert.equal(run(hook("bootstrap.mjs"), [], { input: "{}" }).rc, 0);
+    const root = path.join(state, "root"),
+      launch = path.join(state, "launch.mjs");
+    assert.equal(fs.readFileSync(root, "utf8"), PLUGIN);
+    assert.ok(fs.readFileSync(launch).equals(fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"))));
+    const old = new Date(2000, 0, 1);
+    fs.utimesSync(launch, old, old);
+    run(hook("bootstrap.mjs"), [], { input: "{}" });
+    assert.equal(fs.statSync(launch).mtimeMs, old.getTime());
+    fs.writeFileSync(root, "/gone");
+    run(hook("bootstrap.mjs"), [], { input: "{}" });
+    assert.equal(fs.readFileSync(root, "utf8"), PLUGIN);
+    assert.deepEqual(fs.readdirSync(state).sort(), ["launch.mjs", "root"]); // no temp file left; "{}" is no SessionStart: no nudge marker
+  }));
 
-test("bootstrap: options.json is setup's, not the hook's: bootstrap neither writes it nor reads a plugin env var; no probe.json", () => withHome(({ home, state, run, write }) => {
-  const opts = path.join(state, "options.json");
-  write(`.${NAME}/options.json`, { reply_language: "zh-TW" });
-  const old = new Date(2000, 0, 1);
-  fs.utimesSync(opts, old, old);
-  const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "en" } });
-  assert.equal(r.rc, 0, r.err);
-  assert.deepEqual(JSON.parse(fs.readFileSync(opts, "utf8")), { reply_language: "zh-TW" });
-  assert.equal(fs.statSync(opts).mtimeMs, old.getTime()); // not rewritten
-  assert.equal(fs.existsSync(path.join(state, "probe.json")), false);
-}));
-
-test("bootstrap: a run without a SessionStart payload (script, schedule install) gets no nudge and does not use it up",() => withHome(({ home, state, run }) => {
-  for (const input of ["", "{}", JSON.stringify({ session_id: SID })]) { // hook_event_name is what marks a SessionStart
-    const r = run(hook("bootstrap.mjs"), [], { input });
-    assert.deepEqual([r.rc, r.out], [0, ""], JSON.stringify(input));
-  }
-  assert.equal(fs.existsSync(path.join(state, "setup-nudged")), false);
-  const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
-  assert.equal(r.rc, 0, r.err);
-  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /setup has not run/);
-}));
-
-test("bootstrap: setup nudge once per shipped rule set for the PM, silent once setup recorded these rules", () => withHome(({ home, state, run, write }) => {
-  const ctx = (input, extraEnv) => {
-    const r = run(hook("bootstrap.mjs"), [], { input, extraEnv });
+test("bootstrap: options.json is setup's, not the hook's: bootstrap neither writes it nor reads a plugin env var; no probe.json", () =>
+  withHome(({ home, state, run, write }) => {
+    const opts = path.join(state, "options.json");
+    write(`.${NAME}/options.json`, { reply_language: "zh-TW" });
+    const old = new Date(2000, 0, 1);
+    fs.utimesSync(opts, old, old);
+    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "en" } });
     assert.equal(r.rc, 0, r.err);
-    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
-  };
-  assert.equal(ctx(startPayload(home, "startup", { agent_id: "a1" })), ""); // a worker neither gets nor uses up the nudge
-  assert.equal(ctx(startPayload(home), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), ""); // print-mode script
-  const first = ctx(startPayload(home));
-  assert.match(first, /^\[hook:bootstrap -> PM/);
-  assert.match(first, /setup has not run[\s\S]*\/agent-pm-kit:setup/);
-  assert.equal(ctx(startPayload(home)), ""); // once per rule set
-  assert.match(fs.readFileSync(path.join(state, "setup-nudged"), "utf8"), /^[0-9a-f]{64}$/); // the rules_sha, not the version
-  // setup recorded other rules, and these were not nudged about yet -> the changed wording
-  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [], modules: [] }); // with a module set: no old layout
-  fs.writeFileSync(path.join(state, "setup-nudged"), "1".repeat(64));
-  assert.match(ctx(startPayload(home)), /rules shipped by agent-pm-kit \(version [^)]+\) changed since setup last recorded them/);
-  // reviewed and declined (setup skip) with older rules -> nudged again, naming the decline
-  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "skip", rules: "declined", modules: [] });
-  fs.writeFileSync(path.join(state, "setup-nudged"), "1".repeat(64));
-  assert.match(ctx(startPayload(home)), /changed since the Manager reviewed and declined them/);
-  // setup recorded exactly these rules: silent even for a version never nudged
-  const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.ts", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
-  write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: sha, choice: "skip", rules: "declined", modules: [] });
-  fs.rmSync(path.join(state, "setup-nudged"));
-  assert.equal(ctx(startPayload(home)), "");
-}));
+    assert.deepEqual(JSON.parse(fs.readFileSync(opts, "utf8")), { reply_language: "zh-TW" });
+    assert.equal(fs.statSync(opts).mtimeMs, old.getTime()); // not rewritten
+    assert.equal(fs.existsSync(path.join(state, "probe.json")), false);
+  }));
 
-test("bootstrap: a Codex override behind its inputs -> setup.mjs sync (detached) regenerates it; one sync cannot touch, or older rules, nudge once (F7)", () => withHome(({ home, state, run, write }) => {
-  const ctx = () => {
+test("bootstrap: a run without a SessionStart payload (script, schedule install) gets no nudge and does not use it up", () =>
+  withHome(({ home, state, run }) => {
+    for (const input of ["", "{}", JSON.stringify({ session_id: SID })]) {
+      // hook_event_name is what marks a SessionStart
+      const r = run(hook("bootstrap.mjs"), [], { input });
+      assert.deepEqual([r.rc, r.out], [0, ""], JSON.stringify(input));
+    }
+    assert.equal(fs.existsSync(path.join(state, "setup-nudged")), false);
     const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
     assert.equal(r.rc, 0, r.err);
-    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
-  };
-  const offered = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8")));
-  const installed = [...PM_CORE.map((n) => `pm/${n}`), ...SHARED_CORE.map((n) => `shared/${n}`), ...WORKER_CORE.map((n) => `worker/${n}`), ...offered.map((n) => (n === "reply-shape" ? `pm/${n}` : `shared/${n}`))];
-  const shipped = rulesSha(PLUGIN, offered);
-  write(".codex/AGENTS.md", "user rules\n");
-  const real = fs.realpathSync.native(path.join(home, ".codex"));
-  const codex = process.platform === "win32" ? real.toLowerCase() : real; // the key setup records
-  const setupJson = path.join(state, "setup.json");
-  const read = () => JSON.parse(fs.readFileSync(setupJson, "utf8"));
-  const record = (rules_sha) => write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: offered, offered, installed, platforms: { codex: { version: PLUGIN_VERSION, rules_sha, choice: "import", rules: installed, homes: { [codex]: {} } } } });
-  const regenerated = () => { // sync started -> wait for the record and its lock
-    const end = Date.now() + CHILD_WAIT_MS;
-    while ((codexStale(state, read()).sync.length || fs.existsSync(setupJson + ".lock")) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    assert.deepEqual(codexStale(state, read()), { sync: [], blocked: [] });
-    return fs.readFileSync(override, "utf8");
-  };
-  const override = write(".codex/AGENTS.override.md", `${OVR_HEAD}\nold\n`);
-  record(shipped);
-  assert.equal(ctx(), "");
-  assert.match(regenerated(), /user rules/);
-  const own = write(`.${NAME}/rules/shared/mine.md`, "# Mine\n\n- first\n");
-  assert.deepEqual(codexStale(state, read()).sync.length, 1); // an own rule added
-  assert.equal(ctx(), "");
-  assert.match(regenerated(), /- first/);
-  fs.writeFileSync(own, "# Mine\n\n- second\n"); // and edited
-  assert.equal(codexStale(state, read()).sync.length, 1);
-  assert.equal(ctx(), "");
-  assert.match(regenerated(), /- second/);
-  fs.writeFileSync(override, "my own file\n"); // not setup's: sync cannot help
-  fs.writeFileSync(own, "# Mine\n\n- third\n");
-  assert.match(ctx(), /Codex: AGENTS\.override\.md is missing or not setup's/);
-  assert.equal(ctx(), ""); // once per change
-  fs.rmSync(override);
-  write(".codex/AGENTS.override.md", `${OVR_HEAD}\nold\n`);
-  ctx();
-  regenerated();
-  assert.equal(ctx(), "");
-  assert.equal(fs.existsSync(path.join(state, "platform-nudged")), false); // the mark was removed
-  record("0".repeat(64)); // recorded under older rules of another set
-  write(`.${NAME}/setup.json`, { ...read(), offered: [] });
-  assert.match(ctx(), /Codex: rules written from an earlier rule set/);
-}));
+    assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /setup has not run/);
+  }));
 
-test("bootstrap: shipped texts changed in an unchanged rule set -> setup.mjs sync (detached) rewrites the copies but a kept one and records the sha, no nudge; a set change nudges", () => withHome(({ home, state, run, write }) => {
-  const ctx = () => {
-    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
-    assert.equal(r.rc, 0, r.err);
-    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
-  };
-  const offered = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8")));
-  const installed = [...PM_CORE.map((n) => `pm/${n}`), ...SHARED_CORE.map((n) => `shared/${n}`), ...WORKER_CORE.map((n) => `worker/${n}`), ...offered.map((n) => (n === "reply-shape" ? `pm/${n}` : `shared/${n}`))];
-  const shipped = rulesSha(PLUGIN, offered);
-  const record = (extra) => ({ version: PLUGIN_VERSION, rules_sha: "0".repeat(64), choice: "import", rules: installed, modules: offered, installed, keep: ["shared/git"], ...extra });
-  write(`.${NAME}/setup.json`, record({ offered }));
-  const mine = write(`.${NAME}/rules/shared/git.md`, "# Git\n\n- mine\n");
-  const stale = write(`.${NAME}/rules/shared/execution.md`, "# stale\n");
-  const source = fs.readFileSync(path.join(PLUGIN, "rules", "shared", "execution.md"));
-  assert.equal(ctx(), ""); // texts only: no setup nudge
-  const setupJson = path.join(state, "setup.json");
-  const end = Date.now() + CHILD_WAIT_MS; // sync's last acts: the record write, then its lock goes
-  while (!(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha === shipped && !fs.existsSync(setupJson + ".lock")) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-  assert.equal(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha, shipped);
-  assert.deepEqual(fs.readFileSync(stale), source);
-  assert.equal(fs.readFileSync(mine, "utf8"), "# Git\n\n- mine\n");
-  assert.ok(installed.every((n) => fs.existsSync(path.join(state, "rules", `${n}.md`)))); // a missing copy is written too
-  // a record from before "offered" (the module questions it answered are unknown): set changed -> the nudge, no sync started (copies current)
-  write(`.${NAME}/setup.json`, record({}));
-  assert.match(ctx(), /changed since setup last recorded them/);
-  assert.equal(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha, "0".repeat(64));
-}));
+test("bootstrap: setup nudge once per shipped rule set for the PM, silent once setup recorded these rules", () =>
+  withHome(({ home, state, run, write }) => {
+    const ctx = (input, extraEnv) => {
+      const r = run(hook("bootstrap.mjs"), [], { input, extraEnv });
+      assert.equal(r.rc, 0, r.err);
+      return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+    };
+    assert.equal(ctx(startPayload(home, "startup", { agent_id: "a1" })), ""); // a worker neither gets nor uses up the nudge
+    assert.equal(ctx(startPayload(home), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), ""); // print-mode script
+    const first = ctx(startPayload(home));
+    assert.match(first, /^\[hook:bootstrap -> PM/);
+    assert.match(first, /setup has not run[\s\S]*\/agent-pm-kit:setup/);
+    assert.equal(ctx(startPayload(home)), ""); // once per rule set
+    assert.match(fs.readFileSync(path.join(state, "setup-nudged"), "utf8"), /^[0-9a-f]{64}$/); // the rules_sha, not the version
+    // setup recorded other rules, and these were not nudged about yet -> the changed wording
+    write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [], modules: [] }); // with a module set: no old layout
+    fs.writeFileSync(path.join(state, "setup-nudged"), "1".repeat(64));
+    assert.match(ctx(startPayload(home)), /rules shipped by agent-pm-kit \(version [^)]+\) changed since setup last recorded them/);
+    // reviewed and declined (setup skip) with older rules -> nudged again, naming the decline
+    write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "skip", rules: "declined", modules: [] });
+    fs.writeFileSync(path.join(state, "setup-nudged"), "1".repeat(64));
+    assert.match(ctx(startPayload(home)), /changed since the Manager reviewed and declined them/);
+    // setup recorded exactly these rules: silent even for a version never nudged
+    const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.ts", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
+    write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: sha, choice: "skip", rules: "declined", modules: [] });
+    fs.rmSync(path.join(state, "setup-nudged"));
+    assert.equal(ctx(startPayload(home)), "");
+  }));
 
-test("bootstrap: recorded Antigravity hooks nudge for a T3 instance lacking the agent-pm-kit hook key", () => withHome(({ home, state, run, write }) => {
-  const ctx = () => {
-    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
-    assert.equal(r.rc, 0, r.err);
-    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
-  };
-  const shipped = rulesSha(PLUGIN, []);
-  const inst = ".t3/userdata/providers/antigravity";
-  write(`.${NAME}/setup.json`, {
-    version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: [],
-    platforms: { "antigravity-hooks": { [path.join(home, ".gemini")]: { SessionStart: [] } } },
-  });
-  ctx();
-  write(`${inst}/aaaa00000001/config/hooks.json`, { "other-hook": {}, [NAME]: { SessionStart: [] } });
-  assert.equal(ctx(), ""); // has agent-pm-kit key
-  write(`${inst}/bbbb00000002/config/hooks.json`, { "other-hook": {} });
-  const text = ctx();
-  assert.match(text, /Antigravity: T3 Code instance bbbb0000 does not have the agent-pm-kit hooks/);
-  assert.doesNotMatch(text, /aaaa0000/);
-  assert.equal(ctx(), ""); // once
-}));
+test("bootstrap: a Codex override behind its inputs -> setup.mjs sync (detached) regenerates it; one sync cannot touch, or older rules, nudge once (F7)", () =>
+  withHome(({ home, state, run, write }) => {
+    const ctx = () => {
+      const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+      assert.equal(r.rc, 0, r.err);
+      return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+    };
+    const offered = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8")));
+    const installed = [...PM_CORE.map((n) => `pm/${n}`), ...SHARED_CORE.map((n) => `shared/${n}`), ...WORKER_CORE.map((n) => `worker/${n}`), ...offered.map((n) => (n === "reply-shape" ? `pm/${n}` : `shared/${n}`))];
+    const shipped = rulesSha(PLUGIN, offered);
+    write(".codex/AGENTS.md", "user rules\n");
+    const real = fs.realpathSync.native(path.join(home, ".codex"));
+    const codex = process.platform === "win32" ? real.toLowerCase() : real; // the key setup records
+    const setupJson = path.join(state, "setup.json");
+    const read = () => JSON.parse(fs.readFileSync(setupJson, "utf8"));
+    const record = (rules_sha) => write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: offered, offered, installed, platforms: { codex: { version: PLUGIN_VERSION, rules_sha, choice: "import", rules: installed, homes: { [codex]: {} } } } });
+    const regenerated = () => {
+      // sync started -> wait for the record and its lock
+      const end = Date.now() + CHILD_WAIT_MS;
+      while ((codexStale(state, read()).sync.length || fs.existsSync(setupJson + ".lock")) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      assert.deepEqual(codexStale(state, read()), { sync: [], blocked: [] });
+      return fs.readFileSync(override, "utf8");
+    };
+    const override = write(".codex/AGENTS.override.md", `${OVR_HEAD}\nold\n`);
+    record(shipped);
+    assert.equal(ctx(), "");
+    assert.match(regenerated(), /user rules/);
+    const own = write(`.${NAME}/rules/shared/mine.md`, "# Mine\n\n- first\n");
+    assert.deepEqual(codexStale(state, read()).sync.length, 1); // an own rule added
+    assert.equal(ctx(), "");
+    assert.match(regenerated(), /- first/);
+    fs.writeFileSync(own, "# Mine\n\n- second\n"); // and edited
+    assert.equal(codexStale(state, read()).sync.length, 1);
+    assert.equal(ctx(), "");
+    assert.match(regenerated(), /- second/);
+    fs.writeFileSync(override, "my own file\n"); // not setup's: sync cannot help
+    fs.writeFileSync(own, "# Mine\n\n- third\n");
+    assert.match(ctx(), /Codex: AGENTS\.override\.md is missing or not setup's/);
+    assert.equal(ctx(), ""); // once per change
+    fs.rmSync(override);
+    write(".codex/AGENTS.override.md", `${OVR_HEAD}\nold\n`);
+    ctx();
+    regenerated();
+    assert.equal(ctx(), "");
+    assert.equal(fs.existsSync(path.join(state, "platform-nudged")), false); // the mark was removed
+    record("0".repeat(64)); // recorded under older rules of another set
+    write(`.${NAME}/setup.json`, { ...read(), offered: [] });
+    assert.match(ctx(), /Codex: rules written from an earlier rule set/);
+  }));
+
+test("bootstrap: shipped texts changed in an unchanged rule set -> setup.mjs sync (detached) rewrites the copies but a kept one and records the sha, no nudge; a set change nudges", () =>
+  withHome(({ home, state, run, write }) => {
+    const ctx = () => {
+      const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+      assert.equal(r.rc, 0, r.err);
+      return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+    };
+    const offered = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8")));
+    const installed = [...PM_CORE.map((n) => `pm/${n}`), ...SHARED_CORE.map((n) => `shared/${n}`), ...WORKER_CORE.map((n) => `worker/${n}`), ...offered.map((n) => (n === "reply-shape" ? `pm/${n}` : `shared/${n}`))];
+    const shipped = rulesSha(PLUGIN, offered);
+    const record = (extra) => ({ version: PLUGIN_VERSION, rules_sha: "0".repeat(64), choice: "import", rules: installed, modules: offered, installed, keep: ["shared/git"], ...extra });
+    write(`.${NAME}/setup.json`, record({ offered }));
+    const mine = write(`.${NAME}/rules/shared/git.md`, "# Git\n\n- mine\n");
+    const stale = write(`.${NAME}/rules/shared/execution.md`, "# stale\n");
+    const source = fs.readFileSync(path.join(PLUGIN, "rules", "shared", "execution.md"));
+    assert.equal(ctx(), ""); // texts only: no setup nudge
+    const setupJson = path.join(state, "setup.json");
+    const end = Date.now() + CHILD_WAIT_MS; // sync's last acts: the record write, then its lock goes
+    while (!(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha === shipped && !fs.existsSync(setupJson + ".lock")) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    assert.equal(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha, shipped);
+    assert.deepEqual(fs.readFileSync(stale), source);
+    assert.equal(fs.readFileSync(mine, "utf8"), "# Git\n\n- mine\n");
+    assert.ok(installed.every((n) => fs.existsSync(path.join(state, "rules", `${n}.md`)))); // a missing copy is written too
+    // a record from before "offered" (the module questions it answered are unknown): set changed -> the nudge, no sync started (copies current)
+    write(`.${NAME}/setup.json`, record({}));
+    assert.match(ctx(), /changed since setup last recorded them/);
+    assert.equal(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha, "0".repeat(64));
+  }));
+
+test("bootstrap: recorded Antigravity hooks nudge for a T3 instance lacking the agent-pm-kit hook key", () =>
+  withHome(({ home, state, run, write }) => {
+    const ctx = () => {
+      const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+      assert.equal(r.rc, 0, r.err);
+      return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+    };
+    const shipped = rulesSha(PLUGIN, []);
+    const inst = ".t3/userdata/providers/antigravity";
+    write(`.${NAME}/setup.json`, {
+      version: PLUGIN_VERSION,
+      rules_sha: shipped,
+      choice: "skip",
+      rules: "declined",
+      modules: [],
+      platforms: { "antigravity-hooks": { [path.join(home, ".gemini")]: { SessionStart: [] } } },
+    });
+    ctx();
+    write(`${inst}/aaaa00000001/config/hooks.json`, { "other-hook": {}, [NAME]: { SessionStart: [] } });
+    assert.equal(ctx(), ""); // has agent-pm-kit key
+    write(`${inst}/bbbb00000002/config/hooks.json`, { "other-hook": {} });
+    const text = ctx();
+    assert.match(text, /Antigravity: T3 Code instance bbbb0000 does not have the agent-pm-kit hooks/);
+    assert.doesNotMatch(text, /aaaa0000/);
+    assert.equal(ctx(), ""); // once
+  }));
 
 // A fake plugin root holding only what the launcher table reaches, so each runner is exercised without S3/S5/S10 files.
 function fakeRoot(home) {
   const r = path.join(home, "fake-root");
-  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(r, rel)), { recursive: true }); fs.writeFileSync(path.join(r, rel), text); };
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(r, rel)), { recursive: true });
+    fs.writeFileSync(path.join(r, rel), text);
+  };
   for (const f of ["run-tool-core.ts", "plugin-root.ts", "paths.ts"]) put(`lib/${f}`, fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", f)));
   put(".claude-plugin/plugin.json", "{}");
   put("lib/statusline.mjs", 'import fs from "node:fs";\nprocess.stdout.write("SL " + process.argv.slice(2).join(",") + " " + fs.readFileSync(0, "utf8"));\nprocess.exit(3);\n');
@@ -520,66 +581,72 @@ function fakeRoot(home) {
   return r;
 }
 
-test("launch: runs table entries from the pointed root, exit code passed through", () => withHome(({ home, state, run }) => {
-  run(hook("bootstrap.mjs"), [], { input: "{}" });
-  fs.writeFileSync(path.join(state, "root"), fakeRoot(home));
-  const launch = path.join(state, "launch.mjs");
-  const sl = run(launch, ["statusline", "a", "b"], { input: "IN" });
-  assert.deepEqual([sl.rc, sl.out], [3, "SL a,b IN"]);
-  const sm = run(launch, ["sample", "--write"]);
-  assert.deepEqual([sm.rc, sm.out.trim()], [0, "SM --write"], sm.err);
-  const rt = run(launch, ["route", "--x", "1"]);
-  assert.deepEqual([rt.rc, rt.out.trim()], [0, "RT --x,1"], rt.err);
-  const ka = run(launch, ["keepalive"]); // entry not shipped in this root
-  assert.equal(ka.rc, 1);
-  assert.match(ka.err, /start a Claude session/);
-  assert.equal(run(launch, ["nope"]).rc, 2);
-}));
+test("launch: runs table entries from the pointed root, exit code passed through", () =>
+  withHome(({ home, state, run }) => {
+    run(hook("bootstrap.mjs"), [], { input: "{}" });
+    fs.writeFileSync(path.join(state, "root"), fakeRoot(home));
+    const launch = path.join(state, "launch.mjs");
+    const sl = run(launch, ["statusline", "a", "b"], { input: "IN" });
+    assert.deepEqual([sl.rc, sl.out], [3, "SL a,b IN"]);
+    const sm = run(launch, ["sample", "--write"]);
+    assert.deepEqual([sm.rc, sm.out.trim()], [0, "SM --write"], sm.err);
+    const rt = run(launch, ["route", "--x", "1"]);
+    assert.deepEqual([rt.rc, rt.out.trim()], [0, "RT --x,1"], rt.err);
+    const ka = run(launch, ["keepalive"]); // entry not shipped in this root
+    assert.equal(ka.rc, 1);
+    assert.match(ka.err, /start a Claude session/);
+    assert.equal(run(launch, ["nope"]).rc, 2);
+  }));
 
 // The installed weekly job holds only `<state>/launch.mjs route refresh`: the files of an earlier version, then the update's bootstrap.
-test("launch: a weekly job installed before an update runs the new version's route", () => withHome(({ home, state, run, write }) => {
-  const old = path.join(home, "old-root"), launch = write(`.${NAME}/launch.mjs`, 'console.log("old launcher " + process.argv.slice(2).join(" "));\n');
-  write(`.${NAME}/root`, old);
-  write(`.${NAME}/tools.json`, { node: process.execPath });
-  const job = [launch, JOBS.weekly.args]; // what each rendered job file runs
-  assert.equal(run(...job).out, "old launcher route refresh\n");
-  run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
-  assert.equal(fs.readFileSync(path.join(state, "root"), "utf8"), PLUGIN);
-  const r = run(...job, { extraEnv: { PATH: home, LOCALAPPDATA: home } }); // no agy
-  assert.deepEqual([r.rc, r.out, r.err], [0, "offer refresh skipped: agy not found\nbenchmark refresh skipped: no benchmark download\n", ""]);
-}));
+test("launch: a weekly job installed before an update runs the new version's route", () =>
+  withHome(({ home, state, run, write }) => {
+    const old = path.join(home, "old-root"),
+      launch = write(`.${NAME}/launch.mjs`, 'console.log("old launcher " + process.argv.slice(2).join(" "));\n');
+    write(`.${NAME}/root`, old);
+    write(`.${NAME}/tools.json`, { node: process.execPath });
+    const job = [launch, JOBS.weekly.args]; // what each rendered job file runs
+    assert.equal(run(...job).out, "old launcher route refresh\n");
+    run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+    assert.equal(fs.readFileSync(path.join(state, "root"), "utf8"), PLUGIN);
+    const r = run(...job, { extraEnv: { PATH: home, LOCALAPPDATA: home } }); // no agy
+    assert.deepEqual([r.rc, r.out, r.err], [0, "offer refresh skipped: agy not found\nbenchmark refresh skipped: no benchmark download\n", ""]);
+  }));
 
-test("session-note: a new offered model is shown to the PM once", () => withHome(({ home, state, run, write }) => {
-  const list = (...models) => write(`.${NAME}/routing/agy-models.json`, { fetched: Math.trunc(Date.now() / 1000), models });
-  const note = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home), cwd: home }).out).hookSpecificOutput.additionalContext;
-  list("gemini-4-neon");
-  assert.doesNotMatch(note(), /new model offered/); // the first list is the baseline
-  list("gemini-4-neon", "gemini-helium");
-  assert.match(note(), /^new model offered: gemini-helium; trial with route\.mjs trial$/m);
-  assert.doesNotMatch(note(), /new model offered/);
-  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
-}));
+test("session-note: a new offered model is shown to the PM once", () =>
+  withHome(({ home, state, run, write }) => {
+    const list = (...models) => write(`.${NAME}/routing/agy-models.json`, { fetched: Math.trunc(Date.now() / 1000), models });
+    const note = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home), cwd: home }).out).hookSpecificOutput.additionalContext;
+    list("gemini-4-neon");
+    assert.doesNotMatch(note(), /new model offered/); // the first list is the baseline
+    list("gemini-4-neon", "gemini-helium");
+    assert.match(note(), /^new model offered: gemini-helium; trial with route\.mjs trial$/m);
+    assert.doesNotMatch(note(), /new model offered/);
+    assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+  }));
 
-test("launch: pointer missing or stale -> one-line fix; statusline still prints the model", () => withHome(({ home, state, run }) => {
-  run(hook("bootstrap.mjs"), [], { input: "{}" });
-  const launch = path.join(state, "launch.mjs");
-  for (const ptr of [null, path.join(home, "deleted-version")]) {
-    if (ptr) fs.writeFileSync(path.join(state, "root"), ptr);
-    else fs.rmSync(path.join(state, "root"));
-    const s = run(launch, ["sample"]);
-    assert.equal(s.rc, 1);
-    assert.equal(s.err.trim().split("\n").length, 1);
-    assert.match(s.err, /start a Claude session to refresh it/);
-    const sl = run(launch, ["statusline"], { input: { model: { display_name: "Opus" } } });
-    assert.deepEqual([sl.rc, sl.out], [0, "Opus\n"]);
-  }
-}));
+test("launch: pointer missing or stale -> one-line fix; statusline still prints the model", () =>
+  withHome(({ home, state, run }) => {
+    run(hook("bootstrap.mjs"), [], { input: "{}" });
+    const launch = path.join(state, "launch.mjs");
+    for (const ptr of [null, path.join(home, "deleted-version")]) {
+      if (ptr) fs.writeFileSync(path.join(state, "root"), ptr);
+      else fs.rmSync(path.join(state, "root"));
+      const s = run(launch, ["sample"]);
+      assert.equal(s.rc, 1);
+      assert.equal(s.err.trim().split("\n").length, 1);
+      assert.match(s.err, /start a Claude session to refresh it/);
+      const sl = run(launch, ["statusline"], { input: { model: { display_name: "Opus" } } });
+      assert.deepEqual([sl.rc, sl.out], [0, "Opus\n"]);
+    }
+  }));
 
 /** Keys that occur twice in one JSON object: JSON.parse keeps the last one silently. -> repeated key names. */
 function duplicateKeys(text) {
-  const dups = [], scopes = []; // one Set of keys per open object, null per open array
+  const dups = [],
+    scopes = []; // one Set of keys per open object, null per open array
   let expectKey = false;
-  for (let i = 0; i < text.length;) {
+  for (let i = 0; i < text.length; ) {
     const c = text[i];
     if (c === '"') {
       let j = i + 1;
@@ -594,10 +661,16 @@ function duplicateKeys(text) {
       i = j + 1;
       continue;
     }
-    if (c === "{") { scopes.push(new Set()); expectKey = true; }
-    else if (c === "[") { scopes.push(null); expectKey = false; }
-    else if (c === "}" || c === "]") { scopes.pop(); expectKey = false; }
-    else if (c === ":") expectKey = false;
+    if (c === "{") {
+      scopes.push(new Set());
+      expectKey = true;
+    } else if (c === "[") {
+      scopes.push(null);
+      expectKey = false;
+    } else if (c === "}" || c === "]") {
+      scopes.pop();
+      expectKey = false;
+    } else if (c === ":") expectKey = false;
     else if (c === ",") expectKey = scopes.at(-1) instanceof Set;
     i++;
   }
@@ -615,16 +688,18 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
   const text = fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8");
   assert.deepEqual(duplicateKeys(text), []);
   const tuples = [];
-  for (const [event, groups] of Object.entries(JSON.parse(text).hooks)) for (const g of groups) for (const h of g.hooks) {
-    assert.equal(h.type, "command");
-    assert.equal(h.command, "node"); // exec form: no shell, so no quoting or ${} expansion differences between OSes
-    assert.match(h.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks|skills\/project-docs\/hooks)\/[\w-]+\.mjs$/);
-    const f = h.args[0].replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN);
-    assert.ok(fs.existsSync(f), f);
-    const args = h.args.slice(1);
-    assert.deepEqual(args.splice(-2), ["--platform", "claude"], h.args[0]);
-    tuples.push([event, g.matcher ?? null, path.basename(f), args]);
-  }
+  for (const [event, groups] of Object.entries(JSON.parse(text).hooks))
+    for (const g of groups)
+      for (const h of g.hooks) {
+        assert.equal(h.type, "command");
+        assert.equal(h.command, "node"); // exec form: no shell, so no quoting or ${} expansion differences between OSes
+        assert.match(h.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks|skills\/project-docs\/hooks)\/[\w-]+\.mjs$/);
+        const f = h.args[0].replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN);
+        assert.ok(fs.existsSync(f), f);
+        const args = h.args.slice(1);
+        assert.deepEqual(args.splice(-2), ["--platform", "claude"], h.args[0]);
+        tuples.push([event, g.matcher ?? null, path.basename(f), args]);
+      }
   // Literal expected set: edit together with hooks.json. A dropped or doubled registration fails here.
   const expected = [
     ["SessionStart", null, "run.mjs", ["SessionStart"]],
@@ -665,290 +740,350 @@ function notesFixture(h) {
 const notesRun = (h, file, cwd, event = "PostToolUse", tool = undefined) => h.run(NOTES, [], { input: { session_id: SID, cwd, hook_event_name: event, tool_name: tool, tool_input: { file_path: file } } });
 const notesLog = (f) => rows(path.join(f.proj, "docs", ".agent", ".hook-log"));
 
-test("notes-context: a code-root file and its worktree file both get the @code/ note; rows hit, with their checkouts", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, { "@code/src/Canary.java": { "@code/src/Canary.java#Canary.run": `${CANARY}: the obvious change was tried and reverted` } });
-  const repoFile = path.join(f.repo, "src", "Canary.java"), wtFile = path.join(f.wt, "src", "Canary.java");
-  for (const file of [repoFile, wtFile]) {
-    const r = notesRun(h, file, f.proj);
-    assert.equal(r.rc, 0);
-    assert.match(r.out, new RegExp(CANARY));
-  }
-  assert.match(JSON.parse(notesRun(h, wtFile, f.proj, "PreToolUse").out).hookSpecificOutput.additionalContext, /read before changing it/);
-  const [a, b] = notesLog(f);
-  assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
-  assert.match(a.checkout, /code\/repo$/);
-  assert.match(b.checkout, /code\/wt\/land$/);
-  assert.deepEqual([a.file, a.session, a.event], [repoFile, SID, "PostToolUse"]);
-  assert.deepEqual(Object.keys(a), ["time", "session", "transcript", "event", "tool", "file", "checkout", "outcome"]);
-}));
+test("notes-context: a code-root file and its worktree file both get the @code/ note; rows hit, with their checkouts", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, { "@code/src/Canary.java": { "@code/src/Canary.java#Canary.run": `${CANARY}: the obvious change was tried and reverted` } });
+    const repoFile = path.join(f.repo, "src", "Canary.java"),
+      wtFile = path.join(f.wt, "src", "Canary.java");
+    for (const file of [repoFile, wtFile]) {
+      const r = notesRun(h, file, f.proj);
+      assert.equal(r.rc, 0);
+      assert.match(r.out, new RegExp(CANARY));
+    }
+    assert.match(JSON.parse(notesRun(h, wtFile, f.proj, "PreToolUse").out).hookSpecificOutput.additionalContext, /read before changing it/);
+    const [a, b] = notesLog(f);
+    assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
+    assert.match(a.checkout, /code\/repo$/);
+    assert.match(b.checkout, /code\/wt\/land$/);
+    assert.deepEqual([a.file, a.session, a.event], [repoFile, SID, "PostToolUse"]);
+    assert.deepEqual(Object.keys(a), ["time", "session", "transcript", "event", "tool", "file", "checkout", "outcome"]);
+  }));
 
 // The row names the tool, so notes-stop can tell this session's edits from its reads (S8). A Read row carries Read; a call with no tool name carries null.
-test("notes-context: the log row carries the tool name: Edit, Write and MultiEdit rows for their targets, Read for a read, null without one", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": `${CANARY}: tool` } });
-  const repoFile = path.join(f.repo, "src", "Canary.java");
-  notesRun(h, repoFile, f.proj, "PreToolUse", "Edit");
-  notesRun(h, repoFile, f.proj, "PreToolUse", "Write");
-  notesRun(h, repoFile, f.proj, "PreToolUse", "MultiEdit");
-  notesRun(h, repoFile, f.proj, "PostToolUse", "Read");
-  notesRun(h, repoFile, f.proj, "PostToolUse");
-  assert.deepEqual(notesLog(f).map((r) => [r.event, r.tool, r.session]), [
-    ["PreToolUse", "Edit", SID], ["PreToolUse", "Write", SID], ["PreToolUse", "MultiEdit", SID], ["PostToolUse", "Read", SID], ["PostToolUse", null, SID],
-  ]);
-}));
+test("notes-context: the log row carries the tool name: Edit, Write and MultiEdit rows for their targets, Read for a read, null without one", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": `${CANARY}: tool` } });
+    const repoFile = path.join(f.repo, "src", "Canary.java");
+    notesRun(h, repoFile, f.proj, "PreToolUse", "Edit");
+    notesRun(h, repoFile, f.proj, "PreToolUse", "Write");
+    notesRun(h, repoFile, f.proj, "PreToolUse", "MultiEdit");
+    notesRun(h, repoFile, f.proj, "PostToolUse", "Read");
+    notesRun(h, repoFile, f.proj, "PostToolUse");
+    assert.deepEqual(
+      notesLog(f).map((r) => [r.event, r.tool, r.session]),
+      [
+        ["PreToolUse", "Edit", SID],
+        ["PreToolUse", "Write", SID],
+        ["PreToolUse", "MultiEdit", SID],
+        ["PostToolUse", "Read", SID],
+        ["PostToolUse", null, SID],
+      ],
+    );
+  }));
 
 // Claude Bash: literal reads after the output; `&&` pieces each read; a non-read, a redirect write and a cd-first chain give nothing and no row.
-test("notes-context on Claude Bash: `cat a.py && sed -n 1,5p b.py` gives both notes and two Bash rows; git status, a redirect and `cd x && cat` give nothing", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, { "src/a.py": { "A.f": `${CANARY}: a` }, "src/b.py": { "B.f": `${CANARY}: b` } });
-  h.write("host/src/a.py", "x = 1\n");
-  h.write("host/src/b.py", "y = 2\n");
-  const bash = (command) => h.run(NOTES, [], { input: { session_id: SID, cwd: f.proj, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command }, tool_response: "" } });
-  const r = bash("cat src/a.py && sed -n 1,5p src/b.py");
-  assert.equal(r.rc, 0, r.err);
-  const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
-  assert.match(text, /S4-CANARY: a/);
-  assert.match(text, /S4-CANARY: b/);
-  assert.deepEqual(notesLog(f).map((row) => [row.event, row.tool, row.outcome]), [["PostToolUse", "Bash", "hit"], ["PostToolUse", "Bash", "hit"]]);
-  for (const command of ["git status", "cat src/a.py > src/out.txt", "cd src && cat a.py"]) assert.equal(bash(command).out, "", command);
-  assert.equal(notesLog(f).length, 2, "non-reads log no row");
-}));
+test("notes-context on Claude Bash: `cat a.py && sed -n 1,5p b.py` gives both notes and two Bash rows; git status, a redirect and `cd x && cat` give nothing", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, { "src/a.py": { "A.f": `${CANARY}: a` }, "src/b.py": { "B.f": `${CANARY}: b` } });
+    h.write("host/src/a.py", "x = 1\n");
+    h.write("host/src/b.py", "y = 2\n");
+    const bash = (command) => h.run(NOTES, [], { input: { session_id: SID, cwd: f.proj, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command }, tool_response: "" } });
+    const r = bash("cat src/a.py && sed -n 1,5p src/b.py");
+    assert.equal(r.rc, 0, r.err);
+    const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+    assert.match(text, /S4-CANARY: a/);
+    assert.match(text, /S4-CANARY: b/);
+    assert.deepEqual(
+      notesLog(f).map((row) => [row.event, row.tool, row.outcome]),
+      [
+        ["PostToolUse", "Bash", "hit"],
+        ["PostToolUse", "Bash", "hit"],
+      ],
+    );
+    for (const command of ["git status", "cat src/a.py > src/out.txt", "cd src && cat a.py"]) assert.equal(bash(command).out, "", command);
+    assert.equal(notesLog(f).length, 2, "non-reads log no row");
+  }));
 
-test("notes-context: a project's own file keeps its project-relative key, with .code-root or without git; cwd missing -> the file's own project", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: project key` } });
-  const own = h.write("host/src/Plain.java", "class Plain {}");
-  assert.match(notesRun(h, own, f.proj).out, new RegExp(CANARY));
-  assert.match(notesLog(f)[0].checkout, /host$/);
-  h.write("plain/docs/.agent/.project-docs", "");
-  h.write("plain/docs/.agent/hidden-note/.notes-index.json", { "src/P.py": { "P.f": `${CANARY}: plain` } });
-  const plain = h.write("plain/src/P.py", "def f():\n    pass\n");
-  assert.match(notesRun(h, plain, path.join(h.home, "plain")).out, /S4-CANARY: plain/);
-  const noCwd = h.run(NOTES, [], { input: { session_id: SID, hook_event_name: "PostToolUse", tool_input: { file_path: plain } } });
-  assert.match(noCwd.out, /S4-CANARY: plain/);
-}));
+test("notes-context: a project's own file keeps its project-relative key, with .code-root or without git; cwd missing -> the file's own project", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: project key` } });
+    const own = h.write("host/src/Plain.java", "class Plain {}");
+    assert.match(notesRun(h, own, f.proj).out, new RegExp(CANARY));
+    assert.match(notesLog(f)[0].checkout, /host$/);
+    h.write("plain/docs/.agent/.project-docs", "");
+    h.write("plain/docs/.agent/hidden-note/.notes-index.json", { "src/P.py": { "P.f": `${CANARY}: plain` } });
+    const plain = h.write("plain/src/P.py", "def f():\n    pass\n");
+    assert.match(notesRun(h, plain, path.join(h.home, "plain")).out, /S4-CANARY: plain/);
+    const noCwd = h.run(NOTES, [], { input: { session_id: SID, hook_event_name: "PostToolUse", tool_input: { file_path: plain } } });
+    assert.match(noCwd.out, /S4-CANARY: plain/);
+  }));
 
-test("notes-context: invalid index JSON -> no output, outcome error:index", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, "{not json");
-  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
-  assert.deepEqual([r.rc, r.out], [0, ""]);
-  assert.equal(notesLog(f)[0].outcome, "error:index");
-}));
+test("notes-context: invalid index JSON -> no output, outcome error:index", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, "{not json");
+    const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+    assert.deepEqual([r.rc, r.out], [0, ""]);
+    assert.equal(notesLog(f)[0].outcome, "error:index");
+  }));
 
-test("notes-context: an unannotated file -> no output, outcome no-notes", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, { "@code/src/Other.java": { "Other.run": CANARY } });
-  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
-  assert.deepEqual([r.rc, r.out], [0, ""]);
-  assert.equal(notesLog(f)[0].outcome, "no-notes");
-}));
+test("notes-context: an unannotated file -> no output, outcome no-notes", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, { "@code/src/Other.java": { "Other.run": CANARY } });
+    const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+    assert.deepEqual([r.rc, r.out], [0, ""]);
+    assert.equal(notesLog(f)[0].outcome, "no-notes");
+  }));
 
-test("notes-context: past the 8,500-char cap the rest is listed as cut, and the row says truncated", () => withHome((h) => {
-  const f = notesFixture(h);
-  // 40 symbols x 400 chars: 16 000 chars, well past the cap
-  h.write(INDEX, { "@code/src/Canary.java": Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`@code/src/Canary.java#Canary.m${i}`, `${CANARY} ${"x".repeat(400)}`])) });
-  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
-  const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
-  assert.ok(text.slice(text.indexOf("\n") + 1).length <= CAP, String(text.length)); // the cap bounds the notes, not the one-line note header
-  assert.match(text, /--- @code\/src\/Canary\.java#Canary\.m0\n/);
-  assert.doesNotMatch(text, /--- @code\/src\/Canary\.java#Canary\.m39\n/);
-  assert.match(text, /Not shown, over the 8500-char cap: .*@code\/src\/Canary\.java#Canary\.m39/);
-  assert.equal(notesLog(f)[0].outcome, "truncated");
-}));
+test("notes-context: past the 8,500-char cap the rest is listed as cut, and the row says truncated", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    // 40 symbols x 400 chars: 16 000 chars, well past the cap
+    h.write(INDEX, { "@code/src/Canary.java": Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`@code/src/Canary.java#Canary.m${i}`, `${CANARY} ${"x".repeat(400)}`])) });
+    const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+    const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+    assert.ok(text.slice(text.indexOf("\n") + 1).length <= CAP, String(text.length)); // the cap bounds the notes, not the one-line note header
+    assert.match(text, /--- @code\/src\/Canary\.java#Canary\.m0\n/);
+    assert.doesNotMatch(text, /--- @code\/src\/Canary\.java#Canary\.m39\n/);
+    assert.match(text, /Not shown, over the 8500-char cap: .*@code\/src\/Canary\.java#Canary\.m39/);
+    assert.equal(notesLog(f)[0].outcome, "truncated");
+  }));
 
-test("notes-context: no-index, unmapped (foreign checkout) and error:gitdir rows; none of them prints notes", () => withHome((h) => {
-  const f = notesFixture(h); // no index file yet
-  h.write("code/wt/land/.git", "gitdir: /nonexistent/gitdir\n"); // the worktree's gitdir cannot be read
-  fs.mkdirSync(path.join(h.home, "other", ".git"), { recursive: true }); // a checkout that is neither the code root nor the project
-  const foreign = h.write("other/src/X.java", "class X {}");
-  const outs = [path.join(f.repo, "src", "Canary.java"), path.join(f.wt, "src", "Canary.java"), foreign].map((file) => notesRun(h, file, f.proj));
-  assert.deepEqual(outs.map((r) => [r.rc, r.out]), [[0, ""], [0, ""], [0, ""]]);
-  const log = notesLog(f);
-  assert.deepEqual(log.map((r) => r.outcome), ["no-index", "error:gitdir", "unmapped"]);
-  assert.deepEqual([log[1].checkout, log[2].checkout], [null, null]);
-}));
+test("notes-context: no-index, unmapped (foreign checkout) and error:gitdir rows; none of them prints notes", () =>
+  withHome((h) => {
+    const f = notesFixture(h); // no index file yet
+    h.write("code/wt/land/.git", "gitdir: /nonexistent/gitdir\n"); // the worktree's gitdir cannot be read
+    fs.mkdirSync(path.join(h.home, "other", ".git"), { recursive: true }); // a checkout that is neither the code root nor the project
+    const foreign = h.write("other/src/X.java", "class X {}");
+    const outs = [path.join(f.repo, "src", "Canary.java"), path.join(f.wt, "src", "Canary.java"), foreign].map((file) => notesRun(h, file, f.proj));
+    assert.deepEqual(
+      outs.map((r) => [r.rc, r.out]),
+      [
+        [0, ""],
+        [0, ""],
+        [0, ""],
+      ],
+    );
+    const log = notesLog(f);
+    assert.deepEqual(
+      log.map((r) => r.outcome),
+      ["no-index", "error:gitdir", "unmapped"],
+    );
+    assert.deepEqual([log[1].checkout, log[2].checkout], [null, null]);
+  }));
 
-test("notes-context: .hook-log rotates to .hook-log.1 at 1 MB; the new log holds only the new row", () => withHome((h) => {
-  const f = notesFixture(h);
-  const log = path.join(f.proj, "docs", ".agent", ".hook-log");
-  fs.writeFileSync(log, `${"x".repeat(MB)}\n`);
-  assert.equal(notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj).rc, 0);
-  assert.equal(fs.statSync(`${log}.1`).size, MB + 1);
-  assert.deepEqual(notesLog(f).map((r) => r.outcome), ["no-index"]);
-}));
+test("notes-context: .hook-log rotates to .hook-log.1 at 1 MB; the new log holds only the new row", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    const log = path.join(f.proj, "docs", ".agent", ".hook-log");
+    fs.writeFileSync(log, `${"x".repeat(MB)}\n`);
+    assert.equal(notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj).rc, 0);
+    assert.equal(fs.statSync(`${log}.1`).size, MB + 1);
+    assert.deepEqual(
+      notesLog(f).map((r) => r.outcome),
+      ["no-index"],
+    );
+  }));
 
-test("notes-context: a failed log write keeps the notes in the output and reports through hook-errors", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": CANARY } });
-  fs.mkdirSync(path.join(f.proj, "docs", ".agent", ".hook-log")); // a directory where the log file goes
-  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
-  assert.equal(r.rc, 0);
-  assert.match(r.out, new RegExp(CANARY));
-  assert.match(r.err, /notes-context\.log hook:/);
-}));
+test("notes-context: a failed log write keeps the notes in the output and reports through hook-errors", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": CANARY } });
+    fs.mkdirSync(path.join(f.proj, "docs", ".agent", ".hook-log")); // a directory where the log file goes
+    const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+    assert.equal(r.rc, 0);
+    assert.match(r.out, new RegExp(CANARY));
+    assert.match(r.err, /notes-context\.log hook:/);
+  }));
 
-test("notes-context: a plain project's worktree (no .code-root) reads the primary's note under the project-relative key; both rows hit, with their checkouts", () => withHome((h) => {
-  const main = path.join(h.home, "main"), admin = path.join(main, ".git", "worktrees", "feature"), wt = path.join(h.home, "wt", "feature");
-  fs.mkdirSync(admin, { recursive: true }); // the common .git dir + the worktree's admin dir
-  fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true });
-  h.write("main/docs/.agent/.project-docs", "");
-  h.write("main/src/Canary.java", "class Canary {}"); // the primary's file, the one its note is written for
-  h.write("main/docs/.agent/hidden-note/.notes-index.json", { "src/Canary.java": { "Canary.run": `${CANARY}: primary` }, "src/Main.java": { "Main.run": `${CANARY}: main tree` } });
-  h.write("wt/feature/.git", `gitdir: ${admin.split(path.sep).join("/")}\n`);
-  assert.match(notesRun(h, h.write("wt/feature/src/Canary.java", "class Canary {}"), wt).out, /S4-CANARY: primary/);
-  assert.match(notesRun(h, h.write("main/src/Main.java", "class Main {}"), wt).out, /S4-CANARY: main tree/);
-  const [a, b] = rows(path.join(main, "docs", ".agent", ".hook-log"));
-  assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
-  assert.match(a.checkout, /wt\/feature$/);
-}));
+test("notes-context: a plain project's worktree (no .code-root) reads the primary's note under the project-relative key; both rows hit, with their checkouts", () =>
+  withHome((h) => {
+    const main = path.join(h.home, "main"),
+      admin = path.join(main, ".git", "worktrees", "feature"),
+      wt = path.join(h.home, "wt", "feature");
+    fs.mkdirSync(admin, { recursive: true }); // the common .git dir + the worktree's admin dir
+    fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true });
+    h.write("main/docs/.agent/.project-docs", "");
+    h.write("main/src/Canary.java", "class Canary {}"); // the primary's file, the one its note is written for
+    h.write("main/docs/.agent/hidden-note/.notes-index.json", { "src/Canary.java": { "Canary.run": `${CANARY}: primary` }, "src/Main.java": { "Main.run": `${CANARY}: main tree` } });
+    h.write("wt/feature/.git", `gitdir: ${admin.split(path.sep).join("/")}\n`);
+    assert.match(notesRun(h, h.write("wt/feature/src/Canary.java", "class Canary {}"), wt).out, /S4-CANARY: primary/);
+    assert.match(notesRun(h, h.write("main/src/Main.java", "class Main {}"), wt).out, /S4-CANARY: main tree/);
+    const [a, b] = rows(path.join(main, "docs", ".agent", ".hook-log"));
+    assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
+    assert.match(a.checkout, /wt\/feature$/);
+  }));
 
-test("notes-context: a worktree of the code root nested in the project -> the @code/ note, logged with its checkout; the project's own file keeps its key", () => withHome((h) => {
-  const f = notesFixture(h); // host = the project, its .code-root -> code/repo
-  const admin = path.join(f.repo, ".git", "worktrees", "nest");
-  fs.mkdirSync(admin, { recursive: true });
-  h.write("host/nest/.git", `gitdir: ${admin.split(path.sep).join("/")}\n`); // a worktree of the code root, inside the project tree
-  h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": `${CANARY}: nested` }, "src/Plain.java": { "Plain.run": `${CANARY}: project` } });
-  assert.match(notesRun(h, h.write("host/nest/src/Canary.java", "class Canary {}"), f.proj).out, /S4-CANARY: nested/);
-  assert.match(notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), f.proj).out, /S4-CANARY: project/);
-  const [a, b] = notesLog(f);
-  assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
-  assert.match(a.checkout, /host\/nest$/);
-  assert.match(b.checkout, /host$/);
-}));
+test("notes-context: a worktree of the code root nested in the project -> the @code/ note, logged with its checkout; the project's own file keeps its key", () =>
+  withHome((h) => {
+    const f = notesFixture(h); // host = the project, its .code-root -> code/repo
+    const admin = path.join(f.repo, ".git", "worktrees", "nest");
+    fs.mkdirSync(admin, { recursive: true });
+    h.write("host/nest/.git", `gitdir: ${admin.split(path.sep).join("/")}\n`); // a worktree of the code root, inside the project tree
+    h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": `${CANARY}: nested` }, "src/Plain.java": { "Plain.run": `${CANARY}: project` } });
+    assert.match(notesRun(h, h.write("host/nest/src/Canary.java", "class Canary {}"), f.proj).out, /S4-CANARY: nested/);
+    assert.match(notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), f.proj).out, /S4-CANARY: project/);
+    const [a, b] = notesLog(f);
+    assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
+    assert.match(a.checkout, /host\/nest$/);
+    assert.match(b.checkout, /host$/);
+  }));
 
-test("notes-context: cwd = project A, file in project B (own docs/.agent and note) -> B's note and B's log row; A's log gets none", () => withHome((h) => {
-  h.write("a/docs/.agent/hidden-note/.notes-index.json", {});
-  h.write("a/docs/.agent/.project-docs", "");
-  h.write("b/docs/.agent/.project-docs", "");
-  h.write("b/docs/.agent/hidden-note/.notes-index.json", { "src/Canary.java": { "Canary.run": `${CANARY}: project B` } });
-  const r = notesRun(h, h.write("b/src/Canary.java", "class Canary {}"), path.join(h.home, "a"));
-  assert.equal(r.rc, 0);
-  assert.match(r.out, /S4-CANARY: project B/);
-  assert.equal(rows(path.join(h.home, "b", "docs", ".agent", ".hook-log"))[0].outcome, "hit");
-  assert.equal(fs.existsSync(path.join(h.home, "a", "docs", ".agent", ".hook-log")), false);
-}));
+test("notes-context: cwd = project A, file in project B (own docs/.agent and note) -> B's note and B's log row; A's log gets none", () =>
+  withHome((h) => {
+    h.write("a/docs/.agent/hidden-note/.notes-index.json", {});
+    h.write("a/docs/.agent/.project-docs", "");
+    h.write("b/docs/.agent/.project-docs", "");
+    h.write("b/docs/.agent/hidden-note/.notes-index.json", { "src/Canary.java": { "Canary.run": `${CANARY}: project B` } });
+    const r = notesRun(h, h.write("b/src/Canary.java", "class Canary {}"), path.join(h.home, "a"));
+    assert.equal(r.rc, 0);
+    assert.match(r.out, /S4-CANARY: project B/);
+    assert.equal(rows(path.join(h.home, "b", "docs", ".agent", ".hook-log"))[0].outcome, "hit");
+    assert.equal(fs.existsSync(path.join(h.home, "a", "docs", ".agent", ".hook-log")), false);
+  }));
 
-test("notes-context: a code root whose .git file has a bad gitdir -> a file under the project root gets its note: outcome hit, no error", () => withHome((h) => {
-  const proj = path.join(h.home, "host");
-  h.write("host/docs/.agent/.code-root", path.join(h.home, "code", "repo"));
-  h.write("host/docs/.agent/.project-docs", "");
-  h.write("code/repo/.git", "gitdir: /nonexistent/gitdir\n"); // the code root's own gitdir cannot be read
-  h.write("code/repo/src/Canary.java", "class Canary {}");
-  h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: in-tree` } });
-  const r = notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), proj);
-  assert.equal(r.rc, 0);
-  assert.match(r.out, new RegExp(CANARY));
-  assert.doesNotMatch(r.err, /hook:/);
-  assert.deepEqual(notesLog({ proj }).map((x) => x.outcome), ["hit"]);
-  assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
-}));
+test("notes-context: a code root whose .git file has a bad gitdir -> a file under the project root gets its note: outcome hit, no error", () =>
+  withHome((h) => {
+    const proj = path.join(h.home, "host");
+    h.write("host/docs/.agent/.code-root", path.join(h.home, "code", "repo"));
+    h.write("host/docs/.agent/.project-docs", "");
+    h.write("code/repo/.git", "gitdir: /nonexistent/gitdir\n"); // the code root's own gitdir cannot be read
+    h.write("code/repo/src/Canary.java", "class Canary {}");
+    h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: in-tree` } });
+    const r = notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), proj);
+    assert.equal(r.rc, 0);
+    assert.match(r.out, new RegExp(CANARY));
+    assert.doesNotMatch(r.err, /hook:/);
+    assert.deepEqual(
+      notesLog({ proj }).map((x) => x.outcome),
+      ["hit"],
+    );
+    assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
+  }));
 
 // S5c: a git-checkout project whose code root is missing. Its own file still gets its note; only a file under the missing root is an error (error:gitdir, no output).
-test("notes-context: git-checkout project, .code-root missing -> its own file's note is injected (hit, no error); a file under the missing root -> error:gitdir", () => withHome((h) => {
-  const proj = path.join(h.home, "host");
-  fs.mkdirSync(path.join(proj, ".git"), { recursive: true }); // a git checkout: its own .git dir
-  fs.mkdirSync(path.join(proj, "docs", ".agent", "hidden-note"), { recursive: true });
-  h.write("host/docs/.agent/.project-docs", "");
-  h.write("host/docs/.agent/.code-root", path.join(h.home, "code", "gone")); // nothing exists there
-  h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: own` } });
-  const r = notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), proj);
-  assert.equal(r.rc, 0);
-  assert.match(r.out, new RegExp(CANARY));
-  assert.doesNotMatch(r.err, /hook:/);
-  const gone = notesRun(h, path.join(h.home, "code", "gone", "src", "Canary.java"), proj);
-  assert.deepEqual([gone.rc, gone.out], [0, ""]);
-  assert.deepEqual(notesLog({ proj }).map((x) => x.outcome), ["hit", "error:gitdir"]);
-  assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
-}));
+test("notes-context: git-checkout project, .code-root missing -> its own file's note is injected (hit, no error); a file under the missing root -> error:gitdir", () =>
+  withHome((h) => {
+    const proj = path.join(h.home, "host");
+    fs.mkdirSync(path.join(proj, ".git"), { recursive: true }); // a git checkout: its own .git dir
+    fs.mkdirSync(path.join(proj, "docs", ".agent", "hidden-note"), { recursive: true });
+    h.write("host/docs/.agent/.project-docs", "");
+    h.write("host/docs/.agent/.code-root", path.join(h.home, "code", "gone")); // nothing exists there
+    h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: own` } });
+    const r = notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), proj);
+    assert.equal(r.rc, 0);
+    assert.match(r.out, new RegExp(CANARY));
+    assert.doesNotMatch(r.err, /hook:/);
+    const gone = notesRun(h, path.join(h.home, "code", "gone", "src", "Canary.java"), proj);
+    assert.deepEqual([gone.rc, gone.out], [0, ""]);
+    assert.deepEqual(
+      notesLog({ proj }).map((x) => x.outcome),
+      ["hit", "error:gitdir"],
+    );
+    assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
+  }));
 
 // S1 (dispatch-only I1): notes injection and the .hook-log row follow layoutOn: no marker, or `layout: off`, -> neither, though the index exists.
-test("notes-context: docs/.agent without the marker, or with `layout: off` -> no note injected, no .hook-log row", () => withHome((h) => {
-  const f = notesFixture(h);
-  h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: project key` } });
-  const own = h.write("host/src/Plain.java", "class Plain {}");
-  const log = path.join(f.proj, "docs", ".agent", ".hook-log");
-  const doc = h.write("host/docs/.agent/plan/a.md", "# A\n");
-  for (const marker of [null, "layout: off\n"]) {
-    const m = path.join(f.proj, "docs", ".agent", ".project-docs");
-    if (marker === null) fs.rmSync(m, { force: true });
-    else fs.writeFileSync(m, marker);
-    const r = notesRun(h, own, f.proj);
-    assert.equal(r.rc, 0, r.err);
-    assert.doesNotMatch(r.out, new RegExp(CANARY));
-    assert.equal(notesRun(h, doc, f.proj, "PreToolUse", "Edit").rc, 0);
-    assert.equal(fs.existsSync(log), false, String(marker));
-  }
-}));
+test("notes-context: docs/.agent without the marker, or with `layout: off` -> no note injected, no .hook-log row", () =>
+  withHome((h) => {
+    const f = notesFixture(h);
+    h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: project key` } });
+    const own = h.write("host/src/Plain.java", "class Plain {}");
+    const log = path.join(f.proj, "docs", ".agent", ".hook-log");
+    const doc = h.write("host/docs/.agent/plan/a.md", "# A\n");
+    for (const marker of [null, "layout: off\n"]) {
+      const m = path.join(f.proj, "docs", ".agent", ".project-docs");
+      if (marker === null) fs.rmSync(m, { force: true });
+      else fs.writeFileSync(m, marker);
+      const r = notesRun(h, own, f.proj);
+      assert.equal(r.rc, 0, r.err);
+      assert.doesNotMatch(r.out, new RegExp(CANARY));
+      assert.equal(notesRun(h, doc, f.proj, "PreToolUse", "Edit").rc, 0);
+      assert.equal(fs.existsSync(log), false, String(marker));
+    }
+  }));
 
 const AGY_CONV = "44444444-4444-4444-8444-444444444444";
 const agyT3Wrap = (inner) => `<t3_code_instructions>\nSynthetic instructions.\n</t3_code_instructions>\n\n<user_request>\n${inner}\n</user_request><runtime_info>Synthetic runtime.</runtime_info>`;
 
-test("antigravity SessionStart worker row yields role-rules + session-note (same worker text as Claude, default cap row) and no PM project state; PM row gets pluginRootLine", () => withHome((h) => {
-  const { home, state, run, write } = h;
-  installSplit(h, { keep: Object.keys(SPLIT_SET), rules_sha: rulesSha(PLUGIN), platforms: { antigravity: { choice: "import" } } });
-  const proj = path.join(home, "proj");
-  write("proj/docs/.agent/.project-docs", "");
-  const launcher = path.join(state, "launch.mjs");
-  fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
-  fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
+test("antigravity SessionStart worker row yields role-rules + session-note (same worker text as Claude, default cap row) and no PM project state; PM row gets pluginRootLine", () =>
+  withHome((h) => {
+    const { home, state, run, write } = h;
+    installSplit(h, { keep: Object.keys(SPLIT_SET), rules_sha: rulesSha(PLUGIN), platforms: { antigravity: { choice: "import" } } });
+    const proj = path.join(home, "proj");
+    write("proj/docs/.agent/.project-docs", "");
+    const launcher = path.join(state, "launch.mjs");
+    fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
+    fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
 
-  const brief = `[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\nAct as the implementer sub-agent for this task.\n\nRole: implementer\nTask: synthetic-g4\nKind: bounded\n`;
-  const wrapped = agyT3Wrap(brief);
-  const tp = write(`.t3/userdata/providers/antigravity/inst-a/antigravity-acp/brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`,
-    JSON.stringify({ type: "USER_INPUT", content: `<USER_REQUEST>\n${wrapped}\n</USER_REQUEST>` }) + "\n");
-  const workerPayload = { hookEventName: "SessionStart", conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: proj, transcriptPath: tp, lastUserInput: wrapped, modelName: "gemini-4-neon-low" };
+    const brief = `[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\nAct as the implementer sub-agent for this task.\n\nRole: implementer\nTask: synthetic-g4\nKind: bounded\n`;
+    const wrapped = agyT3Wrap(brief);
+    const tp = write(`.t3/userdata/providers/antigravity/inst-a/antigravity-acp/brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`, JSON.stringify({ type: "USER_INPUT", content: `<USER_REQUEST>\n${wrapped}\n</USER_REQUEST>` }) + "\n");
+    const workerPayload = { hookEventName: "SessionStart", conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: proj, transcriptPath: tp, lastUserInput: wrapped, modelName: "gemini-4-neon-low" };
 
-  // End-to-end dispatcher on a SessionStart worker row in an opted-in project.
-  const ss = run(launcher, ["hook", "SessionStart", "--platform", "antigravity"], { input: workerPayload, cwd: proj, platform: null });
-  assert.equal(ss.rc, 0, ss.err);
-  const steps = JSON.parse(ss.out).injectSteps ?? [];
-  const text = steps.map((s) => s.systemMessage?.systemMessage ?? "").join("\n");
-  assert.match(text, /\[hook:role-rules -> Worker; not from the Manager\]/);
-  for (const n of WORKER_CORE) assert.ok(text.includes(ruleText(`worker/${n}.md`)), n);
-  assert.match(text, /\[hook:session-note -> Worker; not from the Manager\]/);
-  assert.match(text, /Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker\./);
-  assert.match(text, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\):/);
-  assert.doesNotMatch(text, /^Intake command:/m);
-  assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.mjs show/);
+    // End-to-end dispatcher on a SessionStart worker row in an opted-in project.
+    const ss = run(launcher, ["hook", "SessionStart", "--platform", "antigravity"], { input: workerPayload, cwd: proj, platform: null });
+    assert.equal(ss.rc, 0, ss.err);
+    const steps = JSON.parse(ss.out).injectSteps ?? [];
+    const text = steps.map((s) => s.systemMessage?.systemMessage ?? "").join("\n");
+    assert.match(text, /\[hook:role-rules -> Worker; not from the Manager\]/);
+    for (const n of WORKER_CORE) assert.ok(text.includes(ruleText(`worker/${n}.md`)), n);
+    assert.match(text, /\[hook:session-note -> Worker; not from the Manager\]/);
+    assert.match(text, /Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker\./);
+    assert.match(text, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\):/);
+    assert.doesNotMatch(text, /^Intake command:/m);
+    assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.mjs show/);
 
-  // Direct session-note on an Antigravity PM row emits pluginRootLine + Kit tools for antigravity and no worker note.
-  const pmPayload = { ...workerPayload, lastUserInput: agyT3Wrap("Plan the release."), transcriptPath: path.join(home, "missing.jsonl") };
-  const pmNote = run(hook("session-note.mjs"), ["--platform", "antigravity"], { input: pmPayload, cwd: proj, platform: null });
-  assert.equal(pmNote.rc, 0, pmNote.err);
-  const pmText = JSON.parse(pmNote.out).injectSteps[0].systemMessage.systemMessage;
-  assert.match(pmText, /Plugin root for "\$\{CLAUDE_PLUGIN_ROOT\}" in skill and reference text \(antigravity does not expand it\): /);
-  assert.match(pmText, /^Kit tools:\n/m);
-  assert.doesNotMatch(pmText, /Follow your brief/);
-  assert.doesNotMatch(text, /^Kit tools:/m);
+    // Direct session-note on an Antigravity PM row emits pluginRootLine + Kit tools for antigravity and no worker note.
+    const pmPayload = { ...workerPayload, lastUserInput: agyT3Wrap("Plan the release."), transcriptPath: path.join(home, "missing.jsonl") };
+    const pmNote = run(hook("session-note.mjs"), ["--platform", "antigravity"], { input: pmPayload, cwd: proj, platform: null });
+    assert.equal(pmNote.rc, 0, pmNote.err);
+    const pmText = JSON.parse(pmNote.out).injectSteps[0].systemMessage.systemMessage;
+    assert.match(pmText, /Plugin root for "\$\{CLAUDE_PLUGIN_ROOT\}" in skill and reference text \(antigravity does not expand it\): /);
+    assert.match(pmText, /^Kit tools:\n/m);
+    assert.doesNotMatch(pmText, /Follow your brief/);
+    assert.doesNotMatch(text, /^Kit tools:/m);
 
-  // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
-  const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
-  const expectedNames = ["worktree_set", "project_rules", "personal", "config", "docs_state", "docs_graph", "docs_drift", "docs_move", "route", "quota_status", "context_usage"];
-  for (const [label, noteText] of [["claude", claudePm], ["antigravity", pmText]]) {
-    const toolLines = noteText.split("\n").filter((l) => /^- \w+: node "[^"]+"$/.test(l));
-    assert.deepEqual(toolLines.map((l) => l.slice(2, l.indexOf(":"))), expectedNames, label);
-    for (const l of toolLines) {
-      const m = /^- (\w+): node "([^"]+\.mjs)"$/.exec(l);
-      assert.ok(m, `${label}: ${l}`);
-      assert.ok(fs.existsSync(m[2]), `${label} missing built tool: ${m[2]}`);
+    // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
+    const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
+    const expectedNames = ["worktree_set", "project_rules", "personal", "config", "docs_state", "docs_graph", "docs_drift", "docs_move", "route", "quota_status", "context_usage"];
+    for (const [label, noteText] of [
+      ["claude", claudePm],
+      ["antigravity", pmText],
+    ]) {
+      const toolLines = noteText.split("\n").filter((l) => /^- \w+: node "[^"]+"$/.test(l));
+      assert.deepEqual(
+        toolLines.map((l) => l.slice(2, l.indexOf(":"))),
+        expectedNames,
+        label,
+      );
+      for (const l of toolLines) {
+        const m = /^- (\w+): node "([^"]+\.mjs)"$/.exec(l);
+        assert.ok(m, `${label}: ${l}`);
+        assert.ok(fs.existsSync(m[2]), `${label} missing built tool: ${m[2]}`);
+      }
     }
-  }
 
-  // Declined on Antigravity -> role-rules silent.
-  installSplit(h, { platforms: { antigravity: { choice: "skip" } } });
-  const declined = run(hook("role-rules.mjs"), ["--platform", "antigravity"], { input: workerPayload, cwd: proj, platform: null });
-  assert.equal(declined.rc, 0, declined.err);
-  assert.equal(declined.out, "");
-}));
+    // Declined on Antigravity -> role-rules silent.
+    installSplit(h, { platforms: { antigravity: { choice: "skip" } } });
+    const declined = run(hook("role-rules.mjs"), ["--platform", "antigravity"], { input: workerPayload, cwd: proj, platform: null });
+    assert.equal(declined.rc, 0, declined.err);
+    assert.equal(declined.out, "");
+  }));
 
-test("pace on Antigravity reads that platform's transcript in wrapUp (default cap row) and measure", () => withHome(({ home, write, run }) => {
-  const brief = "Role: implementer\nTask: synthetic-g4\nKind: bounded\n";
-  const tp = write(`.gemini/antigravity-cli/brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`,
-    JSON.stringify({ type: "USER_INPUT", content: brief }) + "\n");
-  write(`.${NAME}/usage-log.jsonl`, "{}\n");
-  const script = write("agy-pace.mjs", `
+test("pace on Antigravity reads that platform's transcript in wrapUp (default cap row) and measure", () =>
+  withHome(({ home, write, run }) => {
+    const brief = "Role: implementer\nTask: synthetic-g4\nKind: bounded\n";
+    const tp = write(`.gemini/antigravity-cli/brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`, JSON.stringify({ type: "USER_INPUT", content: brief }) + "\n");
+    write(`.${NAME}/usage-log.jsonl`, "{}\n");
+    const script = write(
+      "agy-pace.mjs",
+      `
 import { pace, wrapUp } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { readEvent } from ${JSON.stringify(new URL("../lib/platform/antigravity.ts", import.meta.url).href)};
 const workerEv = readEvent(JSON.stringify({ hookEventName: "PostToolUse", conversationId: ${JSON.stringify(AGY_CONV)}, cwd: ${JSON.stringify(home)}, transcriptPath: ${JSON.stringify(tp)}, lastUserInput: ${JSON.stringify(brief)}, modelName: "gemini-4-neon-low", toolCall: { id: "c1", name: "read_file", args: {} }, result: "ok" }));
@@ -958,12 +1093,13 @@ const pmEv = readEvent(JSON.stringify({ hookEventName: "PreInvocation", invocati
 let pmArgs = null;
 const pmText = await pace(pmEv, "prompt", async (at) => { pmArgs = at; return { session: "", ctx: "420K", band: "400K: stop: run check" }; });
 process.stdout.write(JSON.stringify({ workerArgs, wrapText, pmArgs, pmText }));
-`);
-  const r = run(script);
-  assert.equal(r.rc, 0, r.err);
-  const got = JSON.parse(r.out);
-  assert.deepEqual(got.workerArgs, { platform: "antigravity", cwd: home, transcript: tp });
-  assert.match(got.wrapText, /Context 220K, past 70 % of your 300K impl soft cap \(gemini-4-neon-low\)/);
-  assert.deepEqual(got.pmArgs, { platform: "antigravity", cwd: home, transcript: tp });
-  assert.match(got.pmText, /ctx 420K, band: 400K: stop: run check/);
-}));
+`,
+    );
+    const r = run(script);
+    assert.equal(r.rc, 0, r.err);
+    const got = JSON.parse(r.out);
+    assert.deepEqual(got.workerArgs, { platform: "antigravity", cwd: home, transcript: tp });
+    assert.match(got.wrapText, /Context 220K, past 70 % of your 300K impl soft cap \(gemini-4-neon-low\)/);
+    assert.deepEqual(got.pmArgs, { platform: "antigravity", cwd: home, transcript: tp });
+    assert.match(got.pmText, /ctx 420K, band: 400K: stop: run check/);
+  }));

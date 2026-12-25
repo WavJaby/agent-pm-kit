@@ -76,9 +76,15 @@ const COMMANDS = {
 /** The steps of a shortest path between two node ids; null: none. */
 function pathBetween(g: Graph, a: string, b: string): string[] | null {
   const adjacent = new Map([...g.nodes.keys()].map((id) => [id, [] as { edge: Edge; from: string; to: string }[]]));
-  for (const edge of g.edges) for (const [from, to] of [[edge.from, edge.to], [edge.to, edge.from]] as const) adjacent.get(from)?.push({ edge, from, to });
+  for (const edge of g.edges)
+    for (const [from, to] of [
+      [edge.from, edge.to],
+      [edge.to, edge.from],
+    ] as const)
+      adjacent.get(from)?.push({ edge, from, to });
   const by = new Map<string, { edge: Edge; from: string; to: string } | null>([[a, null]]);
-  for (const id of by.keys()) { // grows while it is walked: breadth first
+  for (const id of by.keys()) {
+    // grows while it is walked: breadth first
     if (id === b) break;
     for (const step of adjacent.get(id) ?? []) if (!by.has(step.to)) by.set(step.to, step);
   }
@@ -97,32 +103,35 @@ function find(g: Graph, name: string): string {
   return id;
 }
 
-export const main = (argv: readonly string[]): Promise<number> => exitCode(async () => {
-  const parsed = parseCommand(argv, COMMANDS, { "code-root": { type: "string" } });
-  if (!parsed) {
-    process.stdout.write(HELP);
-    return 0;
-  }
-  const { args, values: v } = parsed, command = parsed.command as keyof typeof COMMANDS, codeRoot = v["code-root"] as string | undefined;
-  if (command === "around") {
-    const depth = String(v.depth ?? 1);
-    if (!/^[1-9]\d*$/.test(depth)) throw new UsageError(`--depth ${depth}: a number of hops, 1 or more`);
-    say(await around(process.cwd(), args, { depth: Number(depth), bestEffort: v["best-effort"] === true, codeRoot }));
-    return 0;
-  }
-  const g = build(requireRoot(), codeRoot);
-  if (command === "candidates") say((await candidates(g)).join("\n") || "none");
-  else if (command === "modules") {
-    const { lines, tree } = await preview(g, args, { search: !v["no-candidates"] });
-    say([...lines, ...(v["write-stubs"] ? ["", `wrote ${await writeStubs(g, tree)} stub(s)`] : [])].join("\n"));
-  } else {
-    await judgeAll(g);
-    if (command === "json") say(JSON.stringify(g, null, 1));
-    else {
-      const steps = pathBetween(g, find(g, args[0]!), find(g, args[1]!));
-      say(steps?.join("\n") ?? "no path");
-      return steps ? 0 : 1;
+export const main = (argv: readonly string[]): Promise<number> =>
+  exitCode(async () => {
+    const parsed = parseCommand(argv, COMMANDS, { "code-root": { type: "string" } });
+    if (!parsed) {
+      process.stdout.write(HELP);
+      return 0;
     }
-  }
-  return 0;
-});
+    const { args, values: v } = parsed,
+      command = parsed.command as keyof typeof COMMANDS,
+      codeRoot = v["code-root"] as string | undefined;
+    if (command === "around") {
+      const depth = String(v.depth ?? 1);
+      if (!/^[1-9]\d*$/.test(depth)) throw new UsageError(`--depth ${depth}: a number of hops, 1 or more`);
+      say(await around(process.cwd(), args, { depth: Number(depth), bestEffort: v["best-effort"] === true, codeRoot }));
+      return 0;
+    }
+    const g = build(requireRoot(), codeRoot);
+    if (command === "candidates") say((await candidates(g)).join("\n") || "none");
+    else if (command === "modules") {
+      const { lines, tree } = await preview(g, args, { search: !v["no-candidates"] });
+      say([...lines, ...(v["write-stubs"] ? ["", `wrote ${await writeStubs(g, tree)} stub(s)`] : [])].join("\n"));
+    } else {
+      await judgeAll(g);
+      if (command === "json") say(JSON.stringify(g, null, 1));
+      else {
+        const steps = pathBetween(g, find(g, args[0]!), find(g, args[1]!));
+        say(steps?.join("\n") ?? "no path");
+        return steps ? 0 : 1;
+      }
+    }
+    return 0;
+  });

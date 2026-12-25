@@ -32,7 +32,9 @@ function entryList(): string[] {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")) as Hooks;
   const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0]!.replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
   const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]!);
-  const sources = walk(PLUGIN).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")).filter((f) => f.endsWith(".mjs") && !f.startsWith("tests/"));
+  const sources = walk(PLUGIN)
+    .map((f) => path.relative(PLUGIN, f).split(path.sep).join("/"))
+    .filter((f) => f.endsWith(".mjs") && !f.startsWith("tests/"));
   return [...new Set([...fromHooks, ...launch, ...sources])].sort();
 }
 
@@ -50,7 +52,8 @@ function walk(dir: string): string[] {
 
 // Modules a worker thread loads by path (lib/run-tool-core.ts runInWorker): each needs its own built file beside the chunks. Read from the call sites, so there is no second list; a first argument that is no literal cannot be built.
 function workerModules(): { modules: string[]; bad: string[] } {
-  const modules = new Set<string>(), bad: string[] = [];
+  const modules = new Set<string>(),
+    bad: string[] = [];
   for (const f of walk(PLUGIN).filter((f) => f.endsWith(".ts"))) {
     for (const m of codeOnly(fs.readFileSync(f, "utf8")).matchAll(/(?<!function )\brunInWorker\s*(?:<[^()]*>)?\(\s*(?:"([^"]+)")?/g)) {
       if (m[1]?.endsWith(".ts") && exists(path.join(PLUGIN, m[1]))) modules.add(m[1]);
@@ -118,7 +121,9 @@ function firstWithBody(entry: string): string | undefined {
       .replace(/^import\s+(?:[^;]*?\sfrom\s+)?"[^"]+";/gm, "")
       .replace(/^export\s*\{[^}]*\};?/gm, "")
       .replace(/\/\*[\s\S]*?\*\//g, "")
-      .split("\n").filter((l) => l.trim() !== "" && !l.trim().startsWith("//")).join("");
+      .split("\n")
+      .filter((l) => l.trim() !== "" && !l.trim().startsWith("//"))
+      .join("");
     return body.length > 0 ? file : undefined;
   };
   return visit(entry);

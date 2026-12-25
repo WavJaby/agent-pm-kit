@@ -12,16 +12,17 @@ const KEY_CHARS = 8; // each half of a message key; a Codex key takes the sessio
 
 let byKey: Promise<Map<string, string[]>> | null = null;
 /** Session key -> its transcript files on this host. Listed once per process: the three platforms' homes hold thousands. */
-const listed = (): Promise<Map<string, string[]>> => byKey ??= (async () => {
-  const found = await Promise.all(PLATFORM_NAMES.map(async (p) => (await contextReaders[p].transcripts()).map((file) => ({ file, key: platformAdapter(p).transcriptAt(file).sessionKey }))));
-  return new Map([...groupBy(found.flat(), (f) => f.key ?? "")].map(([key, files]) => [key, files.map((f) => f.file)]));
-})();
+const listed = (): Promise<Map<string, string[]>> =>
+  (byKey ??= (async () => {
+    const found = await Promise.all(PLATFORM_NAMES.map(async (p) => (await contextReaders[p].transcripts()).map((file) => ({ file, key: platformAdapter(p).transcriptAt(file).sessionKey }))));
+    return new Map([...groupBy(found.flat(), (f) => f.key ?? "")].map(([key, files]) => [key, files.map((f) => f.file)]));
+  })());
 
 /** Local transcript files of a message key's session: the own session's file, else every session whose key is the prefix. Callers need exactly one. */
 async function sessionTranscripts(prefix: string): Promise<string[]> {
   const own = ownSession();
   if (own?.startsWith(prefix)) {
-    const file = await contextReaders.claude.find(own) ?? await contextReaders.antigravity.find(own);
+    const file = (await contextReaders.claude.find(own)) ?? (await contextReaders.antigravity.find(own));
     return file ? [realPath(file)] : [];
   }
   return [...new Set(((await listed()).get(prefix) ?? []).map(realPath))]; // linked config dirs name one file twice
@@ -40,7 +41,12 @@ function read(file: string, since: string | undefined, what: string): { messages
 const sessionPrefix = (key: string): string => key.split(".", 1)[0] as string;
 function groupBy<T>(items: Iterable<T>, keyOf: (item: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();
-  for (const x of items) { const k = keyOf(x), group = out.get(k); if (group) group.push(x); else out.set(k, [x]); }
+  for (const x of items) {
+    const k = keyOf(x),
+      group = out.get(k);
+    if (group) group.push(x);
+    else out.set(k, [x]);
+  }
   return out;
 }
 const asked = (keys: readonly string[]): string => `msgs ${keys.join(", ")}`;

@@ -33,7 +33,15 @@ export const SAMPLERS: Readonly<Record<Platform, Sampler>> = {
   // per-minute readings, to fit quota use against token counts; 40 s poll bound, accounts in parallel
   claude: { cadenceS: 60, timeoutS: 50, argv: (log) => command("claude", ["--force", "--log-every", "50", "--all-accounts"], log) },
   // account/rateLimits/read of the codex app-server (no model call), 20 s exchange bound; its request limit is unknown, 300 s is what other clients poll at. Only with the codex CLI: a Claude-only host gets no failure every 5 min
-  codex: { cadenceS: 300, timeoutS: 30, on: () => { const { exe, shim } = findExecutable("codex", { toolsJson: true }); return (exe ?? shim) !== null; }, argv: (log) => command("codex", ["--write"], log) },
+  codex: {
+    cadenceS: 300,
+    timeoutS: 30,
+    on: () => {
+      const { exe, shim } = findExecutable("codex", { toolsJson: true });
+      return (exe ?? shim) !== null;
+    },
+    argv: (log) => command("codex", ["--write"], log),
+  },
   // agy's /usage (slash command, 0 tokens, ~2 s), 40 s bound, opt-in. 60 readings per 5 h window suffice for the fit at a fifth of the starts of 60 s; cost: a reset shows up to 5 min late
   antigravity: { cadenceS: 300, timeoutS: 50, on: () => readJson(path.join(stateRoot(), "setup.json")).antigravity === true, argv: (log) => command("antigravity", ["--write"], log) },
 };
@@ -84,12 +92,14 @@ const time = (v: unknown): number => (isNum(v) ? v : 0);
 
 /** Platform -> newest row time; the log is read back only until every platform is found. */
 function newestRows(log: string, platforms: readonly string[]): Record<string, number> {
-  const want = new Set(platforms), out: Record<string, number> = {};
-  if (want.size) for (const r of logRows(log)) {
-    const p = rowPlatform(r);
-    if (want.delete(p)) out[p] = r.t;
-    if (!want.size) break;
-  }
+  const want = new Set(platforms),
+    out: Record<string, number> = {};
+  if (want.size)
+    for (const r of logRows(log)) {
+      const p = rowPlatform(r);
+      if (want.delete(p)) out[p] = r.t;
+      if (!want.size) break;
+    }
   return out;
 }
 
@@ -111,7 +121,8 @@ export function takeLock(file: string, now: number, due: readonly string[]): { h
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
-    const rec: Held = readJson(file), pid = time(rec.pid); // {} = half-written by a killed run
+    const rec: Held = readJson(file),
+      pid = time(rec.pid); // {} = half-written by a killed run
     if (pid > 0 && alive(pid) && now - time(rec.t) < LOCK_STALE_S) return { held: false, prev: null };
     prev = rec;
     fs.rmSync(file, { force: true });
@@ -121,10 +132,18 @@ export function takeLock(file: string, now: number, due: readonly string[]): { h
 
 /** Appends the stale lock's run to overruns.jsonl (newest OVERRUN_KEEP rows) -> the one-line message. Never fails a sampling. */
 export function recordOverrun(dir: string, prev: Held, now: number): string {
-  const file = path.join(dir, "overruns.jsonl"), started = isNum(prev.t) ? prev.t : null, row = { t: Math.trunc(now), pid: prev.pid ?? null, started, due: prev.due ?? null };
+  const file = path.join(dir, "overruns.jsonl"),
+    started = isNum(prev.t) ? prev.t : null,
+    row = { t: Math.trunc(now), pid: prev.pid ?? null, started, due: prev.due ?? null };
   const msg = `previous run did not finish (pid ${row.pid}, started ${started ? `${(now - started).toFixed(0)} s ago` : "unknown"}, due ${JSON.stringify(row.due)}): killed at the task time limit or crashed`;
   try {
-    const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).slice(-(OVERRUN_KEEP - 1)) : [];
+    const old = fs.existsSync(file)
+      ? fs
+          .readFileSync(file, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .slice(-(OVERRUN_KEEP - 1))
+      : [];
     fs.writeFileSync(file, [...old, JSON.stringify(row)].map((l) => `${l}\n`).join(""));
     return msg;
   } catch (e) {
@@ -136,14 +155,22 @@ export function recordOverrun(dir: string, prev: Held, now: number): string {
 
 /** Ends window-bound overrides with each budget's newest reading (lib.ts endAtWindowReset, endAtEvenRate) -> whether accounts.json changed. The log is read before the lock: the readings do not depend on the file. */
 export function endWindowOverrides(log: string, now: number): boolean {
-  const file = accountsFile(), entries: unknown = readJson(file).accounts, pending = isObj(entries) ? Object.keys(entries).filter((a) => windowBound(entries[a])) : [];
+  const file = accountsFile(),
+    entries: unknown = readJson(file).accounts,
+    pending = isObj(entries) ? Object.keys(entries).filter((a) => windowBound(entries[a])) : [];
   const latest = latest7d(pending, null, log);
   if (!Object.keys(latest).length) return false;
-  const bank = Object.fromEntries(Object.keys(latest).filter((a) => stopEven(entries as Policies, a)).map((a) => [a, bankRows(latest[a]!.row as Sample, log)])); // a bank-derived reset moves the even share
+  const bank = Object.fromEntries(
+    Object.keys(latest)
+      .filter((a) => stopEven(entries as Policies, a))
+      .map((a) => [a, bankRows(latest[a]!.row as Sample, log)]),
+  ); // a bank-derived reset moves the even share
   return locked(`${file}.lock`, () => {
     const obj = readJson(file);
     if (!isObj(obj.accounts)) return false;
-    const pol = obj.accounts as Policies, reset = endAtWindowReset(pol, latest), even = endAtEvenRate(pol, latest, now, bank); // both run: each rule ends its own overrides
+    const pol = obj.accounts as Policies,
+      reset = endAtWindowReset(pol, latest),
+      even = endAtEvenRate(pol, latest, now, bank); // both run: each rule ends its own overrides
     if (reset || even) writeJson(file, obj);
     return reset || even;
   });
@@ -151,7 +178,9 @@ export function endWindowOverrides(log: string, now: number): boolean {
 
 /** Budgets past their subscription's last day -> policy stop, one line each. Once per date: a policy the manager sets after that stays. A stop with an end is left alone until it ends. */
 export function stopEnded(dir: string, now: number, out: Say): void {
-  const entries: unknown = readJson(accountsFile()).accounts, today = localDate(now), done = readJson(stateFile(dir)).ended ?? {};
+  const entries: unknown = readJson(accountsFile()).accounts,
+    today = localDate(now),
+    done = readJson(stateFile(dir)).ended ?? {};
   for (const [budget, e] of Object.entries(isObj(entries) ? entries : {})) {
     const ends: unknown = isObj(e) ? e.ends : null;
     if (typeof ends !== "string" || ends >= today || done[budget] === ends || !stopBudget(budget, undefined, now)) continue;
@@ -164,16 +193,21 @@ export function stopEnded(dir: string, now: number, out: Say): void {
 // ---- fit
 
 const fitsFile = (): string => path.join(stateRoot(), "routing", "fits.json");
-const fitDetached = (dir: string): void => { startDetached(process.execPath, [ENTRY, "--fit-job", "--state-dir", path.resolve(dir)]); };
+const fitDetached = (dir: string): void => {
+  startDetached(process.execPath, [ENTRY, "--fit-job", "--state-dir", path.resolve(dir)]);
+};
 
 /** One quota_fit --write-fits under fit.lock (a live holder -> 0, nothing run) and FIT_TIMEOUT_S; its result -> fit.log {t, rc, msg}, overwritten per run (reader: routing/accounts.ts fitNote). */
 export async function fitJob(dir: string, { now = nowS(), argv = [process.execPath, path.join(SCRIPTS, "quota_fit.mjs"), "--write-fits"], timeoutS = FIT_TIMEOUT_S }: { now?: number; argv?: string[]; timeoutS?: number } = {}): Promise<number> {
   fs.mkdirSync(dir, { recursive: true });
-  const lock = path.join(dir, "fit.lock"), { held, prev } = takeLock(lock, now, ["fit"]);
+  const lock = path.join(dir, "fit.lock"),
+    { held, prev } = takeLock(lock, now, ["fit"]);
   if (!held) return 0;
   const msgs = prev ? [recordOverrun(dir, prev, now)] : [];
   try {
-    const r = await runToFiles(argv, { timeoutMs: timeoutS * 1000 }), rc = r.status ?? 1, tail = lastLine(r.stderr);
+    const r = await runToFiles(argv, { timeoutMs: timeoutS * 1000 }),
+      rc = r.status ?? 1,
+      tail = lastLine(r.stderr);
     msgs.push(r.timedOut ? `timeout after ${timeoutS} s` : r.error ? `start failed: ${r.error}` : `rc ${rc}`);
     if (rc && tail) msgs.push(tail);
     writeJson(path.join(dir, "fit.log"), { t: Math.trunc(now), rc, msg: msgs.join("; ").slice(0, FIT_REASON_CHARS) });
@@ -187,23 +221,40 @@ export async function fitJob(dir: string, { now = nowS(), argv = [process.execPa
 
 export type Pass = { platforms?: readonly string[]; log?: string | null; dir: string; write: boolean; now?: number; out?: Say; samplers?: Readonly<Record<string, Sampler>>; startFit?: (dir: string) => void };
 /** One pass -> exit code. log null = the default one, passed to the samplers only when given. samplers, startFit: injected by tests. The fit is not in the exit code. */
-export async function sample({ platforms, log = null, dir, write, now = nowS(), out = (l) => { process.stdout.write(`${l}\n`); }, samplers = SAMPLERS, startFit = fitDetached }: Pass): Promise<number> {
-  const wanted = platforms ?? Object.keys(samplers), on = wanted.filter((p) => samplers[p]!.on?.() ?? true), logFile = log ?? usageLog();
+export async function sample({
+  platforms,
+  log = null,
+  dir,
+  write,
+  now = nowS(),
+  out = (l) => {
+    process.stdout.write(`${l}\n`);
+  },
+  samplers = SAMPLERS,
+  startFit = fitDetached,
+}: Pass): Promise<number> {
+  const wanted = platforms ?? Object.keys(samplers),
+    on = wanted.filter((p) => samplers[p]!.on?.() ?? true),
+    logFile = log ?? usageLog();
   for (const p of wanted) if (!on.includes(p)) out(`${p}: off (not installed, or no yes recorded by setup)`);
-  const state: State = readJson(stateFile(dir)), newest = newestRows(logFile, on);
+  const state: State = readJson(stateFile(dir)),
+    newest = newestRows(logFile, on);
   const names = on.filter((p) => {
-    const every = samplers[p]!.cadenceS, { age, due } = dueAt(now, Math.max(newest[p] ?? 0, time(state[p])), every);
+    const every = samplers[p]!.cadenceS,
+      { age, due } = dueAt(now, Math.max(newest[p] ?? 0, time(state[p])), every);
     out(`${p}: ${due ? "due" : "not due"} (age ${ageText(age)}, cadence ${every} s)`);
     return due;
   });
-  const refreshH: number = effective("delegation-orchestrator")["fit.refresh_h"], fit = dueAt(now, Math.max(time(state.fit), time(readJson(fitsFile()).written)), refreshH * 3600);
+  const refreshH: number = effective("delegation-orchestrator")["fit.refresh_h"],
+    fit = dueAt(now, Math.max(time(state.fit), time(readJson(fitsFile()).written)), refreshH * 3600);
   out(`fit: ${fit.due ? "due" : "not due"} (age ${ageText(fit.age)}, refresh ${refreshH} h)`);
   if (!write) {
     out("dry-run: nothing run (add --write)");
     return 0;
   }
   fs.mkdirSync(dir, { recursive: true });
-  if (fit.due && fs.existsSync(logFile)) { // a new host's first pass has no log: the fit would fail; the next pass starts it
+  if (fit.due && fs.existsSync(logFile)) {
+    // a new host's first pass has no log: the fit would fail; the next pass starts it
     try {
       updateState(dir, { fit: Math.trunc(now) });
       startFit(dir);
@@ -213,7 +264,8 @@ export async function sample({ platforms, log = null, dir, write, now = nowS(), 
     }
   }
   if (!names.length) return 0;
-  const lock = path.join(dir, "lock"), { held, prev } = takeLock(lock, now, names);
+  const lock = path.join(dir, "lock"),
+    { held, prev } = takeLock(lock, now, names);
   if (prev) out(recordOverrun(dir, prev, now));
   if (!held) {
     out("another run holds the lock: exit 0");
@@ -224,18 +276,31 @@ export async function sample({ platforms, log = null, dir, write, now = nowS(), 
     let rc = 0;
     const results = await Promise.all(names.map((p) => runToFiles(samplers[p]!.argv(log), { timeoutMs: samplers[p]!.timeoutS * 1000 })));
     for (const [i, r] of results.entries()) {
-      const p = names[i]!, tail = lastLine(r.stderr), code = r.status ?? 1;
+      const p = names[i]!,
+        tail = lastLine(r.stderr),
+        code = r.status ?? 1;
       const why = r.timedOut ? `timeout after ${samplers[p]!.timeoutS} s${tail ? `: ${tail}` : ""}` : r.error ? `start failed: ${r.error}` : tail;
       out(`${p}: rc ${code}${code && why ? ` (${why})` : ""}`);
       if (code) rc = 1;
     }
-    for (const [what, step] of [["window-reset end", () => { if (endWindowOverrides(logFile, now)) out("accounts: 7d window reset -> ended overrides / reset-at written"); }], ["subscription end", () => stopEnded(dir, now, out)]] as const) {
-      try { step(); } catch (e) {
+    for (const [what, step] of [
+      [
+        "window-reset end",
+        () => {
+          if (endWindowOverrides(logFile, now)) out("accounts: 7d window reset -> ended overrides / reset-at written");
+        },
+      ],
+      ["subscription end", () => stopEnded(dir, now, out)],
+    ] as const) {
+      try {
+        step();
+      } catch (e) {
         out(`accounts: ${what} not written: ${reason(e)}`);
         rc = 1;
       }
     }
-    if (now - time(state.sweep) >= SWEEP_EVERY_S) { // recorded first: a sweep the task limit kills waits a day too
+    if (now - time(state.sweep) >= SWEEP_EVERY_S) {
+      // recorded first: a sweep the task limit kills waits a day too
       updateState(dir, { sweep: Math.trunc(now) });
       const n = sweep(now);
       if (n) out(`cache: ${n} unused file(s) removed`);
@@ -261,8 +326,14 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write(`quota_sample: ${reason(e)}\n`);
     return 2;
   }
-  if (v.help) { process.stdout.write(HELP); return 0; }
+  if (v.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
   const dir = v["state-dir"] ?? path.join(stateRoot(), "cache", "quota-sample");
-  if (v["fit-job"]) { await fitJob(dir); return 0; } // fit.log tells a failure; a non-zero exit would add a hook-errors row for the same one
+  if (v["fit-job"]) {
+    await fitJob(dir);
+    return 0;
+  } // fit.log tells a failure; a non-zero exit would add a hook-errors row for the same one
   return sample({ ...(v.platform ? { platforms: v.platform } : {}), log: v.log ?? null, dir, write: v.write ?? false });
 }

@@ -20,7 +20,8 @@ function measure(file: string): ContextReading | null {
 function lastCompaction(file: string): number | null {
   for (const { line } of linesBackward(file)) {
     if (!line.includes("ompact")) continue; // `compacted`, `ContextCompaction`
-    const o = parseJson(line), t = isCompaction(o) ? epoch(o.timestamp) : null;
+    const o = parseJson(line),
+      t = isCompaction(o) ? epoch(o.timestamp) : null;
     if (t !== null) return t;
   }
   return null;

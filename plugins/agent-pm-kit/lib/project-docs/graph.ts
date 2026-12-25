@@ -5,10 +5,7 @@ import path from "node:path";
 import { docsPaths, DOCS_TABLE, realPath } from "../paths.ts";
 import { changedAfter, changeTimes, dataRefs } from "./data.ts";
 import { citedIn, resolve, Symbols, type Cited, type Row } from "./links.ts";
-import {
-  codeRoot, corpusDocs, docKind, FIELD_RELATIONS, frontmatter, isArchived, MD_MENTION, prose, readLedger, RELATION_RESERVED, RELATION_TYPE, relPosix, REQ_ID, resolveDoc, SECTION_HEAD, SECTION_ID_BODY,
-  type Front, type LedgerRow,
-} from "./project.ts";
+import { codeRoot, corpusDocs, docKind, FIELD_RELATIONS, frontmatter, isArchived, MD_MENTION, prose, readLedger, RELATION_RESERVED, RELATION_TYPE, relPosix, REQ_ID, resolveDoc, SECTION_HEAD, SECTION_ID_BODY, type Front, type LedgerRow } from "./project.ts";
 
 const { PRIVATE } = DOCS_TABLE;
 const README = "README.md";
@@ -21,18 +18,40 @@ const SECTION_ANCHOR = new RegExp(`^${SECTION_ID_BODY}$`);
 
 export type Decision = { key: string; ts?: string; record: string };
 export type Node = {
-  id: string; type: "doc" | "section" | "code" | "request" | "data";
-  title?: string; kind?: string; status?: string; one_line?: string; bytes?: number; // doc
+  id: string;
+  type: "doc" | "section" | "code" | "request" | "data";
+  title?: string;
+  kind?: string;
+  status?: string;
+  one_line?: string;
+  bytes?: number; // doc
   lines?: number; // doc, code file
-  doc?: string; line?: number; end?: number; // section; line and end: code symbol too
-  item_state?: string; item_state_at?: string; away?: { date: unknown; text: string }[];
-  text?: string; texts?: { ts: unknown; text: string }[]; msgs?: string[]; at?: string; state?: string; closed_by?: string; reason?: string; into?: string | string[]; decisions?: Decision[]; decided?: Decision; // request
+  doc?: string;
+  line?: number;
+  end?: number; // section; line and end: code symbol too
+  item_state?: string;
+  item_state_at?: string;
+  away?: { date: unknown; text: string }[];
+  text?: string;
+  texts?: { ts: unknown; text: string }[];
+  msgs?: string[];
+  at?: string;
+  state?: string;
+  closed_by?: string;
+  reason?: string;
+  into?: string | string[];
+  decisions?: Decision[];
+  decided?: Decision; // request
 };
 export type Edge = { from: string; to: string; type: "parent" | "link" | "mention" | "relation" | "cites" | "folded"; line?: number; rel?: string; source?: string; state?: string; detail?: Row["detail"] };
 
 const isEmpty = (v: unknown): boolean => v === undefined || v === null || v === "" || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
 const filled = <T extends object>(attrs: T): T => Object.fromEntries(Object.entries(attrs).filter(([, v]) => !isEmpty(v))) as T;
-const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+};
 /** Lines of a \n text; the end of the last line starts no further one. */
 export const linesOf = (text: string): string[] => (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
 const lineCount = (text: string): number => (text ? linesOf(text).length : 0);
@@ -59,7 +78,7 @@ export class Graph {
 
   node(id: string, type: Node["type"], attrs: Partial<Node> = {}): Node {
     let n = this.nodes.get(id);
-    if (!n) this.nodes.set(id, n = { id, type });
+    if (!n) this.nodes.set(id, (n = { id, type }));
     return Object.assign(n, filled(attrs));
   }
   edge(from: string, to: string, type: Edge["type"], attrs: Partial<Edge> = {}): Edge {
@@ -75,14 +94,25 @@ export class Graph {
   #ends(): { out: Map<string, Edge[]>; in: Map<string, Edge[]> } {
     if (!this.#index) {
       this.#index = { out: new Map(), in: new Map() };
-      for (const e of this.edges) { push(this.#index.out, e.from, e); push(this.#index.in, e.to, e); }
+      for (const e of this.edges) {
+        push(this.#index.out, e.from, e);
+        push(this.#index.in, e.to, e);
+      }
     }
     return this.#index;
   }
-  out(id: string): readonly Edge[] { return this.#ends().out.get(id) ?? []; }
-  in(id: string): readonly Edge[] { return this.#ends().in.get(id) ?? []; }
-  ofType(type: Node["type"]): Node[] { return [...this.nodes.values()].filter((n) => n.type === type); }
-  is(id: unknown, type: Node["type"]): id is string { return typeof id === "string" && this.nodes.get(id)?.type === type; }
+  out(id: string): readonly Edge[] {
+    return this.#ends().out.get(id) ?? [];
+  }
+  in(id: string): readonly Edge[] {
+    return this.#ends().in.get(id) ?? [];
+  }
+  ofType(type: Node["type"]): Node[] {
+    return [...this.nodes.values()].filter((n) => n.type === type);
+  }
+  is(id: unknown, type: Node["type"]): id is string {
+    return typeof id === "string" && this.nodes.get(id)?.type === type;
+  }
 
   /** The code node of `path` or `path#Symbol`, a symbol's with its parent edge to the file. */
   codeNode(id: string): Node {
@@ -93,7 +123,8 @@ export class Graph {
   }
   /** Fills what a code node's line shows, read from the code: a symbol's span, a file's line count. */
   async measure(n: Node): Promise<void> {
-    const [file, symbol] = splitId(n.id), at = path.join(this.code, file);
+    const [file, symbol] = splitId(n.id),
+      at = path.join(this.code, file);
     if (symbol) {
       const span = await this.symbols.span(file, symbol);
       if (span) [n.line, n.end] = span;
@@ -106,7 +137,10 @@ export class Graph {
 }
 
 /** A node id -> its file or doc, and what follows the first `#` ("" without one). */
-export const splitId = (id: string): [file: string, anchor: string] => { const i = id.indexOf("#"); return i < 0 ? [id, ""] : [id.slice(0, i), id.slice(i + 1)]; };
+export const splitId = (id: string): [file: string, anchor: string] => {
+  const i = id.indexOf("#");
+  return i < 0 ? [id, ""] : [id.slice(0, i), id.slice(i + 1)];
+};
 
 // --- headings ---
 
@@ -119,7 +153,9 @@ export function headings(lines: readonly string[]): { line: number; end: number;
     const m = fenced ? null : HEADING.exec(text);
     if (m) found.push({ line: i + 1, end: lines.length, level: m[1]!.length, id: SECTION_HEAD.exec(text)?.groups!.id ?? null });
   });
-  found.forEach((h, i) => { h.end = (found.slice(i + 1).find((n) => n.level <= h.level)?.line ?? lines.length + 1) - 1; });
+  found.forEach((h, i) => {
+    h.end = (found.slice(i + 1).find((n) => n.level <= h.level)?.line ?? lines.length + 1) - 1;
+  });
   return found;
 }
 
@@ -149,8 +185,9 @@ function addRequests(g: Graph, rows: readonly LedgerRow[]): void {
   for (const row of rows) {
     if (row.t !== "req" || typeof row.id !== "string") continue;
     const known = g.nodes.get(row.id);
-    if (!known) g.node(row.id, "request", { text: row.text, msgs: row.msg ? [row.msg] : undefined, at: row.at ? lookup(g, row.at) ?? row.at : undefined, state: "open" });
-    else if (known.type === "request" && typeof row.text === "string") { // a reword: the last text wins, the earlier ones are kept
+    if (!known) g.node(row.id, "request", { text: row.text, msgs: row.msg ? [row.msg] : undefined, at: row.at ? (lookup(g, row.at) ?? row.at) : undefined, state: "open" });
+    else if (known.type === "request" && typeof row.text === "string") {
+      // a reword: the last text wins, the earlier ones are kept
       if (known.text !== undefined && known.text !== row.text) known.texts = [...(known.texts ?? []), { ts: row.ts, text: known.text }];
       known.text = row.text;
     }
@@ -165,7 +202,8 @@ function addRequests(g: Graph, rows: readonly LedgerRow[]): void {
     if (Array.isArray(row.into) && row.into.length && row.into.every((p) => g.is(p, "request"))) {
       close("split");
       for (const part of row.into) g.edge(part, row.node, "parent", { source: "split" });
-    } else if (g.is(row.into, "request")) { // closed again even when it was closed already
+    } else if (g.is(row.into, "request")) {
+      // closed again even when it was closed already
       close("fold");
       g.edge(row.node, row.into, "folded");
     } else if (g.nodes.get(row.node)!.state === "open") g.node(row.node, "request", { state: "closed", closed_by: "close", reason: row.reason });
@@ -182,7 +220,8 @@ function addRequests(g: Graph, rows: readonly LedgerRow[]): void {
     const part = g.nodes.get(e.from)!;
     part.msgs = union(part.msgs, g.nodes.get(e.to)!.msgs);
   }
-  for (const n of requests) { // after the folds: a moved decision can be the latest
+  for (const n of requests) {
+    // after the folds: a moved decision can be the latest
     if (!n.msgs?.length) delete n.msgs;
     if (n.decisions?.length) n.decided = n.decisions.reduce((last, d) => ((d.ts ?? "") >= (last.ts ?? "") ? d : last));
   }
@@ -198,7 +237,7 @@ function locationParent(doc: string, known: ReadonlySet<string>): string | null 
     if (!dir) return null;
     dir = up(dir);
   }
-  for (;; dir = up(dir)) {
+  for (; ; dir = up(dir)) {
     const readme = dir ? `${dir}/${README}` : README;
     if (readme !== doc && known.has(readme)) return readme;
     if (!dir || dir === PRIVATE) return null;
@@ -207,13 +246,17 @@ function locationParent(doc: string, known: ReadonlySet<string>): string | null 
 
 /** Parent edges: by location, a written `parent:` on top. One that closes a cycle is dropped (finding), and its doc falls back to its location. */
 function addParents(g: Graph, known: ReadonlySet<string>, written: Map<string, { target: string; as: string }>): void {
-  const docs = [...known].sort(), location = new Map(docs.map((d) => [d, locationParent(d, known)]));
+  const docs = [...known].sort(),
+    location = new Map(docs.map((d) => [d, locationParent(d, known)]));
   const parent = (d: string): string | null => written.get(d)?.target ?? location.get(d)!;
   const cycle = (): string[] | null => {
     for (const start of docs) {
       const seen: string[] = [];
       let at: string | null = start;
-      while (at !== null && !seen.includes(at)) { seen.push(at); at = parent(at); }
+      while (at !== null && !seen.includes(at)) {
+        seen.push(at);
+        at = parent(at);
+      }
       if (at !== null) return seen.slice(seen.indexOf(at));
     }
     return null;
@@ -240,26 +283,37 @@ function namedDoc(here: string, name: string, known: ReadonlySet<string>): strin
 
 /** Edges of the frontmatter; -> the doc a valid `parent:` names. */
 function addRelations(g: Graph, doc: string, front: Front, known: ReadonlySet<string>): { target: string; as: string } | null {
-  const finding = (why: string): void => { g.findings.push(`${doc}: ${why}`); };
+  const finding = (why: string): void => {
+    g.findings.push(`${doc}: ${why}`);
+  };
   for (const rel of FIELD_RELATIONS) {
-    const value = scalar(front, rel), target = value ? namedDoc(doc, value.split(/\s/)[0]!, known) : null;
+    const value = scalar(front, rel),
+      target = value ? namedDoc(doc, value.split(/\s/)[0]!, known) : null;
     if (target !== null && target !== doc) g.edge(doc, target, "relation", { rel });
   }
   const { relations } = front;
   if (typeof relations === "string") finding(`relations: must be a list of {type, to}, got \`${relations}\``);
-  else for (const entry of relations ?? []) {
-    const shown = typeof entry === "string" ? entry : `{${Object.entries(entry).map((kv) => kv.join(": ")).join(", ")}}`;
-    if (typeof entry === "string" || Object.keys(entry).sort().join() !== "to,type" || !RELATION_TYPE.test(entry.type!) || !entry.to) {
-      finding(`relations entry \`${shown}\`: needs exactly \`type\` (lowercase word) and \`to\``);
-    } else if (RELATION_RESERVED.has(entry.type!)) finding(`relations type \`${entry.type}\` has its own field or edge; write it there`);
-    else {
-      const [to, anchor] = splitId(entry.to), target = resolveDoc(doc, to, known);
-      if (target === null) finding(`relation ${entry.type} -> \`${entry.to}\`: no such doc`);
-      else g.edge(doc, anchor ? `${target}#${anchor}` : target, "relation", { rel: entry.type! });
+  else
+    for (const entry of relations ?? []) {
+      const shown =
+        typeof entry === "string"
+          ? entry
+          : `{${Object.entries(entry)
+              .map((kv) => kv.join(": "))
+              .join(", ")}}`;
+      if (typeof entry === "string" || Object.keys(entry).sort().join() !== "to,type" || !RELATION_TYPE.test(entry.type!) || !entry.to) {
+        finding(`relations entry \`${shown}\`: needs exactly \`type\` (lowercase word) and \`to\``);
+      } else if (RELATION_RESERVED.has(entry.type!)) finding(`relations type \`${entry.type}\` has its own field or edge; write it there`);
+      else {
+        const [to, anchor] = splitId(entry.to),
+          target = resolveDoc(doc, to, known);
+        if (target === null) finding(`relation ${entry.type} -> \`${entry.to}\`: no such doc`);
+        else g.edge(doc, anchor ? `${target}#${anchor}` : target, "relation", { rel: entry.type! });
+      }
     }
-  }
   if (!("parent" in front)) return null;
-  const as = scalar(front, "parent"), target = as === undefined ? null : resolveDoc(doc, as, known);
+  const as = scalar(front, "parent"),
+    target = as === undefined ? null : resolveDoc(doc, as, known);
   if (as === undefined) finding("parent: must be one doc path");
   else if (target === null) finding(`parent \`${as}\`: no such doc`);
   else if (target === doc) finding("parent is itself");
@@ -276,17 +330,32 @@ function citer(doc: string, sections: readonly { line: number; end: number; id: 
 /** The whole graph, citations unjudged: no `state` on `cites` edges until judge() and judgeData(). codeFlag: --code-root. */
 export function build(root: string, codeFlag?: string): Graph {
   const g = new Graph(root, codeRoot(root, codeFlag));
-  const files = corpusDocs(root), rels = files.map((f) => relPosix(f, g.docs)), known = new Set(rels), docs = [...rels].sort();
+  const files = corpusDocs(root),
+    rels = files.map((f) => relPosix(f, g.docs)),
+    known = new Set(rels),
+    docs = [...rels].sort();
   files.forEach((f, i) => g.texts.set(rels[i]!, lfText(f)));
-  const parsed = new Map(docs.map((doc) => {
-    const text = g.texts.get(doc)!, lines = linesOf(text), front = frontmatter(text);
-    return [doc, { text, front, lines, sections: headings(lines).filter((h) => h.id !== null) }];
-  }));
+  const parsed = new Map(
+    docs.map((doc) => {
+      const text = g.texts.get(doc)!,
+        lines = linesOf(text),
+        front = frontmatter(text);
+      return [doc, { text, front, lines, sections: headings(lines).filter((h) => h.id !== null) }];
+    }),
+  );
 
   for (const [doc, { text, front, lines, sections }] of parsed) {
     g.node(doc, "doc", {
-      title: lines.slice(0, 30).find((l) => l.startsWith("# "))?.slice(2).trim(), kind: docKind(doc, text, scalar(front, "kind")) ?? undefined, status: scalar(front, "status"), one_line: scalar(front, "one_line"),
-      bytes: fs.statSync(path.join(g.docs, doc)).size, lines: lineCount(text),
+      title: lines
+        .slice(0, 30)
+        .find((l) => l.startsWith("# "))
+        ?.slice(2)
+        .trim(),
+      kind: docKind(doc, text, scalar(front, "kind")) ?? undefined,
+      status: scalar(front, "status"),
+      one_line: scalar(front, "one_line"),
+      bytes: fs.statSync(path.join(g.docs, doc)).size,
+      lines: lineCount(text),
     } as Partial<Node>);
     for (const { id, line, end } of sections) {
       if (g.nodes.has(`${doc}#${id}`)) continue; // a duplicate id is drift's finding; the first one is the anchor
@@ -302,20 +371,22 @@ export function build(root: string, codeFlag?: string): Graph {
   for (const [doc, { text, front, sections }] of parsed) {
     const archived = isArchived(doc); // history: what it cites makes no edge and no finding
     const unfenced = prose(text, { spans: false }).split("\n"); // ids are written in backticks: only fences are examples
-    prose(text).split("\n").forEach((line, i) => {
-      const at = { line: i + 1 };
-      for (const id of archived ? [] : new Set([...unfenced[i]!.matchAll(REQ_ID)].map((m) => m[0]))) {
-        if (g.nodes.has(id)) g.edge(citer(doc, sections, at.line), id, "cites", at);
-        else g.findings.push(`${doc}:${at.line}: cites \`${id}\`: ${UNKNOWN_REQUEST}`);
-      }
-      for (const [, name, anchor = ""] of line.matchAll(DOC_LINK)) {
-        const target = resolveDoc(doc, name!, known);
-        if (target === null) continue; // a missing doc is drift's `dangling`; outside the corpus: no node
-        const section = SECTION_ANCHOR.test(anchor) ? `${target}#${anchor}` : null;
-        if (section && !g.nodes.has(section)) g.findings.push(`${doc}:${at.line}: link to \`${section}\`: no section ${anchor} there`);
-        g.edge(doc, section && g.nodes.has(section) ? section : target, "link", at);
-      }
-    });
+    prose(text)
+      .split("\n")
+      .forEach((line, i) => {
+        const at = { line: i + 1 };
+        for (const id of archived ? [] : new Set([...unfenced[i]!.matchAll(REQ_ID)].map((m) => m[0]))) {
+          if (g.nodes.has(id)) g.edge(citer(doc, sections, at.line), id, "cites", at);
+          else g.findings.push(`${doc}:${at.line}: cites \`${id}\`: ${UNKNOWN_REQUEST}`);
+        }
+        for (const [, name, anchor = ""] of line.matchAll(DOC_LINK)) {
+          const target = resolveDoc(doc, name!, known);
+          if (target === null) continue; // a missing doc is drift's `dangling`; outside the corpus: no node
+          const section = SECTION_ANCHOR.test(anchor) ? `${target}#${anchor}` : null;
+          if (section && !g.nodes.has(section)) g.findings.push(`${doc}:${at.line}: link to \`${section}\`: no section ${anchor} there`);
+          g.edge(doc, section && g.nodes.has(section) ? section : target, "link", at);
+        }
+      });
     text.split("\n").forEach((line, i) => {
       for (const [, name] of line.matchAll(MD_MENTION)) {
         const target = name!.includes("/") ? resolveDoc(doc, name!, known) : null;
@@ -325,14 +396,16 @@ export function build(root: string, codeFlag?: string): Graph {
     const parent = addRelations(g, doc, front, known);
     if (parent) written.set(doc, parent);
   }
-  for (const n of g.ofType("request")) { // archiving a plan finishes it, and the requests anchored there; a ledger close wins
+  for (const n of g.ofType("request")) {
+    // archiving a plan finishes it, and the requests anchored there; a ledger close wins
     const at = n.state === "open" ? g.nodes.get(n.at ?? "") : undefined;
     if (at && isArchived(at.doc ?? at.id)) Object.assign(n, { state: "closed", closed_by: "archived" });
   }
   addParents(g, known, written);
 
   files.forEach((file, i) => {
-    const doc = rels[i]!, cited = citedIn(root, file, g.texts.get(doc)!);
+    const doc = rels[i]!,
+      cited = citedIn(root, file, g.texts.get(doc)!);
     g.cited.set(doc, cited);
     for (const c of cited.citations) {
       const id = c.symbol === null ? c.path : `${c.path}#${c.symbol}`;
@@ -384,7 +457,13 @@ export async function judgeData(g: Graph, edges: readonly Edge[]): Promise<void>
 
 /** Every citation judged and every code node measured: what `json` prints. */
 export async function judgeAll(g: Graph): Promise<void> {
-  await Promise.all([judge(g, g.cited.keys()), judgeData(g, g.edges.filter((e) => g.is(e.to, "data")))]);
+  await Promise.all([
+    judge(g, g.cited.keys()),
+    judgeData(
+      g,
+      g.edges.filter((e) => g.is(e.to, "data")),
+    ),
+  ]);
   for (const n of g.ofType("code")) await g.measure(n);
 }
 
@@ -393,7 +472,9 @@ export async function judgeAll(g: Graph): Promise<void> {
 /** NODE argument -> node id: the id as printed (with or without `.agent/`), `docs/`-prefixed, a file path from cwd, or `doc#Section`; null when no node matches. */
 export function lookup(g: Graph, name: string, cwd = process.cwd()): string | null {
   if (g.nodes.has(name)) return name;
-  const [head, anchor] = name.includes(".md#") ? splitId(name) : [name, ""], bare = head.replace(/^docs\//, ""), file = path.resolve(cwd, head);
+  const [head, anchor] = name.includes(".md#") ? splitId(name) : [name, ""],
+    bare = head.replace(/^docs\//, ""),
+    file = path.resolve(cwd, head);
   const real = fs.existsSync(file) ? [realPath(file)] : [];
   const ids = [head, bare, `${PRIVATE}/${bare}`, ...real.flatMap((f) => [relPosix(f, g.docs), relPosix(f, g.root)])].map((id) => (anchor ? `${id}#${anchor}` : id));
   return ids.find((id) => g.nodes.has(id)) ?? null;

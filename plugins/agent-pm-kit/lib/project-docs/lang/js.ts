@@ -48,11 +48,13 @@ function bracesClose(body: Node): boolean {
 /** Owner and name a CommonJS assignment target binds: exports.x, module.exports.x, X.prototype.m, module.exports. */
 function target(left: Node | null): { owner: string; name: string } | null {
   if (left?.type !== "member_expression") return null;
-  const name = keyText(field(left, "property")), object = field(left, "object");
+  const name = keyText(field(left, "property")),
+    object = field(left, "object");
   if (name === null || !object) return null;
   if (object.type === "identifier" && object.text === "exports") return { owner: "", name };
   if (object.type === "member_expression") {
-    const via = keyText(field(object, "property")), base = field(object, "object")!;
+    const via = keyText(field(object, "property")),
+      base = field(object, "object")!;
     if (via === "exports" && base.text === "module") return { owner: "", name };
     if (via === "prototype" && base.type === "identifier") return { owner: base.text, name };
   }
@@ -104,10 +106,10 @@ export class Scan {
     const bind = (name: string, value: string): Binding[] => [{ owner, name: keyText(field(inner, name)), tags: tags(inner), value: this.unwrap(field(inner, value)) }];
     const t = inner.type;
     if (t === "lexical_declaration" || t === "variable_declaration") {
-      return inner.children.filter((d) => d.type === "variable_declarator" && field(d, "name")?.type === "identifier")
-        .map((d) => ({ owner, name: keyText(field(d, "name")), tags: [], value: this.unwrap(field(d, "value")) }));
+      return inner.children.filter((d) => d.type === "variable_declarator" && field(d, "name")?.type === "identifier").map((d) => ({ owner, name: keyText(field(d, "name")), tags: [], value: this.unwrap(field(d, "value")) }));
     }
-    if (this.decls.has(t) || this.exportedValues.has(t)) { // `export default <value>` binds the anonymous name `default`
+    if (this.decls.has(t) || this.exportedValues.has(t)) {
+      // `export default <value>` binds the anonymous name `default`
       const name = keyText(field(inner, "name")) || anon;
       return name ? [{ owner, name, tags: [], value: inner }] : [];
     }
@@ -116,9 +118,12 @@ export class Scan {
     if (t === "pair") return bind("key", "value");
     const expr = t === "expression_statement" ? inner.namedChild(0) : null;
     if (expr?.type !== "assignment_expression") return [];
-    const left = field(expr, "left"), to = target(left), value = this.unwrap(field(expr, "right"));
+    const left = field(expr, "left"),
+      to = target(left),
+      value = this.unwrap(field(expr, "right"));
     if (!to || !value) return [];
-    return value.type === "object" && left!.text === "module.exports" ? [{ owner: "", name: null, tags: [], value, bare: true }] // its members bind bare
+    return value.type === "object" && left!.text === "module.exports"
+      ? [{ owner: "", name: null, tags: [], value, bare: true }] // its members bind bare
       : [{ ...to, tags: [], value }];
   }
 
@@ -157,7 +162,8 @@ export class Scan {
 }
 
 function resolve(entries: Entry[]): Map<string, Sym> {
-  const members = new Map<string, string[]>(), counts = new Map<string, number>();
+  const members = new Map<string, string[]>(),
+    counts = new Map<string, number>();
   for (const e of entries) {
     members.set(e.owner, [...(members.get(e.owner) ?? []), e.name]);
     counts.set(qualify(e.owner, e.name), (counts.get(qualify(e.owner, e.name)) ?? 0) + 1);
@@ -168,7 +174,7 @@ function resolve(entries: Entry[]): Map<string, Sym> {
     const key = tags.length && counts.get(base)! > 1 ? `${base}[${tags.join(",")}]` : base;
     let final = key;
     for (let n = 2; out.has(final); n++) final = `${key}[${n}]`;
-    out.set(final, { name: final, kind, line, end, bodyLine, doc, members: kind === "class" ? members.get(base) ?? [] : [] });
+    out.set(final, { name: final, kind, line, end, bodyLine, doc, members: kind === "class" ? (members.get(base) ?? []) : [] });
   }
   return out;
 }
@@ -201,7 +207,20 @@ export class JsBackend implements Backend {
   }
 
   parse(text: string): Map<string, Sym> {
-    return this.#read(text, (scan, root) => new Map([[MODULE, moduleSym(moduleDoc(root), scan.entries.filter((e) => e.owner === "").map((e) => e.name))], ...resolve(scan.entries)]));
+    return this.#read(
+      text,
+      (scan, root) =>
+        new Map([
+          [
+            MODULE,
+            moduleSym(
+              moduleDoc(root),
+              scan.entries.filter((e) => e.owner === "").map((e) => e.name),
+            ),
+          ],
+          ...resolve(scan.entries),
+        ]),
+    );
   }
 
   partial(text: string): Rows[] {

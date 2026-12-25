@@ -33,7 +33,8 @@ class TsScan extends Scan {
 
   /** `export declare namespace A {}` nests its wrappers in any order the grammar allows. */
   protected override item(site: Node, owner: string): void {
-    let inner: Node | null = site, anon: string | null = null;
+    let inner: Node | null = site,
+      anon: string | null = null;
     while (inner) {
       if (inner.type === "export_statement") {
         const to = this.exported(inner);
@@ -49,15 +50,21 @@ class TsScan extends Scan {
   protected override bindings(inner: Node, owner: string, anon: string | null): Binding[] {
     const name = field(inner, "name");
     switch (inner.type) {
-      case "type_alias_declaration": return [{ owner, name: keyText(name), tags: [], value: null }];
+      case "type_alias_declaration":
+        return [{ owner, name: keyText(name), tags: [], value: null }];
       case "internal_module":
-      case "module": return [{ owner, name: unquoted(name) ?? anon, tags: [], value: inner }];
-      case "public_field_definition": return [{ owner, name: keyText(name), tags: tags(inner), value: this.unwrap(field(inner, "value")) }];
-      case "property_signature": return [{ owner, name: keyText(name), tags: tags(inner), value: null }];
+      case "module":
+        return [{ owner, name: unquoted(name) ?? anon, tags: [], value: inner }];
+      case "public_field_definition":
+        return [{ owner, name: keyText(name), tags: tags(inner), value: this.unwrap(field(inner, "value")) }];
+      case "property_signature":
+        return [{ owner, name: keyText(name), tags: tags(inner), value: null }];
       case "function_signature":
       case "method_signature":
-      case "abstract_method_signature": return [{ owner, name: keyText(name), tags: tags(inner), value: inner }];
-      case "enum_assignment": return [{ owner, name: unquoted(name), tags: [], value: null }];
+      case "abstract_method_signature":
+        return [{ owner, name: keyText(name), tags: tags(inner), value: inner }];
+      case "enum_assignment":
+        return [{ owner, name: unquoted(name), tags: [], value: null }];
       case "property_identifier":
       case "string":
         if (inner.parent?.type === "enum_body") return [{ owner, name: unquoted(inner), tags: [], value: null }];

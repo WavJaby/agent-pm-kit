@@ -21,7 +21,8 @@ export type T3Turn = { id: string; t: number; thread: string; model: string | nu
 export type T3Thread = { title: string; first: string };
 
 function tokensOf(u: Record<string, any>): Tokens {
-  const cached = u.cachedInputTokens ?? 0, made = u.cacheCreationTokens ?? 0;
+  const cached = u.cachedInputTokens ?? 0,
+    made = u.cacheCreationTokens ?? 0;
   return [u.inputTokens - cached - made, u.outputTokens, cached, made, 0];
 }
 
@@ -42,10 +43,12 @@ export function loadTurns(db: string, instance: string): { turns: T3Turn[]; thre
     c.exec(`pragma busy_timeout = ${BUSY_MS}`);
     const turns = new Map<string, T3Turn>();
     for (const r of c.prepare(TURNS).all(instance) as Record<string, any>[]) {
-      const u = JSON.parse(r.payload).turnTokenUsage ?? {}, status = u.usageStatus || "none";
+      const u = JSON.parse(r.payload).turnTokenUsage ?? {},
+        status = u.usageStatus || "none";
       turns.set(r.id, { id: r.id, t: epoch(r.end ?? r.start) ?? 0, thread: r.thread, model: JSON.parse(r.run).modelSelection?.model ?? null, status, tokens: status === "complete" ? tokensOf(u) : null });
     }
-    const title = c.prepare(TITLE), first = c.prepare(FIRST);
+    const title = c.prepare(TITLE),
+      first = c.prepare(FIRST);
     for (const { thread } of turns.values()) {
       if (threads.has(thread)) continue;
       const msg = first.get(thread) as { payload: string } | undefined;

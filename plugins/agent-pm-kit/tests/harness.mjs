@@ -18,7 +18,12 @@ const isHookEntry = (file) => /\/(?:hooks|skills\/project-docs\/hooks)\/[^/]+\.m
 
 // Payload fixtures: keys as a real SessionStart delivered them (Claude Code 2.1.332); Stop adds stop_hook_active.
 export const startPayload = (home, source = "startup", extra = {}) => ({
-  session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: "SessionStart", source, ...extra,
+  session_id: SID,
+  transcript_path: path.join(home, "t.jsonl"),
+  cwd: home,
+  hook_event_name: "SessionStart",
+  source,
+  ...extra,
 });
 export const stopPayload = (home, extra = {}) => ({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: "Stop", stop_hook_active: false, ...extra });
 export const claudeEvent = (payload) => readEvent(JSON.stringify(payload));
@@ -38,7 +43,8 @@ export function withHome(fn) {
     const r = spawnSync(process.execPath, [file, ...argv], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
-  const exec = (cmd, args = [], { input, extraEnv = {}, cwd } = {}) => {  // any program (git, node) under the same temp home
+  const exec = (cmd, args = [], { input, extraEnv = {}, cwd } = {}) => {
+    // any program (git, node) under the same temp home
     const r = spawnSync(cmd, args, { input, env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
@@ -55,7 +61,12 @@ export function withHome(fn) {
   }
 }
 
-export const rows = (f) => fs.readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+export const rows = (f) =>
+  fs
+    .readFileSync(f, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
 
 // Time bound of a wait in these tests = its time measured quiet x this. Ends a hang; no performance gate.
 // Loaded / alone measured 2026-12-08 (20 cpus; load = other builds at --jobs 20): a whole test suite run serially 5.6x, one test of it 10.8x (185 s / 17 s). 15 = that worst ratio with headroom: a false timeout costs a CI rerun, a late one only minutes.

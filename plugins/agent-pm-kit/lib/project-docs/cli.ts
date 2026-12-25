@@ -11,7 +11,9 @@ export type Parsed = { command: string; args: string[]; values: { [name: string]
 /** A call the tool cannot read: usage on stderr, exit 2. */
 export class UsageError extends Error {}
 
-export const say = (line: string): void => { process.stdout.write(`${line}\n`); };
+export const say = (line: string): void => {
+  process.stdout.write(`${line}\n`);
+};
 export const DRY_RUN = "Dry run. Nothing changed. Pass --write to apply.";
 
 function parse(argv: readonly string[], options: Options): Args {
@@ -29,7 +31,8 @@ function checkCount(name: string, args: readonly string[], { usage, args: [least
 /** A tool of commands. argv = a command name, its arguments and options in any order; common: options every command takes. null = help was asked for. */
 export function parseCommand(argv: readonly string[], commands: Readonly<Record<string, Command>>, common: Options = {}): Parsed | null {
   const parsed = parse(argv, Object.assign({}, common, ...Object.values(commands).map((c) => c.options ?? {})));
-  const values = parsed.values as Parsed["values"], [command, ...args] = parsed.positionals;
+  const values = parsed.values as Parsed["values"],
+    [command, ...args] = parsed.positionals;
   if (values.help) return null;
   const names = Object.keys(commands).join(", ");
   if (command === undefined) throw new UsageError(`a command is required: ${names}`);
@@ -61,9 +64,10 @@ export async function exitCode(body: () => number | Promise<number>, usage = "")
 }
 
 /** A tool of options only. help: its first line is the usage. */
-export const runCli = (help: string, options: Options, argv: readonly string[], body: (args: Args) => number | Promise<number>): Promise<number> => exitCode(() => {
-  const args = parse(argv, options);
-  if (!args.values.help) return body(args);
-  process.stdout.write(help);
-  return 0;
-}, help.split("\n", 1)[0]);
+export const runCli = (help: string, options: Options, argv: readonly string[], body: (args: Args) => number | Promise<number>): Promise<number> =>
+  exitCode(() => {
+    const args = parse(argv, options);
+    if (!args.values.help) return body(args);
+    process.stdout.write(help);
+    return 0;
+  }, help.split("\n", 1)[0]);

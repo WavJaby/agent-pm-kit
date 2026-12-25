@@ -115,7 +115,11 @@ function snapWindow(stdinWin: any, fileWin: any, fileWritten: any, now: number):
 }
 
 // Basename of cwd, either separator (Windows paths use backslash).
-const leafOf = (cwd: string): string => cwd.split(/[\\/]+/).filter(Boolean).pop() || cwd;
+const leafOf = (cwd: string): string =>
+  cwd
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .pop() || cwd;
 
 // Branch from '# branch.head'; dirty = any entry line (one git status --porcelain=v2 --branch call).
 export function gitState(cwd: string): GitState {
@@ -192,14 +196,7 @@ function readJson(file: string): JsonObject | null {
  * statusLine stdin JSON -> { out, usage }. usage = usage-now.json content to write, or null (no stdin rate_limits: no write).
  * Pure apart from reads (settings.json, usage-now.json) and git; now, ancestors and git (cwd -> { branch, dirty }) injected for tests.
  */
-export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancestors = () => [], git = gitState }: {
-  raw?: string;
-  dir: string;
-  now: number;
-  fallbackCwd?: string;
-  ancestors?: () => string[];
-  git?: (cwd: string) => GitState;
-}): { out: string; usage: JsonObject | null } {
+export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancestors = () => [], git = gitState }: { raw?: string; dir: string; now: number; fallbackCwd?: string; ancestors?: () => string[]; git?: (cwd: string) => GitState }): { out: string; usage: JsonObject | null } {
   if (!raw.trim()) return { out: "Claude", usage: null };
   const j = parseObject(raw);
 
@@ -216,8 +213,7 @@ export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancest
   const pctUsed = Math.floor((current * 100) / size);
   const settings = readJson(path.join(dir, "settings.json"));
   const effort = settings?.effortLevel ? String(settings.effortLevel) : "default";
-  const effortSeg =
-    effort === "high" ? `${C.magenta}● ${effort}${C.reset}` : effort === "low" ? `${C.dim}◔ ${effort}${C.reset}` : `${C.dim}◑ ${effort}${C.reset}`;
+  const effortSeg = effort === "high" ? `${C.magenta}● ${effort}${C.reset}` : effort === "low" ? `${C.dim}◔ ${effort}${C.reset}` : `${C.dim}◑ ${effort}${C.reset}`;
 
   // ---- directory, git, session age
   const cwd = j?.cwd ? String(j.cwd) : j?.workspace?.current_dir ? String(j.workspace.current_dir) : fallbackCwd;
@@ -293,7 +289,9 @@ export function main() {
   const file = path.join(dir, "usage-now.json");
   const lock = `${file}.lock`;
   let held = false;
-  try { held = acquire(lock); } catch {}
+  try {
+    held = acquire(lock);
+  } catch {}
   try {
     const { out, usage } = render({ raw, dir, now: Math.floor(Date.now() / 1000), ancestors: parentArgs });
     if (usage && held) writeUsage(file, usage);
@@ -302,4 +300,3 @@ export function main() {
     if (held) release(lock);
   }
 }
-

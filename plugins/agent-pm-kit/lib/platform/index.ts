@@ -66,7 +66,11 @@ function platformFromPath(ref: string): PlatformName {
 export function transcriptPlatform(ref: string): PlatformName {
   const clean = stripWinLongPrefix(ref);
   let fd: number;
-  try { fd = openSync(clean, "r"); } catch { return platformFromPath(clean); }
+  try {
+    fd = openSync(clean, "r");
+  } catch {
+    return platformFromPath(clean);
+  }
   try {
     const buf = Buffer.alloc(DETECT_CHUNK_BYTES);
     const dec = new StringDecoder("utf8");
@@ -80,7 +84,11 @@ export function transcriptPlatform(ref: string): PlatformName {
         const trimmed = l.trim();
         if (!trimmed) continue;
         let parsed: unknown;
-        try { parsed = JSON.parse(trimmed); } catch { continue; }
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch {
+          continue;
+        }
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           const hit = platformFromRecord(parsed as Record<string, unknown>);
           if (hit) return hit;
@@ -88,7 +96,9 @@ export function transcriptPlatform(ref: string): PlatformName {
       }
       if (!n) return platformFromPath(clean);
     }
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function platformTools(platform: PlatformName): Readonly<Record<ToolKind, readonly string[]>> {

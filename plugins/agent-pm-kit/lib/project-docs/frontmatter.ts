@@ -34,15 +34,22 @@ Default: dry-run
 
 // In write order: two files' blocks then compare line by line.
 const KNOWN: readonly string[] = ["kind", "one_line", "status", "measured", "derived_from", "superseded_by", "retires_when", "parent", "code_at", "relations"];
-const oneOf = (words: readonly string[]): string => `one of [${[...words].sort().map((w) => `'${w}'`).join(", ")}]`;
+const oneOf = (words: readonly string[]): string =>
+  `one of [${[...words]
+    .sort()
+    .map((w) => `'${w}'`)
+    .join(", ")}]`;
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** text with fields merged into its block, or why the entry is refused. */
 function merge(rel: string, text: string, fields: unknown): { next: string } | { why: string } {
   if (!isMap(fields)) return { why: "entry is not a JSON object of fields" };
-  const unknown = Object.keys(fields).filter((k) => !KNOWN.includes(k) && fields[k] !== null).sort(); // a typo in the map: nothing would read the field
+  const unknown = Object.keys(fields)
+    .filter((k) => !KNOWN.includes(k) && fields[k] !== null)
+    .sort(); // a typo in the map: nothing would read the field
   if (unknown.length) return { why: `unknown field(s) ${unknown.join(", ")}; known: ${KNOWN.join(", ")} (null deletes any field)` };
-  const block = FRONTMATTER.exec(text), body = text.slice(block?.[0].length ?? 0);
+  const block = FRONTMATTER.exec(text),
+    body = text.slice(block?.[0].length ?? 0);
   // A body that still opens with a delimiter: the end of the block was misread, and writing one would give `one_line: ---`.
   if (/^\n*---/.test(body) || (!block && text.startsWith("---\n"))) return { why: "frontmatter is malformed; repair it by hand before rewriting" };
   const merged = new Map<string, unknown>(Object.entries(frontmatter(text)));
@@ -62,21 +69,26 @@ function merge(rel: string, text: string, fields: unknown): { next: string } | {
 
 /** Why the merged block is refused, null = valid. Judged: the fields the entry names and the presence of the required ones. */
 function invalid(rel: string, body: string, merged: ReadonlyMap<string, unknown>, named: ReadonlySet<string>): string | null {
-  const text = (name: string): string => { const v = merged.get(name); return typeof v === "string" ? v : ""; };
-  const kind = text("kind"), derived = locationKind(rel, body);
+  const text = (name: string): string => {
+    const v = merged.get(name);
+    return typeof v === "string" ? v : "";
+  };
+  const kind = text("kind"),
+    derived = locationKind(rel, body);
   if (named.has("kind") && derived && kind) {
     return kind === derived ? `kind '${kind}' -- the path already says '${derived}'; kind is written only inside a working set, map it to null` : `kind '${kind}' contradicts its path, which says '${derived}'`;
   }
   if (!derived && !kind) return `kind is missing and the path states none: ${oneOf(KINDS)}`;
   if (!derived && named.has("kind") && !(KINDS as readonly string[]).includes(kind)) return `kind '${kind}' is not ${oneOf(KINDS)}`;
-  const words = text("one_line").split(/\s+/).filter(Boolean).length, status = text("status");
+  const words = text("one_line").split(/\s+/).filter(Boolean).length,
+    status = text("status");
   if (!words) return "one_line is empty";
   if (named.has("one_line") && words > ONE_LINE_MAX_WORDS) return `one_line is ${words} words, over ${ONE_LINE_MAX_WORDS}`;
   if (named.has("status") && status && !(STATUSES as readonly string[]).includes(status)) return `status '${status}' is not ${oneOf(STATUSES)}`;
   if ((named.has("status") || named.has("superseded_by")) && status === "superseded" && !text("superseded_by")) {
     return "status is superseded with no superseded_by -- a reader who remembers the finding must be given its successor, not nothing";
   }
-  const relations = named.has("relations") ? merged.get("relations") ?? [] : [];
+  const relations = named.has("relations") ? (merged.get("relations") ?? []) : [];
   const good = (r: unknown): boolean => isMap(r) && Object.keys(r).sort().join() === "to,type" && RELATION_TYPE.test(String(r.type)) && String(r.to).trim() !== "" && !RELATION_RESERVED.has(String(r.type));
   const bad = Array.isArray(relations) ? relations.filter((r) => !good(r)) : [relations];
   return bad.length ? `relations entries ${JSON.stringify(bad)} -- each needs exactly a lowercase \`type\` (not ${oneOf([...RELATION_RESERVED])}) and a \`to\`` : null;
@@ -84,31 +96,46 @@ function invalid(rel: string, body: string, merged: ReadonlyMap<string, unknown>
 
 function entriesOf(file: string): [string, unknown][] {
   let data: unknown;
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { throw new Refusal(`${file}: ${(e as Error).message}`); }
+  try {
+    data = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new Refusal(`${file}: ${(e as Error).message}`);
+  }
   if (!isMap(data)) throw new Refusal(`${file}: not a JSON object of {path: fields}`);
   return Object.entries(data).sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-export const main = (argv: readonly string[]): Promise<number> => runCli(HELP, { write: { type: "boolean" } }, argv, async ({ values, positionals }) => {
-  if (positionals.length !== 1) throw new UsageError("one MAP.json is required");
-  const root = requireRoot(), own = ownRoots(root);
-  const planned: { rel: string; file: string; next: string; newline: Newline }[] = [], refused: string[] = [];
-  for (const [rel, fields] of entriesOf(positionals[0]!)) {
-    const file = path.join(root, "docs", rel);
-    if (isOwn(rel, own)) refused.push(`${rel}: the project's own docs (an own-docs root in .external-roots) are read-only`);
-    else if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) refused.push(`${rel}: no such document`);
-    else {
-      const { text, newline } = readDoc(file), r = merge(rel, text, fields);
-      if ("why" in r) { refused.push(`${rel}: ${r.why}`); continue; }
-      planned.push({ rel, file, next: r.next, newline });
-      say(`  ${rel.padEnd(58)} ${frontmatter(r.next).kind || `${locationKind(rel, r.next)} (from path)`}`);
+export const main = (argv: readonly string[]): Promise<number> =>
+  runCli(HELP, { write: { type: "boolean" } }, argv, async ({ values, positionals }) => {
+    if (positionals.length !== 1) throw new UsageError("one MAP.json is required");
+    const root = requireRoot(),
+      own = ownRoots(root);
+    const planned: { rel: string; file: string; next: string; newline: Newline }[] = [],
+      refused: string[] = [];
+    for (const [rel, fields] of entriesOf(positionals[0]!)) {
+      const file = path.join(root, "docs", rel);
+      if (isOwn(rel, own)) refused.push(`${rel}: the project's own docs (an own-docs root in .external-roots) are read-only`);
+      else if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) refused.push(`${rel}: no such document`);
+      else {
+        const { text, newline } = readDoc(file),
+          r = merge(rel, text, fields);
+        if ("why" in r) {
+          refused.push(`${rel}: ${r.why}`);
+          continue;
+        }
+        planned.push({ rel, file, next: r.next, newline });
+        say(`  ${rel.padEnd(58)} ${frontmatter(r.next).kind || `${locationKind(rel, r.next)} (from path)`}`);
+      }
     }
-  }
-  say(`\n${planned.length} document(s) to annotate`);
-  if (refused.length) say([`\n${refused.length} entr${refused.length === 1 ? "y" : "ies"} refused, file(s) untouched:`, ...refused.map((l) => `  REFUSED ${l}`)].join("\n"));
-  const write = values.write === true;
-  if (write) for (const { file, next, newline } of planned) writeDoc(file, next, newline);
-  await refresh(root, planned.map((p) => p.rel), { write }); // a listing row is the child's kind + one_line
-  say(write ? `\nwrote frontmatter to ${planned.length} document(s)${refused.length ? `; ${refused.length} refused` : ""}.` : `\n${DRY_RUN}`);
-  return refused.length ? 1 : 0;
-});
+    say(`\n${planned.length} document(s) to annotate`);
+    if (refused.length) say([`\n${refused.length} entr${refused.length === 1 ? "y" : "ies"} refused, file(s) untouched:`, ...refused.map((l) => `  REFUSED ${l}`)].join("\n"));
+    const write = values.write === true;
+    if (write) for (const { file, next, newline } of planned) writeDoc(file, next, newline);
+    await refresh(
+      root,
+      planned.map((p) => p.rel),
+      { write },
+    ); // a listing row is the child's kind + one_line
+    say(write ? `\nwrote frontmatter to ${planned.length} document(s)${refused.length ? `; ${refused.length} refused` : ""}.` : `\n${DRY_RUN}`);
+    return refused.length ? 1 : 0;
+  });

@@ -111,7 +111,7 @@ class Visitor {
     for (const [i, item] of items.entries()) {
       const next = items[i + 1];
       if (typeof item === "function") item();
-      else this.#statement(item, typeof next === "function" ? null : next ?? null, keepFirst);
+      else this.#statement(item, typeof next === "function" ? null : (next ?? null), keepFirst);
     }
   }
 
@@ -129,18 +129,22 @@ class Visitor {
       }
       case "import_statement":
       case "import_from_statement":
-      case "future_import_statement": return this.#bindImports(n);
+      case "future_import_statement":
+        return this.#bindImports(n);
       case "type_alias_statement": {
         let name = field(n, "left") ?? parts(n)[0]!;
         while (name.type !== "identifier" && parts(name)[0]) name = parts(name)[0]!; // `type A[T] = ...`
         this.#scope.members.set(ident(name), new Obj(ident(name), "type alias", this.#scope, startLine(n), endLine(n), docString(next)));
         return;
       }
-      case "class_definition": return this.#class(n, startLine(n));
-      case "function_definition": return this.#function(n, startLine(n), []);
+      case "class_definition":
+        return this.#class(n, startLine(n));
+      case "function_definition":
+        return this.#function(n, startLine(n), []);
       case "decorated_definition": {
         const decorators = n.namedChildren.filter((c) => c.type === "decorator").map((d) => parts(d)[0]!);
-        const def = field(n, "definition")!, line = startLine(decorators[0]!);
+        const def = field(n, "definition")!,
+          line = startLine(decorators[0]!);
         return def.type === "class_definition" ? this.#class(def, line) : this.#function(def, line, decorators);
       }
       // Below: one list per CPython node, its clause bodies flattened in source order, so "the next statement" can lie in the next clause.
@@ -158,12 +162,15 @@ class Visitor {
         return;
       case "for_statement":
       case "while_statement":
-      case "with_statement": return this.#block([...block(field(n, "body")), ...block(clauses.find((c) => c.type === "else_clause") ?? null)]);
+      case "with_statement":
+        return this.#block([...block(field(n, "body")), ...block(clauses.find((c) => c.type === "else_clause") ?? null)]);
     }
   }
 
   #class(n: Node, line: number): void {
-    const name = ident(field(n, "name")!), body = parts(field(n, "body")!), outer = this.#scope;
+    const name = ident(field(n, "name")!),
+      body = parts(field(n, "body")!),
+      outer = this.#scope;
     const cls = new Obj(name, "class", outer, line, codeEnd(n), docString(body[0]));
     outer.members.set(name, cls);
     this.#scope = cls;
@@ -172,7 +179,10 @@ class Visitor {
   }
 
   #function(n: Node, line: number, decorators: Node[]): void {
-    const scope = this.#scope, name = ident(field(n, "name")!), body = parts(field(n, "body")!), doc = docString(body[0]);
+    const scope = this.#scope,
+      name = ident(field(n, "name")!),
+      body = parts(field(n, "body")!),
+      doc = docString(body[0]);
     const paths = decorators.map((d) => dotted(d, scope) ?? "");
     if (paths.some((p) => PROPERTY.has(p))) {
       const attr = new Obj(name, "attribute", scope, startLine(n), codeEnd(n), doc);
@@ -195,7 +205,8 @@ class Visitor {
   #bindImports(n: Node): void {
     const from = n.type === "future_import_statement" ? "__future__" : n.type === "import_from_statement" ? ident(field(n, "module_name")!) : null;
     for (const c of n.childrenForFieldName("name")) {
-      const alias = field(c, "alias"), spelled = ident(field(c, "name") ?? c);
+      const alias = field(c, "alias"),
+        spelled = ident(field(c, "name") ?? c);
       const name = alias ? ident(alias) : from === null ? spelled.split(".", 1)[0]! : spelled;
       const target = from !== null ? `${from}.${spelled}` : alias ? spelled : name;
       this.#scope.imports.set(name, target);
@@ -211,12 +222,14 @@ class Visitor {
       names.push(name);
     }
     let parent = this.#scope;
-    if (parent.kind === "function") { // only ever an `__init__`
+    if (parent.kind === "function") {
+      // only ever an `__init__`
       names = names.filter((x) => x.startsWith("self.")).map((x) => x.slice("self.".length));
       parent = parent.parent!;
     }
     // One docstring and one label for every name of the assignment: a docstring forwarded from an earlier binding of one name carries to the names after it.
-    let doc = own, property = false;
+    let doc = own,
+      property = false;
     for (const name of names) {
       if (name.includes(".")) continue;
       const existing = parent.members.get(name);
@@ -234,18 +247,22 @@ class Visitor {
 
 const ESCAPE = /\\(\n|[\\'"abfnrtv]|[0-7]{1,3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})/g;
 const SIMPLE: Record<string, string> = { "\n": "", a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
-const unescape = (s: string): string => s.replace(ESCAPE, (_, e: string) => (/^[0-7]/.test(e) ? String.fromCodePoint(parseInt(e, 8)) : /^[xuU]./.test(e) ? String.fromCodePoint(parseInt(e.slice(1), 16)) : SIMPLE[e] ?? e));
+const unescape = (s: string): string => s.replace(ESCAPE, (_, e: string) => (/^[0-7]/.test(e) ? String.fromCodePoint(parseInt(e, 8)) : /^[xuU]./.test(e) ? String.fromCodePoint(parseInt(e.slice(1), 16)) : (SIMPLE[e] ?? e)));
 
 export function stringValue(literal: Node): string {
-  return (literal.type === "string" ? [literal] : parts(literal)).map((l) => {
-    const text = l.text, [open, quote] = QUOTE.exec(text)! as unknown as [string, string];
-    const body = text.slice(open.length, -quote.length);
-    return /^[rR]/.test(open) ? body : unescape(body);
-  }).join("");
+  return (literal.type === "string" ? [literal] : parts(literal))
+    .map((l) => {
+      const text = l.text,
+        [open, quote] = QUOTE.exec(text)! as unknown as [string, string];
+      const body = text.slice(open.length, -quote.length);
+      return /^[rR]/.test(open) ? body : unescape(body);
+    })
+    .join("");
 }
 
 function expandTabs(s: string): string {
-  let column = 0, out = "";
+  let column = 0,
+    out = "";
   for (const c of s) {
     const add = c === "\t" ? " ".repeat(8 - (column % 8)) : c;
     column = c === "\n" || c === "\r" ? 0 : column + (c === "\t" ? add.length : 1);
@@ -340,7 +357,8 @@ class PythonBackend implements Backend {
       while (kept.length && !kept.at(-1)!.trim()) kept.pop();
       // The declaration block belongs to the tool, not to the note, and sits after it: deleting it would silently undo a tool's `Default:`.
       const tail = lines.slice(marker - 1, last - 1).filter((l) => DECLARED.test(l.trim()));
-      if (!tail.length && (!kept.length || /^[rRuU]?("""|''')$/.test(kept[0]!.trim()))) { // nothing but the note
+      if (!tail.length && (!kept.length || /^[rRuU]?("""|''')$/.test(kept[0]!.trim()))) {
+        // nothing but the note
         lines.splice(first - 1, last - first + 1);
         continue;
       }
@@ -350,7 +368,8 @@ class PythonBackend implements Backend {
         kept.push("", ...tail); // source lines: they bring their own indentation
       }
       const quote = kept[0]!.includes('"""') ? '"""' : "'''";
-      if (kept.length === 1) kept[0] = kept[0]!.trimEnd() + quote; // a one-line docstring closes on its line
+      if (kept.length === 1)
+        kept[0] = kept[0]!.trimEnd() + quote; // a one-line docstring closes on its line
       else if (!kept.at(-1)!.trimEnd().endsWith(quote)) {
         const closing = lines[last - 1]!;
         kept.push(['"""', "'''"].includes(closing.trim()) ? closing : indent + quote);
@@ -368,7 +387,10 @@ class PythonBackend implements Backend {
   shape(text: string): string {
     const show = (n: Node): string => {
       if (n.type === "string" || !n.childCount) return JSON.stringify(n.text); // a literal's own text lies between its child nodes
-      return `(${n.type} ${n.children.filter((c) => c.type !== "comment" && !docString(c)).map(show).join(" ")})`;
+      return `(${n.type} ${n.children
+        .filter((c) => c.type !== "comment" && !docString(c))
+        .map(show)
+        .join(" ")})`;
     };
     return withTree(this.#parser, unix(text), (root) => show(checked(root)));
   }

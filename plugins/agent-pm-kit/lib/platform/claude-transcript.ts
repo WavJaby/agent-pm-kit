@@ -27,11 +27,20 @@ const asksQuestion = (o: TranscriptRecord): boolean => o?.type === "assistant" &
 /** The one record reader: input records (inputRecords) + assistant records holding an AskUserQuestion tool_use, in transcript order; a torn last line is skipped, a missing file yields nothing. */
 function* transcriptRecords(path: string | null | undefined): Generator<TranscriptRecord> {
   let text: string;
-  try { text = readFileSync(path as string, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; }
+  try {
+    text = readFileSync(path as string, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw e;
+  }
   for (const l of text.split("\n")) {
     if (!l.includes('"user"') && !l.includes('"queued_command"') && !l.includes(`"${ASK_TOOL}"`)) continue; // cheap filter before the parse: transcripts hold mostly assistant and tool records
     let o: TranscriptRecord;
-    try { o = JSON.parse(l); } catch { continue; }
+    try {
+      o = JSON.parse(l);
+    } catch {
+      continue;
+    }
     if (isInput(o) || asksQuestion(o)) yield o;
   }
 }
@@ -69,16 +78,18 @@ export const t3Failure = (result: string): string => (result.trim().replace(T3_M
 type ParsedCompletion = { id?: string; status?: string; consult?: boolean; error?: string };
 
 /** Completion of parsed fields, optional ones only when set; [] without id or status. */
-const completionOf = ({ id, status, consult, error }: ParsedCompletion): Completion[] =>
-  id && status ? [{ id, status, ...(consult ? { consult } : {}), ...(error && !consult ? { error } : {}) }] : [];
+const completionOf = ({ id, status, consult, error }: ParsedCompletion): Completion[] => (id && status ? [{ id, status, ...(consult ? { consult } : {}), ...(error && !consult ? { error } : {}) }] : []);
 
 /** Every T3 completion a message relays, in order; [] when it does not open with a relay. id = the child thread, or the task id where the line holds it; consult = the report is a CONSULT:; error = t3Failure of a failed one, its report up to the next relay. Shared with the Codex and Antigravity readers. */
 export function relayCompletions(text: string): Completion[] {
   if (!text.startsWith("Delegated task ")) return [];
   const relays = [...text.matchAll(RELAY_LINE)];
   return relays.flatMap((m, i) => {
-    const head = m[0].trimEnd(), named = RELAY.exec(head), byTask = named ? null : RELAY_BY_TASK.exec(head);
-    const status = named?.[1] ?? byTask?.[2], body = text.slice(m.index + m[0].length, relays[i + 1]?.index);
+    const head = m[0].trimEnd(),
+      named = RELAY.exec(head),
+      byTask = named ? null : RELAY_BY_TASK.exec(head);
+    const status = named?.[1] ?? byTask?.[2],
+      body = text.slice(m.index + m[0].length, relays[i + 1]?.index);
     return completionOf({ id: named?.[2] ?? byTask?.[1], status, consult: CONSULT_BODY.test(body), error: status === "failed" ? t3Failure(body) : undefined });
   });
 }
@@ -86,7 +97,10 @@ export function relayCompletions(text: string): Completion[] {
 /** One per (id, status, consult), first kept: a thread asks and then finishes under one id. */
 export function distinctCompletions(all: readonly Completion[]): Completion[] {
   const seen = new Set<string>();
-  return all.filter((c) => { const key = `${c.id} ${c.status} ${c.consult}`; return !seen.has(key) && seen.add(key); });
+  return all.filter((c) => {
+    const key = `${c.id} ${c.status} ${c.consult}`;
+    return !seen.has(key) && seen.add(key);
+  });
 }
 
 /** Completion of a native `<task-notification>` text. */
@@ -103,10 +117,12 @@ export function promptCompletions(prompt: string): Completion[] {
 
 /** Worker completions the session received: [{id, status[, consult: true][, error]}] in transcript order, distinct; consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
 export function completions(path: string | null | undefined): Completion[] {
-  return distinctCompletions([...inputRecords(path)].flatMap((o) => {
-    const text = recordText(o);
-    return (o.origin ?? o.attachment?.origin)?.kind === "task-notification" ? notificationCompletion(text) : relayCompletions(text);
-  }));
+  return distinctCompletions(
+    [...inputRecords(path)].flatMap((o) => {
+      const text = recordText(o);
+      return (o.origin ?? o.attachment?.origin)?.kind === "task-notification" ? notificationCompletion(text) : relayCompletions(text);
+    }),
+  );
 }
 
 // Commands the harness runs itself, no model turn: their record is not a request, whatever the args. Only `compact` is measured (P0b Item 3b); the rest is the harness's local-command set, to re-check against a fixture when one shows up.
@@ -128,11 +144,13 @@ function answersOf(o: TranscriptRecord, asked: Map<string, any>): Answer[] | und
   if (!res || res.is_error || !answers || typeof answers !== "object") return undefined;
   const headers = new Map((asked.get(res.tool_use_id) ?? []).map((q: any) => [q?.question, q?.header]));
   const notes = o.toolUseResult.annotations ?? {};
-  const out = Object.entries(answers).map(([question, a]) => {
-    const answer = (Array.isArray(a) ? a.join(", ") : typeof a === "string" ? a : "").trim();
-    const note = typeof notes[question]?.notes === "string" ? notes[question].notes.trim() : "";
-    return { question, header: headers.get(question) || question, answer, ...(note ? { notes: note } : {}) };
-  }).filter((x) => x.answer);
+  const out = Object.entries(answers)
+    .map(([question, a]) => {
+      const answer = (Array.isArray(a) ? a.join(", ") : typeof a === "string" ? a : "").trim();
+      const note = typeof notes[question]?.notes === "string" ? notes[question].notes.trim() : "";
+      return { question, header: headers.get(question) || question, answer, ...(note ? { notes: note } : {}) };
+    })
+    .filter((x) => x.answer);
   return out.length ? out : undefined;
 }
 
@@ -228,10 +246,11 @@ export function promptMessage(path: string | null | undefined, sinceTs: string |
   // A steer counts only inside promptId's running turn: transcript order after its first record. Unscoped, an equal-text steer of an older turn won for a new typed prompt whose record was not written yet -> a long-recorded key.
   let running = false;
   const turnSteers = new Set();
-  if (typeof promptId === "string") for (const o of transcriptRecords(path)) {
-    if (o.promptId === promptId) running = true;
-    else if (running && o.type === "attachment" && typeof o.attachment?.source_uuid === "string") turnSteers.add(o.attachment.source_uuid.slice(0, 8));
-  }
+  if (typeof promptId === "string")
+    for (const o of transcriptRecords(path)) {
+      if (o.promptId === promptId) running = true;
+      else if (running && o.type === "attachment" && typeof o.attachment?.source_uuid === "string") turnSteers.add(o.attachment.source_uuid.slice(0, 8));
+    }
   const steer = all.findLast((m) => m.steer && m.raw === text && turnSteers.has(m.key.split(".")[1]));
   if (own && steer) return all.indexOf(steer) > all.indexOf(own) ? steer : own;
   if (own || steer || typeof promptId !== "string" || running) return own ?? steer; // running: a steer not written yet, or not a manager message
@@ -243,7 +262,11 @@ export function promptMessage(path: string | null | undefined, sinceTs: string |
 export function firstPrompt(path: string | null | undefined): string | undefined {
   if (!path) return undefined;
   let fd: number;
-  try { fd = openSync(path, "r"); } catch { return undefined; } // startup: file not created yet
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return undefined;
+  } // startup: file not created yet
   try {
     const buf = Buffer.alloc(1 << 16); // I/O chunk only, no effect on the result
     const dec = new StringDecoder("utf8");
@@ -255,22 +278,35 @@ export function firstPrompt(path: string | null | undefined): string | undefined
       rest = lines.pop() as string;
       for (const l of lines) {
         if (!l.includes('"user"')) continue;
-        try { const t = promptText(JSON.parse(l)); if (t !== undefined) return t; } catch { }
+        try {
+          const t = promptText(JSON.parse(l));
+          if (t !== undefined) return t;
+        } catch {}
       }
       if (!n) return undefined;
     }
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
 export function toolUseTime(transcript: string | undefined, id: string | null | undefined): number | null {
   if (!transcript || !id) return null;
   let text;
-  try { text = readFileSync(transcript, "utf8"); } catch { return null; }
+  try {
+    text = readFileSync(transcript, "utf8");
+  } catch {
+    return null;
+  }
   for (const l of text.split("\n")) {
     if (!l.includes(id) || !l.includes('"tool_use"')) continue;
     let o;
-    try { o = JSON.parse(l); } catch { continue; }
+    try {
+      o = JSON.parse(l);
+    } catch {
+      continue;
+    }
     if (o?.type === "assistant" && Array.isArray(o.message?.content) && o.message.content.some((b: any) => b?.type === "tool_use" && b.id === id)) return Date.parse(o.timestamp) || null;
   }
   return null;
@@ -282,9 +318,17 @@ export function lastAssistantText(path: string): string | undefined {
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i]!.includes('"assistant"')) continue;
     let o;
-    try { o = JSON.parse(lines[i]!); } catch { continue; }
+    try {
+      o = JSON.parse(lines[i]!);
+    } catch {
+      continue;
+    }
     if (o.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
-    const t = o.message.content.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n").trim();
+    const t = o.message.content
+      .filter((x: any) => x.type === "text")
+      .map((x: any) => x.text)
+      .join("\n")
+      .trim();
     if (t) return t;
   }
   return undefined;
@@ -298,11 +342,21 @@ function tailLines(path: string): string[] {
   const len = Math.min(size, TAIL_BYTES);
   const buf = Buffer.alloc(len);
   const fd = openSync(path, "r");
-  try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+  try {
+    readSync(fd, buf, 0, len, size - len);
+  } finally {
+    closeSync(fd);
+  }
   return buf.toString("utf8").split("\n");
 }
 
-const parseLine = (line: string): any => { try { return JSON.parse(line); } catch { return null; } };
+const parseLine = (line: string): any => {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+};
 
 /** A compaction record of the main thread, or of the native subagent the file belongs to (agent). */
 export const isCompaction = (o: any, agent = false): boolean => o?.subtype === "compact_boundary" && Boolean(o.isSidechain) === agent;
@@ -327,13 +381,21 @@ export function compactState(path: string, thread: string): CompactState {
 export function latestAgentDispatches(transcriptPath: string | null | undefined, agentType: string): Array<{ id: string; prompt: string }> {
   if (!transcriptPath || !agentType) return [];
   let text: string;
-  try { text = readFileSync(transcriptPath, "utf8"); } catch { return []; }
+  try {
+    text = readFileSync(transcriptPath, "utf8");
+  } catch {
+    return [];
+  }
   const lines = text.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]!;
     if (!l.includes('"tool_use"') || !l.includes('"Agent"')) continue;
     let o: TranscriptRecord;
-    try { o = JSON.parse(l); } catch { continue; }
+    try {
+      o = JSON.parse(l);
+    } catch {
+      continue;
+    }
     if (o?.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
     const batch: Array<{ id: string; prompt: string }> = [];
     for (const b of o.message.content) {

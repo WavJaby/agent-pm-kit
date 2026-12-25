@@ -13,7 +13,9 @@ import { loadMeters } from "../lib/quota/lib.ts";
 import { AMBIENT, lib } from "./harness.mjs";
 import { tool } from "./tool.mjs";
 
-const ST = ".agent-pm-kit", H = 3600, NT = process.platform === "win32";
+const ST = ".agent-pm-kit",
+  H = 3600,
+  NT = process.platform === "win32";
 
 // One script, both CLIs. FAKE = {mode, reply, record}: record gets the arguments, pid, CODEX_HOME, update switch and every message received.
 const FAKE = `
@@ -47,35 +49,61 @@ if (args[0] !== "app-server") {
 `;
 
 async function withFakes(body) {
-  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "quota-sample-"))), p = (...rel) => path.join(home, ...rel), log = p(ST, "usage-log.jsonl"), record = p("record.json");
-  const write = (rel, data) => { fs.mkdirSync(path.dirname(p(rel)), { recursive: true }); fs.writeFileSync(p(rel), typeof data === "string" ? data : JSON.stringify(data)); return p(rel); };
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "quota-sample-"))),
+    p = (...rel) => path.join(home, ...rel),
+    log = p(ST, "usage-log.jsonl"),
+    record = p("record.json");
+  const write = (rel, data) => {
+    fs.mkdirSync(path.dirname(p(rel)), { recursive: true });
+    fs.writeFileSync(p(rel), typeof data === "string" ? data : JSON.stringify(data));
+    return p(rel);
+  };
   try {
-    const script = write("fake.mjs", FAKE), cli = write(NT ? "fake.cmd" : "fake", NT ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+    const script = write("fake.mjs", FAKE),
+      cli = write(NT ? "fake.cmd" : "fake", NT ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
     fs.chmodSync(cli, 0o755);
     write(`${ST}/tools.json`, { codex: cli, agy: cli });
     const env = { ...process.env, HOME: home, USERPROFILE: home };
     for (const k of [...AMBIENT, "CODEX_HOME"]) delete env[k];
-    const start = (argv, fake = {}) => new Promise((resolve, reject) => {
-      const child = spawn(argv[0], argv.slice(1), { env: { ...env, FAKE: JSON.stringify({ record, mode: "ok", ...fake }) }, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
-      let out = "", err = "";
-      child.stdout.setEncoding("utf8").on("data", (d) => { out += d; });
-      child.stderr.setEncoding("utf8").on("data", (d) => { err += d; });
-      child.on("error", reject).on("close", (rc) => resolve({ rc, out, err, lines: out.split(/\r?\n/).filter(Boolean), errors: err.split(/\r?\n/).filter(Boolean) }));
-    });
+    const start = (argv, fake = {}) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(argv[0], argv.slice(1), { env: { ...env, FAKE: JSON.stringify({ record, mode: "ok", ...fake }) }, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "",
+          err = "";
+        child.stdout.setEncoding("utf8").on("data", (d) => {
+          out += d;
+        });
+        child.stderr.setEncoding("utf8").on("data", (d) => {
+          err += d;
+        });
+        child.on("error", reject).on("close", (rc) => resolve({ rc, out, err, lines: out.split(/\r?\n/).filter(Boolean), errors: err.split(/\r?\n/).filter(Boolean) }));
+      });
     const call = (name, args, fake) => start([...tool(name), ...args], fake);
     /** run() of a sampler with a short bound: the only way to its timeout without waiting the real one out. */
     const bounded = (platform, boundS, fake) => start([process.execPath, "--input-type=module", "-e", `import { run } from ${JSON.stringify(pathToFileURL(lib(`quota/sample-${platform}.ts`)).href)}; process.exitCode = await run(["--write"], { boundS: ${boundS} });`], fake);
-    const rows = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : null);
+    const rows = () =>
+      fs.existsSync(log)
+        ? fs
+            .readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => JSON.parse(l))
+        : null;
     return await body({ home, p, log, write, call, bounded, rows, seen: () => JSON.parse(fs.readFileSync(record, "utf8")) });
   } finally {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
-const cases = (suite, all) => describe(suite, { concurrency: Math.max(2, os.availableParallelism() >> 1) }, () => { for (const [title, body] of Object.entries(all)) test(title, () => withFakes(body)); });
+const cases = (suite, all) =>
+  describe(suite, { concurrency: Math.max(2, os.availableParallelism() >> 1) }, () => {
+    for (const [title, body] of Object.entries(all)) test(title, () => withFakes(body));
+  });
 
 /** The row less its times, once they are shown to be the run's own. */
 function timeless(row, since) {
-  const { t, read_t, banked_at, ...rest } = row, now = Date.now() / 1000;
+  const { t, read_t, banked_at, ...rest } = row,
+    now = Date.now() / 1000;
   assert.ok(Number.isInteger(t) && t >= Math.floor(since) && t <= now, `t ${t}`);
   for (const other of [read_t, banked_at]) if (other !== undefined) assert.equal(other, t);
   return rest;
@@ -84,7 +112,8 @@ function timeless(row, since) {
 // ---- Codex
 
 const slot = (usedPercent, windowDurationMins, resetsAt) => ({ usedPercent, windowDurationMins, resetsAt });
-const R5 = 4_000_000_000, R7 = 4_000_600_000; // resets far ahead
+const R5 = 4_000_000_000,
+  R7 = 4_000_600_000; // resets far ahead
 const SNAP = { limitId: "codex", planType: "plus", primary: slot(3, 300, R5), secondary: slot(31, 10080, R7) };
 const ROW = { platform: "codex", acct: "codex", used5: 3, reset5: R5, used7: 31, reset: R7 };
 const reply = (snap, more = {}) => ({ rateLimits: snap, rateLimitsByLimitId: { codex: snap }, ...more });
@@ -105,19 +134,26 @@ const CODEX = [
 ];
 
 cases("codex sampler", {
-  ...Object.fromEntries(CODEX.map(([what, answer, want, plan]) => [`row: ${what}`, async (h) => {
-    const since = Date.now() / 1000, r = await h.call("quota_codex_sample", [], { reply: answer });
-    assert.equal(r.rc, 0, r.err);
-    assert.deepEqual(timeless(JSON.parse(r.lines[0]), since), { ...want, ...(plan && { plan }) });
-    assert.deepEqual([r.lines.slice(1), h.rows()], [["dry-run: nothing written (add --write)"], null]);
-  }])),
+  ...Object.fromEntries(
+    CODEX.map(([what, answer, want, plan]) => [
+      `row: ${what}`,
+      async (h) => {
+        const since = Date.now() / 1000,
+          r = await h.call("quota_codex_sample", [], { reply: answer });
+        assert.equal(r.rc, 0, r.err);
+        assert.deepEqual(timeless(JSON.parse(r.lines[0]), since), { ...want, ...(plan && { plan }) });
+        assert.deepEqual([r.lines.slice(1), h.rows()], [["dry-run: nothing written (add --write)"], null]);
+      },
+    ]),
+  ),
 
   "--write appends one row to the default log, or to --log": async (h) => {
     h.write(`${ST}/usage-log.jsonl`, '{"t":1,"used7":2}'); // a torn end: no newline
     const first = await h.call("quota_codex_sample", ["--write"], { reply: reply(SNAP) });
     assert.deepEqual([first.rc, first.lines[1]], [0, `appended 1 row(s) to ${h.log}`], first.err);
     assert.deepEqual([h.rows().length, h.rows().at(-1).used7, fs.existsSync(`${h.log}.lock`)], [2, 31, false]);
-    const other = h.p("new", "log.jsonl"), r = await h.call("quota_codex_sample", ["--write", "--log", other], { reply: reply(SNAP) });
+    const other = h.p("new", "log.jsonl"),
+      r = await h.call("quota_codex_sample", ["--write", "--log", other], { reply: reply(SNAP) });
     assert.deepEqual([r.rc, fs.readFileSync(other, "utf8").trim()], [0, r.lines[0]]);
   },
 
@@ -131,7 +167,12 @@ cases("codex sampler", {
 
   "a failed read: exit 1, one stderr line, no row": async (h) => {
     const no = { limitId: "codex", primary: slot(5, 43200, R5) };
-    for (const [fake, why] of [[{ mode: "error" }, /not signed in$/], [{ mode: "exit" }, /exited before replying: boom$/], [{ reply: reply(no) }, /no 5h or 7d window$/], [{ reply: { rateLimits: { limitId: "premium" } } }, /no codex limit/]]) {
+    for (const [fake, why] of [
+      [{ mode: "error" }, /not signed in$/],
+      [{ mode: "exit" }, /exited before replying: boom$/],
+      [{ reply: reply(no) }, /no 5h or 7d window$/],
+      [{ reply: { rateLimits: { limitId: "premium" } } }, /no codex limit/],
+    ]) {
       const r = await h.call("quota_codex_sample", ["--write"], fake);
       assert.deepEqual([r.rc, r.lines, r.errors.length, h.rows()], [1, [], 1, null], r.err);
       assert.match(r.errors[0], /^codex read failed: /);
@@ -153,13 +194,23 @@ cases("codex sampler", {
   },
 
   "--backfill: one row per change of reading over all rollouts, in time order; needs --log": async (h) => {
-    const T = 1_800_000_000, line = (dt, used5, used7, id = "codex") => `${JSON.stringify({ timestamp: new Date((T + dt) * 1000).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: id, primary: { used_percent: used5, window_minutes: 300, resets_at: T + 50 }, secondary: { used_percent: used7, window_minutes: 10080, resets_at: T + 900 } } } })}\n`;
+    const T = 1_800_000_000,
+      line = (dt, used5, used7, id = "codex") =>
+        `${JSON.stringify({ timestamp: new Date((T + dt) * 1000).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: id, primary: { used_percent: used5, window_minutes: 300, resets_at: T + 50 }, secondary: { used_percent: used7, window_minutes: 10080, resets_at: T + 900 } } } })}\n`;
     h.write(".codex/sessions/2027/01/15/rollout-a.jsonl", line(0, 1, 5) + line(20, 1, 5) + line(40, 3, 5) + line(41, 90, 90, "premium"));
     h.write(".codex/archived_sessions/rollout-b.jsonl", line(10, 1, 5) + line(30, 2, 5) + line(60, 3, 6) + "{torn");
     const row = (dt, used5, used7) => ({ t: T + dt, platform: "codex", acct: "codex", read_t: T + dt, used5, reset5: used5 === null ? null : T + 50, used7, reset: T + 900 });
-    const log = h.p("filled.jsonl"), r = await h.call("quota_codex_sample", ["--backfill", "--write", "--log", log], {});
+    const log = h.p("filled.jsonl"),
+      r = await h.call("quota_codex_sample", ["--backfill", "--write", "--log", log], {});
     assert.equal(r.rc, 0, r.err);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)), [row(0, 1, 5), row(30, 2, 5), row(40, 3, 5), row(60, null, 6)]); // at 60 the 5 h window is over
+    assert.deepEqual(
+      fs
+        .readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l)),
+      [row(0, 1, 5), row(30, 2, 5), row(40, 3, 5), row(60, null, 6)],
+    ); // at 60 the 5 h window is over
     assert.ok(r.lines[0].startsWith("4 rows, 2027-01-15T08:00:00+00:00 .. 2027-01-15T08:01:00+00:00; first: {"), r.lines[0]);
     assert.equal((await h.call("quota_codex_sample", ["--backfill"], {})).rc, 2);
     const none = await h.call("quota_codex_sample", ["--backfill", "--log", log, "--root", h.p("none")], {});
@@ -180,8 +231,12 @@ cases("codex sampler", {
   },
 
   "--help and a wrong option": async (h) => {
-    for (const [name, purpose] of [["quota_codex_sample", "Appends one Codex quota reading to the usage log as a codex row."], ["quota_antigravity_sample", "Appends Antigravity quota readings to the usage log, one row per bucket."]]) {
-      const help = await h.call(name, ["--help"], {}), wrong = await h.call(name, ["--nope"], {});
+    for (const [name, purpose] of [
+      ["quota_codex_sample", "Appends one Codex quota reading to the usage log as a codex row."],
+      ["quota_antigravity_sample", "Appends Antigravity quota readings to the usage log, one row per bucket."],
+    ]) {
+      const help = await h.call(name, ["--help"], {}),
+        wrong = await h.call(name, ["--nope"], {});
       assert.ok(help.rc === 0 && help.lines.includes(purpose) && help.lines.includes("Default: dry-run"), help.out);
       assert.deepEqual([wrong.rc, wrong.out], [2, ""]);
     }
@@ -193,35 +248,95 @@ cases("codex sampler", {
 const bucket = (window, remaining_fraction, reset_time) => ({ id: "x", window, remaining_fraction, reset_time });
 const UNSET = "1970-01-01T00:00:00Z";
 /** agy 1.5.16's reply, descriptions cut. */
-const USAGE = () => ({ conversation_id: "", status: "SUCCESS", num_turns: 0, command: { name: "usage", data: { groups: [
-  { name: "Gemini Models", buckets: [bucket("weekly", 0.986, "2026-12-08T16:42:13Z"), bucket("5h", 0.976, "2026-12-01T21:42:13Z")] },
-  { name: "Claude and GPT models", buckets: [bucket("weekly", 1, UNSET), bucket("5h", 1)] }] } } });
+const USAGE = () => ({
+  conversation_id: "",
+  status: "SUCCESS",
+  num_turns: 0,
+  command: {
+    name: "usage",
+    data: {
+      groups: [
+        { name: "Gemini Models", buckets: [bucket("weekly", 0.986, "2026-12-08T16:42:13Z"), bucket("5h", 0.976, "2026-12-01T21:42:13Z")] },
+        { name: "Claude and GPT models", buckets: [bucket("weekly", 1, UNSET), bucket("5h", 1)] },
+      ],
+    },
+  },
+});
 const reading = (group, window, used_pct, reset_t) => ({ platform: "antigravity", group, window, used_pct, reset_t });
 const ROWS = [reading("Gemini Models", "weekly", 1.4, 1796748133), reading("Gemini Models", "5h", 2.4, 1796161333), reading("Claude and GPT models", "weekly", 0, null), reading("Claude and GPT models", "5h", 0, null)]; // 1796748133 = 2026-01-01 (1767225600) + 341 d + 60133 s
 
 cases("antigravity sampler", {
   "one row per bucket; what agy receives; dry run and --write": async (h) => {
-    const since = Date.now() / 1000, dry = await h.call("quota_antigravity_sample", [], { reply: USAGE() });
+    const since = Date.now() / 1000,
+      dry = await h.call("quota_antigravity_sample", [], { reply: USAGE() });
     assert.deepEqual([dry.rc, dry.lines.at(-1), h.rows()], [0, "dry-run: nothing written (add --write)", null], dry.err);
     const r = await h.call("quota_antigravity_sample", ["--write"], { reply: USAGE() });
     assert.deepEqual([r.rc, r.lines.at(-1), r.err], [0, `appended 4 row(s) to ${h.log}`, ""]);
-    assert.deepEqual(h.rows().slice(-4).map((row) => timeless(row, since)), ROWS);
+    assert.deepEqual(
+      h
+        .rows()
+        .slice(-4)
+        .map((row) => timeless(row, since)),
+      ROWS,
+    );
     const { args, update } = h.seen();
     assert.deepEqual([args, update], [["-p", "/usage", "--output-format", "json", "--print-timeout", "30s", "--log-file", h.p(ST, "cache", "antigravity", "agy-cli.log")], "true"]);
-    assert.deepEqual(loadMeters(0, "antigravity", h.log).slice(0, 2).map((m) => [m.acct, m.used5, m.used7]), [["Gemini Models", 2.4, 1.4], ["Claude and GPT models", 0, 0]]);
+    assert.deepEqual(
+      loadMeters(0, "antigravity", h.log)
+        .slice(0, 2)
+        .map((m) => [m.acct, m.used5, m.used7]),
+      [
+        ["Gemini Models", 2.4, 1.4],
+        ["Claude and GPT models", 0, 0],
+      ],
+    );
   },
 
   "anything but the known shape: exit 1, one stderr line without agy's own, no row": async (h) => {
-    const changed = (change) => { const doc = USAGE(); change(doc, doc.command.data.groups[0].buckets); return { reply: doc }; };
+    const changed = (change) => {
+      const doc = USAGE();
+      change(doc, doc.command.data.groups[0].buckets);
+      return { reply: doc };
+    };
     const bad = [
-      { mode: "exit", reply: USAGE() }, { reply: "Usage: ..." }, { reply: "[]" }, changed((d) => { d.status = "ERROR"; }), changed((d) => { delete d.command; }), changed((d) => { d.command.data.groups = []; }), changed((_, b) => { b[0].window = "daily"; }),
-      changed((_, b) => { b[0].remaining_fraction = 1.2; }), changed((_, b) => { delete b[0].remaining_fraction; }), changed((_, b) => { b.push(b[0]); }), changed((_, b) => { b[0].reset_time = "soon"; }), changed((d) => { d.command.data.groups[0].name = ""; }),
+      { mode: "exit", reply: USAGE() },
+      { reply: "Usage: ..." },
+      { reply: "[]" },
+      changed((d) => {
+        d.status = "ERROR";
+      }),
+      changed((d) => {
+        delete d.command;
+      }),
+      changed((d) => {
+        d.command.data.groups = [];
+      }),
+      changed((_, b) => {
+        b[0].window = "daily";
+      }),
+      changed((_, b) => {
+        b[0].remaining_fraction = 1.2;
+      }),
+      changed((_, b) => {
+        delete b[0].remaining_fraction;
+      }),
+      changed((_, b) => {
+        b.push(b[0]);
+      }),
+      changed((_, b) => {
+        b[0].reset_time = "soon";
+      }),
+      changed((d) => {
+        d.command.data.groups[0].name = "";
+      }),
     ];
-    await Promise.all(bad.map(async (fake, i) => {
-      const r = await h.call("quota_antigravity_sample", ["--write"], fake);
-      assert.deepEqual([r.rc, r.lines, r.errors.length, h.rows()], [1, [], 1, null], `case ${i}: ${r.err}`);
-      assert.match(r.err, /^error: (?!.*example\.com)/);
-    }));
+    await Promise.all(
+      bad.map(async (fake, i) => {
+        const r = await h.call("quota_antigravity_sample", ["--write"], fake);
+        assert.deepEqual([r.rc, r.lines, r.errors.length, h.rows()], [1, [], 1, null], `case ${i}: ${r.err}`);
+        assert.match(r.err, /^error: (?!.*example\.com)/);
+      }),
+    );
   },
 
   "a silent agy: timeout within the bound, its process ended": async (h) => {

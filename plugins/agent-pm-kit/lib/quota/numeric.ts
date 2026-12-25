@@ -17,7 +17,8 @@ type Vec = ArrayLike<number>;
 
 // ---- random draws: MT19937 seeded as CPython's random.Random(seed), randrange as _randbelow_with_getrandbits -> the bootstrap draws the rows of the reference values in tests/fixtures/quota.json
 
-const MT_N = 624, MT_M = 397;
+const MT_N = 624,
+  MT_M = 397;
 
 export class Random {
   #mt = new Uint32Array(MT_N);
@@ -27,11 +28,25 @@ export class Random {
   constructor(seed: number) {
     const mt = this.#mt;
     mt[0] = 19650218;
-    for (let i = 1; i < MT_N; i++) { const p = mt[i - 1]! ^ (mt[i - 1]! >>> 30); mt[i] = Math.imul(1812433253, p) + i; }
+    for (let i = 1; i < MT_N; i++) {
+      const p = mt[i - 1]! ^ (mt[i - 1]! >>> 30);
+      mt[i] = Math.imul(1812433253, p) + i;
+    }
     let i = 1;
-    const next = (): void => { if (++i >= MT_N) { mt[0] = mt[MT_N - 1]!; i = 1; } };
-    for (let k = 0; k < MT_N; k++, next()) { const p = mt[i - 1]! ^ (mt[i - 1]! >>> 30); mt[i] = (mt[i]! ^ Math.imul(p, 1664525)) + seed; } // init_by_array, key = [seed]
-    for (let k = 1; k < MT_N; k++, next()) { const p = mt[i - 1]! ^ (mt[i - 1]! >>> 30); mt[i] = (mt[i]! ^ Math.imul(p, 1566083941)) - i; }
+    const next = (): void => {
+      if (++i >= MT_N) {
+        mt[0] = mt[MT_N - 1]!;
+        i = 1;
+      }
+    };
+    for (let k = 0; k < MT_N; k++, next()) {
+      const p = mt[i - 1]! ^ (mt[i - 1]! >>> 30);
+      mt[i] = (mt[i]! ^ Math.imul(p, 1664525)) + seed;
+    } // init_by_array, key = [seed]
+    for (let k = 1; k < MT_N; k++, next()) {
+      const p = mt[i - 1]! ^ (mt[i - 1]! >>> 30);
+      mt[i] = (mt[i]! ^ Math.imul(p, 1566083941)) - i;
+    }
     mt[0] = 0x80000000;
   }
 
@@ -72,14 +87,23 @@ const ascending = (v: Vec): Float64Array => (v instanceof Float64Array ? v.slice
 
 /** Median; v is reordered. Quickselect (Hoare, median of three): a fit takes some 10^5 medians, sorting for them was a third of its time. */
 function median(v: Float64Array): number {
-  const n = v.length, h = n >> 1;
-  for (let lo = 0, hi = n - 1; lo < hi;) {
-    const a = v[lo]!, b = v[(lo + hi) >> 1]!, c = v[hi]!, pivot = a < b ? (b < c ? b : a < c ? c : a) : a < c ? a : b < c ? c : b;
-    let i = lo, j = hi;
+  const n = v.length,
+    h = n >> 1;
+  for (let lo = 0, hi = n - 1; lo < hi; ) {
+    const a = v[lo]!,
+      b = v[(lo + hi) >> 1]!,
+      c = v[hi]!,
+      pivot = a < b ? (b < c ? b : a < c ? c : a) : a < c ? a : b < c ? c : b;
+    let i = lo,
+      j = hi;
     while (i <= j) {
       while (v[i]! < pivot) i++;
       while (v[j]! > pivot) j--;
-      if (i <= j) { const x = v[i]!; v[i++] = v[j]!; v[j--] = x; }
+      if (i <= j) {
+        const x = v[i]!;
+        v[i++] = v[j]!;
+        v[j--] = x;
+      }
     }
     if (h <= j) hi = j;
     else if (h >= i) lo = i;
@@ -93,8 +117,12 @@ function median(v: Float64Array): number {
 
 /** numpy percentile, method "linear", its two-sided lerp included. */
 function percentile(v: Vec, q: number): number {
-  const s = ascending(v), at = (q / 100) * (s.length - 1), i = Math.floor(at), t = at - i;
-  const a = s[i]!, b = s[Math.min(i + 1, s.length - 1)]!;
+  const s = ascending(v),
+    at = (q / 100) * (s.length - 1),
+    i = Math.floor(at),
+    t = at - i;
+  const a = s[i]!,
+    b = s[Math.min(i + 1, s.length - 1)]!;
   return t >= 0.5 ? b - (b - a) * (1 - t) : a + (b - a) * t;
 }
 
@@ -111,22 +139,33 @@ const JACOBI_SWEEPS = 60; // bound only: convergence is quadratic, a handful of 
 
 /** One-sided Jacobi SVD of the columns of X: U * s (as columns), V (as columns), singular values s, unordered. */
 function jacobi(cols: readonly Float64Array[]): { US: Float64Array[]; V: Float64Array[]; s: number[] } {
-  const p = cols.length, US = cols.map((c) => Float64Array.from(c));
+  const p = cols.length,
+    US = cols.map((c) => Float64Array.from(c));
   const V = cols.map((_, j) => Float64Array.from({ length: p }, (_, i) => (i === j ? 1 : 0)));
   for (let sweep = 0, rotated = true; rotated && sweep < JACOBI_SWEEPS; sweep++) {
     rotated = false;
-    for (let i = 0; i < p - 1; i++) for (let j = i + 1; j < p; j++) {
-      const alpha = dot(US[i]!, US[i]!), beta = dot(US[j]!, US[j]!), gamma = dot(US[i]!, US[j]!);
-      if (gamma === 0 || Math.abs(gamma) <= Number.EPSILON * Math.sqrt(alpha * beta)) continue;
-      rotated = true;
-      const zeta = (beta - alpha) / (2 * gamma);
-      const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
-      const c = 1 / Math.sqrt(1 + t * t), s = c * t;
-      for (const M of [US, V]) {
-        const a = M[i]!, b = M[j]!;
-        for (let k = 0; k < a.length; k++) { const x = a[k]!, y = b[k]!; a[k] = c * x - s * y; b[k] = s * x + c * y; }
+    for (let i = 0; i < p - 1; i++)
+      for (let j = i + 1; j < p; j++) {
+        const alpha = dot(US[i]!, US[i]!),
+          beta = dot(US[j]!, US[j]!),
+          gamma = dot(US[i]!, US[j]!);
+        if (gamma === 0 || Math.abs(gamma) <= Number.EPSILON * Math.sqrt(alpha * beta)) continue;
+        rotated = true;
+        const zeta = (beta - alpha) / (2 * gamma);
+        const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+        const c = 1 / Math.sqrt(1 + t * t),
+          s = c * t;
+        for (const M of [US, V]) {
+          const a = M[i]!,
+            b = M[j]!;
+          for (let k = 0; k < a.length; k++) {
+            const x = a[k]!,
+              y = b[k]!;
+            a[k] = c * x - s * y;
+            b[k] = s * x + c * y;
+          }
+        }
       }
-    }
   }
   return { US, V, s: US.map((c) => Math.sqrt(dot(c, c))) };
 }
@@ -134,11 +173,17 @@ function jacobi(cols: readonly Float64Array[]): { US: Float64Array[]; V: Float64
 const condOf = (s: readonly number[]): number => Math.max(...s) / Math.min(...s);
 
 /** Minimum-norm least squares; singular values at or below eps * max(n, p) * s_max count as zero (numpy lstsq rcond=None). */
-export const lstsqMinNorm = (X: readonly Vec[], y: Vec): number[] => minNorm(Array.from({ length: X[0]!.length }, (_, j) => column(X, j)), y, X.length);
+export const lstsqMinNorm = (X: readonly Vec[], y: Vec): number[] =>
+  minNorm(
+    Array.from({ length: X[0]!.length }, (_, j) => column(X, j)),
+    y,
+    X.length,
+  );
 
 /** cols = columns of the design, n = its rows, all-zero ones left out of cols included. */
 function minNorm(cols: readonly Float64Array[], y: Vec, n: number): number[] {
-  const p = cols.length, { US, V, s } = jacobi(cols);
+  const p = cols.length,
+    { US, V, s } = jacobi(cols);
   const cutoff = Number.EPSILON * Math.max(n, p) * Math.max(...s);
   const w = new Array<number>(p).fill(0);
   for (let i = 0; i < p; i++) {
@@ -178,11 +223,18 @@ const GRAM_COND_MAX = 1e8;
  *  An all-zero row adds exactly 0 to every sum and its residual is its y whatever the weights: only the residual scale needs it. Most intervals of a quota log hold no spend. */
 type Design = { x: Float64Array; y: Float64Array; n: number; p: number; rest: Float64Array };
 function designOf(X: readonly Vec[], y: Vec, idx: ArrayLike<number> = X.map((_, i) => i), zero = X.map((r) => Array.prototype.every.call(r, (v) => v === 0))): Design {
-  const p = X[0]!.length, x = new Float64Array(idx.length * p), split = new Float64Array(idx.length); // y of the filled rows from the front, of the others from the back
-  let n = 0, end = idx.length;
+  const p = X[0]!.length,
+    x = new Float64Array(idx.length * p),
+    split = new Float64Array(idx.length); // y of the filled rows from the front, of the others from the back
+  let n = 0,
+    end = idx.length;
   for (let k = 0; k < idx.length; k++) {
-    const i = idx[k]!, row = X[i]!;
-    if (zero[i]) { split[--end] = y[i]!; continue; }
+    const i = idx[k]!,
+      row = X[i]!;
+    if (zero[i]) {
+      split[--end] = y[i]!;
+      continue;
+    }
     for (let j = 0; j < p; j++) x[n * p + j] = row[j]!;
     split[n++] = y[i]!;
   }
@@ -194,9 +246,12 @@ export const lstsq = (X: readonly Vec[], y: Vec, sw?: Vec): number[] => leastSqu
 
 /** sw: of the rows in x. */
 function leastSquares({ x, y, n, p, rest }: Design, sw?: Vec): number[] {
-  const g = new Float64Array(p * p), b = new Array<number>(p).fill(0);
-  for (let i = 0, at = 0; i < n; i++, at += p) { // Gram matrix in one pass: a fit solves this some 10^4 times
-    const w = sw ? sw[i]! * sw[i]! : 1, yi = y[i]!;
+  const g = new Float64Array(p * p),
+    b = new Array<number>(p).fill(0);
+  for (let i = 0, at = 0; i < n; i++, at += p) {
+    // Gram matrix in one pass: a fit solves this some 10^4 times
+    const w = sw ? sw[i]! * sw[i]! : 1,
+      yi = y[i]!;
     for (let j = 0, gj = 0; j < p; j++, gj += p) {
       const v = w * x[at + j]!;
       b[j]! += v * yi;
@@ -207,7 +262,11 @@ function leastSquares({ x, y, n, p, rest }: Design, sw?: Vec): number[] {
   const norm = G.map((r, j) => Math.sqrt(r[j]!));
   if (norm.every((v) => v > 0)) {
     for (let j = 0; j < p; j++) for (let k = 0; k <= j; k++) G[j]![k] = G[k]![j] = G[j]![k]! / (norm[j]! * norm[k]!);
-    if (condOf(jacobi(G.map((r) => Float64Array.from(r))).s) < GRAM_COND_MAX) return solve(G, b.map((v, j) => v / norm[j]!)).map((v, j) => v / norm[j]!);
+    if (condOf(jacobi(G.map((r) => Float64Array.from(r))).s) < GRAM_COND_MAX)
+      return solve(
+        G,
+        b.map((v, j) => v / norm[j]!),
+      ).map((v, j) => v / norm[j]!);
   }
   const cols = Array.from({ length: p }, (_, j) => Float64Array.from({ length: n }, (_, i) => x[i * p + j]! * (sw ? sw[i]! : 1)));
   return minNorm(cols, sw ? y.map((v, i) => v * sw[i]!) : y, n + rest.length);
@@ -247,20 +306,28 @@ function residuals({ x, y, n, p, rest }: Design, w: Vec, r: Float64Array): void 
   r.set(rest, n);
 }
 
-const HUBER_ITERS = 50, HUBER_TOL = 1e-9;
+const HUBER_ITERS = 50,
+  HUBER_TOL = 1e-9;
 
 /** Huber M-estimate by IRLS from the least-squares start, scale re-estimated each step. */
 export const huber = (X: readonly Vec[], y: Vec): number[] => robust(designOf(X, y));
 
 function robust(X: Design): number[] {
-  const size = X.n + X.rest.length, r = new Float64Array(size), v = new Float64Array(size), sw = new Float64Array(X.n);
+  const size = X.n + X.rest.length,
+    r = new Float64Array(size),
+    v = new Float64Array(size),
+    sw = new Float64Array(X.n);
   let w = leastSquares(X);
   for (let it = 0; it < HUBER_ITERS; it++) {
     residuals(X, w, r);
     const c = HUBER_C * scale(r, v);
-    for (let i = 0; i < sw.length; i++) { const a = Math.abs(r[i]!) / c; sw[i] = a <= 1 ? 1 : Math.sqrt(1 / a); }
+    for (let i = 0; i < sw.length; i++) {
+      const a = Math.abs(r[i]!) / c;
+      sw[i] = a <= 1 ? 1 : Math.sqrt(1 / a);
+    }
     const w2 = leastSquares(X, sw);
-    const moved = Math.max(...w2.map((v, j) => Math.abs(v - w[j]!))), top = Math.max(...w.map(Math.abs));
+    const moved = Math.max(...w2.map((v, j) => Math.abs(v - w[j]!))),
+      top = Math.max(...w.map(Math.abs));
     w = w2;
     if (moved <= HUBER_TOL * (1 + top)) break;
   }
@@ -271,11 +338,13 @@ function robust(X: Design): number[] {
  *  other: the p90 coefficient estimate explains <= OTHER_LOCAL_SHARE of the rise and the rise clears that estimate + p99 residual allowance + rounding.
  *  outlier: remaining rises more than OUTLIER_K x sigma above the point estimate. Positive spend with no fitted weight cannot be classified. */
 export function flag(ivs: readonly Interval[], res: Record<string, Weight>, sigma: number | null): Record<number, Flag> {
-  const out: Record<number, Flag> = {}, fitted = Object.entries(res);
+  const out: Record<number, Flag> = {},
+    fitted = Object.entries(res);
   ivs.forEach(([, , x, du], i) => {
     if (Object.entries(x).some(([k, v]) => v > 0 && !Object.hasOwn(res, k))) return;
     const at = (n: 0 | 2): number => fitted.reduce((s, [k, w]) => s + w[n] * (x[k] ?? 0), 0);
-    const pred = at(0), hi = Math.max(0, pred, at(2));
+    const pred = at(0),
+      hi = Math.max(0, pred, at(2));
     const upper = hi + OTHER_TAIL_K * (sigma ?? ROUND_SD) + ROUND_BOUND;
     if (hi <= OTHER_LOCAL_SHARE * du && du > upper) {
       out[i] = { kind: "other", detail: `+${du} % vs local upper estimate ${hi.toFixed(2)} % (<= ${OTHER_LOCAL_SHARE * 100}% of rise), above ${upper.toFixed(2)} % with p99 residual + rounding`, rule: "bound", du, pred, hi, sigma, upper };
@@ -297,13 +366,22 @@ export function fit(ivs: readonly Interval[], { boots = 300, minDollars = 1, see
   let keep = keys.filter((k) => total(k, ivs) > minDollars);
   if (!keep.length) return none(ivs.length, huberFit ? flag(ivs, {}, null) : {}, null);
   const solver = huberFit ? robust : leastSquares;
-  let rows = ivs, flags: Record<number, Flag> = {}, sigma: number | null = null;
+  let rows = ivs,
+    flags: Record<number, Flag> = {},
+    sigma: number | null = null;
   for (let round = 0; ; round++) {
-    const X = rows.map((iv) => Float64Array.from(keep, (k) => iv[2][k] ?? 0)), y = Float64Array.from(rows, (iv) => iv[3]), zero = X.map((r) => r.every((v) => v === 0));
+    const X = rows.map((iv) => Float64Array.from(keep, (k) => iv[2][k] ?? 0)),
+      y = Float64Array.from(rows, (iv) => iv[3]),
+      zero = X.map((r) => r.every((v) => v === 0));
     const w = solver(designOf(X, y, undefined, zero));
     const b = resamples(y.length, boots, seed).map((idx) => solver(designOf(X, y, idx, zero)));
     const r = Float64Array.from(X, (row, i) => y[i]! - dot(row, w));
-    const res = Object.fromEntries(keep.map((k, j): [string, Weight] => { const v = b.map((m) => m[j]!); return [k, [w[j]!, percentile(v, 10), percentile(v, 90)]]; }));
+    const res = Object.fromEntries(
+      keep.map((k, j): [string, Weight] => {
+        const v = b.map((m) => m[j]!);
+        return [k, [w[j]!, percentile(v, 10), percentile(v, 90)]];
+      }),
+    );
     if (huberFit) sigma = scale(r);
     if (huberFit && round === 0) {
       flags = flag(ivs, res, sigma);
@@ -315,7 +393,11 @@ export function fit(ivs: readonly Interval[], { boots = 300, minDollars = 1, see
         continue;
       }
     }
-    const unit = keep.map((_, j) => { const c = column(X, j), n = Math.sqrt(dot(c, c)); return c.map((v) => v / n); });
+    const unit = keep.map((_, j) => {
+      const c = column(X, j),
+        n = Math.sqrt(dot(c, c));
+      return c.map((v) => v / n);
+    });
     return { res, rms: Math.sqrt(dot(r, r) / r.length), n: rows.length, cond: condOf(jacobi(unit).s), flags, sigma };
   }
 }
@@ -338,24 +420,46 @@ const tricube = (d: number): number => (d < 1 ? (1 - d ** 3) ** 3 : 0);
 
 /** Weighted local-linear intercept at each grid point; NaN where < 2 points inside the span. */
 function local(t: Vec, y: Vec, w: Vec, grid: Vec, span: number, period: number | null): Float64Array {
-  const n = t.length, off = new Float64Array(n), k = new Float64Array(n), done = new Map<number, number>(); // by position: clock hours repeat, hundreds of points sit on 24
+  const n = t.length,
+    off = new Float64Array(n),
+    k = new Float64Array(n),
+    done = new Map<number, number>(); // by position: clock hours repeat, hundreds of points sit on 24
   const at = (g: number): number => {
-    let s0 = 0, s1 = 0, s2 = 0, t0 = 0, t1 = 0, inside = 0;
+    let s0 = 0,
+      s1 = 0,
+      s2 = 0,
+      t0 = 0,
+      t1 = 0,
+      inside = 0;
     for (let i = 0; i < n; i++) {
       let o = t[i]! - g;
-      if (period !== null) { o = (o + period / 2) % period; o = (o < 0 ? o + period : o) - period / 2; }
+      if (period !== null) {
+        o = (o + period / 2) % period;
+        o = (o < 0 ? o + period : o) - period / 2;
+      }
       const v = tricube(Math.abs(o) / span) * w[i]!;
       off[i] = o;
       k[i] = v;
       if (v > 0) inside++;
-      s0 += v; s1 += v * o; s2 += v * o * o; t0 += v * y[i]!; t1 += v * o * y[i]!;
+      s0 += v;
+      s1 += v * o;
+      s2 += v * o * o;
+      t0 += v * y[i]!;
+      t1 += v * o * y[i]!;
     }
     if (inside < 2) return NaN;
     const det = s0 * s2 - s1 * s1;
     if (det > LOWESS_DET_TOL * s0 * s2) return (s2 * t0 - s1 * t1) / det;
-    return lstsqMinNorm(Array.from(k, (v, i) => [Math.sqrt(v), off[i]! * Math.sqrt(v)]), Float64Array.from(k, (v, i) => y[i]! * Math.sqrt(v)))[0]!;
+    return lstsqMinNorm(
+      Array.from(k, (v, i) => [Math.sqrt(v), off[i]! * Math.sqrt(v)]),
+      Float64Array.from(k, (v, i) => y[i]! * Math.sqrt(v)),
+    )[0]!;
   };
-  return Float64Array.from(grid, (g) => { let v = done.get(g); if (v === undefined) done.set(g, v = at(g)); return v; });
+  return Float64Array.from(grid, (g) => {
+    let v = done.get(g);
+    if (v === undefined) done.set(g, (v = at(g)));
+    return v;
+  });
 }
 
 function lowessAt(t: Vec, y: Vec, s: Vec, grid: Vec, span: number, period: number | null): Float64Array {
@@ -366,7 +470,10 @@ function lowessAt(t: Vec, y: Vec, s: Vec, grid: Vec, span: number, period: numbe
     const r = f.map((v, i) => (Number.isNaN(v) ? 0 : y[i]! - v));
     const m = 6 * median(r.map(Math.abs));
     if (m <= LOWESS_EXACT * size) break; // residuals are rounding noise: weights from them would be noise too -> keep the current weights
-    w = r.map((v, i) => { const u = Math.abs(v) / m; return u < 1 ? s[i]! * (1 - u ** 2) ** 2 : 0; });
+    w = r.map((v, i) => {
+      const u = Math.abs(v) / m;
+      return u < 1 ? s[i]! * (1 - u ** 2) ** 2 : 0;
+    });
   }
   return local(t, y, w, grid, span, period);
 }
@@ -375,7 +482,8 @@ const orNull = (v: Float64Array): (number | null)[] => Array.from(v, (x) => (Num
 
 /** 10-90 % of the bootstrap curves per grid point; null where no resample has a value. */
 function band(fitted: Float64Array, curves: Float64Array[]): Band {
-  const lo: (number | null)[] = [], hi: (number | null)[] = [];
+  const lo: (number | null)[] = [],
+    hi: (number | null)[] = [];
   fitted.forEach((_, j) => {
     const v = ascending(curves.map((c) => c[j]!).filter((x) => !Number.isNaN(x)));
     lo.push(v[Math.floor(v.length / 10)] ?? null);
@@ -391,7 +499,10 @@ export type TrendOptions = { span?: number; period?: number | null };
 /** LOWESS of y(t) with weights s at grid + bootstrap 10-90 % over resampled points; sparse regions get wide bands by construction.
  *  period: circular axis (e.g. 24 h): offsets wrap to [-period/2, period/2), so 23:30 and 00:30 are 1 h apart. */
 export function bootBand(t: Vec, y: Vec, s: Vec, grid: Vec, { span = TREND_SPAN_S, period = null }: TrendOptions = {}): Band {
-  return band(lowessAt(t, y, s, grid, span, period), resamples(t.length, TREND_BOOTS, TREND_SEED).map((r) => lowessAt(pick(t, r), pick(y, r), pick(s, r), grid, span, period)));
+  return band(
+    lowessAt(t, y, s, grid, span, period),
+    resamples(t.length, TREND_BOOTS, TREND_SEED).map((r) => lowessAt(pick(t, r), pick(y, r), pick(s, r), grid, span, period)),
+  );
 }
 
 // Hourly trend (over-time charts): $/% at g = sum_i k_i s_i / sum_i k_i du_i, k_i = tricube(|t_i - g| / span), s_i = spend, du_i = quota step. Numerator and denominator are smoothed separately over one kernel, then divided: not a smoothed ratio of per-hour $/%.
@@ -401,7 +512,8 @@ export const RATIO_MIN_DPCT = 1;
 
 function ratioAt(t: Vec, s: Vec, du: Vec, grid: Vec, span: number): Float64Array {
   return Float64Array.from(grid, (g) => {
-    let num = 0, den = 0;
+    let num = 0,
+      den = 0;
     for (let i = 0; i < t.length; i++) {
       const k = tricube(Math.abs(t[i]! - g) / span);
       num += k * s[i]!;
@@ -413,7 +525,10 @@ function ratioAt(t: Vec, s: Vec, du: Vec, grid: Vec, span: number): Float64Array
 
 /** Kernel ratio at grid + bootstrap 10-90 % over resampled hours, in $/%; null = no value (band included). */
 export function ratioBand(t: Vec, s: Vec, du: Vec, grid: Vec, { span = TREND_SPAN_S }: { span?: number } = {}): Band {
-  const b = band(ratioAt(t, s, du, grid, span), resamples(t.length, TREND_BOOTS, TREND_SEED).map((r) => ratioAt(pick(t, r), pick(s, r), pick(du, r), grid, span)));
+  const b = band(
+    ratioAt(t, s, du, grid, span),
+    resamples(t.length, TREND_BOOTS, TREND_SEED).map((r) => ratioAt(pick(t, r), pick(s, r), pick(du, r), grid, span)),
+  );
   const where = (v: (number | null)[]): (number | null)[] => v.map((x, j) => (b.fit[j] === null ? null : x));
   return { fit: b.fit, lo: where(b.lo), hi: where(b.hi) };
 }

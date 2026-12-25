@@ -36,10 +36,7 @@ type KeyResult = { key?: string; checkout?: string; outcome?: string };
 type PackUnit = { r: RecordResult; name: string; text: string };
 type OutcomeRow = { time: string; session: string | null; transcript: string | null; event: string | null; tool: string | null; file: string; checkout: string | null; outcome: string };
 
-const lede = (key: string | null, event: string | null | undefined) =>
-  event === "PreToolUse"
-    ? `Hidden notes for ${key} -- read before changing it; one may record why the obvious change was already tried and reverted.`
-    : `Hidden notes for ${key}.`;
+const lede = (key: string | null, event: string | null | undefined) => (event === "PreToolUse" ? `Hidden notes for ${key} -- read before changing it; one may record why the obvious change was already tried and reverted.` : `Hidden notes for ${key}.`);
 
 // Index key of file in project, and the checkout it sits in; {outcome} when it has none. The rule is indexKey's (lib/paths.ts).
 function keyOf(project: string, file: string): KeyResult {
@@ -106,9 +103,12 @@ function pack(recs: RecordResult[], event: string | null | undefined) {
   for (let k = units.length; ; k--) {
     const cut = units.slice(k);
     const footer = cut.length ? `Not shown, over the ${TEXT_CAP}-char cap: ${cut.map((u) => u.name).join("; ")}` : "";
-    const total = at[k]! + ((at[k]! && footer) ? SEP.length : 0) + footer.length;
+    const total = at[k]! + (at[k]! && footer ? SEP.length : 0) + footer.length;
     if (total <= TEXT_CAP || k === 0) {
-      const body = units.slice(0, k).map((u) => u.text).join(SEP);
+      const body = units
+        .slice(0, k)
+        .map((u) => u.text)
+        .join(SEP);
       return { text: [body, footer].filter(Boolean).join(SEP).slice(0, TEXT_CAP), cut };
     }
   }

@@ -74,7 +74,8 @@ const winQuote = (s: string): string => {
 
 function posixPath(ctx: Ctx): string {
   const dirs = ["node", "claude"].flatMap((t) => {
-    const f = ctx.tools[t], i = f?.lastIndexOf("/") ?? -1;
+    const f = ctx.tools[t],
+      i = f?.lastIndexOf("/") ?? -1;
     return f ? [i === 0 ? "/" : f.slice(0, Math.max(i, 0))] : [];
   });
   return [...new Set([...dirs, ...POSIX_BASE_PATH])].join(":");
@@ -84,8 +85,12 @@ const argvOf = (ctx: Ctx, job: JobName): string[] => [ctx.tools.node!, ctx.launc
 
 /** {file name: text} of one job for one OS. */
 export function render(kind: Os, job: JobName, ctx: Ctx, prefix = NAME): Record<string, string> {
-  const j = JOBS[job], name = jobName(prefix, job, kind), argv = argvOf(ctx, job);
-  if (kind === "windows") return { [`${name}.xml`]: `<?xml version="1.0" encoding="UTF-16"?>
+  const j = JOBS[job],
+    name = jobName(prefix, job, kind),
+    argv = argvOf(ctx, job);
+  if (kind === "windows")
+    return {
+      [`${name}.xml`]: `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>${xml(j.desc)}</Description>
@@ -119,8 +124,11 @@ export function render(kind: Os, job: JobName, ctx: Ctx, prefix = NAME): Record<
     </Exec>
   </Actions>
 </Task>
-` };
-  if (kind === "darwin") return { [`${name}.plist`]: `<?xml version="1.0" encoding="UTF-8"?>
+`,
+    };
+  if (kind === "darwin")
+    return {
+      [`${name}.plist`]: `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -143,7 +151,8 @@ ${argv.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
   <string>${MAC_PROCESS_TYPE}</string>
 </dict>
 </plist>
-` };
+`,
+    };
   // systemd: ExecStart words double-quoted; a `%` would be a specifier -> doubled
   const exec = argv.map((a) => `"${a.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`).join(" ");
   return {
@@ -172,16 +181,23 @@ WantedBy=timers.target
 
 /** crontab line for a host without a systemd user manager; cron resolution = 1 min. A job's `cron` field replaces the interval form. */
 export function cronLine(job: JobName, ctx: Ctx): string {
-  const m = JOBS[job].intervalS / 60, sched = JOBS[job].cron ?? (m === 1 ? "* * * * *" : `*/${m} * * * *`);
+  const m = JOBS[job].intervalS / 60,
+    sched = JOBS[job].cron ?? (m === 1 ? "* * * * *" : `*/${m} * * * *`);
   return `${sched} PATH=${shQuote(posixPath(ctx))} ${argvOf(ctx, job).map(shQuote).join(" ")}`;
 }
 
 /** Text of a system command. Not UTF-8 -> Windows wrote its console code page (schtasks prints localized states). */
 function decode(b: Buffer): string {
-  try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(b);
+  } catch {}
   const page = /\d+/.exec(spawnSync("chcp", { shell: true, windowsHide: true }).stdout?.toString("latin1") ?? "")?.[0] ?? "";
   const label = ({ 950: "big5", 936: "gbk", 932: "shift_jis", 949: "euc-kr", 866: "ibm866" } as Record<string, string>)[page] ?? `windows-${page}`;
-  try { return new TextDecoder(label).decode(b); } catch { return b.toString("latin1"); }
+  try {
+    return new TextDecoder(label).decode(b);
+  } catch {
+    return b.toString("latin1");
+  }
 }
 
 export const HOST: Host = {
@@ -191,7 +207,10 @@ export const HOST: Host = {
     if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") throw r.error; // no answer is not "not installed"
     return { rc: r.status ?? 1, out: decode(r.stdout ?? Buffer.alloc(0)), err: r.error?.message ?? decode(r.stderr ?? Buffer.alloc(0)) };
   },
-  which: (name) => { const { exe, shim } = findExecutable(name); return exe ?? shim; },
+  which: (name) => {
+    const { exe, shim } = findExecutable(name);
+    return exe ?? shim;
+  },
 };
 
 /** Capability probe: a reachable systemd user manager. */
@@ -200,16 +219,22 @@ const hasSystemdUser = (host: Host): boolean => host.which("systemctl") !== null
 /** Report line of Linux install and status: user timers stop at logout unless linger is on. A "no" names the fix; the user runs it or not (never this tool). unknown = no loginctl, no user name or no answer. */
 export function lingerLine(host: Host = HOST): string {
   let user = process.env.USER ?? "";
-  try { user ||= os.userInfo().username; } catch { }
+  try {
+    user ||= os.userInfo().username;
+  } catch {}
   const r = user && host.which("loginctl") !== null ? host.run(["loginctl", "show-user", user, "-p", "Linger"]) : null;
   const state = (r?.rc === 0 && /^Linger=(yes|no)$/.exec(r.out.trim())?.[1]) || "unknown";
   return `linger: ${state}${state === "yes" ? "" : " (user timers stop at logout; `loginctl enable-linger $USER` keeps them running, if you agree)"}`;
 }
 
 function resolveTools(jobs: readonly JobName[], host: Host): Tools {
-  const need = [...new Set(jobs.flatMap((j) => JOBS[j].tools))].sort(), out: Tools = {};
+  const need = [...new Set(jobs.flatMap((j) => JOBS[j].tools))].sort(),
+    out: Tools = {};
   // optional: a platform the job samples only when installed; stored when found, since the job's PATH is minimal
-  for (const t of [...need, ...jobs.flatMap((j) => JOBS[j].optional ?? [])]) { const p = host.which(t); if (p) out[t] = path.resolve(p); }
+  for (const t of [...need, ...jobs.flatMap((j) => JOBS[j].optional ?? [])]) {
+    const p = host.which(t);
+    if (p) out[t] = path.resolve(p);
+  }
   const missing = need.filter((t) => !out[t]);
   if (missing.length) throw new ScheduleError(`not on PATH: ${missing.join(", ")} (install them, then run install again)`);
   return out;
@@ -217,9 +242,12 @@ function resolveTools(jobs: readonly JobName[], host: Host): Tools {
 
 function writeTools(tools: Tools): void {
   const f = path.join(stateRoot(), "tools.json");
-  locked(`${f}.lock`, () => { // read-modify-write: setup.mjs `antigravity yes` adds "agy" to the same file
+  locked(`${f}.lock`, () => {
+    // read-modify-write: setup.mjs `antigravity yes` adds "agy" to the same file
     let cur: unknown;
-    try { cur = JSON.parse(fs.readFileSync(f, "utf8")); } catch { }
+    try {
+      cur = JSON.parse(fs.readFileSync(f, "utf8"));
+    } catch {}
     writeFileAtomic(f, JSON.stringify({ ...(cur && typeof cur === "object" && !Array.isArray(cur) ? cur : {}), ...tools }, null, 1));
   });
 }
@@ -252,7 +280,8 @@ function register(kind: Os, name: string, files: Record<string, string>, host: H
 }
 
 export function install(kind: Os, jobs: readonly JobName[], prefix: string, host: Host = HOST): number {
-  const tools = resolveTools(jobs, host), ctx = ctxFor(tools);
+  const tools = resolveTools(jobs, host),
+    ctx = ctxFor(tools);
   const boot = host.run([tools.node!, path.join(PLUGIN_ROOT, "hooks", "bootstrap.mjs"), "--platform", "claude"]); // one implementation of the launcher copy + root pointer
   if (boot.rc !== 0 || !fs.existsSync(ctx.launch)) throw new ScheduleError(`bootstrap failed: ${boot.err.trim() || "no launch.mjs written"}`);
   writeTools(tools);
@@ -261,7 +290,8 @@ export function install(kind: Os, jobs: readonly JobName[], prefix: string, host
     return 1;
   }
   for (const j of jobs) {
-    const name = jobName(prefix, j, kind), r = register(kind, name, render(kind, j, ctx, prefix), host);
+    const name = jobName(prefix, j, kind),
+      r = register(kind, name, render(kind, j, ctx, prefix), host);
     if (r.rc !== 0) throw new ScheduleError(`${name}: ${(r.err || r.out).trim()}`);
     console.log(`installed ${name}: every ${JOBS[j].intervalS} s`);
   }
@@ -292,7 +322,8 @@ export function uninstall(kind: Os, jobs: readonly JobName[], prefix: string, ho
 
 /** One job on this OS. A cron-only host reports not installed (its crontab is not read). */
 export function probe(kind: Os, job: JobName, prefix = NAME, host: Host = HOST): { installed: boolean; line: string } {
-  const name = jobName(prefix, job, kind), found = (text: string) => ({ installed: true, line: `${name}: ${text}` });
+  const name = jobName(prefix, job, kind),
+    found = (text: string) => ({ installed: true, line: `${name}: ${text}` });
   if (kind === "windows") {
     const r = host.run(["schtasks", "/query", "/tn", name, "/fo", "csv", "/v", "/nh"]);
     // column order is fixed, names are localized: 2 next run, 3 status, 5 last run, 6 last result; every field is quoted
@@ -300,7 +331,14 @@ export function probe(kind: Os, job: JobName, prefix = NAME, host: Host = HOST):
     if (r.rc === 0) return found(`${row[3]}, next ${row[2]}, last ${row[5]} rc ${row[6]}`);
   } else if (kind === "darwin") {
     const r = host.run(["launchctl", "print", `${guiDomain()}/${name}`]);
-    if (r.rc === 0) return found(r.out.split("\n").map((l) => l.trim()).filter((l) => /^(state|last exit code|runs) =/.test(l)).join(", "));
+    if (r.rc === 0)
+      return found(
+        r.out
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => /^(state|last exit code|runs) =/.test(l))
+          .join(", "),
+      );
   } else if (host.which("systemctl") !== null && fs.existsSync(path.join(unitDir(kind), `${name}.timer`))) {
     const r = host.run(["systemctl", "--user", "show", `${name}.timer`, `${name}.service`, "-p", "ActiveState,LastTriggerUSec,Result,ExecMainStatus"]);
     if (r.rc === 0) return found(r.out.split("\n").filter(Boolean).join(", "));
@@ -318,26 +356,44 @@ export function status(kind: Os, jobs: readonly JobName[], prefix: string, host:
 
 /** CLI: argv after the script name -> exit code (2 = usage error). */
 export function main(argv: string[], host: Host = HOST): number {
-  const bad = (msg: string): number => { process.stderr.write(`${HELP.split("\n")[0]}\nschedule.mjs: error: ${msg}\n`); return 2; };
+  const bad = (msg: string): number => {
+    process.stderr.write(`${HELP.split("\n")[0]}\nschedule.mjs: error: ${msg}\n`);
+    return 2;
+  };
   let parsed;
   try {
     parsed = parseArgs({ args: argv, options: { job: { type: "string", multiple: true }, prefix: { type: "string", default: NAME }, os: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true, strict: true });
   } catch (e) {
     return bad((e as Error).message);
   }
-  const { values, positionals: [mode, ...extra] } = parsed, prefix = values.prefix!;
-  if (values.help) { process.stdout.write(HELP); return 0; }
+  const {
+      values,
+      positionals: [mode, ...extra],
+    } = parsed,
+    prefix = values.prefix!;
+  if (values.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
   const wrong = values.job?.find((j) => !Object.hasOwn(JOBS, j));
   if (mode === undefined || !["install", "uninstall", "status", "render"].includes(mode) || extra.length) return bad("one mode: install, uninstall, status or render");
   if (wrong !== undefined) return bad(`--job ${wrong}: one of ${JOB_NAMES.join(", ")}`);
   if (values.os !== undefined && !["windows", "darwin", "linux", "cron"].includes(values.os)) return bad(`--os ${values.os}: windows, darwin, linux or cron`);
   // each job is offered on its own (setup SKILL step 7): a bare install would add one nobody agreed to
   if (mode === "install" && !values.job) return bad(`install needs --job ${JOB_NAMES.join(" or --job ")}: one per command`);
-  const jobs = (values.job as JobName[] | undefined) ?? JOB_NAMES, kind = osKind();
+  const jobs = (values.job as JobName[] | undefined) ?? JOB_NAMES,
+    kind = osKind();
   if (mode === "render") {
     const ctx = ctxFor(Object.fromEntries(["node", "claude"].map((t) => [t, host.which(t) ?? t])));
     const target = (values.os ?? kind) as Os | "cron";
-    for (const j of jobs) process.stdout.write(target === "cron" ? `${cronLine(j, ctx)}\n` : Object.entries(render(target, j, ctx, prefix)).map(([f, text]) => `--- ${f}\n${text}`).join(""));
+    for (const j of jobs)
+      process.stdout.write(
+        target === "cron"
+          ? `${cronLine(j, ctx)}\n`
+          : Object.entries(render(target, j, ctx, prefix))
+              .map(([f, text]) => `--- ${f}\n${text}`)
+              .join(""),
+      );
     return 0;
   }
   try {

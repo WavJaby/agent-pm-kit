@@ -64,9 +64,7 @@ export const HOOKS: Readonly<Record<HookEventName, readonly HookGroup[]>> = {
   SubagentStart: [{ matcher: "agent-pm-kit:.*", hooks: [h("session-note", 10), alone(h("intake", 45))] }],
   SubagentStop: [{ matcher: "agent-pm-kit:.*", hooks: [h("state-note", 10)] }],
   PreCompact: [{ matcher: "manual|auto", hooks: [h("project-state", 10, "pre-compact"), h("docs-snap", 35)] }],
-  UserPromptSubmit: [
-    { hooks: [h("language-note", 10), h("pace", 15, "prompt"), h("project-state", 10, "prompt"), h("dispatch-log", 10, "prompt"), h("notes-stop", 130, "prompt"), h("intake", 45)] },
-  ],
+  UserPromptSubmit: [{ hooks: [h("language-note", 10), h("pace", 15, "prompt"), h("project-state", 10, "prompt"), h("dispatch-log", 10, "prompt"), h("notes-stop", 130, "prompt"), h("intake", 45)] }],
   PostToolUse: [
     { hooks: [h("pace", 15, "tool")] },
     { matcher: "Read|Bash|PowerShell", hooks: [h("notes-context", 130)] },
@@ -77,10 +75,7 @@ export const HOOKS: Readonly<Record<HookEventName, readonly HookGroup[]>> = {
     { matcher: "Agent|mcp__t3-code__delegate_task", hooks: [h("dispatch-log", 10, "pre-tool")] },
     { matcher: "Edit|Write|MultiEdit", hooks: [h("notes-context", 130)] },
   ],
-  Stop: [
-    { hooks: [h("notes-stop", 130), h("last-stop", 10), h("dispatch-log", 10, "stop"), h("project-state", 10, "stop"), h("docs-snap", 35)] },
-    { hooks: [h("config-links", 10, "stop"), h("lang-check", 10), h("state-note", 10)] },
-  ],
+  Stop: [{ hooks: [h("notes-stop", 130), h("last-stop", 10), h("dispatch-log", 10, "stop"), h("project-state", 10, "stop"), h("docs-snap", 35)] }, { hooks: [h("config-links", 10, "stop"), h("lang-check", 10), h("state-note", 10)] }],
 };
 
 /** Worker-thread side of a handler call that `blocks` (hook-run.ts names it by path). */

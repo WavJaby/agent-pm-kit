@@ -14,8 +14,12 @@ const { runBounded, runInWorker } = await import(pathToFileURL(path.join(PLUGIN,
 
 const pidAlive = (pid) => {
   if (!pid) return false;
-  try { process.kill(pid, 0); return true; }
-  catch (e) { return e?.code === "EPERM"; }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
 };
 
 // Child and grandchild both sleep this long. Without a kill, runBounded resolves only when the child exits: >= CHILD_LIFE_MS after start.
@@ -43,7 +47,9 @@ test("runBounded: timeout kills the process tree including a sleeping grandchild
     assert.equal(pidAlive(pid), false, `grandchild pid ${pid} survived timeout`);
   } finally {
     if (pidAlive(pid)) {
-      try { process.kill(pid, "SIGKILL"); } catch { }
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
     }
   }
 });
@@ -146,41 +152,48 @@ const withModule = async (files, fn) => {
   }
 };
 
-for (const shape of ["ts", "mjs"]) test(`runInWorker: returns the value of a module that exists as .${shape}`, () => withModule({ [`x.${shape}`]: WORKER_FIXTURE[shape] }, async (module) => {
-  assert.deepEqual(await runInWorker(module, "add", [2, 3], WORKER_MS), { ok: true, value: 5 });
-}));
+for (const shape of ["ts", "mjs"])
+  test(`runInWorker: returns the value of a module that exists as .${shape}`, () =>
+    withModule({ [`x.${shape}`]: WORKER_FIXTURE[shape] }, async (module) => {
+      assert.deepEqual(await runInWorker(module, "add", [2, 3], WORKER_MS), { ok: true, value: 5 });
+    }));
 
-test("runInWorker: a spinning thread is reported at the bound and stops running", () => withModule({ "x.mjs": WORKER_FAILS }, async (module) => {
-  const shared = new SharedArrayBuffer(4);
-  const count = new Int32Array(shared);
-  const r = await runInWorker(module, "spin", [shared], 2000);
-  assert.equal(r.ok, false);
-  assert.equal(r.failure, "timeout");
-  assert.match(r.error, /#spin passed its 2000 ms bound/);
-  assert.notEqual(Atomics.load(count, 0), 0, "the thread never reached the loop: the bound was spent on its start");
-  const deadline = Date.now() + 5000;
-  let last;
-  do { last = Atomics.load(count, 0); await delay(100); } while (Atomics.load(count, 0) !== last && Date.now() < deadline);
-  assert.equal(Atomics.load(count, 0), last, "the thread still counts after the bound");
-}));
+test("runInWorker: a spinning thread is reported at the bound and stops running", () =>
+  withModule({ "x.mjs": WORKER_FAILS }, async (module) => {
+    const shared = new SharedArrayBuffer(4);
+    const count = new Int32Array(shared);
+    const r = await runInWorker(module, "spin", [shared], 2000);
+    assert.equal(r.ok, false);
+    assert.equal(r.failure, "timeout");
+    assert.match(r.error, /#spin passed its 2000 ms bound/);
+    assert.notEqual(Atomics.load(count, 0), 0, "the thread never reached the loop: the bound was spent on its start");
+    const deadline = Date.now() + 5000;
+    let last;
+    do {
+      last = Atomics.load(count, 0);
+      await delay(100);
+    } while (Atomics.load(count, 0) !== last && Date.now() < deadline);
+    assert.equal(Atomics.load(count, 0), last, "the thread still counts after the bound");
+  }));
 
-test("runInWorker: every failure is named, and an undefined value is still ok", () => withModule({ "x.mjs": WORKER_FAILS }, async (module) => {
-  assert.deepEqual(await runInWorker(module, "nothing", [], WORKER_MS), { ok: true, value: undefined });
-  const cases = [
-    ["boom", [], "throw", /RangeError: boom text/],
-    ["reject", [], "throw", /late text/],
-    ["uncloneable", [], "throw", /could not be cloned/],
-    ["notAFunction", [], "throw", /notAFunction is not a function exported by/],
-    ["quit", [], "crash", /thread exited \(3\) without an answer/],
-    ["stray", [], "crash", /stray text/],
-    ["nothing", [() => {}], "crash", /did not start: .*could not be cloned/],
-  ];
-  for (const [fn, args, failure, error] of cases) {
-    const r = await runInWorker(module, fn, args, WORKER_MS);
-    assert.deepEqual([r.ok, r.failure], [false, failure], fn);
-    assert.match(r.error, error, fn);
-  }
-  const absent = await runInWorker(path.join(path.dirname(module), "absent.ts"), "f", [], WORKER_MS);
-  assert.deepEqual([absent.ok, absent.failure], [false, "throw"]);
-  assert.match(absent.error, /absent\.mjs/);
-}));
+test("runInWorker: every failure is named, and an undefined value is still ok", () =>
+  withModule({ "x.mjs": WORKER_FAILS }, async (module) => {
+    assert.deepEqual(await runInWorker(module, "nothing", [], WORKER_MS), { ok: true, value: undefined });
+    const cases = [
+      ["boom", [], "throw", /RangeError: boom text/],
+      ["reject", [], "throw", /late text/],
+      ["uncloneable", [], "throw", /could not be cloned/],
+      ["notAFunction", [], "throw", /notAFunction is not a function exported by/],
+      ["quit", [], "crash", /thread exited \(3\) without an answer/],
+      ["stray", [], "crash", /stray text/],
+      ["nothing", [() => {}], "crash", /did not start: .*could not be cloned/],
+    ];
+    for (const [fn, args, failure, error] of cases) {
+      const r = await runInWorker(module, fn, args, WORKER_MS);
+      assert.deepEqual([r.ok, r.failure], [false, failure], fn);
+      assert.match(r.error, error, fn);
+    }
+    const absent = await runInWorker(path.join(path.dirname(module), "absent.ts"), "f", [], WORKER_MS);
+    assert.deepEqual([absent.ok, absent.failure], [false, "throw"]);
+    assert.match(absent.error, /absent\.mjs/);
+  }));

@@ -12,12 +12,15 @@ const PLATFORMS: readonly Platform[] = ["claude", "codex", "antigravity"];
 export type Row = { t: number; usd: number; du: number; ratio: number | null; acct: string | null; kind: FlagKind | null };
 /** Intervals above MIN_DOLLARS, and every flagged one, in time order; each account's samples paired with its own spend, flags from a fit pooled per plan, never across plans. unpriced: {model: responses left out of $}. */
 export async function series(since: number, window: number, platform: Platform = DEFAULT_PLATFORM): Promise<{ rows: Row[]; unpriced: Record<string, number> }> {
-  const { spend, unpriced } = await loadSpend(since, platform, { localOnly: true }), rows: Row[] = [];
+  const { spend, unpriced } = await loadSpend(since, platform, { localOnly: true }),
+    rows: Row[] = [];
   for (const samples of byPlan(loadSamples(since, platform), policies()).values()) {
     const pooled = [...intervalsByAcct(samples, spend, { window }).by].flatMap(([acct, ivs]) => ivs.map((iv) => ({ acct, iv }))).sort((a, b) => a.iv[0] - b.iv[0]);
     const { flags } = fit(pooled.map((x) => x.iv));
     for (const [i, { acct, iv }] of pooled.entries()) {
-      const usd = Object.values(iv[2]).reduce((s, v) => s + v, 0), du = iv[3], kind = flags[i]?.kind ?? null;
+      const usd = Object.values(iv[2]).reduce((s, v) => s + v, 0),
+        du = iv[3],
+        kind = flags[i]?.kind ?? null;
       if (usd > MIN_DOLLARS || kind) rows.push({ t: iv[0], usd, du, ratio: usd ? du / usd : null, acct, kind });
     }
   }
@@ -35,7 +38,8 @@ function* seriesLines(rows: readonly Row[], unpriced: Record<string, number>): G
   const left = Object.entries(unpriced);
   if (left.length) yield `unpriced, left out of $: ${left.map(([m, n]) => `${m} ${n} responses`).join(", ")}`;
   for (const acct of new Set(rows.map((r) => r.acct))) {
-    const kept = rows.filter((r) => r.acct === acct && !(r.kind && EXCLUDE.includes(r.kind)) && r.usd > MIN_DOLLARS), v = kept.map((r) => r.ratio!).sort((a, b) => a - b);
+    const kept = rows.filter((r) => r.acct === acct && !(r.kind && EXCLUDE.includes(r.kind)) && r.usd > MIN_DOLLARS),
+      v = kept.map((r) => r.ratio!).sort((a, b) => a - b);
     const at = (share: number): string => v[Math.floor(v.length * share)]!.toFixed(3);
     if (v.length) yield `${acct} n ${v.length} min ${at(0)} p25 ${at(0.25)} median ${at(0.5)} p75 ${at(0.75)} max ${v.at(-1)!.toFixed(3)}`;
   }
@@ -50,7 +54,8 @@ function* windowLines(since: number, now: number): Generator<string, void> {
   }
   if (!by.size) yield `no antigravity rows in ${usageLog()}`;
   for (const [name, rows] of by) {
-    const last = rows.at(-1)!, left = last.reset_t === null ? "reset unknown" : last.reset_t > now ? `reset in ${((last.reset_t - now) / 3600).toFixed(1)} h` : "reset passed";
+    const last = rows.at(-1)!,
+      left = last.reset_t === null ? "reset unknown" : last.reset_t > now ? `reset in ${((last.reset_t - now) / 3600).toFixed(1)} h` : "reset passed";
     yield `${name}: ${rows.length} readings, latest ${last.used_pct ?? "-"} % used at ${stamp(last.t)}, ${left}`;
     for (const [i, r] of rows.entries()) {
       const prev = rows[i - 1];
@@ -75,10 +80,15 @@ Default: mutating
 
 /** CLI body: argv after the script -> exit code. */
 export async function main(argv: readonly string[]): Promise<number> {
-  let platform: Platform = DEFAULT_PLATFORM, since: number, window = 3600;
+  let platform: Platform = DEFAULT_PLATFORM,
+    since: number,
+    window = 3600;
   try {
     const { values, positionals } = parseArgs({ args: [...argv], allowPositionals: true, options: { platform: { type: "string" }, help: { type: "boolean", short: "h" } } });
-    if (values.help) { process.stdout.write(HELP); return 0; }
+    if (values.help) {
+      process.stdout.write(HELP);
+      return 0;
+    }
     platform = (values.platform ?? platform) as Platform;
     if (!PLATFORMS.includes(platform)) throw new Error(`--platform ${platform}: want one of ${PLATFORMS.join(", ")}`);
     if (positionals.length > 2) throw new Error(`unexpected argument ${positionals[2]}`);

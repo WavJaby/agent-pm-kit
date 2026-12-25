@@ -9,8 +9,15 @@ import { stateRoot } from "../../paths.ts";
 import { findExecutable } from "../../which.ts";
 
 const BROWSERS = [
-  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-  "/usr/bin/chromium", "/usr/bin/google-chrome", "/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+  "/usr/bin/chromium",
+  "/usr/bin/google-chrome",
+  "/opt/google/chrome/chrome",
+  "/opt/microsoft/msedge/msedge",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 ];
 const BROWSER_NAMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "msedge", "chrome"]; // on PATH, after BROWSERS
 const WIDTH = 1280; // px, the narrower of the two widths the layout is made for
@@ -38,16 +45,30 @@ function dump(exe: string, page: string, hash = ""): { dom: string; why: string 
   try {
     const file = path.join(dir, "page.html");
     fs.writeFileSync(file, `\ufeff${page}`); // BOM: the probe pushes <meta charset> past the bytes a browser searches for it
-    const r = spawnSync(exe, ["--headless=new", "--disable-gpu", `--user-data-dir=${path.join(dir, "profile")}`, `--window-size=${WIDTH},2000`, `--virtual-time-budget=${BUDGET_MS}`, "--dump-dom", `file:///${file.replaceAll("\\", "/").replace(/^\//, "")}${hash && `#${hash}`}`], { encoding: "utf8", timeout: TIMEOUT_MS, maxBuffer: 1 << 28, windowsHide: true });
-    const last = (r.stderr ?? "").split(/\r?\n/).filter((l) => l.trim()).at(-1)?.trim(); // Chrome names its reason there, e.g. "No usable sandbox!"
+    const r = spawnSync(exe, ["--headless=new", "--disable-gpu", `--user-data-dir=${path.join(dir, "profile")}`, `--window-size=${WIDTH},2000`, `--virtual-time-budget=${BUDGET_MS}`, "--dump-dom", `file:///${file.replaceAll("\\", "/").replace(/^\//, "")}${hash && `#${hash}`}`], {
+      encoding: "utf8",
+      timeout: TIMEOUT_MS,
+      maxBuffer: 1 << 28,
+      windowsHide: true,
+    });
+    const last = (r.stderr ?? "")
+      .split(/\r?\n/)
+      .filter((l) => l.trim())
+      .at(-1)
+      ?.trim(); // Chrome names its reason there, e.g. "No usable sandbox!"
     return { dom: r.stdout ?? "", why: r.error ? r.error.message : `exit ${r.status ?? r.signal}${last ? `: ${last}` : ""}` };
-  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } // Windows: the browser's helpers hold the profile for a moment
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } // Windows: the browser's helpers hold the profile for a moment
 }
 
 /** Opens every tab of a page. hash: the page's own URL hash, e.g. "r5=all&tz=utc". extra: source of a function pane -> JSON value, run in each tab. Throws when the browser gives no note. */
 export function look(exe: string, page: string, { hash = "", extra = "()=>null" }: { hash?: string; extra?: string } = {}): Note {
-  const probe = `<script>${PROBE(extra)}</script>`, head = /<head[^>]*>/i.exec(page), at = head ? head.index + head[0].length : 0;
-  const { dom, why } = dump(exe, page.slice(0, at) + probe + page.slice(at), hash), note = /<pre id="report-check">([^<]*)</.exec(dom);
+  const probe = `<script>${PROBE(extra)}</script>`,
+    head = /<head[^>]*>/i.exec(page),
+    at = head ? head.index + head[0].length : 0;
+  const { dom, why } = dump(exe, page.slice(0, at) + probe + page.slice(at), hash),
+    note = /<pre id="report-check">([^<]*)</.exec(dom);
   if (!note) throw new Error(`no result from ${exe}: ${why}`);
   return JSON.parse(decodeURIComponent(note[1]!)) as Note;
 }
@@ -55,14 +76,16 @@ export function look(exe: string, page: string, { hash = "", extra = "()=>null" 
 /** What is wrong with a page, one line each. */
 export function problems({ tabs, errors }: Note): string[] {
   return [
-    ...(tabs.length ? [] : ["no tab on the page: not a quota report"]), ...errors.map((e) => `script error, ${e}`),
+    ...(tabs.length ? [] : ["no tab on the page: not a quota report"]),
+    ...errors.map((e) => `script error, ${e}`),
     ...tabs.flatMap((t) => [...(t.shown === t.key ? [] : [`tab ${t.key}: the page shows ${t.shown ?? "no tab"}`]), ...t.charts.filter((c) => c.blank).map((c) => `tab ${t.key}: chart ${c.slot} ${c.acct} is neither drawn nor explained`)]),
   ];
 }
 
 /** First of `found` that runs a script headless, and a line per one that does not. Installed is not enough: Ubuntu's AppArmor stops a Chromium without a profile of its own. */
 export function workingBrowser(found: readonly string[]): { exe: string | null; tried: string[] } {
-  const tried: string[] = [], seen = new Set<string>();
+  const tried: string[] = [],
+    seen = new Set<string>();
   for (const exe of found) {
     const real = fs.realpathSync(exe);
     if (seen.has(real)) continue;
@@ -91,18 +114,26 @@ const OPTIONS = { selftest: { type: "boolean" }, browser: { type: "string" }, he
 
 /** Newest report of the default directory. */
 function newestReport(): string {
-  const dir = path.join(stateRoot(), "reports"), files = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((f) => /^quota-.*\.html$/.test(f)).map((f) => path.join(dir, f));
+  const dir = path.join(stateRoot(), "reports"),
+    files = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((f) => /^quota-.*\.html$/.test(f)).map((f) => path.join(dir, f));
   if (!files.length) throw new Error(`no REPORT given and no ${path.join(dir, "quota-*.html")}`);
   return files.map((f) => ({ f, t: fs.statSync(f).mtimeMs })).reduce((a, b) => (b.t > a.t ? b : a)).f;
 }
 
 /** CLI body: argv after the script -> exit code. */
 export async function main(argv: readonly string[]): Promise<number> {
-  const say = (s: string): void => { process.stdout.write(`${s}\n`); };
-  let report = "", found: string[], selftest: boolean;
+  const say = (s: string): void => {
+    process.stdout.write(`${s}\n`);
+  };
+  let report = "",
+    found: string[],
+    selftest: boolean;
   try {
     const { values: v, positionals } = parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true });
-    if (v.help) { process.stdout.write(HELP); return 0; }
+    if (v.help) {
+      process.stdout.write(HELP);
+      return 0;
+    }
     selftest = v.selftest ?? false;
     if (positionals.length > (selftest ? 0 : 1)) throw new Error(selftest ? "--selftest takes no REPORT" : "one REPORT at a time");
     if (!selftest) {
@@ -112,7 +143,10 @@ export async function main(argv: readonly string[]): Promise<number> {
     const named = v.browser === undefined ? null : fs.existsSync(v.browser) ? path.resolve(v.browser) : findExecutable(v.browser).exe;
     if (v.browser !== undefined && !named) throw new Error(`--browser: no executable ${v.browser}`);
     found = named ? [named] : installed();
-  } catch (e) { process.stderr.write(`quota_report_check: ${(e as Error).message}\n`); return 2; }
+  } catch (e) {
+    process.stderr.write(`quota_report_check: ${(e as Error).message}\n`);
+    return 2;
+  }
   const { exe, tried } = workingBrowser(found);
   if (!exe) {
     say("FAIL no working headless browser (--browser PATH, or an installed Chrome, Chromium or Edge)");
@@ -129,7 +163,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     const note = look(exe, fs.readFileSync(report, "utf8"));
     for (const t of note.tabs) say(`tab ${t.key}: ${t.charts.length} charts, ${t.charts.filter((c) => c.drawn).length} drawn`);
     bad = problems(note);
-  } catch (e) { bad = [(e as Error).message]; }
+  } catch (e) {
+    bad = [(e as Error).message];
+  }
   for (const l of bad) say(`FAIL ${l}`);
   say(`${bad.length ? "FAIL" : "PASS"} ${report}`);
   return bad.length ? 1 : 0;

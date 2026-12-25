@@ -17,17 +17,33 @@ import { fitNote } from "../lib/routing/accounts.ts";
 import * as c from "../lib/quota/sample-claude.ts";
 import * as s from "../lib/quota/sample.ts";
 
-const NT = process.platform === "win32", HERE = path.dirname(fileURLToPath(import.meta.url)), SCRIPTS = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts");
-const key = (uuid) => createHash("sha256").update(uuid).digest("hex").slice(0, 12), KEY = key("uuid-default"), KEY_X = key("uuid-x");
-const REFRESH_S = effective("delegation-orchestrator")["fit.refresh_h"] * 3600, DAY = 86400, now = () => Math.floor(Date.now() / 1000);
-const RESET5 = 2_000_003_600, RESET7 = 2_000_086_400; // fake_claude.mjs's windows
+const NT = process.platform === "win32",
+  HERE = path.dirname(fileURLToPath(import.meta.url)),
+  SCRIPTS = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts");
+const key = (uuid) => createHash("sha256").update(uuid).digest("hex").slice(0, 12),
+  KEY = key("uuid-default"),
+  KEY_X = key("uuid-x");
+const REFRESH_S = effective("delegation-orchestrator")["fit.refresh_h"] * 3600,
+  DAY = 86400,
+  now = () => Math.floor(Date.now() / 1000);
+const RESET5 = 2_000_003_600,
+  RESET7 = 2_000_086_400; // fake_claude.mjs's windows
 const SAVED = { ...process.env };
 let home, state, log, dir;
 const p = (...rel) => path.join(home, ...rel);
-const write = (rel, v) => { const f = path.resolve(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v)); return f; };
+const write = (rel, v) => {
+  const f = path.resolve(home, rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v));
+  return f;
+};
 const read = (rel) => JSON.parse(fs.readFileSync(path.resolve(home, rel), "utf8"));
 const mode = (d, m) => write(`${d}/fake.json`, { mode: m });
-const calls = () => fs.readdirSync(p("calls")).sort().map((f) => read(`calls/${f}`));
+const calls = () =>
+  fs
+    .readdirSync(p("calls"))
+    .sort()
+    .map((f) => read(`calls/${f}`));
 const accounts = () => read(".agent-pm-kit/accounts.json").accounts;
 const setAccounts = (v) => write(".agent-pm-kit/accounts.json", { accounts: v, dirs: [] });
 
@@ -38,7 +54,7 @@ beforeEach(() => {
   homes.push(home);
   for (const k of [...AMBIENT, "CODEX_HOME"]) delete process.env[k];
   Object.assign(process.env, { HOME: home, USERPROFILE: home, FAKE_CLAUDE_CALLS: p("calls") });
-  state = p(".agent-pm-kit"), log = path.join(state, "usage-log.jsonl"), dir = path.join(state, "cache", "quota-sample");
+  (state = p(".agent-pm-kit")), (log = path.join(state, "usage-log.jsonl")), (dir = path.join(state, "cache", "quota-sample"));
   for (const d of ["calls", ".claude", ".agent-pm-kit"]) fs.mkdirSync(p(d));
   const fake = path.join(HERE, "fake_claude.mjs");
   const shim = write(NT ? "claude.cmd" : "claude", NT ? `@"${process.execPath}" "${fake}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`); // a shim, as an npm install has
@@ -53,11 +69,18 @@ after(() => {
 });
 
 function cli(script, ...args) {
-  const t0 = Date.now(), r = spawnSync(process.execPath, [path.join(SCRIPTS, script), ...args], { encoding: "utf8", timeout: loadedMs(10) });
+  const t0 = Date.now(),
+    r = spawnSync(process.execPath, [path.join(SCRIPTS, script), ...args], { encoding: "utf8", timeout: loadedMs(10) });
   return { rc: r.status, out: r.stdout.trim() ? r.stdout : null, err: r.stderr, ms: Date.now() - t0 };
 }
-const refresh = (...args) => { const r = cli("usage_refresh.mjs", "--force", ...args); return { ...r, o: r.out && JSON.parse(r.out) }; };
-const gone = async (pid) => { for (const end = Date.now() + loadedMs(1); alive(pid); await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) return false; return true; };
+const refresh = (...args) => {
+  const r = cli("usage_refresh.mjs", "--force", ...args);
+  return { ...r, o: r.out && JSON.parse(r.out) };
+};
+const gone = async (pid) => {
+  for (const end = Date.now() + loadedMs(1); alive(pid); await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) return false;
+  return true;
+};
 
 // ---- the Claude sampler
 
@@ -65,11 +88,20 @@ test("poll: windows converted, usage-now.json and one row written; the default d
   process.env.CLAUDE_CONFIG_DIR = "";
   const { rc, o, err } = refresh();
   assert.equal(rc, 0, err);
-  assert.deepEqual([o.five_hour, o.seven_day], [{ used_percentage: 12, resets_at: RESET5 }, { used_percentage: 34, resets_at: RESET7 }]);
+  assert.deepEqual(
+    [o.five_hour, o.seven_day],
+    [
+      { used_percentage: 12, resets_at: RESET5 },
+      { used_percentage: 34, resets_at: RESET7 },
+    ],
+  );
   assert.deepEqual(read(".claude/usage-now.json"), o);
   const [call] = calls();
   assert.deepEqual([call.cfg || null, call.argv, fs.realpathSync.native(call.cwd)], [null, c.CLI_ARGS, fs.realpathSync.native(os.tmpdir())]);
-  assert.deepEqual(jsonl(log).map(({ t, ...r }) => r), [{ used7: 34, reset: RESET7, used5: 12, reset5: RESET5, acct: KEY }]);
+  assert.deepEqual(
+    jsonl(log).map(({ t, ...r }) => r),
+    [{ used7: 34, reset: RESET7, used5: 12, reset5: RESET5, acct: KEY }],
+  );
   assert.equal(cli("usage_refresh.mjs").rc, 0); // fresh cache
   assert.deepEqual([calls().length, jsonl(log).length], [1, 1]);
   refresh("--log-every", "0");
@@ -107,7 +139,8 @@ test("a hanging CLI is killed with the tree under its shim; what it answered bef
   const late = refresh("--timeout", "5");
   assert.deepEqual([late.rc, late.o?.five_hour.used_percentage], [0, 12], late.err);
   mode(".claude", "orphan");
-  const orphan = refresh("--timeout", "50"), pid = read("orphan.pid");
+  const orphan = refresh("--timeout", "50"),
+    pid = read("orphan.pid");
   try {
     assert.deepEqual([orphan.rc, orphan.o?.five_hour.used_percentage, alive(pid)], [0, 12, true], orphan.err); // answered while the grandchild still holds stdout
   } finally {
@@ -136,23 +169,57 @@ test("all accounts: one failing never hides the others; a failed dir backs off; 
 });
 
 test("usage-now.json: the shared fixture is what a reply gives, and is fresh by its stamps", () => {
-  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, "fixtures", "usage-now.json"), "utf8")), at = fixture.written_at, iso = (t) => new Date(t * 1000).toISOString();
-  assert.deepEqual(c.reading({ response: { response: { rate_limits: {
-    five_hour: { utilization: 42.5, resets_at: iso(1800010000) }, seven_day: { utilization: 87, resets_at: iso(1800500000) },
-    model_scoped: [{ display_name: "Opus", utilization: 12 }], weekly_scoped_shares: [{ limit_index: 1, used_percent_of_weekly: 5, allowance_percent_of_weekly: 10 }],
-  } } } }, at), fixture);
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, "fixtures", "usage-now.json"), "utf8")),
+    at = fixture.written_at,
+    iso = (t) => new Date(t * 1000).toISOString();
+  assert.deepEqual(
+    c.reading(
+      {
+        response: {
+          response: {
+            rate_limits: {
+              five_hour: { utilization: 42.5, resets_at: iso(1800010000) },
+              seven_day: { utilization: 87, resets_at: iso(1800500000) },
+              model_scoped: [{ display_name: "Opus", utilization: 12 }],
+              weekly_scoped_shares: [{ limit_index: 1, used_percent_of_weekly: 5, allowance_percent_of_weekly: 10 }],
+            },
+          },
+        },
+      },
+      at,
+    ),
+    fixture,
+  );
   const statusline = JSON.parse(fs.readFileSync(path.join(HERE, "fixtures", "statusline", "cases.json"), "utf8")).find((x) => x.name === "full-stdin").expected.usage_now;
-  for (const doc of [fixture, statusline]) assert.deepEqual([100, 400].map((age) => c.fresh(doc, "five_hour", 300, doc.written_at + age)), [true, false]);
+  for (const doc of [fixture, statusline])
+    assert.deepEqual(
+      [100, 400].map((age) => c.fresh(doc, "five_hour", 300, doc.written_at + age)),
+      [true, false],
+    );
 });
 
-const T = 2_000_000_000, grant = (kw) => ({ id: "g", resets_left: 1, usable_now: true, paused: false, ends_at: "2033-05-20T00:00:00Z", ...kw });
-const BODY = { cedar_ember: { eligible: true, grants: [
-  grant({ type: "full", resets_left: 2, ends_at: "2033-05-21T00:00:00.000Z" }), // T + 246400, twice
-  grant({ type: "weekly" }), grant({ clears: ["seven_day"] }), grant({ type: "full", usable_now: false }), // T + 160000 each; not redeemable yet still counts
-  grant({ clears: ["five_hour"] }), grant({ type: "session" }), grant({ type: "full", gives_back_weekly: true }), grant({ type: "full", paused: true }),
-  grant({ type: "full", resets_left: 0 }), grant({ type: "full", ends_at: null }), grant({ type: "full", ends_at: "2033-05-18T00:00:00Z" }), // none left, no expiry, expired
-] } };
-const BANKED = [T + 160_000, T + 160_000, T + 160_000, T + 246_400, T + 246_400], LIVE = [T - 12_800, ...BANKED]; // at today's clock the grant that is over at T is still to come
+const T = 2_000_000_000,
+  grant = (kw) => ({ id: "g", resets_left: 1, usable_now: true, paused: false, ends_at: "2033-05-20T00:00:00Z", ...kw });
+const BODY = {
+  cedar_ember: {
+    eligible: true,
+    grants: [
+      grant({ type: "full", resets_left: 2, ends_at: "2033-05-21T00:00:00.000Z" }), // T + 246400, twice
+      grant({ type: "weekly" }),
+      grant({ clears: ["seven_day"] }),
+      grant({ type: "full", usable_now: false }), // T + 160000 each; not redeemable yet still counts
+      grant({ clears: ["five_hour"] }),
+      grant({ type: "session" }),
+      grant({ type: "full", gives_back_weekly: true }),
+      grant({ type: "full", paused: true }),
+      grant({ type: "full", resets_left: 0 }),
+      grant({ type: "full", ends_at: null }),
+      grant({ type: "full", ends_at: "2033-05-18T00:00:00Z" }), // none left, no expiry, expired
+    ],
+  },
+};
+const BANKED = [T + 160_000, T + 160_000, T + 160_000, T + 246_400, T + 246_400],
+  LIVE = [T - 12_800, ...BANKED]; // at today's clock the grant that is over at T is still to come
 
 test("banked: usable weekly and full resets, one per reset, sorted; none without eligibility; another shape throws", () => {
   assert.deepEqual(c.bankedClaude(BODY, T), BANKED);
@@ -168,12 +235,18 @@ test("bank read: trimmed bearer and CLI version sent; once per hour; a failure k
     res.writeHead(status, status === 302 ? { location: "/elsewhere" } : {}).end(JSON.stringify(BODY));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const bankUrl = `http://127.0.0.1:${server.address().port}/usage`, cand = { dir: p(".claude-x"), cfg: ".claude-x", acct: KEY_X, isDefault: false }, o = { force: true, maxAge: 300, timeout: loadedMs(3) / 1000, log, logEvery: 0, bankUrl };
+  const bankUrl = `http://127.0.0.1:${server.address().port}/usage`,
+    cand = { dir: p(".claude-x"), cfg: ".claude-x", acct: KEY_X, isDefault: false },
+    o = { force: true, maxAge: 300, timeout: loadedMs(3) / 1000, log, logEvery: 0, bankUrl };
   try {
     const none = await c.refresh(cand, o); // no .credentials.json
     assert.deepEqual([seen.length, "banked" in none.rd, "bank_tried_at" in none.rd, "banked" in jsonl(log).at(-1)], [0, false, true, false]);
     write(".claude-x/.credentials.json", { claudeAiOauth: { accessToken: " tok-secret " } });
-    const hourOver = () => { const f = ".claude-x/usage-now.json", v = read(f); write(f, { ...v, bank_tried_at: v.bank_tried_at - c.BANK_EVERY_S }); };
+    const hourOver = () => {
+      const f = ".claude-x/usage-now.json",
+        v = read(f);
+      write(f, { ...v, bank_tried_at: v.bank_tried_at - c.BANK_EVERY_S });
+    };
     hourOver();
     const { rd } = await c.refresh(cand, o);
     assert.deepEqual(seen, [["GET", "Bearer tok-secret", "claude-cli/9.9.9 (external, cli)"]]);
@@ -198,7 +271,8 @@ const node = (code) => () => [process.execPath, "-e", code];
 const appends = (row) => (l) => [process.execPath, "-e", `require("fs").appendFileSync(process.argv[1], ${JSON.stringify(`${JSON.stringify(row)}\n`)})`, l ?? log];
 const fake = (argv, more = {}) => ({ cadenceS: 60, timeoutS: loadedMs(2) / 1000, argv, ...more });
 async function pass(samplers, more = {}) {
-  const said = [], started = [];
+  const said = [],
+    started = [];
   const rc = await s.sample({ dir, write: true, samplers, out: (l) => said.push(l), startFit: (d) => started.push(d), ...more });
   return { rc, said: said.join("\n"), started: started.length };
 }
@@ -227,7 +301,12 @@ test("opt-in: antigravity needs setup's yes, codex its CLI", () => {
 
 test("dry run writes nothing; one crashing and one hanging sampler never stop the third", async () => {
   write(".agent-pm-kit/usage-log.jsonl", "");
-  const all = { okp: fake(appends(OKP)), badp: fake(node('console.error("boom"); process.exit(1)')), hang: fake(node(`require("fs").writeFileSync(${JSON.stringify(p("g.pid"))}, String(require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "inherit" }).pid)); console.error("waiting"); setTimeout(() => {}, 60000)`), { timeoutS: 5 }), off: fake(node("process.exit(1)"), { on: () => false }) };
+  const all = {
+    okp: fake(appends(OKP)),
+    badp: fake(node('console.error("boom"); process.exit(1)')),
+    hang: fake(node(`require("fs").writeFileSync(${JSON.stringify(p("g.pid"))}, String(require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "inherit" }).pid)); console.error("waiting"); setTimeout(() => {}, 60000)`), { timeoutS: 5 }),
+    off: fake(node("process.exit(1)"), { on: () => false }),
+  };
   const dry = await pass(all, { write: false });
   assert.deepEqual([dry.rc, dry.started, fs.readFileSync(log, "utf8"), fs.existsSync(dir)], [0, 0, "", false]);
   const r = await pass(all);
@@ -237,12 +316,17 @@ test("dry run writes nothing; one crashing and one hanging sampler never stop th
   assert.ok(await gone(read("g.pid")), "the hanging sampler's child is alive");
   assert.equal(fs.existsSync(path.join(dir, "lock")), false);
   const next = await pass(all, { now: now() + 1 }); // attempts count, also the failed ones
-  assert.ok(["okp", "badp", "hang"].every((n) => next.said.includes(`${n}: not due`)), next.said);
+  assert.ok(
+    ["okp", "badp", "hang"].every((n) => next.said.includes(`${n}: not due`)),
+    next.said,
+  );
 });
 
 test("lock: a live holder's run is left alone; a dead or old one is taken over, recorded and still samples", async () => {
   write(".agent-pm-kit/usage-log.jsonl", "");
-  const okp = { okp: fake(appends(OKP)) }, lock = path.join(dir, "lock"), hold = (pid, t) => write(lock, { pid, t, due: ["okp"] });
+  const okp = { okp: fake(appends(OKP)) },
+    lock = path.join(dir, "lock"),
+    hold = (pid, t) => write(lock, { pid, t, due: ["okp"] });
   hold(process.pid, now());
   const busy = await pass(okp);
   assert.deepEqual([busy.rc, fs.readFileSync(log, "utf8"), read(lock).pid], [0, "", process.pid]);
@@ -252,7 +336,10 @@ test("lock: a live holder's run is left alone; a dead or old one is taken over, 
   const taken = await pass(okp);
   assert.equal(taken.rc, 0);
   assert.match(taken.said, /previous run did not finish \(pid \d+, started 18\d s ago, due \["okp"\]\)/);
-  assert.deepEqual(jsonl(path.join(dir, "overruns.jsonl")).map((r) => [r.pid, r.due]), [[dead, ["okp"]]]);
+  assert.deepEqual(
+    jsonl(path.join(dir, "overruns.jsonl")).map((r) => [r.pid, r.due]),
+    [[dead, ["okp"]]],
+  );
   assert.equal(jsonl(log).length, 1);
   hold(process.pid, now() - s.LOCK_STALE_S - 1);
   assert.equal(s.takeLock(lock, now(), []).held, true);
@@ -263,7 +350,9 @@ test("lock: a live holder's run is left alone; a dead or old one is taken over, 
 
 test("the cache is swept once a day, after the samplers; a dry run leaves it", async () => {
   write(".agent-pm-kit/usage-log.jsonl", "");
-  const cache = write(".agent-pm-kit/cache/quota-report/cache.bin", "x") ?? p(".agent-pm-kit/cache/quota-report/cache.bin"), age = () => fs.utimesSync(cache, 1, 1), all = { okp: fake(appends(OKP)) };
+  const cache = write(".agent-pm-kit/cache/quota-report/cache.bin", "x") ?? p(".agent-pm-kit/cache/quota-report/cache.bin"),
+    age = () => fs.utimesSync(cache, 1, 1),
+    all = { okp: fake(appends(OKP)) };
   age();
   await pass(all, { write: false });
   assert.ok(fs.existsSync(cache));
@@ -288,12 +377,20 @@ test("fit: due by fit.refresh_h and fits.json, started once, not before the firs
   assert.equal((await pass(okp, { now: at + 60 })).started, 0);
   fs.rmSync(path.join(dir, "state.json"));
   write(".agent-pm-kit/routing/fits.json", { written: at - REFRESH_S });
-  const refused = await pass(okp, { now: at, startFit: () => { throw new Error("spawn refused"); } });
+  const refused = await pass(okp, {
+    now: at,
+    startFit: () => {
+      throw new Error("spawn refused");
+    },
+  });
   assert.deepEqual([refused.rc, refused.said.includes("fit: start failed: spawn refused"), refused.said.includes("okp: rc 0")], [0, true, true]);
 });
 
 test("fit job: result and reason in fit.log, lock released, one at a time; the note follows it", async () => {
-  const at = now(), job = (code, more = {}) => s.fitJob(dir, { now: at, argv: node(code)(), ...more }), last = () => read(path.join(dir, "fit.log")), lock = path.join(dir, "fit.lock");
+  const at = now(),
+    job = (code, more = {}) => s.fitJob(dir, { now: at, argv: node(code)(), ...more }),
+    last = () => read(path.join(dir, "fit.log")),
+    lock = path.join(dir, "fit.lock");
   assert.equal(fitNote(at), null);
   assert.equal(await job('console.error("no weights: broken"); process.exit(3)'), 3);
   assert.deepEqual([last(), fs.existsSync(lock)], [{ t: at, rc: 3, msg: "rc 3; no weights: broken" }, false]);
@@ -319,15 +416,28 @@ test("the scheduled command: launcher -> sampler -> rows, and the detached fit w
   const env = { ...process.env, PATH: NT ? path.join(process.env.SystemRoot, "System32") : "/usr/bin:/bin" }; // a scheduled task's: no node, no codex
   const child = spawn(process.execPath, [path.join(state, "launch.mjs"), "sample", "--write"], { env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
-  child.stdout.on("data", (d) => { out += d; });
-  child.stderr.on("data", (d) => { out += d; });
+  child.stdout.on("data", (d) => {
+    out += d;
+  });
+  child.stderr.on("data", (d) => {
+    out += d;
+  });
   const rc = await new Promise((r) => child.on("close", r));
   assert.equal(rc, 0, out);
   assert.match(out, /codex: off[\s\S]*claude: rc 0/);
   assert.ok(!out.includes(KEY), "the output names an account key");
-  assert.deepEqual(jsonl(log).slice(1).map((r) => [r.acct, r.used7]).sort(), [[KEY, 34], [KEY_X, 34]].sort());
+  assert.deepEqual(
+    jsonl(log)
+      .slice(1)
+      .map((r) => [r.acct, r.used7])
+      .sort(),
+    [
+      [KEY, 34],
+      [KEY_X, 34],
+    ].sort(),
+  );
   const fitLog = path.join(dir, "fit.log");
-  for (const end = Date.now() + loadedMs(5); !fs.existsSync(fitLog) && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
+  for (const end = Date.now() + loadedMs(5); !fs.existsSync(fitLog) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
   assert.equal(read(fitLog).rc, 0, fs.readFileSync(fitLog, "utf8"));
   assert.ok(Number.isInteger(read(".agent-pm-kit/routing/fits.json").written));
 });
@@ -344,11 +454,15 @@ test("CLI: help and dry run; an unknown platform or option exits 2", () => {
 const quiet = { claude: fake(node("")) };
 const readings = (...list) => write(".agent-pm-kit/usage-log.jsonl", list.map((r) => `${JSON.stringify({ t: now() - 60, used5: 1, reset5: now() + 3600, ...r })}\n`).join(""));
 let tick = 0;
-beforeEach(() => { tick = 0; });
+beforeEach(() => {
+  tick = 0;
+});
 const samplePass = () => pass(quiet, { now: now() + 100 * ++tick }); // each pass due again
 
 test("window reset: ends a 7d_reset override and a reset-at, fills a missing reset_ref, keeps the rest", async () => {
-  const R = now() + 3 * DAY, R2 = R + 7 * DAY, group = "Gemini Models";
+  const R = now() + 3 * DAY,
+    R2 = R + 7 * DAY,
+    group = "Gemini Models";
   const stored = { a: { policy: "burn", policy_until: R, policy_end: "7d_reset", plan: "max5x", ends: "2099-01-31" }, b: { reset_at: now() + DAY }, codex: { reset_at: now() + DAY, reset_ref: R }, [group]: { reset_at: now() + DAY, reset_ref: R }, perm: { policy: "burn" } };
   setAccounts(stored);
   const at = (r) => readings({ acct: "a", used7: 5, reset: r }, { acct: "b", used7: 5, reset: r }, { platform: "codex", acct: "codex", used7: 5, reset: r }, { platform: "antigravity", group, window: "weekly", used_pct: 5, reset_t: r });
@@ -365,7 +479,8 @@ test("window reset: ends a 7d_reset override and a reset-at, fills a missing res
 });
 
 test("stop without an end: kept while ahead of the even rate, dropped once behind", async () => {
-  const R = now() + 3 * DAY, stop = { policy: "stop", policy_until: R, policy_end: "even" }; // 4 of 7 d elapsed: even share 57 %
+  const R = now() + 3 * DAY,
+    stop = { policy: "stop", policy_until: R, policy_end: "even" }; // 4 of 7 d elapsed: even share 57 %
   setAccounts({ a: stop });
   readings({ acct: "a", used7: 90, reset: R });
   await samplePass();
@@ -375,12 +490,17 @@ test("stop without an end: kept while ahead of the even rate, dropped once behin
   assert.deepEqual(accounts(), {});
 });
 
-const date = (days) => { const d = new Date(Date.now() + days * DAY * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const date = (days) => {
+  const d = new Date(Date.now() + days * DAY * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 test("subscription end: past its last day an account is stopped once, with one line; a later date or none is untouched", async () => {
   setAccounts({ [KEY]: { plan: "pro", ends: date(-1) }, [KEY_X]: { plan: "pro", ends: date(1) }, codex: { policy: "burn" }, today: { ends: date(0) } });
-  const rest = { [KEY_X]: { plan: "pro", ends: date(1) }, codex: { policy: "burn" }, today: { ends: date(0) } }, ended = /subscription ended/g;
-  const first = await samplePass(), stopped = { ...rest, [KEY]: { plan: "pro", ends: date(-1), policy: "stop" } };
+  const rest = { [KEY_X]: { plan: "pro", ends: date(1) }, codex: { policy: "burn" }, today: { ends: date(0) } },
+    ended = /subscription ended/g;
+  const first = await samplePass(),
+    stopped = { ...rest, [KEY]: { plan: "pro", ends: date(-1), policy: "stop" } };
   assert.deepEqual([first.rc, first.said.match(ended)?.length], [0, 1]);
   assert.ok(first.said.includes(`accounts: default: subscription ended ${date(-1)} -> policy stop`), first.said);
   assert.deepEqual(accounts(), stopped);

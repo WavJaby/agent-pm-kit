@@ -97,7 +97,7 @@ function insertAt(text: string): number {
 function compose(target: string, pre: string | null, folded: string | null): { text: string; notes: string[] } {
   const shim = pre !== null && isOldShim(pre);
   if (folded !== null && pre !== null && !shim) throw new Refusal(`${GATE_CHAINED} and pre-commit both hold a hook: merge them by hand, then delete ${GATE_CHAINED}`);
-  const base = folded ?? (shim ? "" : pre ?? "");
+  const base = folded ?? (shim ? "" : (pre ?? ""));
   const notes = [...(shim ? [`old shim in ${target} replaced by the block`] : []), ...(folded !== null ? [`${GATE_CHAINED} folded in above the block; it runs first`] : [])];
   if (BLANK.test(base)) return { text: `#!/bin/sh\n${GATE_BLOCK}`, notes: notes.length ? notes : [`created ${target}`] };
   const first = base.split("\n", 1)[0]!;
@@ -118,7 +118,8 @@ export const planned = ({ target, chained }: Hooks): string[] => compose(target,
 
 /** Adds or updates the gate -> what changed. A failed write or check is undone. */
 export function install({ target, chained }: Hooks): string[] {
-  const pre = read(target), folded = read(chained);
+  const pre = read(target),
+    folded = read(chained);
   const { text, notes } = compose(target, pre, folded);
   if (text === pre && folded === null) return notes;
   try {
@@ -148,7 +149,9 @@ function remove({ target, chained }: Hooks): string {
     fs.rmSync(target);
     return `removed ${target} (old whole-file shim)`;
   }
-  const head = text.slice(0, found[0]), tail = text.slice(found[1]), bare = head.replace(/\n$/, "");
+  const head = text.slice(0, found[0]),
+    tail = text.slice(found[1]),
+    bare = head.replace(/\n$/, "");
   // --init put a newline in front of the block: it goes too, unless it now ends the line above text another tool appended later.
   const rest = (tail === "" || bare === "" || bare.endsWith("\n") ? bare : head) + tail;
   const lines = rest.split("\n").filter((l) => !BLANK.test(l));
@@ -172,38 +175,40 @@ async function state(repo: string, { target, chained }: Hooks): Promise<{ status
   return { status, detail };
 }
 
-export const main = (argv: string[]): Promise<number> => exitCode(async () => {
-  const flag = { type: "boolean" } as const;
-  let flags;
-  try {
-    flags = parseArgs({ args: argv, options: { init: flag, uninstall: flag, check: flag, help: { ...flag, short: "h" } } }).values;
-  } catch (e) {
-    process.stderr.write(`${(e as Error).message}\n`);
-    return 2;
-  }
-  if (flags.help) {
-    process.stdout.write(HELP);
-    return 0;
-  }
-  const repo = requireRoot(), hooks = await hooksOf(repo);
-  try {
-    if (flags.init) {
-      install(hooks).forEach(say);
-      const added = await ignoreCorpus(repo);
-      if (added !== null) say(added);
+export const main = (argv: string[]): Promise<number> =>
+  exitCode(async () => {
+    const flag = { type: "boolean" } as const;
+    let flags;
+    try {
+      flags = parseArgs({ args: argv, options: { init: flag, uninstall: flag, check: flag, help: { ...flag, short: "h" } } }).values;
+    } catch (e) {
+      process.stderr.write(`${(e as Error).message}\n`);
+      return 2;
+    }
+    if (flags.help) {
+      process.stdout.write(HELP);
       return 0;
     }
-    if (flags.uninstall) {
-      say(remove(hooks));
-      return 0;
+    const repo = requireRoot(),
+      hooks = await hooksOf(repo);
+    try {
+      if (flags.init) {
+        install(hooks).forEach(say);
+        const added = await ignoreCorpus(repo);
+        if (added !== null) say(added);
+        return 0;
+      }
+      if (flags.uninstall) {
+        say(remove(hooks));
+        return 0;
+      }
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      say(`refusing: ${e.message}`);
+      return 1;
     }
-  } catch (e) {
-    if (!(e instanceof Refusal)) throw e;
-    say(`refusing: ${e.message}`);
-    return 1;
-  }
-  const { status, detail } = await state(repo, hooks);
-  say(`pre-commit gate: ${status} -- ${detail}`);
-  if (status !== "ok") say(`  install it: ${nodeRun(TOOL, "--init")}`);
-  return flags.check && status !== "ok" ? 1 : 0;
-});
+    const { status, detail } = await state(repo, hooks);
+    say(`pre-commit gate: ${status} -- ${detail}`);
+    if (status !== "ok") say(`  install it: ${nodeRun(TOOL, "--init")}`);
+    return flags.check && status !== "ok" ? 1 : 0;
+  });

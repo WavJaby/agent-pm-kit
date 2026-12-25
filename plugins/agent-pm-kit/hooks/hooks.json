@@ -2,94 +2,68 @@
   "hooks": {
     "SessionStart": [
       {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SessionStart", "--platform", "claude"], "timeout": 55 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SessionStart", "--platform", "claude"], "timeout": 55 }]
       },
       {
         "matcher": "startup|clear|compact",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SessionStart", "role-rules", "--platform", "claude"], "timeout": 20 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SessionStart", "role-rules", "--platform", "claude"], "timeout": 20 }]
       },
       {
         "matcher": "startup|resume|clear|compact",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SessionStart", "project-state", "--platform", "claude"], "timeout": 55 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SessionStart", "project-state", "--platform", "claude"], "timeout": 55 }]
       }
     ],
     "SubagentStart": [
       {
         "matcher": "agent-pm-kit:.*",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SubagentStart", "--platform", "claude"], "timeout": 20 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SubagentStart", "--platform", "claude"], "timeout": 20 }]
       },
       {
         "matcher": "agent-pm-kit:.*",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SubagentStart", "intake", "--platform", "claude"], "timeout": 55 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SubagentStart", "intake", "--platform", "claude"], "timeout": 55 }]
       }
     ],
     "SubagentStop": [
       {
         "matcher": "agent-pm-kit:.*",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SubagentStop", "--platform", "claude"], "timeout": 20 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "SubagentStop", "--platform", "claude"], "timeout": 20 }]
       }
     ],
     "WorktreeCreate": [
       {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "create", "--platform", "claude"], "timeout": 120 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "create", "--platform", "claude"], "timeout": 120 }]
       }
     ],
     "WorktreeRemove": [
       {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "remove", "--platform", "claude"], "timeout": 60 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/worktree.mjs", "remove", "--platform", "claude"], "timeout": 60 }]
       }
     ],
     "PreCompact": [
       {
         "matcher": "manual|auto",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "PreCompact", "--platform", "claude"], "timeout": 45 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "PreCompact", "--platform", "claude"], "timeout": 45 }]
       }
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "UserPromptSubmit", "--platform", "claude"], "timeout": 140 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "UserPromptSubmit", "--platform", "claude"], "timeout": 140 }]
       }
     ],
     "PostToolUse": [
       {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "PostToolUse", "--platform", "claude"], "timeout": 140 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "PostToolUse", "--platform", "claude"], "timeout": 140 }]
       }
     ],
     "PreToolUse": [
       {
         "matcher": "Agent|mcp__t3-code__delegate_task|Edit|Write|MultiEdit",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "PreToolUse", "--platform", "claude"], "timeout": 140 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "PreToolUse", "--platform", "claude"], "timeout": 140 }]
       }
     ],
     "Stop": [
       {
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "Stop", "--platform", "claude"], "timeout": 140 }
-        ]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", "Stop", "--platform", "claude"], "timeout": 140 }]
       }
     ]
   }

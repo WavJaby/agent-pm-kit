@@ -24,7 +24,11 @@ export const readJson = (f: string): any => {
 };
 
 /** Skills that ship a config, sorted. */
-export const skills = (): string[] => fs.readdirSync(SKILLS).filter((n) => fs.existsSync(path.join(SKILLS, n, DEFAULTS))).sort();
+export const skills = (): string[] =>
+  fs
+    .readdirSync(SKILLS)
+    .filter((n) => fs.existsSync(path.join(SKILLS, n, DEFAULTS)))
+    .sort();
 export const defaults = (skill: string): any => readJson(path.join(SKILLS, skill, DEFAULTS));
 export const userFile = (skill: string): string => path.join(stateRoot(), skill, "config.json");
 
@@ -46,9 +50,7 @@ const same = (a: any, b: any): boolean => JSON.stringify(a) === JSON.stringify(b
 // choices: each element of a list (any length), each dict value or the scalar must be one of them.
 export const valid = (e: any, v: any): boolean => {
   if (Array.isArray(e.value) && Array.isArray(e.choices)) return Array.isArray(v) && v.every((x) => e.choices.includes(x));
-  const typed = e.allow_off && isDict(v) && isDict(e.value)
-    ? Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value))))
-    : kind(v) !== null && same(kind(v), kind(e.value));
+  const typed = e.allow_off && isDict(v) && isDict(e.value) ? Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value)))) : kind(v) !== null && same(kind(v), kind(e.value));
   return typed && (!Array.isArray(e.choices) || (isDict(v) ? Object.values(v) : [v]).every((x) => e.choices.includes(x)));
 };
 // A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole.
@@ -63,7 +65,9 @@ export const live = (until: any, now = nowS()): boolean => typeof until === "num
 export function address(d: Record<string, any>, addr: string): [string, string | null] | null {
   if (Object.hasOwn(d, addr)) return [addr, null];
   // longest key first: an entry name may hold dots (route.trust.gpt-6.2-sol)
-  const key = Object.keys(d).filter((k) => addr.startsWith(`${k}.`) && isDict(d[k].value)).sort((a, b) => b.length - a.length)[0];
+  const key = Object.keys(d)
+    .filter((k) => addr.startsWith(`${k}.`) && isDict(d[k].value))
+    .sort((a, b) => b.length - a.length)[0];
   const sub = key === undefined ? "" : addr.slice(key.length + 1);
   return sub ? [key!, sub] : null;
 }
@@ -80,18 +84,24 @@ export function applyTemp(d: Record<string, any>, eff: Record<string, any>, addr
 /** [{addr, value, until}] as stored under _temp (malformed rows skipped). */
 export function temps(skill: string): { addr: string; value: any; until: any }[] {
   const t = readJson(userFile(skill))[TEMP];
-  return isDict(t) ? Object.entries(t).filter(([, r]) => isDict(r) && "value" in r).map(([addr, r]) => ({ addr, value: r.value, until: r.until })) : [];
+  return isDict(t)
+    ? Object.entries(t)
+        .filter(([, r]) => isDict(r) && "value" in r)
+        .map(([addr, r]) => ({ addr, value: r.value, until: r.until }))
+    : [];
 }
 
 /** {key: value} with the user's valid permanent overrides applied (no temporary ones). */
 export function permanent(skill: string): Record<string, any> {
-  const d: Record<string, any> = defaults(skill), u: Record<string, any> = readJson(userFile(skill));
+  const d: Record<string, any> = defaults(skill),
+    u: Record<string, any> = readJson(userFile(skill));
   return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
 }
 
 /** permanent(), then the live temporary overrides in file order. */
 export function effective(skill: string, now = nowS()): Record<string, any> {
-  const d = defaults(skill), eff = permanent(skill);
+  const d = defaults(skill),
+    eff = permanent(skill);
   for (const { addr, value, until } of temps(skill)) {
     const r = live(until, now) ? applyTemp(d, eff, addr, value) : null;
     if (r) eff[r[0]] = r[1];
@@ -101,7 +111,13 @@ export function effective(skill: string, now = nowS()): Record<string, any> {
 
 /** Live temporary overrides of every skill at now: {"skill:addr": {value, until}}. One that has passed is absent, so two of these maps differ by its expiry. */
 export function activeTemps(now = nowS()): Record<string, { value: any; until: any }> {
-  return Object.fromEntries(skills().flatMap((s) => temps(s).filter((t) => live(t.until, now)).map((t) => [`${s}:${t.addr}`, { value: t.value, until: t.until }])));
+  return Object.fromEntries(
+    skills().flatMap((s) =>
+      temps(s)
+        .filter((t) => live(t.until, now))
+        .map((t) => [`${s}:${t.addr}`, { value: t.value, until: t.until }]),
+    ),
+  );
 }
 
 /** Per-family value of a `default` + family-entries key: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off".
@@ -118,14 +134,19 @@ export function forFamily(v: Record<string, any>, fam: string | null, runtime?: 
 
 /** [[key, value, default]] of the effective values that differ from the shipped ones. */
 export function changed(skill: string, now = nowS()): [string, any, any][] {
-  const d = defaults(skill), eff = effective(skill, now);
-  return Object.keys(d).filter((k) => JSON.stringify(eff[k]) !== JSON.stringify(d[k].value)).map((k): [string, any, any] => [k, eff[k], d[k].value]);
+  const d = defaults(skill),
+    eff = effective(skill, now);
+  return Object.keys(d)
+    .filter((k) => JSON.stringify(eff[k]) !== JSON.stringify(d[k].value))
+    .map((k): [string, any, any] => [k, eff[k], d[k].value]);
 }
 
 /** Every logged-in account: name (= tools/accounts.mjs NAME), acct (12 hex) + its accounts.json entry as stored; unlisted -> name + acct only. */
 export function accountPolicies(): any[] {
   const listed = readJson(accountsFile()).accounts ?? {};
-  return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, acct: c.acct, ...(listed[c.acct as string] ?? {}) }));
+  return candidates()
+    .filter((c) => c.acct)
+    .map((c) => ({ name: c.name, acct: c.acct, ...(listed[c.acct as string] ?? {}) }));
 }
 
 /** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" or "even" when tools/config.mjs set it to the account's 7 d reset; the sampler removes it at an earlier window reset, or for "even" at stop's even rate). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
@@ -139,7 +160,8 @@ export function policyOf(entry: any = {}, now = nowS()): any {
 /** Epoch s -> local HH:MM, the date added when it is not today (as tools/config.mjs local_when). Not a number: shown as-is. */
 export function localWhen(ts: any, now = nowS()): string {
   if (typeof ts !== "number") return String(ts);
-  const t = new Date(ts * 1000), n = new Date(now * 1000);
+  const t = new Date(ts * 1000),
+    n = new Date(now * 1000);
   const p2 = (x: number): string => String(x).padStart(2, "0");
   const hm = `${p2(t.getHours())}:${p2(t.getMinutes())}`;
   return t.toDateString() === n.toDateString() ? hm : `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${hm}`;
@@ -186,7 +208,9 @@ export function configLine(now = nowS()): string {
   const tmp: string[] = Object.entries(activeTemps(now)).map(([a, t]) => `${a.split(":")[1]}=${JSON.stringify(t.value)} until ${localWhen(t.until, now)}`);
   const accts = accountPolicies().map((a) => {
     const p = policyOf(a, now);
-    return [`${a.name} (${a.acct})`, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${END_TEXT[p.end] ?? ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`, a.ends && endsText(a.ends, now)].filter(Boolean).join(" ");
+    return [`${a.name} (${a.acct})`, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${END_TEXT[p.end] ?? ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`, a.ends && endsText(a.ends, now)]
+      .filter(Boolean)
+      .join(" ");
   });
   const out: string[] = [];
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);

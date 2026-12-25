@@ -45,30 +45,30 @@ Then start a new Claude Code session, run `/agent-pm-kit:setup`, and choose whic
 
 The PM runs in Claude Code, in a terminal or inside T3 Code, or in Codex or Antigravity inside T3 Code. The first four columns name the PM's platform and give `PM / worker`: what that PM can do, and what a worker on the same platform gets there. The last two are workers only: the headless `codex` and `agy` CLIs a terminal PM starts. A PM can start workers on every platform its host offers. The table covers participation in the kit workflow, not a runtime's native agent feature.
 
-| Area | Feature | Claude Code in T3 Code | Codex in T3 Code | Antigravity in T3 Code | Claude Code CLI | Codex CLI (worker) | Antigravity `agy` CLI (worker) |
-|---|---|---|---|---|---|---|---|
-| Dispatch & routing | Dispatch workers through the kit | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Dispatch & routing | Cross-provider worker dispatch | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Dispatch & routing | Quota-aware account and model routing | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Worker lifecycle | Briefs, roles, and reporting rules | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Worker lifecycle | Steer a running worker | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ⚠️ | ❌ | ❌ |
-| Worker lifecycle | Cancel a running worker | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Worker lifecycle | Worker questions to the PM | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ⚠️ | ⚠️ | ⚠️ |
-| Worker lifecycle | Worktree isolation | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Worker lifecycle | Gitignored project rules and skills (`.agents/`, `.claude/`) in worker worktrees | ✅ / ⚠️ | ✅ / ⚠️ | ✅ / ⚠️ | ✅ / ⚠️ | ⚠️ | ⚠️ |
-| Worker lifecycle | Per-dispatch lifecycle log | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Context & compaction | Context caps and reminders | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ⚠️ | ⚠️ |
-| Context & compaction | Compact at a clean point, continue a capped worker | ✅ / ✅ | ⚠️ / ✅ | ❌ / ✅ | ⚠️ / ✅ | ✅ | ✅ |
-| Context & compaction | Configure PM and worker effort | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ⚠️ / ✅ | ✅ | ✅ |
-| Quota | Multi-platform quota sampling and report | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Quota | Per-account pacing and policy | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Quota | Per-plan cost and per-dispatch wall time | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Quota | Model board | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Rules & memory | Core rules and opt-in rule modules | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Rules & memory | Shared personal-memory store and index | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Project-docs | Docs corpus, ledger, and drift checks | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
-| Project-docs | Stop-hook checks and pre-commit gate | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ⚠️ | ✅ |
-| Setup | Setup and configuration integration | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ | ✅ |
+| Area                 | Feature                                                                          | Claude Code in T3 Code | Codex in T3 Code | Antigravity in T3 Code | Claude Code CLI | Codex CLI (worker) | Antigravity `agy` CLI (worker) |
+| -------------------- | -------------------------------------------------------------------------------- | ---------------------- | ---------------- | ---------------------- | --------------- | ------------------ | ------------------------------ |
+| Dispatch & routing   | Dispatch workers through the kit                                                 | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Dispatch & routing   | Cross-provider worker dispatch                                                   | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Dispatch & routing   | Quota-aware account and model routing                                            | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Worker lifecycle     | Briefs, roles, and reporting rules                                               | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Worker lifecycle     | Steer a running worker                                                           | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ⚠️         | ❌                 | ❌                             |
+| Worker lifecycle     | Cancel a running worker                                                          | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Worker lifecycle     | Worker questions to the PM                                                       | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ⚠️         | ⚠️                 | ⚠️                             |
+| Worker lifecycle     | Worktree isolation                                                               | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Worker lifecycle     | Gitignored project rules and skills (`.agents/`, `.claude/`) in worker worktrees | ✅ / ⚠️                | ✅ / ⚠️          | ✅ / ⚠️                | ✅ / ⚠️         | ⚠️                 | ⚠️                             |
+| Worker lifecycle     | Per-dispatch lifecycle log                                                       | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Context & compaction | Context caps and reminders                                                       | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ⚠️                 | ⚠️                             |
+| Context & compaction | Compact at a clean point, continue a capped worker                               | ✅ / ✅                | ⚠️ / ✅          | ❌ / ✅                | ⚠️ / ✅         | ✅                 | ✅                             |
+| Context & compaction | Configure PM and worker effort                                                   | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ⚠️ / ✅         | ✅                 | ✅                             |
+| Quota                | Multi-platform quota sampling and report                                         | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Quota                | Per-account pacing and policy                                                    | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Quota                | Per-plan cost and per-dispatch wall time                                         | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Quota                | Model board                                                                      | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Rules & memory       | Core rules and opt-in rule modules                                               | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Rules & memory       | Shared personal-memory store and index                                           | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Project-docs         | Docs corpus, ledger, and drift checks                                            | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
+| Project-docs         | Stop-hook checks and pre-commit gate                                             | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ⚠️                 | ✅                             |
+| Setup                | Setup and configuration integration                                              | ✅ / ✅                | ✅ / ✅          | ✅ / ✅                | ✅ / ✅         | ✅                 | ✅                             |
 
 ✅ supported · ⚠️ partly, see below · ❌ not supported.
 

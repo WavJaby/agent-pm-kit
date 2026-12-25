@@ -20,12 +20,18 @@ const withLine = (text: string, line: string): string => `${text}${text && !text
 /** Documents of docs/.agent outside its archive: what dispatch-only would leave without a reader. */
 const liveCorpus = (root: string): string[] => {
   const { docs, privateDir } = docsPaths(root);
-  return walkTree(privateDir, [".md"]).files.filter((f) => !isArchived(relPosix(f, docs))).map((f) => relPosix(f, privateDir)).filter((rel) => !rel.split("/").some((part) => part.startsWith(".")));
+  return walkTree(privateDir, [".md"])
+    .files.filter((f) => !isArchived(relPosix(f, docs)))
+    .map((f) => relPosix(f, privateDir))
+    .filter((rel) => !rel.split("/").some((part) => part.startsWith(".")));
 };
 
 /** gate: install the pre-commit gate too. off: dispatch-only (requests, item state, Stop gate; no corpus). -> a line per step; a second run changes nothing it finds done. */
 export async function init(root: string, { gate, off }: { gate: boolean; off: boolean }): Promise<string[]> {
-  const { docs, privateDir, optIn, ledger } = docsPaths(root), roots = path.join(root, ROOTS), adopted = stateOn(root), full = layoutOn(root);
+  const { docs, privateDir, optIn, ledger } = docsPaths(root),
+    roots = path.join(root, ROOTS),
+    adopted = stateOn(root),
+    full = layoutOn(root);
   if (off && gate) throw refusal("--layout off refuses --gate: the gate guards the docs corpus and hidden notes, which dispatch-only does not run");
   if (adopted || !off) refuseOldLayout(root);
   const [misplaced] = off ? [] : misplacedPrivate(root);
@@ -36,13 +42,16 @@ export async function init(root: string, { gate, off }: { gate: boolean; off: bo
   const repo = (await git(root, ["rev-parse", "--is-inside-work-tree"]))?.trim() === "true";
   if (gate) {
     if (!repo) throw refusal(`--gate: ${root} is not a git work tree, no pre-commit to install into; run without --gate`);
-    try { planned(await hooksOf(root)); } catch (e) {
+    try {
+      planned(await hooksOf(root));
+    } catch (e) {
       throw e instanceof Refusal ? refusal(`--gate refused: ${e.message}; run without --gate, or fix the hook first`) : e;
     }
   }
 
   const created = [docs, privateDir, path.join(privateDir, ".git")].filter((p) => !fs.existsSync(p));
-  const touched = [path.join(privateDir, ".gitignore"), optIn, roots, ledger, ...(repo ? [await excludeFile(root)] : [])], had = new Map(touched.filter(isFile).map((f) => [f, fs.readFileSync(f)]));
+  const touched = [path.join(privateDir, ".gitignore"), optIn, roots, ledger, ...(repo ? [await excludeFile(root)] : [])],
+    had = new Map(touched.filter(isFile).map((f) => [f, fs.readFileSync(f)]));
   const out: string[] = [];
   try {
     fs.mkdirSync(privateDir, { recursive: true });
@@ -56,7 +65,14 @@ export async function init(root: string, { gate, off }: { gate: boolean; off: bo
       out.push(`${OPT_IN}: \`${OFF}\` added (full -> dispatch-only)`);
     } else if (!off && !full) {
       const isOff = (line: string): boolean => LAYOUT_LINE.exec(line.replace(/#.*/, "").trim())?.[1]!.toLowerCase() === "off";
-      fs.writeFileSync(optIn, fs.readFileSync(optIn, "utf8").split(/(?<=\n)/).filter((l) => !isOff(l)).join(""));
+      fs.writeFileSync(
+        optIn,
+        fs
+          .readFileSync(optIn, "utf8")
+          .split(/(?<=\n)/)
+          .filter((l) => !isOff(l))
+          .join(""),
+      );
       out.push(`${OPT_IN}: \`${OFF}\` removed (dispatch-only -> full)`);
       const own = isFile(roots) ? fs.readFileSync(roots, "utf8") : "";
       if (!own.split("\n").some((l) => l.trim() === "docs")) {
@@ -65,8 +81,8 @@ export async function init(root: string, { gate, off }: { gate: boolean; off: bo
       }
     } else out.push(`${OPT_IN}: present, kept`);
     if (repo) {
-      out.push(await ignoreCorpus(root) ?? `${PRIVATE_DIR}/ already git-ignored`);
-      if (!await corpusIgnored(root)) throw new Refusal(`verify failed: git does not ignore ${PRIVATE_DIR}/ after the info/exclude step`);
+      out.push((await ignoreCorpus(root)) ?? `${PRIVATE_DIR}/ already git-ignored`);
+      if (!(await corpusIgnored(root))) throw new Refusal(`verify failed: git does not ignore ${PRIVATE_DIR}/ after the info/exclude step`);
     } else out.push(`${root} is not a git work tree: no ignore step`);
     out.push(await initPrivateRepo(root, `docs: start the private store (${TOOL} init)`));
     if (gate) out.push(...install(await hooksOf(root)));

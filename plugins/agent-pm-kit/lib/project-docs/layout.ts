@@ -14,8 +14,11 @@ export const CANDIDATE = "candidate -- read it, then archive it (docs_move.mjs -
 
 /** What the vocabulary or the path refuses of a written `kind` and `status`. */
 export function kindProblems(doc: string, text: string): string[] {
-  const front = frontmatter(text), field = (name: string): string => (typeof front[name] === "string" ? front[name] : "");
-  const kind = field("kind"), status = field("status"), derived = locationKind(doc, text);
+  const front = frontmatter(text),
+    field = (name: string): string => (typeof front[name] === "string" ? front[name] : "");
+  const kind = field("kind"),
+    status = field("status"),
+    derived = locationKind(doc, text);
   const out: string[] = [];
   if (kind && derived) out.push(`kind \`${kind}\` ${kind === derived ? "restates its path -- drop it" : `contradicts its path (\`${derived}\`)`}`);
   else if (kind && !(KINDS as readonly string[]).includes(kind)) out.push(`kind \`${kind}\` is not one of ${oneOf(KINDS)}`);
@@ -38,7 +41,14 @@ export class Head {
   readonly files: readonly string[];
   private constructor(code: string, files: readonly string[]) {
     [this.code, this.files] = [code, files];
-    this.#dirs = new Set(files.flatMap((f) => f.split("/").slice(0, -1).map((_, i, dirs) => dirs.slice(0, i + 1).join("/"))));
+    this.#dirs = new Set(
+      files.flatMap((f) =>
+        f
+          .split("/")
+          .slice(0, -1)
+          .map((_, i, dirs) => dirs.slice(0, i + 1).join("/")),
+      ),
+    );
   }
   /** null outside git: there is no HEAD to judge against. */
   static async read(code: string): Promise<Head | null> {
@@ -47,13 +57,24 @@ export class Head {
   }
   /** Every commit of HEAD that deleted files, newest first: one walk, not one per module. */
   async #deleted(): Promise<{ sha: string; files: string[] }[]> {
-    const log = await git(this.code, ["log", "--relative", "--no-renames", "--diff-filter=D", "--format=%x01%h", "--name-only", "HEAD"]) ?? "";
-    return log.split("\x01").slice(1).map((c) => { const [sha, ...files] = c.split("\n").filter(Boolean); return { sha: sha!, files }; });
+    const log = (await git(this.code, ["log", "--relative", "--no-renames", "--diff-filter=D", "--format=%x01%h", "--name-only", "HEAD"])) ?? "";
+    return log
+      .split("\x01")
+      .slice(1)
+      .map((c) => {
+        const [sha, ...files] = c.split("\n").filter(Boolean);
+        return { sha: sha!, files };
+      });
   }
 
   /** A plan's directory names a code dir, or `<dir>/<stem>` a stem group; its evidence/ parts are data, no path. */
   planProblem(doc: string): string | null {
-    const dirs = doc.slice(PLAN.length + 1).split("/").slice(0, -1), at = dirs.filter((d) => d !== EVIDENCE_DIR).join("/"), slash = at.lastIndexOf("/");
+    const dirs = doc
+        .slice(PLAN.length + 1)
+        .split("/")
+        .slice(0, -1),
+      at = dirs.filter((d) => d !== EVIDENCE_DIR).join("/"),
+      slash = at.lastIndexOf("/");
     const group: Module = { dir: at.slice(0, Math.max(slash, 0)), stem: at.slice(slash + 1) };
     return !at || this.#dirs.has(at) || this.files.some((f) => covers(group, f)) ? null : `\`${dirs.join("/")}/\` is no code path at HEAD -- plan/ mirrors the code tree`;
   }
@@ -61,8 +82,10 @@ export class Head {
   /** A module doc whose code is not at HEAD. */
   async moduleProblem(doc: string, m: Module): Promise<string | null> {
     if (this.files.some((f) => covers(m, f))) return null;
-    const at = m.dir && `${m.dir}/`, was = (f: string): boolean => (m.stem === null ? f === m.dir || f.startsWith(at) : f.startsWith(`${at}${m.stem}.`) || f.startsWith(`${at}${m.stem}_`));
-    const sha = (await (this.#deletions ??= this.#deleted())).find((c) => c.files.some(was))?.sha, label = moduleLabel(m);
+    const at = m.dir && `${m.dir}/`,
+      was = (f: string): boolean => (m.stem === null ? f === m.dir || f.startsWith(at) : f.startsWith(`${at}${m.stem}.`) || f.startsWith(`${at}${m.stem}_`));
+    const sha = (await (this.#deletions ??= this.#deleted())).find((c) => c.files.some(was))?.sha,
+      label = moduleLabel(m);
     if (sha === undefined) return `no code \`${label}\` at HEAD, never deleted in its history`;
     const to = await this.#movedTo(m, sha);
     return to ? `code \`${label}\` moved to \`${moduleLabel(to)}\` in ${sha} -- docs_move.mjs ${doc} ${moduleDoc(to)}` : `code \`${label}\` deleted in ${sha} -- archive the doc (docs_move.mjs --archive)`;
@@ -70,15 +93,25 @@ export class Head {
 
   /** Where the deleting commit renamed a module's files to: a dir module follows them to one dir, a stem group follows its main file `<stem>.*`, else its first. */
   async #movedTo(m: Module, sha: string): Promise<Module | null> {
-    const shown = await git(this.code, ["show", "-M", "--name-status", "--format=", sha]) ?? "";
-    const renames = shown.split("\n").filter((l) => l.startsWith("R")).map((l) => l.split("\t") as [string, string, string]).filter(([, old]) => covers(m, old));
+    const shown = (await git(this.code, ["show", "-M", "--name-status", "--format=", sha])) ?? "";
+    const renames = shown
+      .split("\n")
+      .filter((l) => l.startsWith("R"))
+      .map((l) => l.split("\t") as [string, string, string])
+      .filter(([, old]) => covers(m, old));
     if (!renames.length) return null;
     if (m.stem === null) {
-      const targets = new Set(renames.map(([, old, now]) => { const rest = `/${m.dir ? old.slice(m.dir.length + 1) : old}`; return now.endsWith(rest) ? now.slice(0, -rest.length) : null; }));
+      const targets = new Set(
+        renames.map(([, old, now]) => {
+          const rest = `/${m.dir ? old.slice(m.dir.length + 1) : old}`;
+          return now.endsWith(rest) ? now.slice(0, -rest.length) : null;
+        }),
+      );
       const [dir] = targets;
       return targets.size === 1 && dir != null ? { dir, stem: null } : null;
     }
-    const [, , now] = renames.find(([, old]) => fileStem(path.posix.basename(old)) === m.stem) ?? renames[0]!, slash = now.lastIndexOf("/");
+    const [, , now] = renames.find(([, old]) => fileStem(path.posix.basename(old)) === m.stem) ?? renames[0]!,
+      slash = now.lastIndexOf("/");
     return { dir: now.slice(0, Math.max(slash, 0)), stem: fileStem(now.slice(slash + 1)) };
   }
 }
@@ -89,7 +122,9 @@ export class Layout {
   readonly #on: boolean;
   #head: Promise<Head | null> | null = null;
   #closed: Promise<ReadonlySet<string>> | null = null;
-  constructor(g: Graph) { [this.#g, this.#on] = [g, migrationMode(g.root) === "incremental"]; }
+  constructor(g: Graph) {
+    [this.#g, this.#on] = [g, migrationMode(g.root) === "incremental"];
+  }
 
   /** The docs among docs (docs-relative; others are left out) still in an older layout -> the first reason; none unless `migration: incremental` is on. */
   async legacy(docs: Iterable<string>): Promise<Map<string, string>> {
@@ -105,11 +140,15 @@ export class Layout {
     const text = this.#g.texts.get(doc);
     if (text === undefined || !isPrivate(doc) || isUnmanaged(doc)) return null; // a public doc is not ours to lay out
     if (isArchived(doc)) return mirrorProblem(doc);
-    const front = frontmatter(text), module = moduleOfDoc(doc), isPlan = doc.startsWith(`${PLAN}/`), has = (name: string): boolean => Boolean(front[name]?.length);
+    const front = frontmatter(text),
+      module = moduleOfDoc(doc),
+      isPlan = doc.startsWith(`${PLAN}/`),
+      has = (name: string): boolean => Boolean(front[name]?.length);
     const [wrong] = kindProblems(doc, text);
     if (wrong) return wrong;
     if (isPlan || module) {
-      const head = await (this.#head ??= Head.read(this.#g.code)), problem = isPlan ? head?.planProblem(doc) : await head?.moduleProblem(doc, module!);
+      const head = await (this.#head ??= Head.read(this.#g.code)),
+        problem = isPlan ? head?.planProblem(doc) : await head?.moduleProblem(doc, module!);
       if (problem) return problem;
     }
     if (isPlan && (await (this.#closed ??= loadState(this.#g).then((s) => new Set(planCandidates(this.#g, s))))).has(doc)) return CANDIDATE;

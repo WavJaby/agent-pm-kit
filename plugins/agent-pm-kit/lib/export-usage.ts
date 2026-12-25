@@ -64,12 +64,14 @@ export function usageLines(file: string): string[] {
     if (!isDict(d)) continue;
     const m = d.message;
     if (!isDict(m) || !truthy(m.usage) || !truthy(m.model) || !truthy(d.timestamp)) continue;
-    kept.push(JSON.stringify({
-      type: "type" in d ? d.type : "assistant",
-      timestamp: d.timestamp,
-      requestId: d.requestId ?? null,
-      message: { id: m.id ?? null, model: m.model, usage: m.usage },
-    }));
+    kept.push(
+      JSON.stringify({
+        type: "type" in d ? d.type : "assistant",
+        timestamp: d.timestamp,
+        requestId: d.requestId ?? null,
+        message: { id: m.id ?? null, model: m.model, usage: m.usage },
+      }),
+    );
   }
   return kept;
 }

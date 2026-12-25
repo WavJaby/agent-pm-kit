@@ -15,7 +15,8 @@ import { SIMPLE_ICONS_VERSION, fetchIcons } from "./icons.ts";
 import { reportHtml } from "./items.ts";
 import { textsOf } from "./text.ts";
 
-const TOP = 15, WINDOWS = POOL_DEFAULTS.windows;
+const TOP = 15,
+  WINDOWS = POOL_DEFAULTS.windows;
 const HELP = `usage: quota_report [--since T] [--out PATH] [--lang TAG] [--open] [--window5 S] [--window7 S] [--rate5 S] [--rate7 S] [--top N] [--ledger PATH]
        quota_report --fetch-icons
 
@@ -38,12 +39,14 @@ Reads: <state>/{usage-log.jsonl,accounts.json,options.json,session-acct.jsonl}, 
 Writes: the page; the parses and fits in the store <state>/cache/quota-report/v3; --fetch-icons: <state>/icons/<mark>.svg
 Default: mutating
 `;
-const text = { type: "string" } as const, flag = { type: "boolean" } as const;
+const text = { type: "string" } as const,
+  flag = { type: "boolean" } as const;
 const OPTIONS = { since: text, out: text, lang: text, open: flag, "fetch-icons": flag, window5: text, window7: text, rate5: text, rate7: text, top: text, ledger: text, help: { ...flag, short: "h" } } as const;
 
 /** The working directory's project ledger, when that project has one. */
 function ledgerHere(): string | null {
-  const root = projectRoot(process.cwd()), ledger = root === null ? null : docsPaths(root).ledger;
+  const root = projectRoot(process.cwd()),
+    ledger = root === null ? null : docsPaths(root).ledger;
   return ledger !== null && fs.existsSync(ledger) ? ledger : null;
 }
 
@@ -53,36 +56,57 @@ async function openFile(file: string): Promise<void> {
   const argv = cmdArgv(exe!, [...args, file]);
   if (!argv) throw new Error(`${exe}: cannot pass it ${file}`);
   const child = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: exe!.toLowerCase().endsWith(".cmd") });
-  await new Promise<void>((done, failed) => { child.once("spawn", done); child.once("error", failed); });
+  await new Promise<void>((done, failed) => {
+    child.once("spawn", done);
+    child.once("error", failed);
+  });
   child.unref();
 }
 
 /** CLI body: argv after the script -> exit code. */
 export async function main(argv: readonly string[]): Promise<number> {
-  const fail = (message: string, rc: number): number => { process.stderr.write(`quota_report: ${message}\n`); return rc; };
+  const fail = (message: string, rc: number): number => {
+    process.stderr.write(`quota_report: ${message}\n`);
+    return rc;
+  };
   let v, since: number | null, windows, rates, top: number;
   try {
     v = parseArgs({ args: [...argv], options: OPTIONS }).values;
-    const given = v, count = (name: "window5" | "window7" | "rate5" | "rate7" | "top", preset: number): number => {
-      const n = Number(given[name] ?? preset);
-      if (!Number.isInteger(n) || n <= 0) throw new Error(`--${name} ${given[name]}: want a whole number above 0`);
-      return n;
-    };
+    const given = v,
+      count = (name: "window5" | "window7" | "rate5" | "rate7" | "top", preset: number): number => {
+        const n = Number(given[name] ?? preset);
+        if (!Number.isInteger(n) || n <= 0) throw new Error(`--${name} ${given[name]}: want a whole number above 0`);
+        return n;
+      };
     since = v.since ? parseSince(v.since) : null;
     windows = { "5h": count("window5", WINDOWS["5h"]), "7d": count("window7", WINDOWS["7d"]) };
     rates = { "5h": count("rate5", RATE_S["5h"]), "7d": count("rate7", RATE_S["7d"]) };
     top = count("top", TOP);
-  } catch (e) { return fail((e as Error).message, 2); }
-  if (v.help) { process.stdout.write(HELP); return 0; }
-  if (v["fetch-icons"]) { for (const l of (await fetchIcons()).lines) process.stdout.write(`${l}\n`); return 0; }
+  } catch (e) {
+    return fail((e as Error).message, 2);
+  }
+  if (v.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  if (v["fetch-icons"]) {
+    for (const l of (await fetchIcons()).lines) process.stdout.write(`${l}\n`);
+    return 0;
+  }
   if (!fs.existsSync(usageLog())) return fail(`no usage log at ${usageLog()}: the sampler has not run yet (tools/schedule.mjs install --job sample starts it)`, 1);
-  const now = Date.now() / 1000, pools = await loadRun({ ...POOL_DEFAULTS, since, windows, rates }, now);
+  const now = Date.now() / 1000,
+    pools = await loadRun({ ...POOL_DEFAULTS, since, windows, rates }, now);
   const page = reportHtml(textsOf(v.lang ?? replyLanguage()), pools, { now, ledger: v.ledger ?? ledgerHere(), top, rates });
   if (page === null) return fail("no reading or record since --since: nothing written", 1);
   const out = v.out || path.join(stateRoot(), "reports", `quota-${when(now, "d")}.html`);
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
   fs.writeFileSync(out, page);
   process.stdout.write(`${out}\n`);
-  if (v.open) try { await openFile(path.resolve(out)); } catch (e) { return fail(`--open: ${(e as Error).message}`, 1); }
+  if (v.open)
+    try {
+      await openFile(path.resolve(out));
+    } catch (e) {
+      return fail(`--open: ${(e as Error).message}`, 1);
+    }
   return 0;
 }

@@ -72,14 +72,18 @@ async function readPython(file: string, text: string): Promise<Read | null> {
   const names = (await readTree(file, text, pythonArguments))!;
   if (!names.length) return null;
   return {
-    header, flags: names.filter((n) => n.startsWith("--")), positional: names.filter((n) => !n.startsWith("-")),
+    header,
+    flags: names.filter((n) => n.startsWith("--")),
+    positional: names.filter((n) => !n.startsWith("-")),
     runner: /^# \/\/\/ script\s*$/m.test(text) ? "uv run" : "uv run python", // PEP 723 block: the script resolves its own dependencies
   };
 }
 
 /** The plain string literals every `x.add_argument(...)` call takes by position. */
 function pythonArguments(root: Node): string[] {
-  return root.descendantsOfType("call").filter((c) => field(c, "function")?.type === "attribute" && field(field(c, "function"), "attribute")?.text === "add_argument")
+  return root
+    .descendantsOfType("call")
+    .filter((c) => field(c, "function")?.type === "attribute" && field(field(c, "function"), "attribute")?.text === "add_argument")
     .flatMap((c) => field(c, "arguments")?.namedChildren ?? [])
     .filter((a) => (a.type === "string" ? [a] : a.type === "concatenated_string" ? a.namedChildren : [null]).every((l) => l !== null && /^[ru]?["']/i.test(l.text)))
     .map(stringValue);
@@ -109,8 +113,7 @@ function runDirectly(root: Node): boolean {
   const top = root.namedChildren;
   if (top[0]?.type === "hash_bang_line") return true;
   if (top.some((n) => n.type === "if_statement" && GUARD.test(field(n, "condition")!.text))) return true;
-  const exported = (n: Node): boolean => n.type === "export_statement"
-    || n.descendantsOfType("assignment_expression").some((a) => /^(?:module\.exports|exports)\b/.test(field(a, "left")!.text));
+  const exported = (n: Node): boolean => n.type === "export_statement" || n.descendantsOfType("assignment_expression").some((a) => /^(?:module\.exports|exports)\b/.test(field(a, "left")!.text));
   return !top.some(exported);
 }
 
@@ -123,10 +126,10 @@ function scriptOptions(root: Node): string[] {
       const key = field(n, "key")!;
       if (/^["'](?:boolean|string)["']/.test(field(type, "value")?.text ?? "")) out.push(`--${literal(key) ?? key.text}`);
     } else if (n.type === "string") {
-      const option = LONG_OPTION.exec(literal(n)!)?.[0], up = n.parent;
+      const option = LONG_OPTION.exec(literal(n)!)?.[0],
+        up = n.parent;
       const callee = up?.type === "arguments" ? field(up.parent, "function") : null;
-      if (option && (up?.type === "switch_case" || (up?.type === "binary_expression" && /^[!=]==?$/.test(field(up, "operator")?.text ?? ""))
-        || LOOKS_UP.has(field(callee, "property")?.text ?? ""))) out.push(option);
+      if (option && (up?.type === "switch_case" || (up?.type === "binary_expression" && /^[!=]==?$/.test(field(up, "operator")?.text ?? "")) || LOOKS_UP.has(field(callee, "property")?.text ?? ""))) out.push(option);
     }
   }
   return out;
@@ -136,14 +139,25 @@ const LICENCE = /^(?:SPDX-|copyright\b|\(c\)|@license\b|licen[sc]ed?\b|@ts-|esli
 
 /** Text of the first comment that is no licence or directive line, before any code: a block, or `//` lines that follow each other. */
 function scriptHeader(root: Node): string {
-  let lines: string[] = [], last = -2;
+  let lines: string[] = [],
+    last = -2;
   for (const n of root.namedChildren) {
     if (n.type === "hash_bang_line") continue;
     if (n.type !== "comment") break;
-    const line = n.text.startsWith("//"), row = n.startPosition.row;
+    const line = n.text.startsWith("//"),
+      row = n.startPosition.row;
     if (lines.length && (!line || row !== last + 1)) break;
-    const text = line ? [n.text.replace(/^\/\/+ ?/, "").trimEnd()]
-      : n.text.slice(2, -2).split("\n").map((l) => l.trim().replace(/^\*+ ?/, "").trimEnd());
+    const text = line
+      ? [n.text.replace(/^\/\/+ ?/, "").trimEnd()]
+      : n.text
+          .slice(2, -2)
+          .split("\n")
+          .map((l) =>
+            l
+              .trim()
+              .replace(/^\*+ ?/, "")
+              .trimEnd(),
+          );
     while (text.length && !text[0]!.trim()) text.shift();
     if (!lines.length && (!text.length || LICENCE.test(text[0]!.trim()))) continue;
     lines.push(...(text.length ? text : [""]));
@@ -163,10 +177,18 @@ function scriptRunner(text: string): string {
 
 async function readScript(file: string, text: string): Promise<Read | null> {
   if (!/\bargv\b|\bparseArgs\b|\bDeno\.args\b/.test(text)) return null;
-  const found = await readTree(file, text, (root) => (!readsArguments(root) || !runDirectly(root) ? null : {
-    header: scriptHeader(root), flags: scriptOptions(root),
-    imports: root.namedChildren.filter((n) => n.type === "import_statement").flatMap((n) => literal(field(n, "source")) ?? []).filter((s) => /^\.\.?\//.test(s)),
-  }));
+  const found = await readTree(file, text, (root) =>
+    !readsArguments(root) || !runDirectly(root)
+      ? null
+      : {
+          header: scriptHeader(root),
+          flags: scriptOptions(root),
+          imports: root.namedChildren
+            .filter((n) => n.type === "import_statement")
+            .flatMap((n) => literal(field(n, "source")) ?? [])
+            .filter((s) => /^\.\.?\//.test(s)),
+        },
+  );
   if (!found) return null;
   const { header, flags, imports } = found;
   // An entry that hands its arguments to a module holds no option itself: they are that module's.
@@ -178,11 +200,17 @@ async function readScript(file: string, text: string): Promise<Read | null> {
 
 const isFile = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
 /** The file an import names: as written, with a suffix added, or the `.ts` a compiled `.js` name stands for. */
-const moduleFile = (target: string): string | null =>
-  [target, ...SUFFIXES.map((s) => target + s), target.replace(/\.([cm]?)js$/, ".$1ts")].find((p) => languageFor(p) !== null && isFile(p)) ?? null;
+const moduleFile = (target: string): string | null => [target, ...SUFFIXES.map((s) => target + s), target.replace(/\.([cm]?)js$/, ".$1ts")].find((p) => languageFor(p) !== null && isFile(p)) ?? null;
 
 function sourceText(file: string): string | null {
-  try { return fs.readFileSync(file, "utf8").replace(/^\ufeff/, "").replace(/\r\n?/g, "\n"); } catch { return null; }
+  try {
+    return fs
+      .readFileSync(file, "utf8")
+      .replace(/^\ufeff/, "")
+      .replace(/\r\n?/g, "\n");
+  } catch {
+    return null;
+  }
 }
 
 /** The tool a file is, null for any other file. */
@@ -190,8 +218,10 @@ async function toolOf(file: string, checkout: string): Promise<Tool | null> {
   const text = sourceText(file);
   const read = text === null ? null : await (file.endsWith(".py") ? readPython : readScript)(file, text);
   if (!read) return null;
-  const lines = read.header.split("\n"), declared = new Map<string, string>();
-  for (const line of lines.toReversed()) { // the trailing block only: a `Key: value` line inside prose is prose
+  const lines = read.header.split("\n"),
+    declared = new Map<string, string>();
+  for (const line of lines.toReversed()) {
+    // the trailing block only: a `Key: value` line inside prose is prose
     if (!line.trim()) {
       if (declared.size) break;
       continue;
@@ -202,8 +232,14 @@ async function toolOf(file: string, checkout: string): Promise<Tool | null> {
   }
   const rel = relPosix(file, checkout);
   return {
-    path: rel, category: path.posix.dirname(rel), one_line: lines[0]!.trim(), flags: unique(read.flags), positional: unique(read.positional),
-    runner: `${read.runner} ${rel}`, reads: declared.get("Reads") ?? "", default: declared.get("Default") ?? "",
+    path: rel,
+    category: path.posix.dirname(rel),
+    one_line: lines[0]!.trim(),
+    flags: unique(read.flags),
+    positional: unique(read.positional),
+    runner: `${read.runner} ${rel}`,
+    reads: declared.get("Reads") ?? "",
+    default: declared.get("Default") ?? "",
   };
 }
 
@@ -220,13 +256,18 @@ async function toolsIn(files: Iterable<string>, checkout: string): Promise<Tool[
 // --- skills: SKILL.md of a `.agents/skills/<name>/` dir is derived from its tools (listing between the markers + frontmatter description) ---
 const [BEGIN, END] = ["<!-- agent-pm-kit:tools:begin -->", "<!-- agent-pm-kit:tools:end -->"];
 
-const skillFiles = (skill: string): string[] =>
-  walkTree(skill, SUFFIXES).files.filter((f) => path.basename(f) !== "__init__.py");
+const skillFiles = (skill: string): string[] => walkTree(skill, SUFFIXES).files.filter((f) => path.basename(f) !== "__init__.py");
 
 /** Skill dirs of the checkout: the private .agents repo, which the code repo's listing may leave out. */
 function skillDirs(checkout: string): string[] {
   const home = path.join(checkout, SKILLS_DIR);
-  return fs.existsSync(home) ? fs.readdirSync(home).sort().map((d) => path.join(home, d)).filter((d) => fs.statSync(d, { throwIfNoEntry: false })?.isDirectory()) : [];
+  return fs.existsSync(home)
+    ? fs
+        .readdirSync(home)
+        .sort()
+        .map((d) => path.join(home, d))
+        .filter((d) => fs.statSync(d, { throwIfNoEntry: false })?.isDirectory())
+    : [];
 }
 
 const listing = (tools: readonly Tool[]): string => tools.map((t) => `- \`${t.path}\` -- ${t.one_line || stemOf(t.path)}\n`).join("");
@@ -238,14 +279,17 @@ function describe(tools: readonly Tool[]): string {
     const first = stemOf(t.path).split(/[_-]/)[0]!;
     groups.set(first, [...(groups.get(first) ?? []), t]);
   }
-  return [...groups.values()].map((group) => {
-    const stems = group.map((t) => stemOf(t.path)), split = stems.map((s) => s.split(/[_-]/));
-    let shared = 0;
-    while (split.every((s) => shared < s.length && s[shared] === split[0]![shared])) shared++;
-    const prefix = split[0]!.slice(0, shared).join("_").length;
-    const label = group.length > 1 ? `${stems[0]!.slice(0, prefix)}${stems.map((s) => s[prefix]).find(Boolean) ?? "_"}*` : stems[0]!;
-    return `${label}: ${group.map((t) => t.one_line.replace(/\.+$/, "") || stemOf(t.path)).join(" / ")}.`;
-  }).join(" ");
+  return [...groups.values()]
+    .map((group) => {
+      const stems = group.map((t) => stemOf(t.path)),
+        split = stems.map((s) => s.split(/[_-]/));
+      let shared = 0;
+      while (split.every((s) => shared < s.length && s[shared] === split[0]![shared])) shared++;
+      const prefix = split[0]!.slice(0, shared).join("_").length;
+      const label = group.length > 1 ? `${stems[0]!.slice(0, prefix)}${stems.map((s) => s[prefix]).find(Boolean) ?? "_"}*` : stems[0]!;
+      return `${label}: ${group.map((t) => t.one_line.replace(/\.+$/, "") || stemOf(t.path)).join(" / ")}.`;
+    })
+    .join(" ");
 }
 
 /** [frontmatter block, body]; ["", text] when there is none. */
@@ -257,7 +301,11 @@ function frontAndBody(text: string): [string, string] {
 function descriptionOf(front: string): string {
   const value = /^description:[ \t]*(.*)$/m.exec(front)?.[1]!.trim() ?? "";
   if (!value.startsWith('"')) return value.replace(/^'+|'+$/g, "");
-  try { return String(JSON.parse(value)); } catch { return value.replace(/^"+|"+$/g, ""); }
+  try {
+    return String(JSON.parse(value));
+  } catch {
+    return value.replace(/^"+|"+$/g, "");
+  }
 }
 
 function withDescription(front: string, description: string): string {
@@ -266,13 +314,16 @@ function withDescription(front: string, description: string): string {
 }
 
 function withListing(body: string, tools: readonly Tool[]): string {
-  const block = `${BEGIN}\n${listing(tools)}${END}`, begin = body.indexOf(BEGIN), end = body.indexOf(END);
+  const block = `${BEGIN}\n${listing(tools)}${END}`,
+    begin = body.indexOf(BEGIN),
+    end = body.indexOf(END);
   return begin >= 0 && end > begin ? body.slice(0, begin) + block + body.slice(end + END.length) : `${body.replace(/\n+$/, "")}\n\n${block}\n`;
 }
 
 /** Regenerates skill/SKILL.md -> its path; a missing one is created, named after the dir. */
 async function rewriteSkill(skill: string, checkout: string): Promise<string> {
-  const target = path.join(skill, "SKILL.md"), name = path.basename(skill);
+  const target = path.join(skill, "SKILL.md"),
+    name = path.basename(skill);
   const tools = await toolsIn(skillFiles(skill), checkout);
   const { text, newline } = isFile(target) ? readDoc(target) : { text: `---\nname: ${name}\n---\n\n# ${name}\n\nPaths are relative to the project root.\n`, newline: "\n" as const };
   const [front, body] = frontAndBody(text);
@@ -287,13 +338,17 @@ const escaped = (s: string): string => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 async function skillProblems(checkout: string): Promise<string[]> {
   const out: string[] = [];
   for (const skill of skillDirs(checkout)) {
-    const target = path.join(skill, "SKILL.md"), rel = `${SKILLS_DIR}/${path.basename(skill)}`, files = skillFiles(skill);
-    const tools = await toolsIn(files, checkout), fix = `\`tool_inventory.mjs --skill ${rel}\``;
+    const target = path.join(skill, "SKILL.md"),
+      rel = `${SKILLS_DIR}/${path.basename(skill)}`,
+      files = skillFiles(skill);
+    const tools = await toolsIn(files, checkout),
+      fix = `\`tool_inventory.mjs --skill ${rel}\``;
     if (!isFile(target)) {
       if (tools.length) out.push(`${rel}: tools but no SKILL.md (${fix} writes it)`);
       continue;
     }
-    const [front, body] = frontAndBody(readDoc(target).text), description = descriptionOf(front);
+    const [front, body] = frontAndBody(readDoc(target).text),
+      description = descriptionOf(front);
     if (!description) out.push(`${rel}/SKILL.md: no frontmatter description`);
     else {
       const own = new Set(files.map((f) => path.basename(f))); // `Node.js` is a word unless the skill holds such a file
@@ -321,11 +376,18 @@ const RETIRED = /\b(?:deleted|removed|no longer|there is no|is gone|dropped|neve
 /** Options of this skill's own tools: an instruction file may name them. A .mjs tool is asked for its help, since its options sit in bundled modules; a Python one is read. */
 async function ownFlags(): Promise<string[]> {
   const files = walkTree(path.join(PLUGIN_ROOT, "skills", "project-docs", "tools"), [".py", ".mjs"]).files;
-  const flags = await Promise.all(files.map(async (f) => (f.endsWith(".py")
-    ? (await readTree(f, sourceText(f) ?? "", pythonArguments))!.filter((a) => a.startsWith("--"))
-    : new Promise<string[]>((resolve, reject) => {
-      execFile(process.execPath, [f, "--help"], { encoding: "utf8", windowsHide: true }, (e, out) => { if (e) reject(e); else resolve(out.match(FLAG) ?? []); });
-    }))));
+  const flags = await Promise.all(
+    files.map(async (f) =>
+      f.endsWith(".py")
+        ? (await readTree(f, sourceText(f) ?? "", pythonArguments))!.filter((a) => a.startsWith("--"))
+        : new Promise<string[]>((resolve, reject) => {
+            execFile(process.execPath, [f, "--help"], { encoding: "utf8", windowsHide: true }, (e, out) => {
+              if (e) reject(e);
+              else resolve(out.match(FLAG) ?? []);
+            });
+          }),
+    ),
+  );
   return flags.flat();
 }
 
@@ -335,9 +397,11 @@ async function ghostFlags(root: string, tools: readonly Tool[]): Promise<string[
   const real = new Set(["--help", ...tools.flatMap((t) => t.flags)]);
   let ghosts: { name: string; flag: string }[] = [];
   for (const doc of instructionFiles(root)) {
-    const text = fs.readFileSync(doc, "utf8").replace(/\r\n?/g, "\n"), start = INVENTORY.exec(text);
+    const text = fs.readFileSync(doc, "utf8").replace(/\r\n?/g, "\n"),
+      start = INVENTORY.exec(text);
     if (!start) continue;
-    const after = text.slice(start.index + start[0].length), next = after.search(/^##\s+\S/m);
+    const after = text.slice(start.index + start[0].length),
+      next = after.search(/^##\s+\S/m);
     const section = (next < 0 ? after : after.slice(0, next)).replace(/^```[^]*?^```/gm, "");
     for (const sentence of section.split(/(?<=[.!?])\s+|\n\n/)) {
       if (RETIRED.test(sentence)) continue;
@@ -346,7 +410,8 @@ async function ghostFlags(root: string, tools: readonly Tool[]): Promise<string[
       for (const flag of claimed) if (!real.has(flag)) ghosts.push({ name: relPosix(doc, root), flag });
     }
   }
-  if (ghosts.length) { // only then: one process per tool
+  if (ghosts.length) {
+    // only then: one process per tool
     const own = new Set(await ownFlags());
     ghosts = ghosts.filter((g) => !own.has(g.flag));
   }
@@ -358,7 +423,8 @@ async function ghostFlags(root: string, tools: readonly Tool[]): Promise<string[
 /** What a human still has to write: nothing here can be read off the code. */
 function problems(tools: readonly Tool[]): string[] {
   return tools.flatMap((t) => {
-    const n = words(t.one_line).length, out: string[] = [];
+    const n = words(t.one_line).length,
+      out: string[] = [];
     if (!n) out.push(`${t.path}: no ${t.path.endsWith(".py") ? "module docstring" : "header comment"}, so it has no one-line purpose`);
     else if (n > ONE_LINE_MAX_WORDS) out.push(`${t.path}: first ${t.path.endsWith(".py") ? "docstring" : "header"} line is ${n} words, over ${ONE_LINE_MAX_WORDS}`);
     if (!t.default) out.push(`${t.path}: declares no \`Default:\` -- whether it is safe to run is the one thing a reader needs first, and no flag name can be trusted to say it`);
@@ -371,44 +437,51 @@ function problems(tools: readonly Tool[]): string[] {
 function markdown(tools: readonly Tool[], flags: boolean): string {
   const groups = new Map<string, Tool[]>();
   for (const t of tools) groups.set(t.category, [...(groups.get(t.category) ?? []), t]);
-  return [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([category, group]) => [`### \`${category}/\`\n`, ...group.flatMap((t) => [
-    `- \`${path.posix.basename(t.path)}\` — ${t.one_line || (t.path.endsWith(".py") ? "**no docstring**" : "**no header**")}${t.default && ` · **${t.default}**`}${t.reads && ` · reads \`${t.reads}\``}`,
-    ...(flags && t.flags.length ? [`  ${t.flags.map((f) => `\`${f}\``).join(" ")}`] : []),
-  ])].join("\n")).join("\n\n");
+  return [...groups]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([category, group]) =>
+      [
+        `### \`${category}/\`\n`,
+        ...group.flatMap((t) => [`- \`${path.posix.basename(t.path)}\` — ${t.one_line || (t.path.endsWith(".py") ? "**no docstring**" : "**no header**")}${t.default && ` · **${t.default}**`}${t.reads && ` · reads \`${t.reads}\``}`, ...(flags && t.flags.length ? [`  ${t.flags.map((f) => `\`${f}\``).join(" ")}`] : [])]),
+      ].join("\n"),
+    )
+    .join("\n\n");
 }
 
-export const main = (argv: readonly string[]): Promise<number> => exitCode(async () => {
-  const parsed = parseOptions(argv, COMMAND);
-  if (!parsed) {
-    process.stdout.write(HELP);
-    return 0;
-  }
-  const v = parsed.values;
-  // The corpus and its instruction files belong to the main checkout; code and the staged set to the checkout this runs in.
-  const checkout = realPath(linkedWorktree() ?? projectRoot(process.cwd()) ?? process.cwd());
-  if (typeof v.skill === "string") {
-    say(await rewriteSkill(path.resolve(checkout, v.skill), checkout));
-    return 0;
-  }
-  const root = requireRoot();
-  let tools = await toolsIn([...await codeFiles(checkout, SUFFIXES), ...skillDirs(checkout).flatMap(skillFiles)], checkout);
-  if (v.staged) { // a commit must not fail over a file it does not touch
-    const staged = new Set(await gitRecords(checkout, ["diff", "--cached", "--name-only", "--diff-filter=ACM", "-z"]));
-    tools = tools.filter((t) => staged.has(t.path));
-  }
-  if (v.json) {
-    say(JSON.stringify(tools, null, 2));
-    return 0;
-  }
-  const found = problems(tools);
-  if (!v.check) {
-    say(`${markdown(tools, Boolean(v.flags))}\n`);
-    if (found.length) say(`\n${new Set(found.map((f) => f.split(":", 1)[0])).size} tool(s) need a declaration; run --check for the list.`);
-    return 0;
-  }
-  if (!v.staged) found.push(...await skillProblems(checkout)); // private skills and instruction files are no part of a commit
-  const ghosts = v.staged ? [] : await ghostFlags(root, tools);
-  if (ghosts.length) say([`${ghosts.length} flag(s) named in the instruction file that no tool defines`, ...ghosts.map((g) => `  ${g}`)].join("\n"));
-  say([`${tools.length} tools; ${found.length} need a declaration`, ...found.map((f) => `  ${f}`)].join("\n"));
-  return found.length || ghosts.length ? 1 : 0;
-});
+export const main = (argv: readonly string[]): Promise<number> =>
+  exitCode(async () => {
+    const parsed = parseOptions(argv, COMMAND);
+    if (!parsed) {
+      process.stdout.write(HELP);
+      return 0;
+    }
+    const v = parsed.values;
+    // The corpus and its instruction files belong to the main checkout; code and the staged set to the checkout this runs in.
+    const checkout = realPath(linkedWorktree() ?? projectRoot(process.cwd()) ?? process.cwd());
+    if (typeof v.skill === "string") {
+      say(await rewriteSkill(path.resolve(checkout, v.skill), checkout));
+      return 0;
+    }
+    const root = requireRoot();
+    let tools = await toolsIn([...(await codeFiles(checkout, SUFFIXES)), ...skillDirs(checkout).flatMap(skillFiles)], checkout);
+    if (v.staged) {
+      // a commit must not fail over a file it does not touch
+      const staged = new Set(await gitRecords(checkout, ["diff", "--cached", "--name-only", "--diff-filter=ACM", "-z"]));
+      tools = tools.filter((t) => staged.has(t.path));
+    }
+    if (v.json) {
+      say(JSON.stringify(tools, null, 2));
+      return 0;
+    }
+    const found = problems(tools);
+    if (!v.check) {
+      say(`${markdown(tools, Boolean(v.flags))}\n`);
+      if (found.length) say(`\n${new Set(found.map((f) => f.split(":", 1)[0])).size} tool(s) need a declaration; run --check for the list.`);
+      return 0;
+    }
+    if (!v.staged) found.push(...(await skillProblems(checkout))); // private skills and instruction files are no part of a commit
+    const ghosts = v.staged ? [] : await ghostFlags(root, tools);
+    if (ghosts.length) say([`${ghosts.length} flag(s) named in the instruction file that no tool defines`, ...ghosts.map((g) => `  ${g}`)].join("\n"));
+    say([`${tools.length} tools; ${found.length} need a declaration`, ...found.map((f) => `  ${f}`)].join("\n"));
+    return found.length || ghosts.length ? 1 : 0;
+  });

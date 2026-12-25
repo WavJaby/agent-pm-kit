@@ -18,7 +18,9 @@ export function merge(outputs: string[], event: HookEventName, _payload?: Record
     const trimmed = raw.trim();
     if (!trimmed) continue;
     let parsed: unknown;
-    try { parsed = JSON.parse(trimmed); } catch {
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
       texts.push(trimmed);
       continue;
     }

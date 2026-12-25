@@ -34,6 +34,6 @@ export function acctRows(file: string = join(stateRoot(), "session-acct.jsonl"))
 export function seat(session: unknown, file?: string): string | null {
   if (typeof session !== "string" || !SESSION_ID.test(session)) return null;
   const row = acctRows(file).find((r) => r.session_id === session && typeof r.thread === "string" && r.thread);
-  const thread = row ? row.thread as string : "";
+  const thread = row ? (row.thread as string) : "";
   return thread && !thread.startsWith(T3_DELEGATED) ? thread : session;
 }

@@ -34,14 +34,20 @@ const PYTHON = "#!/usr/bin/env python3\nprint('not ours')\n";
 const EXCLUDED = `# Private project-docs corpus (agent-facing): never shipped.\n/${PRIVATE}/\n`;
 const MARKED = 'def f():\n    """@@ unextracted note"""\n    return 1\n';
 
-const putHook = (r, text, rel = HOOK) => { r.put(rel, text); fs.chmodSync(r.at(rel), 0o755); };
+const putHook = (r, text, rel = HOOK) => {
+  r.put(rel, text);
+  fs.chmodSync(r.at(rel), 0o755);
+};
 /** `git commit` with every change staged -> { rc, all }. */
 const commit = async (r, { rc = 0, cwd = "proj" } = {}) => {
   await r.git(cwd, "add", "-A");
   return r.exec("git", ["commit", "-q", "-m", "c"], { cwd, extraEnv: { FOREIGN_RC: String(rc) } });
 };
 const lands = (c) => assert.equal(c.rc, 0, c.all);
-const refused = (c, pattern) => { assert.notEqual(c.rc, 0, c.all); if (pattern) assert.match(c.all, pattern); };
+const refused = (c, pattern) => {
+  assert.notEqual(c.rc, 0, c.all);
+  if (pattern) assert.match(c.all, pattern);
+};
 const status = async (r, word) => assert.match(await r.ok("git_hooks", "proj"), new RegExp(`^pre-commit gate: ${word} --`));
 
 const TOOL = '#!/usr/bin/env python\n"""A demo command-line tool.\n\nDefault: dry-run\n"""\nimport argparse\n\n\ndef main() -> int:\n    p = argparse.ArgumentParser()\n    p.add_argument("--execute", action="store_true")\n    p.parse_args()\n    return 0\n\n\nif __name__ == "__main__":\n    raise SystemExit(main())\n';
@@ -212,13 +218,19 @@ cases("docs gate", {
     const foreign = Buffer.from("#!/bin/sh\n# caf\xe9 \xff\xfe\x80\r\necho '\xc3\x28'\n\xa0\n\n# end \x85", "latin1"); // the last line has no newline
     putHook(r, foreign);
     await ok("git_hooks", "proj", "--init");
-    const grown = bytes(HOOK), old = foreign.toString("latin1");
+    const grown = bytes(HOOK),
+      old = foreign.toString("latin1");
     assert.ok(grown.startsWith(`${old}\n${BEGIN}\n`) && grown.endsWith(`\n${END}\n`), grown);
     await ok("git_hooks", "proj", "--uninstall");
     assert.equal(bytes(HOOK), old);
     // Appended by another tool while the gate was in: its first line must not join the one above the block.
-    for (const [before, after] of [[null, "#!/bin/sh\necho late\n"], ["#!/bin/sh\necho a", "#!/bin/sh\necho a\necho late\n"], ["#!/bin/sh\necho a\n", "#!/bin/sh\necho a\necho late\n"]]) {
-      if (before === null) fs.rmSync(at(HOOK)); else putHook(r, before);
+    for (const [before, after] of [
+      [null, "#!/bin/sh\necho late\n"],
+      ["#!/bin/sh\necho a", "#!/bin/sh\necho a\necho late\n"],
+      ["#!/bin/sh\necho a\n", "#!/bin/sh\necho a\necho late\n"],
+    ]) {
+      if (before === null) fs.rmSync(at(HOOK));
+      else putHook(r, before);
       await ok("git_hooks", "proj", "--init");
       fs.appendFileSync(at(HOOK), "echo late\n");
       await status(r, "ok");
@@ -234,17 +246,19 @@ cases("docs gate", {
 
   "--init ignores the corpus through info/exclude, once, unless git already does; .gitignore is never written; a worktree writes the common file": async ({ repo, git, ok, read, exists, at, put }) => {
     const seeds = { fresh: null, "docs-ignored": "docs/\n", "old-line": `${NOTES}/\n` };
-    await Promise.all(Object.entries(seeds).map(async ([name, seed]) => {
-      await repo(name, seed === null ? {} : { ".gitignore": seed });
-      const exclude = `${name}/.git/info/exclude`;
-      put(exclude, "*.swp"); // no newline at the end
-      for (const _ of [1, 2]) {
-        await ok("git_hooks", name, "--init");
-        assert.equal(read(exclude), name === "docs-ignored" ? "*.swp" : `*.swp\n${EXCLUDED}`, name);
-      }
-      assert.equal(exists(`${name}/.gitignore`) ? read(`${name}/.gitignore`) : null, seed);
-      await git(name, "check-ignore", "-q", `${PRIVATE}/x`);
-    }));
+    await Promise.all(
+      Object.entries(seeds).map(async ([name, seed]) => {
+        await repo(name, seed === null ? {} : { ".gitignore": seed });
+        const exclude = `${name}/.git/info/exclude`;
+        put(exclude, "*.swp"); // no newline at the end
+        for (const _ of [1, 2]) {
+          await ok("git_hooks", name, "--init");
+          assert.equal(read(exclude), name === "docs-ignored" ? "*.swp" : `*.swp\n${EXCLUDED}`, name);
+        }
+        assert.equal(exists(`${name}/.gitignore`) ? read(`${name}/.gitignore`) : null, seed);
+        await git(name, "check-ignore", "-q", `${PRIVATE}/x`);
+      }),
+    );
     await repo("proj", { f: "x\n" }, { commit: true });
     await git("proj", "worktree", "add", "-q", at("wt"), "-b", "feature");
     await ok("git_hooks", "wt", "--init");
@@ -262,13 +276,29 @@ cases("docs gate", {
     put("broken/.git", "gitdir: /nonexistent\n");
     const walker = (dir) => exec(process.execPath, [path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs"), "--code-files", at(dir)]);
     const inGit = [".agents/skills/q/probe.py", "src/a.py", "src/b.rs"];
-    for (const [dir, expected] of [["git", inGit], ["bare", [".agents/skills/q/probe.py", "private/run-01/copy.py", "src/a.py", "src/b.rs"]]]) {
+    for (const [dir, expected] of [
+      ["git", inGit],
+      ["bare", [".agents/skills/q/probe.py", "private/run-01/copy.py", "src/a.py", "src/b.rs"]],
+    ]) {
       if (dir === "bare") put(`bare/${PRIVATE}/.keep`, ""); // a project without git
       const pending = await run("notes", dir, "pending");
-      assert.deepEqual(pending.out.split("\n").filter((l) => l.startsWith("append")).map((l) => l.split(/\s+/)[1].split("#")[0]).sort(), expected, dir);
+      assert.deepEqual(
+        pending.out
+          .split("\n")
+          .filter((l) => l.startsWith("append"))
+          .map((l) => l.split(/\s+/)[1].split("#")[0])
+          .sort(),
+        expected,
+        dir,
+      );
       assert.deepEqual(JSON.parse((await walker(dir)).out).sort(), expected, dir);
     }
-    assert.deepEqual(JSON.parse(await ok("tool_inventory", "git", "--json")).map((t) => t.path).sort(), inGit.filter((f) => f.endsWith(".py")));
+    assert.deepEqual(
+      JSON.parse(await ok("tool_inventory", "git", "--json"))
+        .map((t) => t.path)
+        .sort(),
+      inGit.filter((f) => f.endsWith(".py")),
+    );
     // A .git that git refuses: no walk stands in for it.
     for (const r of [await run("notes", "broken", "pending"), await run("notes", "broken", "pending", "--staged"), await run("tool_inventory", "broken", "--json"), await walker("broken")]) refused(r, /git cannot read/);
   },

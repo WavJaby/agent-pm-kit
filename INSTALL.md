@@ -39,17 +39,17 @@ The shared personal store is `~/.agent-pm-kit/personal/`, private to this machin
 
 Core rules in `rules/shared/`, `rules/pm/` and `rules/worker/` (roles, decision gate, execution, git, project rules, personal memory and worker) are installed whole. Personal preferences are opt-in modules in `rules/modules/`, listed in `rules/modules.json`; setup asks once per module (one question for the two `code-search` modules) and uses the same selection across platforms. Fresh installs enable a module by default unless a contradiction in CLAUDE.md was found, in which case setup shows both texts and defaults it off. Existing installs retain their selection. Rerun `/agent-pm-kit:setup` to change it.
 
-| Module | Holds | Applies to |
-|---|---|---|
-| `language` | English for code, identifiers, comments, docs and worker traffic. | PM and workers |
-| `reply-shape` | Replies open with the answer, use numbered steps, offer at most five options, and end with one concrete next action. | PM |
-| `source-tags` | Headings and proposal items carry source and plan-status tags. | PM and workers |
-| `writing` | Dense prose and shorthand comments and docstrings. | PM and workers |
-| `line-breaks` | Prose is not hard-wrapped; one line per subject. | PM and workers |
-| `commits` | Conventional Commits, no agent attribution trailer, task-named branches; enables the empty attribution settings snippet. | PM and workers |
-| `efficiency` | Batch independent calls, one filter per call, and keep logs to files. | PM and workers |
+| Module                                      | Holds                                                                                                                                                   | Applies to     |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `language`                                  | English for code, identifiers, comments, docs and worker traffic.                                                                                       | PM and workers |
+| `reply-shape`                               | Replies open with the answer, use numbered steps, offer at most five options, and end with one concrete next action.                                    | PM             |
+| `source-tags`                               | Headings and proposal items carry source and plan-status tags.                                                                                          | PM and workers |
+| `writing`                                   | Dense prose and shorthand comments and docstrings.                                                                                                      | PM and workers |
+| `line-breaks`                               | Prose is not hard-wrapped; one line per subject.                                                                                                        | PM and workers |
+| `commits`                                   | Conventional Commits, no agent attribution trailer, task-named branches; enables the empty attribution settings snippet.                                | PM and workers |
+| `efficiency`                                | Batch independent calls, one filter per call, and keep logs to files.                                                                                   | PM and workers |
 | `code-search-auto` or `code-search-builtin` | What finds code whose location is unknown: the project's code-graph tool, else Grep (`auto`), or always Grep first (`builtin`). At most one of the two. | PM and workers |
-| `web-research` | Search the web when stuck and before rebuilding what exists; read the original where a wrong summary would go unnoticed. | PM and workers |
+| `web-research`                              | Search the web when stuck and before rebuilding what exists; read the original where a wrong summary would go unnoticed.                                | PM and workers |
 
 Setup asks the reply language (`setup.mjs language <tag>`, stored as `reply_language` in `~/.agent-pm-kit/options.json`); it sets the PM's closing-message language on every platform. The PM gets the full note at session start and a short reminder on each prompt. The Stop check applies to Chinese (`zh*`) reply languages.
 

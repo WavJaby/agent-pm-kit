@@ -62,7 +62,13 @@ function walk(body: Node, prefix: string, out: Map<string, Sym>): void {
     };
     if (TYPE_DECLS.has(d.type) && name !== undefined) {
       const inner = field(d, "body");
-      const key = put(name, "class", docOf(d), inner, decls(inner).flatMap((m) => field(m, "name")?.text ?? []));
+      const key = put(
+        name,
+        "class",
+        docOf(d),
+        inner,
+        decls(inner).flatMap((m) => field(m, "name")?.text ?? []),
+      );
       if (inner) walk(inner, key, out);
     } else if (FIELD_DECLS.has(d.type)) {
       let doc = docOf(d);
@@ -94,7 +100,15 @@ class JavaBackend implements Backend {
       const root = checked(tree);
       const [first, second] = root.namedChildren;
       const doc = isDoc(first) && second && ["package_declaration", "import_declaration"].includes(second.type) ? blockDoc(first) : null;
-      const out = new Map([[MODULE, moduleSym(doc, root.namedChildren.flatMap((d) => (TYPE_DECLS.has(d.type) && field(d, "name")?.text) || []))]]);
+      const out = new Map([
+        [
+          MODULE,
+          moduleSym(
+            doc,
+            root.namedChildren.flatMap((d) => (TYPE_DECLS.has(d.type) && field(d, "name")?.text) || []),
+          ),
+        ],
+      ]);
       walk(root, MODULE, out);
       return out;
     });

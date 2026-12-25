@@ -14,15 +14,20 @@ after(() => fs.rmSync(HOME, { recursive: true, force: true, maxRetries: 20, retr
 for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"]) delete process.env[k];
 Object.assign(process.env, { GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "f", GIT_AUTHOR_EMAIL: "f@example.invalid", GIT_COMMITTER_NAME: "f", GIT_COMMITTER_EMAIL: "f@example.invalid" });
 const at = (rel) => path.join(HOME, rel);
-const put = (rel, text) => { fs.mkdirSync(path.dirname(at(rel)), { recursive: true }); fs.writeFileSync(at(rel), text); };
+const put = (rel, text) => {
+  fs.mkdirSync(path.dirname(at(rel)), { recursive: true });
+  fs.writeFileSync(at(rel), text);
+};
 const git = (args, date = 0) => {
   const r = spawnSync("git", args, { cwd: at("repo"), encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: `@${date} +0000`, GIT_AUTHOR_DATE: `@${date} +0000` } });
   assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
 };
-const commit = (date) => { git(["add", "-A"]); git(["commit", "-qm", "x"], date); };
+const commit = (date) => {
+  git(["add", "-A"]);
+  git(["commit", "-qm", "x"], date);
+};
 
-const TEXT = "| a | n |\n| --- | --- |\n| x | **1,200 ms** |\n| y | ~3.5x |\n| z | - |\n| w | word |\n\n```\n| no | 1 |\n| --- | --- |\n```\n<!-- data:begin e/r.csv -->\n| gen | 1 |\n| --- | --- |\n<!-- data:end -->\n"
-  + "| b |\n|:---|\ntext [raw](e/r.jsonl), ![no](e/i.csv), [out](../../../x.csv), [abs](/x.csv)\n";
+const TEXT = "| a | n |\n| --- | --- |\n| x | **1,200 ms** |\n| y | ~3.5x |\n| z | - |\n| w | word |\n\n```\n| no | 1 |\n| --- | --- |\n```\n<!-- data:begin e/r.csv -->\n| gen | 1 |\n| --- | --- |\n<!-- data:end -->\n" + "| b |\n|:---|\ntext [raw](e/r.jsonl), ![no](e/i.csv), [out](../../../x.csv), [abs](/x.csv)\n";
 const MTIME = 1_700_000_000;
 const TIMES = ["old.md", "new.csv", "dirty.md", "untracked.md", "merged.md", "../plain.md", "gone.md"];
 fs.mkdirSync(at("repo"));
@@ -55,19 +60,105 @@ const outline = async (file) => (await symbols.outline(file)).map(([key, s]) => 
 const when = await changeTimes(TIMES.map((f) => at(`repo/${f}`)));
 
 const CASES = [
-  ["tables: header line and body; fenced and generated ones left out, one without a body kept", () => tables(TEXT).map(({ line, body }) => [line, body]), [[1, [["x", "1,200 ms"], ["y", "~3.5x"], ["z", "-"], ["w", "word"]]], [16, []]]],
-  ["numericShare: filled cells after the first column", () => [numericShare(tables(TEXT)[0].body), numericShare([]), numericShare([["1", "12 ± 3"], ["1", "v1.2"], ["1", "50%"], ["1", "2026-12-25"]])], [2 / 3, 0, 0.5]],
-  ["dataRefs: markers, then links; an image and a path out of docs/ left out", () => dataRefs(".agent/plan/a.md", TEXT).map((r) => [r.line, r.target]), [[12, ".agent/plan/e/r.csv"], [18, ".agent/plan/e/r.jsonl"]]],
-  ["changeTimes: the last commit, a merge resolved by hand included; the mtime of a dirty, an untracked file and one outside git; null for none", () => [...when.values()],
-    [1000, 2000, MTIME, MTIME, 5000, MTIME, null]],
-  ["changedAfter", () => [["old.md", "new.csv"], ["new.csv", "old.md"], ["old.md", "gone.md"]].map(([doc, data]) => changedAfter(at(`repo/${doc}`), at(`repo/${data}`), when)), [true, false, null]],
-  ["span and lookup: a symbol, none, a file no language owns", async () => [await symbols.span("m.py", "K.g"), await symbols.span("m.py", "K.x"), await symbols.span("plain.md", "x"), await symbols.lookup("plain.md", "x"), await symbols.lookup("m.py", "K.G")], [[10, 11], null, null, null, "symbol not found; did you mean K.g"]],
-  ["outline: top level and class members by line, a function's own functions left out", () => outline("m.py"), [["LIMIT", 1, 1], ["top", 4, 6], ["K", 9, 11], ["K.g", 10, 11]]],
-  ["outline: a member of an object literal left out", () => outline("o.js"), [["o", 1, 3], ["K", 4, 6], ["K.g", 5, 5]]],
-  ["outline: overloads with varargs, a nested class", () => outline("K.java"), [["K", 1, 5], ["K.run()", 2, 2], ["K.run(int,String...)", 3, 3], ["K.In", 4, 4], ["K.In.g", 4, 4]]],
-  ["outline: members of a type with arguments", () => outline("f.rs"), [["Foo", 1, 1], ["Foo<u32>.new", 3, 3], ["Foo<u64>.new", 6, 6], ["Foo<Default>.default", 9, 9]]],
+  [
+    "tables: header line and body; fenced and generated ones left out, one without a body kept",
+    () => tables(TEXT).map(({ line, body }) => [line, body]),
+    [
+      [
+        1,
+        [
+          ["x", "1,200 ms"],
+          ["y", "~3.5x"],
+          ["z", "-"],
+          ["w", "word"],
+        ],
+      ],
+      [16, []],
+    ],
+  ],
+  [
+    "numericShare: filled cells after the first column",
+    () => [
+      numericShare(tables(TEXT)[0].body),
+      numericShare([]),
+      numericShare([
+        ["1", "12 ± 3"],
+        ["1", "v1.2"],
+        ["1", "50%"],
+        ["1", "2026-12-25"],
+      ]),
+    ],
+    [2 / 3, 0, 0.5],
+  ],
+  [
+    "dataRefs: markers, then links; an image and a path out of docs/ left out",
+    () => dataRefs(".agent/plan/a.md", TEXT).map((r) => [r.line, r.target]),
+    [
+      [12, ".agent/plan/e/r.csv"],
+      [18, ".agent/plan/e/r.jsonl"],
+    ],
+  ],
+  ["changeTimes: the last commit, a merge resolved by hand included; the mtime of a dirty, an untracked file and one outside git; null for none", () => [...when.values()], [1000, 2000, MTIME, MTIME, 5000, MTIME, null]],
+  [
+    "changedAfter",
+    () =>
+      [
+        ["old.md", "new.csv"],
+        ["new.csv", "old.md"],
+        ["old.md", "gone.md"],
+      ].map(([doc, data]) => changedAfter(at(`repo/${doc}`), at(`repo/${data}`), when)),
+    [true, false, null],
+  ],
+  [
+    "span and lookup: a symbol, none, a file no language owns",
+    async () => [await symbols.span("m.py", "K.g"), await symbols.span("m.py", "K.x"), await symbols.span("plain.md", "x"), await symbols.lookup("plain.md", "x"), await symbols.lookup("m.py", "K.G")],
+    [[10, 11], null, null, null, "symbol not found; did you mean K.g"],
+  ],
+  [
+    "outline: top level and class members by line, a function's own functions left out",
+    () => outline("m.py"),
+    [
+      ["LIMIT", 1, 1],
+      ["top", 4, 6],
+      ["K", 9, 11],
+      ["K.g", 10, 11],
+    ],
+  ],
+  [
+    "outline: a member of an object literal left out",
+    () => outline("o.js"),
+    [
+      ["o", 1, 3],
+      ["K", 4, 6],
+      ["K.g", 5, 5],
+    ],
+  ],
+  [
+    "outline: overloads with varargs, a nested class",
+    () => outline("K.java"),
+    [
+      ["K", 1, 5],
+      ["K.run()", 2, 2],
+      ["K.run(int,String...)", 3, 3],
+      ["K.In", 4, 4],
+      ["K.In.g", 4, 4],
+    ],
+  ],
+  [
+    "outline: members of a type with arguments",
+    () => outline("f.rs"),
+    [
+      ["Foo", 1, 1],
+      ["Foo<u32>.new", 3, 3],
+      ["Foo<u64>.new", 6, 6],
+      ["Foo<Default>.default", 9, 9],
+    ],
+  ],
 ];
 
 describe("docs modules", () => {
-  for (const [name, answer, want] of CASES) test(name, async () => { assert.deepEqual(await answer(), want); });
+  for (const [name, answer, want] of CASES)
+    test(name, async () => {
+      assert.deepEqual(await answer(), want);
+    });
 });

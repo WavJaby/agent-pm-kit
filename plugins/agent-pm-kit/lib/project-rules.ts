@@ -31,23 +31,24 @@ export type Outputs = { written: string[]; removed: string[]; problems: string[]
 const lf = (text: string): string => text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
 
 function read(file: string): Buffer | null {
-  try { return fs.readFileSync(file); }
-  catch (e) {
+  try {
+    return fs.readFileSync(file);
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR") return null;
     throw e;
   }
 }
 
 function list(dir: string): string[] {
-  try { return fs.readdirSync(dir).sort(); }
-  catch (e) {
+  try {
+    return fs.readdirSync(dir).sort();
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw e;
   }
 }
 
-const unquote = (v: string): string =>
-  v.length > 1 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v.length > 1 && v.startsWith("'") && v.endsWith("'") ? v.slice(1, -1).replace(/''/g, "'") : v;
+const unquote = (v: string): string => (v.length > 1 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v.length > 1 && v.startsWith("'") && v.endsWith("'") ? v.slice(1, -1).replace(/''/g, "'") : v);
 
 // The YAML subset rule and skill files use: `key: value`, quoted, inline [list], block list, block / continued scalar. Values come back as one line.
 function frontmatter(text: string): { fields: Record<string, string>; body: string } {
@@ -58,14 +59,25 @@ function frontmatter(text: string): { fields: Record<string, string>; body: stri
   let key = "";
   for (const line of match[1]!.split("\n")) {
     const head = /^([A-Za-z_][\w-]*):(.*)$/.exec(line);
-    if (head) raw[key = head[1]!] = { first: head[2]!.trim(), more: [] };
+    if (head) raw[(key = head[1]!)] = { first: head[2]!.trim(), more: [] };
     else if (key && /^(\s|-)/.test(line) && line.trim()) raw[key]!.more.push(line.trim());
   }
-  const fields = Object.fromEntries(Object.entries(raw).map(([k, { first, more }]) => {
-    if (!first && more[0]?.startsWith("-")) return [k, more.map((m) => unquote(m.replace(/^-\s*/, ""))).join(", ")];
-    if (first.startsWith("[") && first.endsWith("]")) return [k, first.slice(1, -1).split(",").map((v) => unquote(v.trim())).filter(Boolean).join(", ")];
-    return [k, unquote([...(/^[|>][+-]?$/.test(first) ? [] : [first]), ...more].join(" ").trim())];
-  }));
+  const fields = Object.fromEntries(
+    Object.entries(raw).map(([k, { first, more }]) => {
+      if (!first && more[0]?.startsWith("-")) return [k, more.map((m) => unquote(m.replace(/^-\s*/, ""))).join(", ")];
+      if (first.startsWith("[") && first.endsWith("]"))
+        return [
+          k,
+          first
+            .slice(1, -1)
+            .split(",")
+            .map((v) => unquote(v.trim()))
+            .filter(Boolean)
+            .join(", "),
+        ];
+      return [k, unquote([...(/^[|>][+-]?$/.test(first) ? [] : [first]), ...more].join(" ").trim())];
+    }),
+  );
   return { fields, body: all.slice(match[0].length).trim() };
 }
 
@@ -77,7 +89,10 @@ function sources(root: string): Sources | null {
     const file = `${RULES_DIR}/${name}`;
     const data = read(path.join(root, file));
     if (data === null) continue;
-    const { fields: { trigger, description, globs }, body } = frontmatter(data.toString("utf8"));
+    const {
+      fields: { trigger, description, globs },
+      body,
+    } = frontmatter(data.toString("utf8"));
     if (trigger === "always_on") out.always.push({ file, body });
     else if (trigger === "model_decision" && description) out.index.push(`- read ${file} when ${description}`);
     else if (trigger === "glob" && globs) out.index.push(`- read ${file} when editing ${globs}`);
@@ -113,12 +128,7 @@ export function compose(root: string, max: number = NOTE_MAX): string {
 }
 
 function claudeMd(s: Sources): string {
-  const blocks = [
-    s.agents ? `@../${AGENTS_MD}` : "",
-    s.always.map((r) => `@../${r.file}`).join("\n"),
-    s.index.join("\n"),
-    s.problems.length ? problemLine(s.problems) : "",
-  ].filter(Boolean);
+  const blocks = [s.agents ? `@../${AGENTS_MD}` : "", s.always.map((r) => `@../${r.file}`).join("\n"), s.index.join("\n"), s.problems.length ? problemLine(s.problems) : ""].filter(Boolean);
   return blocks.length ? `${[GENERATED_HEAD, ...blocks].join("\n\n")}\n` : "";
 }
 
@@ -167,7 +177,10 @@ export function generate(root: string, { check = false }: { check?: boolean } = 
   for (const { name } of s.skills) {
     const source = read(at(`${SKILLS_DIR}/${name}/SKILL.md`))!;
     const have = read(at(copyOf(name)));
-    if (have !== null && !owned.includes(name) && !same(have, source)) { foreign(copyOf(name)); continue; }
+    if (have !== null && !owned.includes(name) && !same(have, source)) {
+      foreign(copyOf(name));
+      continue;
+    }
     put(copyOf(name), source);
     copied.push(name);
   }
@@ -204,8 +217,15 @@ export function hook(call: HookCall): string {
 export function main(argv: string[]): void {
   try {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { check: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
-    if (values.help) { console.log(USAGE); return; }
-    if (positionals.length > 1) { console.error(USAGE); process.exitCode = 2; return; }
+    if (values.help) {
+      console.log(USAGE);
+      return;
+    }
+    if (positionals.length > 1) {
+      console.error(USAGE);
+      process.exitCode = 2;
+      return;
+    }
     const root = positionals[0] === undefined ? checkoutRoot(process.cwd()) : path.resolve(positionals[0]);
     if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`not a directory: ${root}`);
     const out = generate(root, { check: values.check });

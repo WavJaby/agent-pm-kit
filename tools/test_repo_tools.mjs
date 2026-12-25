@@ -17,7 +17,9 @@ import { CHANGELOG, changelog, check, forwardPorted, MANIFEST, notes, PLUGIN } f
 
 const TOOLS = path.dirname(fileURLToPath(import.meta.url));
 const dirs = [];
-after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
+after(() => {
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+});
 function tempDir() {
   const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repo-tools-")));
   dirs.push(d);
@@ -90,7 +92,11 @@ const tree = (log, version = "0.1.0") => write(tempDir(), { ...manifest(version)
 test("version_check changelog: a section for the manifest's version with the three subsections", () => {
   assert.equal(changelog(tree(LOG))[0], true);
   assert.equal(changelog(tree(LOG.replaceAll("\n", "\r\n")))[0], true, "a CRLF checkout");
-  for (const [log, why] of [[LOG.replace("0.1.0", "0.0.9"), /no `## \[0\.1\.0\]` section/], [LOG.replace("### Action needed\nNone.\n", ""), /lacks ### Action needed/], [null, /is missing/]]) {
+  for (const [log, why] of [
+    [LOG.replace("0.1.0", "0.0.9"), /no `## \[0\.1\.0\]` section/],
+    [LOG.replace("### Action needed\nNone.\n", ""), /lacks ### Action needed/],
+    [null, /is missing/],
+  ]) {
     const [ok, line] = changelog(tree(log));
     assert.equal(ok, false, line);
     assert.match(line, why);
@@ -103,7 +109,10 @@ test("version_check notes: the section body of the tag's version, up to the next
 });
 
 test("version_check notes: another version in plugin.json, or no section: fails", () => {
-  for (const [root, tag, why] of [[tree(LOG), "v0.1.1", /plugin\.json says 0\.1\.0/], [tree("# Changelog\n"), "v0.1.0", /the release for v0\.1\.0 needs it/]]) {
+  for (const [root, tag, why] of [
+    [tree(LOG), "v0.1.1", /plugin\.json says 0\.1\.0/],
+    [tree("# Changelog\n"), "v0.1.0", /the release for v0\.1\.0 needs it/],
+  ]) {
     const [ok, line] = notes(root, tag);
     assert.equal(ok, false, line);
     assert.match(line, why);
@@ -133,7 +142,13 @@ test("version_check command line: verdict lines and exit codes, --notes on stdou
   const run = (...args) => cli(path.join(repo, "tools", "version_check.ts"), args, os.tmpdir()); // its own repository, whatever the current directory
   const plain = run();
   assert.equal(plain.rc, 0, plain.err);
-  assert.deepEqual(plain.out.trimEnd().split("\n").map((l) => l.slice(0, 6)), ["pass: ", "pass: ", "pass: "]);
+  assert.deepEqual(
+    plain.out
+      .trimEnd()
+      .split("\n")
+      .map((l) => l.slice(0, 6)),
+    ["pass: ", "pass: ", "pass: "],
+  );
   const body = run("--notes", "v0.1.0");
   assert.deepEqual([body.rc, body.out], [0, BODY]);
   const wrong = run("--notes", "v0.1.1");
@@ -149,7 +164,8 @@ test("version_check command line: verdict lines and exit codes, --notes on stdou
 /** A source repository with a bare origin. release(tag, base) = one source commit on base, tagged, built and published. */
 function releaseFixture() {
   const tmp = tempDir();
-  const repo = path.join(tmp, "source"), origin = path.join(tmp, "origin.git");
+  const repo = path.join(tmp, "source"),
+    origin = path.join(tmp, "origin.git");
   fs.mkdirSync(repo);
   git(tmp, "init", "--quiet", "--bare", origin);
   git(repo, "init", "--quiet", "-b", "main");
@@ -258,7 +274,10 @@ describe("release_branch two lanes: v1.1.0 is out, then the 1.0 line gets a patc
   });
 
   test("only the highest published version is latest; an unpublished one has no answer", () => {
-    assert.deepEqual(["v1.1.1", "v1.1.0", "v1.0.11"].map((t) => isLatest(repo, t)), [true, false, false]);
+    assert.deepEqual(
+      ["v1.1.1", "v1.1.0", "v1.0.11"].map((t) => isLatest(repo, t)),
+      [true, false, false],
+    );
     refuses(() => isLatest(repo, "v1.1.2"), /v1\.1\.2-dist is not published/);
     refuses(() => isLatest(repo, "v1.1"), /expected a source version tag/);
   });
@@ -313,7 +332,10 @@ const workflow = (name) => fs.readFileSync(path.join(TOOLS, "..", ".github", "wo
 
 test("workflows lanes: neither release line runs ci on its push, release runs queue, the latest mark is the tool's answer", () => {
   const ignored = /branches-ignore: \[(.*?)\]/.exec(workflow("ci.yml"))[1];
-  assert.deepEqual(ignored.split(",").map((s) => s.trim().replaceAll('"', "")), ["main", "0.1.x"]);
+  assert.deepEqual(
+    ignored.split(",").map((s) => s.trim().replaceAll('"', "")),
+    ["main", "0.1.x"],
+  );
   const release = workflow("release.yml");
   assert.match(release, /^concurrency:\n {2}group: release\s.*\n {2}cancel-in-progress: false\n {2}queue: max\s/m);
   assert.match(release, /latest=\$\(node tools\/release_branch\.ts is-latest "\$GITHUB_REF_NAME"\)/);
@@ -340,27 +362,37 @@ test("workflows: node is set up before the first call of a tool in each job", ()
 
 const LIMITS = `import { limitLoad, takeTurn } from ${JSON.stringify(pathToFileURL(path.join(TOOLS, "run_limits.ts")).href)};\n`;
 const TURN_MS = loadedMs(3); // two node starts + two start-time queries, 3 s alone (2026-12-25, Windows 11, 20 cpus); ends a hang, no performance gate
-const homeEnv = (home) => { const env = { ...process.env, HOME: home, USERPROFILE: home }; delete env.NODE_TEST_CONTEXT; return env; }; // that variable makes an inner `node --test` skip its files
+const homeEnv = (home) => {
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  delete env.NODE_TEST_CONTEXT;
+  return env;
+}; // that variable makes an inner `node --test` skip its files
 /** A started node: until(re) -> stdout once it matches; stop() kills it. */
 function started(args, env) {
   const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
   const p = { child, out: "", ended: once(child, "exit") };
-  child.stdout.setEncoding("utf8").on("data", (s) => { p.out += s; });
+  child.stdout.setEncoding("utf8").on("data", (s) => {
+    p.out += s;
+  });
   p.until = async (re) => {
-    for (const end = Date.now() + TURN_MS; !re.test(p.out);) {
+    for (const end = Date.now() + TURN_MS; !re.test(p.out); ) {
       assert.ok(Date.now() < end && child.exitCode === null, `no ${re} in: ${p.out}`);
       await sleep(50);
     }
     return p.out;
   };
-  p.stop = async () => { child.kill("SIGKILL"); await p.ended; };
+  p.stop = async () => {
+    child.kill("SIGKILL");
+    await p.ended;
+  };
   return p;
 }
 /** A process that takes the turn for checkout, prints `held`, runs then, and stays. */
 const holder = (home, checkout, then = "") => started(["--input-type=module", "-e", `${LIMITS}takeTurn(${JSON.stringify(checkout)});\nconsole.log("held");\n${then}\nsetInterval(() => {}, 1000);`], homeEnv(home));
 
 test("run_limits turn: a second run waits, names the holder once, and goes on when the holder is killed", async () => {
-  const home = tempDir(), first = holder(home, home);
+  const home = tempDir(),
+    first = holder(home, home);
   let second;
   try {
     await first.until(/^held$/m);
@@ -392,7 +424,11 @@ test("run_limits turn: a killed holder's PID that now names another process hold
   const home = tempDir();
   write(home, { ".agent-pm-kit/test-run.lock": `${process.pid}\n${home}\n${process.pid} 1\n` }); // this process lives, but did not start at 1
   const run = holder(home, home);
-  try { assert.equal(await run.until(/\n/), "held\n"); } finally { await run.stop(); }
+  try {
+    assert.equal(await run.until(/\n/), "held\n");
+  } finally {
+    await run.stop();
+  }
 });
 
 test("run_limits load: below normal priority, a refusal is no error, git maintenance off beside the caller's own git config", () => {
@@ -414,7 +450,8 @@ console.log(JSON.stringify([child, git("maintenance.auto"), git("fixture.own")])
 // test_plugin
 
 test("test_plugin turn: a whole suite waits for the holder, named files run at once", async () => {
-  const home = tempDir(), run = path.join(TOOLS, "test_plugin.mjs");
+  const home = tempDir(),
+    run = path.join(TOOLS, "test_plugin.mjs");
   const file = path.join(write(home, { "test_one.mjs": 'import { test } from "node:test";\ntest("one", () => {});\n' }), "test_one.mjs");
   const first = holder(home, home);
   const whole = [];
@@ -434,21 +471,28 @@ test("test_plugin turn: a whole suite waits for the holder, named files run at o
 });
 
 // Windows ends a node child with its node parent (libuv's job object), not one started through bash, as ci_local starts its steps.
-for (const [outermost, nested, skip] of [["test_plugin itself", false, process.platform === "win32" && "its suite dies with it"], ["a runner that started test_plugin through bash", true, false]]) {
+for (const [outermost, nested, skip] of [
+  ["test_plugin itself", false, process.platform === "win32" && "its suite dies with it"],
+  ["a runner that started test_plugin through bash", true, false],
+]) {
   test(`test_plugin turn: ${outermost} is killed alone -> the next run starts its suite only when the old suite ended`, { skip }, async () => {
-    const home = tempDir(), root = tempDir(), T = "plugins/agent-pm-kit/tests";
+    const home = tempDir(),
+      root = tempDir(),
+      T = "plugins/agent-pm-kit/tests";
     for (const f of ["tools/test_plugin.mjs", "tools/run_limits.ts", "tools/repo_cli.ts", "plugins/agent-pm-kit/lib"]) fs.cpSync(path.join(TOOLS, "..", f), path.join(root, f), { recursive: true });
     // Each suite logs its start, and its end once the file `stop` is there.
-    write(root, { [`${T}/cli/test_x.mjs`]: "", "tools/test_repo_tools.mjs": "", [`${T}/test_slow.mjs`]: `import fs from "node:fs";
+    write(root, {
+      [`${T}/cli/test_x.mjs`]: "",
+      "tools/test_repo_tools.mjs": "",
+      [`${T}/test_slow.mjs`]: `import fs from "node:fs";
 fs.appendFileSync("log", "start\\n");
 fs.writeFileSync("suite.pid", String(process.pid));
 const end = Date.now() + ${2 * TURN_MS};
-const timer = setInterval(() => { if (fs.existsSync("stop") || Date.now() > end) { clearInterval(timer); fs.appendFileSync("log", "end\\n"); } }, 50);\n` });
+const timer = setInterval(() => { if (fs.existsSync("stop") || Date.now() > end) { clearInterval(timer); fs.appendFileSync("log", "end\\n"); } }, 50);\n`,
+    });
     const log = () => fs.readFileSync(path.join(root, "log"), "utf8").trim().split("\n");
     const run = path.join(root, "tools", "test_plugin.mjs");
-    const first = nested
-      ? holder(home, root, `import { spawn } from "node:child_process";\nspawn(${JSON.stringify(bashExe())}, ["-c", '"$NODE" "$RUN"; true'], { env: { ...process.env, NODE: process.execPath, RUN: ${JSON.stringify(run)} }, stdio: "ignore" });`)
-      : started([run], homeEnv(home));
+    const first = nested ? holder(home, root, `import { spawn } from "node:child_process";\nspawn(${JSON.stringify(bashExe())}, ["-c", '"$NODE" "$RUN"; true'], { env: { ...process.env, NODE: process.execPath, RUN: ${JSON.stringify(run)} }, stdio: "ignore" });`) : started([run], homeEnv(home));
     let second;
     try {
       for (const end = Date.now() + TURN_MS; !fs.existsSync(path.join(root, "log")); await sleep(50)) assert.ok(Date.now() < end, "the first suite did not start");
@@ -481,7 +525,10 @@ test("test_plugin suites: a file only one suite has is never left out of the spl
   assert.deepEqual(planted.shared, [`${T}/test_hooks.mjs`, `${T}/cli/test_tool_new.mjs`]);
   const { source, built, shared, sourceOnly } = suites();
   assert.deepEqual(new Set([...sourceOnly, ...built]), new Set([...source, ...built]), "every file runs");
-  assert.deepEqual(sourceOnly.filter((f) => built.includes(f)), []);
+  assert.deepEqual(
+    sourceOnly.filter((f) => built.includes(f)),
+    [],
+  );
   assert.ok(built.includes("tools/test_built_plugin.mjs") && !shared.includes("tools/test_built_plugin.mjs"));
   // A case that runs on the source tree only would run nowhere in ci_local: it belongs in a source-only file.
   for (const f of shared) assert.doesNotMatch(fs.readFileSync(path.join(TOOLS, "..", f), "utf8"), /skip: *(PLUGIN !== SOURCE_PLUGIN|BUILT\b)/, f);
@@ -531,7 +578,10 @@ const step = (nn, job, cmd, env = {}) => ({ nn, job, cmd, env });
 test("ci_local parse: env, comments, quotes, named steps", () => {
   const { env, jobs } = parse(FIXTURE);
   assert.deepEqual(env, { GREETING: "hi there" });
-  assert.deepEqual(["test-linux", "version", "validate"].map((j) => jobs.get(j).steps.length), [3, 3, 2]);
+  assert.deepEqual(
+    ["test-linux", "version", "validate"].map((j) => jobs.get(j).steps.length),
+    [3, 3, 2],
+  );
   assert.equal(jobs.get("test-linux").steps[1].run, 'echo "$GREETING # not a comment" && test "$GREETING" = "hi there"');
   assert.equal(jobs.get("test-linux").steps[2].run, "echo 'x # y'");
 });
@@ -555,22 +605,40 @@ test("ci_local plan: what it cannot run is an error, never a silent skip", () =>
     [one("bogus line"), /not `key: value`/],
     ["jobs:\n  version:\n    steps: []\n", /job `test-linux` not found/],
     [`${FIXTURE}  other:\n    steps: []\n`, /job `other` is neither run nor deliberately skipped/],
-  ]) assert.throws(() => plan(bad, true), (e) => e instanceof CiError && why.test(e.message), String(why));
+  ])
+    assert.throws(
+      () => plan(bad, true),
+      (e) => e instanceof CiError && why.test(e.message),
+      String(why),
+    );
 });
 
 test("ci_local plan: agrees with this repository's ci.yml", () => {
   const { steps } = plan(fs.readFileSync(WORKFLOW, "utf8"), false);
   assert.equal(steps.filter((s) => s.cmd === NODE_SETUP).length, 1, "the Node jobs share one dependency install");
   const sourceRuns = steps.filter((s) => s.cmd === "node tools/test_plugin.mjs" || s.cmd.startsWith("node --test "));
-  assert.deepEqual(sourceRuns.map((s) => s.job), ["node-test"], "the source Node suite runs once");
+  assert.deepEqual(
+    sourceRuns.map((s) => s.job),
+    ["node-test"],
+    "the source Node suite runs once",
+  );
   // GitHub runs both suites whole: every file on both trees.
-  assert.deepEqual([SOURCE_SUITE, BUILT_SUITE].map((cmd) => steps.filter((s) => s.cmd === cmd).length), [1, 1]);
+  assert.deepEqual(
+    [SOURCE_SUITE, BUILT_SUITE].map((cmd) => steps.filter((s) => s.cmd === cmd).length),
+    [1, 1],
+  );
 });
 
 test("ci_local plan: the files both suites run stay on the built tree, only when that suite runs too", () => {
   const steps = [step(1, "version", "true"), step(2, "node-test", SOURCE_SUITE), step(3, "built-tree", BUILT_SUITE)];
-  const { steps: local, notes: [note, ...more] } = oneTree(steps);
-  assert.deepEqual(local.map((s) => s.cmd), ["true", `${SOURCE_SUITE} --source-only`, BUILT_SUITE]);
+  const {
+    steps: local,
+    notes: [note, ...more],
+  } = oneTree(steps);
+  assert.deepEqual(
+    local.map((s) => s.cmd),
+    ["true", `${SOURCE_SUITE} --source-only`, BUILT_SUITE],
+  );
   assert.deepEqual(more, []);
   assert.match(note, /^left to GitHub ci .*\bhooks\b.*\bcli\/config\b/);
   assert.doesNotMatch(note, /built_plugin|repo_tools|entries/);
@@ -580,13 +648,20 @@ test("ci_local plan: the files both suites run stay on the built tree, only when
 
 test("ci_local turn: the whole CI and a chosen whole suite wait, other --only runs do not", () => {
   const steps = [step(1, "version", "true"), step(2, "node-test", `${SOURCE_SUITE} --source-only`), step(3, "built-tree", BUILT_SUITE)];
-  assert.deepEqual([undefined, "true", "test_plugin", "build:test", "no such"].map((only) => needsTurn(steps, only)), [true, false, true, true, false]);
+  assert.deepEqual(
+    [undefined, "true", "test_plugin", "build:test", "no such"].map((only) => needsTurn(steps, only)),
+    [true, false, true, true, false],
+  );
 });
 
 test("ci_local run: verdict lines, logs, --only numbering, old run dirs pruned or reported", async () => {
   const root = tempDir();
   const base = path.join(root, ".tmp", "st", "ci");
-  const runs = () => fs.readdirSync(base).sort().map((d) => path.join(base, d));
+  const runs = () =>
+    fs
+      .readdirSync(base)
+      .sort()
+      .map((d) => path.join(base, d));
   const { steps, notes: planNotes } = plan(FIXTURE, false);
   const all = await runSteps(steps, planNotes, root, "st", { jobs: 3 });
   const [run1] = runs();

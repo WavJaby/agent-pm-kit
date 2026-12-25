@@ -17,10 +17,19 @@ import { isMain } from "./repo_cli.ts";
 type Checked = { errors: string[]; warnings: string[]; base?: Doc; rows?: number };
 /** The shipped file; with a download, that against it and the merged view's coverage of every priced model. Claude's prices are keyed by family. */
 export function check(file: string, state: string, today: string): Checked {
-  const read = (f: string, at: string): { doc?: any; errors: string[] } => { try { return { doc: readDoc(f), errors: [] }; } catch (e) { return { errors: [`${at}${f}: ${(e as Error).message}`] }; } };
-  const { doc: base, errors } = read(file, ""), bad = base ? problems(base, true) : errors, local = localPath(state);
+  const read = (f: string, at: string): { doc?: any; errors: string[] } => {
+    try {
+      return { doc: readDoc(f), errors: [] };
+    } catch (e) {
+      return { errors: [`${at}${f}: ${(e as Error).message}`] };
+    }
+  };
+  const { doc: base, errors } = read(file, ""),
+    bad = base ? problems(base, true) : errors,
+    local = localPath(state);
   if (bad.length || !fs.existsSync(local)) return { errors: bad, warnings: [], ...(base && { base }) };
-  const got = read(local, "local "), wrong = got.doc ? localProblems(got.doc, base).map((e) => `local ${local}: ${e}`) : got.errors;
+  const got = read(local, "local "),
+    wrong = got.doc ? localProblems(got.doc, base).map((e) => `local ${local}: ${e}`) : got.errors;
   if (wrong.length) return { errors: wrong, warnings: [], base };
   const doc = merge(base, got.doc);
   return { errors: coverage(doc, [...Object.keys(T3_PRICE), ...Object.keys(CODEX_PRICE)], FAMILIES), warnings: stale(doc, today), base, rows: got.doc.rows.length };
@@ -32,7 +41,10 @@ export function main(argv: readonly string[]): number {
   const { errors, warnings, base, rows } = check(v.file, v.state, v.today);
   for (const w of warnings) console.log(`warn: ${w}`);
   for (const e of errors) console.log(`error: ${e}`);
-  if (errors.length) { console.log(`verdict: FAIL (${errors.length} problem(s))`); return 1; }
+  if (errors.length) {
+    console.log(`verdict: FAIL (${errors.length} problem(s))`);
+    return 1;
+  }
   if (rows === undefined) console.log("note: no download: no benchmark rows; rank runs on own outcomes + seeds (setup step 7 downloads them)");
   console.log(`verdict: PASS (shipped ${base!.sources.length} sources, ${Object.keys(base!.unscored).length} unscored; local download ${rows === undefined ? "absent" : `merged, ${rows} rows`})`);
   return 0;

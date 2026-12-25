@@ -86,14 +86,14 @@ export function routingInput(p: Pick<HookEvent, "tool" | "sessionId" | "cwd">, t
   const text = briefText(p);
   const { kind, reason } = parseRouting(text);
   if (!kind) return null;
-  const target = agent ? {} : input.target ?? {};
+  const target = agent ? {} : (input.target ?? {});
   return {
     t: ts / 1000,
     brief: text,
     kind,
     ...(reason === null ? {} : { reason }),
     session: p.sessionId ?? null,
-    model: (agent ? input.model ?? (p.tool?.response as any)?.resolvedModel : target.model) ?? "?",
+    model: (agent ? (input.model ?? (p.tool?.response as any)?.resolvedModel) : target.model) ?? "?",
     provider: target.providerInstanceId ?? null,
     options: target.options ?? {},
     ...(target.acct === undefined ? {} : { acct: target.acct }),
@@ -152,7 +152,9 @@ const WAIT = { waitMs: LOCK_WAIT_MS };
 /** A cancelled dispatch's attempt -> abandoned; none open (no Kind: line, or already recorded) -> nothing. */
 const routingAbandon = (task: string, cwd: string): unknown => recordOutcome(task, "abandoned", callerProject(cwd), { ...WAIT, ifOpen: true });
 /** Report rows of dispatched ids; unrouted ones write nothing. */
-const routingReports = (ids: string[], cwd: string): void => { if (ids.length) recordReports(ids, callerProject(cwd), WAIT); };
+const routingReports = (ids: string[], cwd: string): void => {
+  if (ids.length) recordReports(ids, callerProject(cwd), WAIT);
+};
 const routingConsult = (task: string, cwd: string, by: string): unknown => recordConsult(task, by, callerProject(cwd), { ...WAIT, ifOpen: true });
 
 /** Runs one routing write; a failure is one hookError row and returns the PM notice "routing row refused: <reason>" (never stops the ledger write); "" on success. */
@@ -178,7 +180,8 @@ function billingNotes(rows: any[], ledgerRows: any[]): string[] {
     const accounts = (args: string): string => `\`${nodeRun(TOOLS.configMjs, `accounts ${args}`)}\``;
     let named = "<NAME>";
     try {
-      const budget = dispatchBudget(r.id), target = budget === null ? undefined : budgetTargets().find((t) => t.acct !== null && budgetId(t.acct) === budget);
+      const budget = dispatchBudget(r.id),
+        target = budget === null ? undefined : budgetTargets().find((t) => t.acct !== null && budgetId(t.acct) === budget);
       if (!target) {
         out.push(`${failed} Its account is not known, so no policy was changed. Tell the manager; stop the account with ${accounts('<NAME> --policy stop --until ""')}.`);
         continue;
@@ -195,7 +198,8 @@ function billingNotes(rows: any[], ledgerRows: any[]): string[] {
 
 /** Cost of each new report row's worker: stored as `cost` on the row, its block returned for the PM. Never throws: the rows are already written. */
 async function reportCosts(file: string, lock: string, rows: any[], ledgerRows: any[], pm: string | null): Promise<string[]> {
-  const costs = new Map<string, Cost>(), out: string[] = [];
+  const costs = new Map<string, Cost>(),
+    out: string[] = [];
   for (const r of rows.filter((x) => x.t === "report")) {
     const d = ledgerRows.findLast((x) => x.t === "dispatch" && x.id === r.id);
     if (!d) continue;
@@ -212,8 +216,19 @@ async function reportCosts(file: string, lock: string, rows: any[], ledgerRows: 
   try {
     if (!acquire(lock, LOCK_WAIT_MS)) throw new Error("ledger lock busy: cost not stored"); // unlike an append, a rewrite without the lock could drop another writer's row
     try {
-      writeFileAtomic(file, readFileSync(file, "utf8").split("\n").map((l) => { const cost = costs.get(l); return cost ? JSON.stringify({ ...JSON.parse(l), cost }) : l; }).join("\n"));
-    } finally { release(lock); }
+      writeFileAtomic(
+        file,
+        readFileSync(file, "utf8")
+          .split("\n")
+          .map((l) => {
+            const cost = costs.get(l);
+            return cost ? JSON.stringify({ ...JSON.parse(l), cost }) : l;
+          })
+          .join("\n"),
+      );
+    } finally {
+      release(lock);
+    }
   } catch (e: any) {
     hookError("dispatch-log cost", e);
   }
@@ -253,7 +268,9 @@ function mcpText(r: any): any {
         const parsed = JSON.parse(t);
         const inner = Array.isArray(parsed) ? parsed[0]?.text : parsed?.content?.[0]?.text;
         if (typeof inner === "string") return inner;
-      } catch { /* return raw string so caller reports the parse error */ }
+      } catch {
+        /* return raw string so caller reports the parse error */
+      }
     }
     return r;
   }
@@ -291,7 +308,15 @@ export function consultRows(p: HookEvent, answer: { thread: string; answers: str
   return [consultRow(p.sessionId, d.id, answer, ts)];
 }
 
-const consultRow = (session: any, id: any, answer: { thread?: string; answers: string[]; resumed?: string }, ts: string): ConsultRow => ({ t: "consult", ts, session: session ?? null, id, ...(answer.thread ? { thread: answer.thread } : {}), answers: answer.answers, ...(answer.resumed ? { resumed: answer.resumed } : {}) });
+const consultRow = (session: any, id: any, answer: { thread?: string; answers: string[]; resumed?: string }, ts: string): ConsultRow => ({
+  t: "consult",
+  ts,
+  session: session ?? null,
+  id,
+  ...(answer.thread ? { thread: answer.thread } : {}),
+  answers: answer.answers,
+  ...(answer.resumed ? { resumed: answer.resumed } : {}),
+});
 
 /** "review" when an answer starts with the review marker (a review worker's answer the PM relayed), else "pm". */
 export const consultBy = (answers: string[]): "review" | "pm" => (answers.some((x) => x.trimStart().startsWith(REVIEW_MARK)) ? "review" : "pm");
@@ -321,7 +346,11 @@ export function cancelRows(p: Pick<HookEvent, "tool" | "sessionId">, ledgerRows:
 /** Linked worktrees of the git common dir `common` whose admin entry was created in [sinceMs, untilMs] and whose path is not in `claimed`: [{path}] (header comment). */
 export function newWorktrees(common: string, sinceMs: number, untilMs: number, claimed: Set<string>): { path: string }[] {
   let names: string[];
-  try { names = readdirSync(`${common}/worktrees`); } catch { return []; }
+  try {
+    names = readdirSync(`${common}/worktrees`);
+  } catch {
+    return [];
+  }
   const out: { path: string }[] = [];
   for (const name of names.sort()) {
     const admin = `${common}/worktrees/${name}`;
@@ -329,7 +358,9 @@ export function newWorktrees(common: string, sinceMs: number, untilMs: number, c
     try {
       born = statSync(`${admin}/gitdir`).mtimeMs;
       raw = readFileSync(`${admin}/gitdir`, "utf8").trim();
-    } catch { continue; }
+    } catch {
+      continue;
+    }
     const wt = gitdirTarget(raw, admin)?.replace(/\/\.git$/, "");
     if (!wt || born < sinceMs || born > untilMs || claimed.has(wt)) continue;
     out.push({ path: wt });
@@ -419,10 +450,12 @@ export async function migrationReminder(root: string, rows: any[], legacy: (root
   } catch (e: any) {
     hookError("dispatch-log migration", e);
   }
-  return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
+  return (
+    `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
     (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
     `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${nodeRun(TOOLS.docsGraphMjs, "around <id>")}\` marks a legacy doc; \`${nodeRun(TOOLS.docsStateMjs, "show --filter migration")}\` lists all), ` +
-    "with project-docs references/incremental-migration.md as the how.";
+    "with project-docs references/incremental-migration.md as the how."
+  );
 }
 
 /** Record a headless worker event; returns hook notices as text. Later events use the launcher's current project. */
@@ -435,17 +468,32 @@ export async function record(event: string, obj: any, ts: string = new Date().to
   const cwd = obj.cwd ?? process.cwd();
   const root = projectRoot(cwd);
   const notes: string[] = [];
-  const notice = (write: () => void) => { try { write(); } catch (e: any) { notes.push(`routing row refused: ${e?.message ?? e}`); } };
+  const notice = (write: () => void) => {
+    try {
+      write();
+    } catch (e: any) {
+      notes.push(`routing row refused: ${e?.message ?? e}`);
+    }
+  };
   const effortKey = obj.provider === "codex" ? "reasoningEffort" : obj.provider === "antigravity" ? "thought_level" : "effort";
   const target = { model: obj.model, providerInstanceId: obj.provider, options: { [effortKey]: obj.effort }, ...(obj.acct === undefined ? {} : { acct: obj.acct }) };
   const dispatchEvent = { sessionId: obj.session ?? null, cwd, tool: { name: "delegate_task", kind: "dispatch-t3" as const, input: { task: obj.brief, target }, response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }), useId: null } };
-  const routeDispatch = () => notice(() => { const input = routingInput(dispatchEvent, Date.parse(ts)); if (input) recordDispatch(input, WAIT); });
-  if (root === null || !stateOn(root)) { if (event === "dispatch") routeDispatch(); return notes.join("\n\n"); }
+  const routeDispatch = () =>
+    notice(() => {
+      const input = routingInput(dispatchEvent, Date.parse(ts));
+      if (input) recordDispatch(input, WAIT);
+    });
+  if (root === null || !stateOn(root)) {
+    if (event === "dispatch") routeDispatch();
+    return notes.join("\n\n");
+  }
   const file = docsPaths(root).ledger;
   mkdirSync(dirname(file), { recursive: true });
   const lock = docsPaths(root).ledgerLock;
   const held = acquire(lock, LOCK_WAIT_MS);
-  let ledger: any[], rows: any[] = [], dispatch: any;
+  let ledger: any[],
+    rows: any[] = [],
+    dispatch: any;
   try {
     ledger = readLedger(file);
     dispatch = ledger.find((r) => r.t === "dispatch" && r.id === obj.id);
@@ -464,11 +512,13 @@ export async function record(event: string, obj: any, ts: string = new Date().to
       if (event === "consult") rows = [consultRow(obj.session, obj.id, { thread: dispatch.thread, answers: [] }, ts)];
     }
     if (rows.length) appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
-  } finally { if (held) release(lock); }
+  } finally {
+    if (held) release(lock);
+  }
   if (event === "dispatch") routeDispatch();
   const ids = rows.filter((r) => r.t === "report").map((r) => r.id);
   if (ids.length) notice(() => routingReports(ids, root));
-  notes.push(...billingNotes(rows, ledger), ...await reportCosts(file, lock, rows, ledger, null));
+  notes.push(...billingNotes(rows, ledger), ...(await reportCosts(file, lock, rows, ledger, null)));
   if (event === "cancel" && rows.length && dispatch.task) notice(() => routingAbandon(dispatch.task, cwd));
   if (event === "consult" && dispatch.task) notice(() => routingConsult(dispatch.task, cwd, obj.by));
   if (event === "dispatch") notes.push(await migrationReminder(root, rows));
@@ -490,18 +540,26 @@ async function runMode(mode: string, call: HookCall): Promise<string> {
     return busy ? denyOutput(p, busy) : "";
   }
   if (mode === "post-tool" && (!p.tool?.kind || !POST_TOOL_KINDS.has(p.tool.kind))) return "";
-  const notes: string[] = [], costs: string[] = []; // parts of the one output object of this run
+  const notes: string[] = [],
+    costs: string[] = []; // parts of the one output object of this run
   try {
     if (mode === "post-tool") {
-      notes.push(routingSink(() => { const input = routingInput(p); if (input?.id) recordDispatch(input, WAIT); }));
+      notes.push(
+        routingSink(() => {
+          const input = routingInput(p);
+          if (input?.id) recordDispatch(input, WAIT);
+        }),
+      );
       notes.push(modelReminder(p));
       notes.push(roleKindReminder(p));
     }
     await ledgerWrite(mode, p, notes, costs, reported);
-  } catch (e) { // logged; what was noted before it still goes out
+  } catch (e) {
+    // logged; what was noted before it still goes out
     hookError(`dispatch-log ${mode}`, e);
   }
-  const said = notes.filter(Boolean), text = (mode === "stop" && !said.length ? [] : [...said, ...costs]).join("\n\n");
+  const said = notes.filter(Boolean),
+    text = (mode === "stop" && !said.length ? [] : [...said, ...costs]).join("\n\n");
   if (!text) return "";
   // Stop has no context output: a block is what the PM reads. It cannot repeat: every note at Stop follows a report row written in this run.
   if (mode === "stop") return blockOutput(p, sticky("dispatch-log", PM, text));
@@ -524,7 +582,14 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[], costs: s
     const lock = docsPaths(root).ledgerLock;
     const held = acquire(lock, LOCK_WAIT_MS); // not acquired in time: append anyway (a hook must never hang a session; the row can then race a ledger rewrite, rarer than losing the row)
     try {
-      if (mode === "stop" || mode === "prompt") { const now = new Set(readLedger(file).filter((r) => r.t === "report").map(key)); rows = rows.filter((r) => !now.has(key(r))); } // the two events can overlap on one completion
+      if (mode === "stop" || mode === "prompt") {
+        const now = new Set(
+          readLedger(file)
+            .filter((r) => r.t === "report")
+            .map(key),
+        );
+        rows = rows.filter((r) => !now.has(key(r)));
+      } // the two events can overlap on one completion
       appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join("")); // one write: O_APPEND keeps concurrent rows whole
     } finally {
       if (held) release(lock);
@@ -544,7 +609,7 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[], costs: s
     const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, briefText(p))]);
     notes.push(migration, warning);
   }
-  costs.push(...await reportCosts(file, docsPaths(root).ledgerLock, rows, [...ledger, ...rows], p.transcript?.ref ?? null)); // last: the one step that reads a whole worker transcript
+  costs.push(...(await reportCosts(file, docsPaths(root).ledgerLock, rows, [...ledger, ...rows], p.transcript?.ref ?? null))); // last: the one step that reads a whole worker transcript
 }
 
 /** args[0] = pre-tool | post-tool | prompt | stop; a failure is one hook-errors.log row, never a failed hook. */

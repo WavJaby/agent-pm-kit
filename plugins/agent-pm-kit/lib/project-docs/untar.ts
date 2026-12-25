@@ -11,7 +11,10 @@ const BLOCK = 512;
 const TYPES: Record<string, string> = { "1": "a hard link", "2": "a symbolic link", "3": "a character device", "4": "a block device", "6": "a FIFO" };
 const NOT_ON_WINDOWS = /[<>:"|?*]|[. ]$/; // `a:b` opens a stream of `a`; a trailing dot or space is dropped
 
-const text = (b: Buffer): string => { const end = b.indexOf(0); return b.toString("utf8", 0, end < 0 ? b.length : end); };
+const text = (b: Buffer): string => {
+  const end = b.indexOf(0);
+  return b.toString("utf8", 0, end < 0 ? b.length : end);
+};
 
 /** Octal digits, or GNU base-256 (high bit of the first byte). */
 function number(b: Buffer): number {
@@ -31,8 +34,10 @@ export function isTar(data: Buffer): boolean {
 /** `length key=value\n` records of a pax header; length counts bytes, itself included. */
 function paxRecords(data: Buffer): Map<string, string> {
   const out = new Map<string, string>();
-  for (let at = 0; at < data.length;) {
-    const space = data.indexOf(0x20, at), length = Number(data.toString("latin1", at, space)), equals = data.indexOf(0x3d, space);
+  for (let at = 0; at < data.length; ) {
+    const space = data.indexOf(0x20, at),
+      length = Number(data.toString("latin1", at, space)),
+      equals = data.indexOf(0x3d, space);
     if (space < 0 || equals < 0 || !Number.isInteger(length) || at + length > data.length || equals >= at + length) throw new Refusal("damaged archive: unreadable pax header");
     out.set(data.toString("utf8", space + 1, equals), data.toString("utf8", equals + 1, at + length - 1));
     at += length;
@@ -42,7 +47,9 @@ function paxRecords(data: Buffer): Map<string, string> {
 
 /** The normalised name; "" = the archive's root. */
 function safeName(raw: string): string {
-  const refuse = (why: string): never => { throw new Refusal(`unsafe archive, nothing written: member ${JSON.stringify(raw)} ${why}`); };
+  const refuse = (why: string): never => {
+    throw new Refusal(`unsafe archive, nothing written: member ${JSON.stringify(raw)} ${why}`);
+  };
   if (path.win32.isAbsolute(raw) || /^[A-Za-z]:/.test(raw)) refuse("has an absolute path");
   if (/[\\\x00-\x1f]/.test(raw)) refuse("has a backslash or a control character in its name");
   const parts = raw.split("/").filter((p) => p && p !== ".");
@@ -53,22 +60,28 @@ function safeName(raw: string): string {
 
 export function readTar(archive: Buffer): Member[] {
   const out: Member[] = [];
-  let long: string | null = null, pax = new Map<string, string>();
-  for (let at = 0; at + BLOCK <= archive.length && archive[at] !== 0;) { // a zero block ends the archive
+  let long: string | null = null,
+    pax = new Map<string, string>();
+  for (let at = 0; at + BLOCK <= archive.length && archive[at] !== 0; ) {
+    // a zero block ends the archive
     const h = archive.subarray(at, at + BLOCK);
     if (!isTar(h)) throw new Refusal(`damaged archive: no valid header at byte ${at}`);
-    const type = String.fromCharCode(h[156]! || 0x30), size = Number(pax.get("size") ?? number(h.subarray(124, 136)));
-    const start = at + BLOCK, data = archive.subarray(start, start + size);
+    const type = String.fromCharCode(h[156]! || 0x30),
+      size = Number(pax.get("size") ?? number(h.subarray(124, 136)));
+    const start = at + BLOCK,
+      data = archive.subarray(start, start + size);
     if (!Number.isSafeInteger(size) || size < 0 || start + size > archive.length) throw new Refusal("damaged archive: a member runs past its end");
     at = start + Math.ceil(size / BLOCK) * BLOCK;
     if (type === "x") pax = paxRecords(data);
     else if (type === "L") long = text(data);
     if (["x", "L", "K", "g"].includes(type)) continue; // K names a link target: the link itself is refused; g: archive-wide defaults (a commit id, times)
     const prefix = h.toString("latin1", 257, 263) === "ustar\0" ? text(h.subarray(345, 500)) : ""; // GNU keeps times there
-    const own = text(h.subarray(0, 100)), raw = pax.get("path") ?? long ?? (prefix ? `${prefix}/${own}` : own);
+    const own = text(h.subarray(0, 100)),
+      raw = pax.get("path") ?? long ?? (prefix ? `${prefix}/${own}` : own);
     if ([...pax.keys()].some((k) => k.startsWith("GNU.sparse."))) throw new Refusal(`unsafe archive, nothing written: member ${JSON.stringify(raw)} is a sparse file`);
     if (type !== "0" && type !== "5") throw new Refusal(`unsafe archive, nothing written: member ${JSON.stringify(raw)} is ${TYPES[type] ?? `of unknown type ${JSON.stringify(type)}`}`);
-    const name = safeName(raw), directory = type === "5" || raw.endsWith("/"); // pre-POSIX archives mark a directory by the slash
+    const name = safeName(raw),
+      directory = type === "5" || raw.endsWith("/"); // pre-POSIX archives mark a directory by the slash
     if (name) out.push({ name, directory, data: directory ? Buffer.alloc(0) : data });
     [long, pax] = [null, new Map()];
   }

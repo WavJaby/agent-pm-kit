@@ -12,11 +12,24 @@ export type Responses = { first: number | null; responses: Response[]; chars: Ma
 /** Records of the lines keep accepts: a PM transcript of ~70 MB is parsed only where it matters. A missing file holds none. */
 function* records(file: string, keep: (line: string) => boolean): Generator<[record: Record<string, any>, line: string]> {
   let text: string;
-  try { text = fs.readFileSync(file, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; }
-  for (const line of text.split("\n")) if (keep(line)) { const o = parseJson(line); if (isObj(o)) yield [o, line]; }
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw e;
+  }
+  for (const line of text.split("\n"))
+    if (keep(line)) {
+      const o = parseJson(line);
+      if (isObj(o)) yield [o, line];
+    }
 }
 const blocks = (o: Record<string, any>): Record<string, any>[] => (Array.isArray(o.message?.content) ? o.message.content.filter(isObj) : []);
-const size = (s: string): number => { let n = s.length; for (const _ of s.matchAll(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)) n--; return n; }; // code points
+const size = (s: string): number => {
+  let n = s.length;
+  for (const _ of s.matchAll(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)) n--;
+  return n;
+}; // code points
 const charsOf = (c: unknown): number => (typeof c === "string" ? size(c) : Array.isArray(c) ? c.reduce((n, x) => n + (typeof x?.text === "string" ? size(x.text) : 0), 0) : 0);
 
 function tokensOf(u: Record<string, any>): Tokens {
@@ -26,9 +39,12 @@ function tokensOf(u: Record<string, any>): Tokens {
 
 /** A tool_use block logged in several records (same id) counts once, in the response of its first record. */
 export function readResponses(file: string): Responses {
-  const out: Responses = { first: null, responses: [], chars: new Map() }, byKey = new Map<string, Response>(), seen = new Set<string>();
+  const out: Responses = { first: null, responses: [], chars: new Map() },
+    byKey = new Map<string, Response>(),
+    seen = new Set<string>();
   for (const [o] of records(file, (l) => l !== "")) {
-    const t = epoch(o.timestamp), msg = isObj(o.message) ? o.message : {};
+    const t = epoch(o.timestamp),
+      msg = isObj(o.message) ? o.message : {};
     out.first ??= t;
     for (const b of blocks(o)) if (b.type === "tool_result" && typeof b.tool_use_id === "string") out.chars.set(b.tool_use_id, charsOf(b.content));
     if (o.type !== "assistant" || t === null) continue;
@@ -59,7 +75,10 @@ const RESULT_OF = /"tool_use_id":"([^"]+)"/g;
 export type DispatchCall = { t: number; brief: string };
 /** One pass over a PM transcript. calls: dispatch id -> its tool call (a tool_result naming the id joins it); stamps: first 8 characters of a manager message's record id (keys) -> epoch s. */
 export function dispatchCalls(file: string, ids: readonly string[], keys: ReadonlySet<string>): { calls: Map<string, DispatchCall>; stamps: Map<string, number> } {
-  const uses = new Map<string, DispatchCall>(), calls = new Map<string, DispatchCall>(), stamps = new Map<string, number>(), names = Object.keys(BRIEF_KEY).map((n) => `"name":"${n}"`);
+  const uses = new Map<string, DispatchCall>(),
+    calls = new Map<string, DispatchCall>(),
+    stamps = new Map<string, number>(),
+    names = Object.keys(BRIEF_KEY).map((n) => `"name":"${n}"`);
   // a result by its call, already read: every id against every line is ids x file size (half of a 45 s report)
   const keep = (l: string): boolean => l.includes('"source_uuid"') || names.some((n) => l.includes(n)) || [...l.matchAll(RESULT_OF)].some((m) => uses.has(m[1]!)) || [...l.matchAll(RECORD_IDS)].some((m) => keys.has(m[1]!));
   for (const [o, line] of records(file, keep)) {

@@ -5,13 +5,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { startDetached } from "./detach-core.ts";
 
-const mtime = (f: string): number | null => { try { return fs.statSync(f).mtimeMs; } catch { return null; } };
+const mtime = (f: string): number | null => {
+  try {
+    return fs.statSync(f).mtimeMs;
+  } catch {
+    return null;
+  }
+};
 
 /** True when some <store>/entries/*.md is newer than INDEX.md (or INDEX.md is missing while entries exist); no store -> false. */
 export function indexStale(state: string): boolean {
   const store = path.join(state, "personal");
   let names = [];
-  try { names = fs.readdirSync(path.join(store, "entries")).filter((n) => n.endsWith(".md")); } catch { return false; }
+  try {
+    names = fs.readdirSync(path.join(store, "entries")).filter((n) => n.endsWith(".md"));
+  } catch {
+    return false;
+  }
   if (!names.length) return false;
   const index = mtime(path.join(store, "index", "INDEX.md"));
   const newest = Math.max(...names.map((n) => mtime(path.join(store, "entries", n)) ?? 0));

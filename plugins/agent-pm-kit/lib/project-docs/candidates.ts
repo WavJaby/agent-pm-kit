@@ -25,16 +25,23 @@ const oneLine = (bytes: string): string | null => /^one_line:[ \t]*(.*?)[ \t]*$/
 
 /** First-parent history, newest first. */
 async function history(repo: string): Promise<Commit[]> {
-  const log = await git(repo, ["log", "--first-parent", "--diff-merges=first-parent", "-M", "--name-status", "-z", "--format=%x01%H %P", "HEAD"]) ?? "";
-  return log.split("\x01").slice(1).map((chunk) => {
-    const [head = "", ...fields] = chunk.split("\0"), [sha, ...parents] = head.trim().split(" "), changes: Change[] = [];
-    for (let i = 0; fields[i]?.trim();) {
-      const status = fields[i]!.trim()[0]!, renamed = "RC".includes(status), was = fields[i + 1]!;
-      changes.push({ status, was, file: renamed ? fields[i + 2]! : was });
-      i += renamed ? 3 : 2;
-    }
-    return { sha: sha!, root: !parents.length, changes };
-  });
+  const log = (await git(repo, ["log", "--first-parent", "--diff-merges=first-parent", "-M", "--name-status", "-z", "--format=%x01%H %P", "HEAD"])) ?? "";
+  return log
+    .split("\x01")
+    .slice(1)
+    .map((chunk) => {
+      const [head = "", ...fields] = chunk.split("\0"),
+        [sha, ...parents] = head.trim().split(" "),
+        changes: Change[] = [];
+      for (let i = 0; fields[i]?.trim(); ) {
+        const status = fields[i]!.trim()[0]!,
+          renamed = "RC".includes(status),
+          was = fields[i + 1]!;
+        changes.push({ status, was, file: renamed ? fields[i + 2]! : was });
+        i += renamed ? 3 : 2;
+      }
+      return { sha: sha!, root: !parents.length, changes };
+    });
 }
 
 /** The committed versions of a file, newest first, renames followed back to where it was added. */
@@ -55,7 +62,8 @@ async function blobs(repo: string, wanted: readonly Version[]): Promise<(string 
   const { stdout } = await gitRun(repo, ["cat-file", "--batch"], wanted.map((v) => `${v.sha}:${v.file}\n`).join(""));
   let at = 0;
   return wanted.map(() => {
-    const end = stdout.indexOf(10, at), [, type, size] = stdout.toString("utf8", at, end).split(" ");
+    const end = stdout.indexOf(10, at),
+      [, type, size] = stdout.toString("utf8", at, end).split(" ");
     at = end + 1;
     if (type !== "blob") return null;
     at += Number(size) + 1;
@@ -80,11 +88,16 @@ function step(w: Walk, version: Version, bytes: string | null): void {
 async function growths(repo: string, docs: readonly Node[], docsDir: string): Promise<[Node, Growth][]> {
   const commits = await history(repo);
   const walks = docs.map((node): Walk => {
-    const file = path.join(docsDir, node.id), left = versions(commits, path.relative(repo, file).split(path.sep).join("/"));
+    const file = path.join(docsDir, node.id),
+      left = versions(commits, path.relative(repo, file).split(path.sep).join("/"));
     return { node, now: bytesOf(fs.readFileSync(file)), left, base: null, seen: 0, result: left.length ? null : { why: "never committed" } };
   });
   for (let size = 4, open = walks; (open = open.filter((w) => !w.result && w.left.length)).length; size *= 2) {
-    const asked = open.flatMap((w) => w.left.splice(0, size).map((version) => ({ w, version }))), got = await blobs(repo, asked.map((a) => a.version));
+    const asked = open.flatMap((w) => w.left.splice(0, size).map((version) => ({ w, version }))),
+      got = await blobs(
+        repo,
+        asked.map((a) => a.version),
+      );
     const ended = new Set<Walk>();
     asked.forEach(({ w, version }, i) => {
       if (ended.has(w)) return;
@@ -98,11 +111,25 @@ async function growths(repo: string, docs: readonly Node[], docsDir: string): Pr
 
 /** Nominations, one line each; a doc whose growth cannot be measured is listed with the reason. Archived docs and docs without a one_line are none. */
 export async function candidates(g: Graph): Promise<string[]> {
-  const docs = g.ofType("doc").filter((n) => n.one_line && !isArchived(n.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
-  const own = path.join(g.docs, PRIVATE), apart = fs.existsSync(path.join(own, ".git"));
+  const docs = g
+    .ofType("doc")
+    .filter((n) => n.one_line && !isArchived(n.id))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  const own = path.join(g.docs, PRIVATE),
+    apart = fs.existsSync(path.join(own, ".git"));
   const [inside, outside] = [docs.filter((n) => apart && isPrivate(n.id)), docs.filter((n) => !(apart && isPrivate(n.id)))];
   const found = new Map((await Promise.all([growths(own, inside, g.docs), growths(g.root, outside, g.docs)])).flat());
   const size = docs.filter((n) => n.lines! > READ_LINES || n.bytes! > READ_BYTES).map((n) => `size   ${short(g, n.id)}  ${kb(n.bytes!)} ${n.lines}L  ${n.one_line}`);
-  const grown = docs.flatMap((n) => { const r = found.get(n)!; return "bytes" in r && r.bytes >= GROWTH_BYTES ? [`growth ${short(g, n.id)}  +${kb(r.bytes)} since ${r.sha} (${r.commits} commits)  ${n.one_line}`] : []; });
-  return [...size, ...grown, ...docs.flatMap((n) => { const r = found.get(n)!; return "why" in r ? [`unmeasurable  ${short(g, n.id)}  ${r.why}`] : []; })];
+  const grown = docs.flatMap((n) => {
+    const r = found.get(n)!;
+    return "bytes" in r && r.bytes >= GROWTH_BYTES ? [`growth ${short(g, n.id)}  +${kb(r.bytes)} since ${r.sha} (${r.commits} commits)  ${n.one_line}`] : [];
+  });
+  return [
+    ...size,
+    ...grown,
+    ...docs.flatMap((n) => {
+      const r = found.get(n)!;
+      return "why" in r ? [`unmeasurable  ${short(g, n.id)}  ${r.why}`] : [];
+    }),
+  ];
 }

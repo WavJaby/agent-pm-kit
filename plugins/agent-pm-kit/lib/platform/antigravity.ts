@@ -11,9 +11,7 @@ import { PLATFORM_SESSION_ENV, type Platform, type HookEvent, type HookEventName
 export const sessionEnv = PLATFORM_SESSION_ENV.antigravity;
 export const sandboxed = true;
 // Antigravity's file-read tool prompts the manager on \\wsl.localhost\ paths; run_command with the sandbox-exit request does not.
-export const workerNoteLines: readonly string[] = [
-  "WSL: run WSL commands as `wsl.exe -d <distro> -e ...` with the sandbox-exit request; read WSL files the same way (`wsl.exe -d <distro> -e cat <linux path>`), never with the file-read tool on a `\\\\wsl.localhost\\` path (it prompts the manager).",
-];
+export const workerNoteLines: readonly string[] = ["WSL: run WSL commands as `wsl.exe -d <distro> -e ...` with the sandbox-exit request; read WSL files the same way (`wsl.exe -d <distro> -e cat <linux path>`), never with the file-read tool on a `\\\\wsl.localhost\\` path (it prompts the manager)."];
 
 // dispatch-native is empty (S2 K2 decision 3). T3 MCP tools arrive direct (`mcp_t3-code_<tool>`), via `mcp_t3-code_tool_call`, or wrapped (`call_mcp_tool` -> `ServerName: "t3-code"`).
 // `call_mcp_tool` and `mcp_t3-code_tool_call` sit in every T3 kind so hook-run's matcher translation forwards them; resolveTool inspects their args and unwraps the inner input.
@@ -26,10 +24,7 @@ const T3_TOOL_KIND: Readonly<Record<string, ToolKind>> = {
   t3_thread_send: "send-t3",
 };
 
-const TOOL_KIND = new Map<string, ToolKind>(
-  (Object.entries(tools) as [ToolKind, readonly string[]][])
-    .flatMap(([kind, names]) => names.filter((n) => n !== "call_mcp_tool" && n !== "mcp_t3-code_tool_call").map((name): [string, ToolKind] => [name, kind])),
-);
+const TOOL_KIND = new Map<string, ToolKind>((Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.filter((n) => n !== "call_mcp_tool" && n !== "mcp_t3-code_tool_call").map((name): [string, ToolKind] => [name, kind])));
 
 export interface AntigravityToolCall {
   readonly id?: string;
@@ -62,7 +57,11 @@ export interface AntigravityHookInput {
 
 function parseJsonValue(value: unknown): unknown {
   if (typeof value !== "string") return value;
-  try { return JSON.parse(value); } catch { return undefined; }
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
 }
 
 function resolveTool(name: string | undefined, args: unknown): { kind: ToolKind | null; input: unknown } {
@@ -116,12 +115,18 @@ function touchedPaths(p: AntigravityHookInput): string[] {
 
 function mapEventName(platformEvent: string | undefined, invocationNum: unknown): HookEventName | undefined {
   switch (platformEvent) {
-    case "SessionStart": return "SessionStart";
-    case "PreInvocation": return invocationNum === 0 ? "UserPromptSubmit" : undefined;
-    case "PreToolUse": return "PreToolUse";
-    case "PostToolUse": return "PostToolUse";
-    case "Stop": return "Stop";
-    default: return undefined;
+    case "SessionStart":
+      return "SessionStart";
+    case "PreInvocation":
+      return invocationNum === 0 ? "UserPromptSubmit" : undefined;
+    case "PreToolUse":
+      return "PreToolUse";
+    case "PostToolUse":
+      return "PostToolUse";
+    case "Stop":
+      return "Stop";
+    default:
+      return undefined;
   }
 }
 
@@ -170,14 +175,16 @@ export function readEvent(stdin: string): HookEvent {
 
 export function render(output: HookOutput): string {
   switch (output.kind) {
-    case "text": return output.text;
+    case "text":
+      return output.text;
     case "context":
-      return output.event === "PostToolUse"
-        ? JSON.stringify({ overwriteResult: output.text })
-        : JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: output.text } }] });
-    case "block": return JSON.stringify({ decision: "continue", reason: output.reason });
-    case "deny": return JSON.stringify({ decision: "deny", reason: output.reason });
-    case "notice": return JSON.stringify({ injectSteps: [{ errorMessage: { userMessage: output.message } }] });
+      return output.event === "PostToolUse" ? JSON.stringify({ overwriteResult: output.text }) : JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: output.text } }] });
+    case "block":
+      return JSON.stringify({ decision: "continue", reason: output.reason });
+    case "deny":
+      return JSON.stringify({ decision: "deny", reason: output.reason });
+    case "notice":
+      return JSON.stringify({ injectSteps: [{ errorMessage: { userMessage: output.message } }] });
   }
 }
 
@@ -198,7 +205,9 @@ export function merge(outputs: string[], event: HookEventName, payload?: Record<
     const trimmed = raw.trim();
     if (!trimmed) continue;
     let parsed: unknown;
-    try { parsed = JSON.parse(trimmed); } catch {
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
       texts.push(trimmed);
       continue;
     }
@@ -268,7 +277,10 @@ export function configDir(_env: NodeJS.ProcessEnv = process.env): string {
 }
 
 // Antigravity's /usage groups and the model-name words they hold (its own group descriptions, 2026-11-24). A group is the budget key (usage-log acct).
-export const QUOTA_GROUPS: readonly (readonly [group: string, words: readonly string[]])[] = [["Gemini Models", ["gemini"]], ["Claude and GPT models", ["claude", "gpt"]]];
+export const QUOTA_GROUPS: readonly (readonly [group: string, words: readonly string[]])[] = [
+  ["Gemini Models", ["gemini"]],
+  ["Claude and GPT models", ["claude", "gpt"]],
+];
 
 /** The group whose windows a model draws on; a model no group names -> "(no group)": its tokens count, its window is unknown. */
 export function quotaGroup(model: string | null): string {

@@ -12,7 +12,11 @@ type SetupRecord = Record<string, unknown>;
 
 /** <state>/setup.json parsed; null when absent or unreadable. */
 export function setupRecord(state: string = stateRoot()): unknown {
-  try { return JSON.parse(fs.readFileSync(path.join(state, "setup.json"), "utf8")); } catch { return null; }
+  try {
+    return JSON.parse(fs.readFileSync(path.join(state, "setup.json"), "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 const isRecord = (r: unknown): r is SetupRecord => r !== null && typeof r === "object" && !Array.isArray(r);
@@ -44,7 +48,7 @@ function claudeLinkReaches(_state: string, target: string): boolean {
   try {
     const link = fs.realpathSync(path.join(claudeConfigDir(), "rules", NAME));
     const actual = fs.realpathSync(target);
-    const key = (p: string): string => process.platform === "win32" ? path.normalize(p).toLowerCase() : path.normalize(p);
+    const key = (p: string): string => (process.platform === "win32" ? path.normalize(p).toLowerCase() : path.normalize(p));
     return key(link) === key(actual);
   } catch {
     return false;

@@ -69,9 +69,14 @@ const expired = (d: Lease, t: number): boolean => isoMs(d.until) <= t;
 /** body(lease file) under the resource's lock. Freed by age, not by owner PID: --dir may be shared with another machine, whose PIDs mean nothing here. */
 function guarded<T>(dir: string, resource: string, body: (file: string) => T): T {
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${resource}.json`), lock = `${file}.lock`;
+  const file = path.join(dir, `${resource}.json`),
+    lock = `${file}.lock`;
   if (!acquire(lock, LOCK_WAIT_MS)) throw new Error(`lock busy: ${lock}`);
-  try { return body(file); } finally { unlock(lock); }
+  try {
+    return body(file);
+  } finally {
+    unlock(lock);
+  }
 }
 
 /** -> [ok, lease]: ok false -> lease is the other holder's live one. */
@@ -100,7 +105,10 @@ export function release(dir: string, resource: string, holder: string, force = f
 export function show(dir: string, t = now()): string[] {
   let names: string[];
   try {
-    names = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+    names = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".json"))
+      .sort();
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw e;

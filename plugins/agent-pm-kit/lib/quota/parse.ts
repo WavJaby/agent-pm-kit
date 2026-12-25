@@ -17,16 +17,26 @@ export type Tokens = [input: number, output: number, cacheRead: number, cacheWri
 
 export const FAMILIES: readonly string[] = Object.keys(PRICE);
 /** Model id -> its priced family, by substring (claude-opus-5-5 -> opus); null = none. */
-export const family = (model: unknown): string | null => { const m = String(model ?? "").toLowerCase(); return FAMILIES.find((f) => m.includes(f)) ?? null; };
+export const family = (model: unknown): string | null => {
+  const m = String(model ?? "").toLowerCase();
+  return FAMILIES.find((f) => m.includes(f)) ?? null;
+};
 
 const OFFERED_VENDORS = ["claude", "gpt", "gemini"]; // vendor tokens dropped from an offered id's family; the family list itself comes from the platforms, never from a table here
 /** family(), else a family for any other id by rule: split on - and ., drop vendor and numeric tokens, join the rest (gpt-6.2-sol -> sol, claude-mythos-5-2 -> mythos); no token left -> null. Such an id has no price. */
 export const offeredFamily = (model: string | null): string | null =>
-  family(model) ?? ((model ?? "").toLowerCase().split(/[-.]/).filter((t) => t && !/^\d+$/.test(t) && !OFFERED_VENDORS.includes(t)).join("-") || null);
+  family(model) ??
+  ((model ?? "")
+    .toLowerCase()
+    .split(/[-.]/)
+    .filter((t) => t && !/^\d+$/.test(t) && !OFFERED_VENDORS.includes(t))
+    .join("-") ||
+    null);
 
 /** $ of one request of a priced family. */
 export function cost(fam: string, [input, output, read, w5m, w1h]: Tokens): number {
-  const [i, o, cr] = PRICE[fam]!, [limit, mult] = PRICE_TIER[fam] ?? [Infinity, 1];
+  const [i, o, cr] = PRICE[fam]!,
+    [limit, mult] = PRICE_TIER[fam] ?? [Infinity, 1];
   const k = input + read + w5m + w1h > limit ? mult : 1;
   return (k * (input * i + output * o + read * cr + w5m * i * CACHE_WRITE_5M_MULT + w1h * i * CACHE_WRITE_1H_MULT)) / 1e6;
 }
@@ -34,13 +44,18 @@ export function cost(fam: string, [input, output, read, w5m, w1h]: Tokens): numb
 export const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export function parseJson(line: string): any {
-  try { return JSON.parse(line); } catch { return undefined; }
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
 }
 
 /** ISO time with zone -> epoch s, microseconds kept; null when it is none. */
 export function epoch(s: unknown): number | null {
   if (typeof s !== "string") return null;
-  const m = /^(.*?T\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(s), ms = m ? Date.parse(m[1]! + m[3]!) : NaN;
+  const m = /^(.*?T\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(s),
+    ms = m ? Date.parse(m[1]! + m[3]!) : NaN;
   return Number.isNaN(ms) ? null : (ms * 1000 + Number((m![2] ?? "").slice(0, 6).padEnd(6, "0"))) / 1e6;
 }
 
@@ -53,14 +68,20 @@ const CHUNK = 8 << 20; // bytes read per step (bounds memory; not a tuning resul
 const EDGE = 4096; // bytes fingerprinted at the head and before the consumed offset: an appended file keeps its entry, a rewritten one is parsed from byte 0
 
 /** What one kind of source is parsed into. empty() = the content of a file with no line; line() folds one line in. The content is plain JSON data: it is stored. */
-export interface Parser<T> { name: string; empty(): T; line(line: string, into: T): void }
+export interface Parser<T> {
+  name: string;
+  empty(): T;
+  line(line: string, into: T): void;
+}
 /** Validation stamps of a parsed prefix: source size and mtime at the parse, off = end of the last complete line consumed, sha256 of the EDGE bytes at the head and before off. mtime_ns is text: past 2^53. */
 export type Stamps = { size: number; mtime_ns: string; off: number; head: string; tail: string };
 export type Parsed<T> = Stamps & { data: T };
 
 const sha = (fd: number, a: number, b: number): string => {
   const buf = Buffer.alloc(b - a);
-  return createHash("sha256").update(buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, a))).digest("hex");
+  return createHash("sha256")
+    .update(buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, a)))
+    .digest("hex");
 };
 
 /** Source of `size` bytes and mtime_ns, old = its earlier parse or null -> the parse that holds now; `old` itself when nothing moved.
@@ -71,18 +92,24 @@ export function update<T>(file: string, old: Parsed<T> | null, size: number, mti
   const fd = fs.openSync(file, "r");
   try {
     const edges = (off: number): [string, string] => [sha(fd, 0, Math.min(EDGE, off)), sha(fd, Math.max(0, off - EDGE), off)];
-    let off = 0, data = parser.empty();
+    let off = 0,
+      data = parser.empty();
     if (old && BigInt(mtime_ns) >= BigInt(old.mtime_ns) && size > old.off) {
       const [head, tail] = edges(old.off);
       if (head === old.head && tail === old.tail) ({ off, data } = old);
     }
     let carry: Buffer[] = [];
-    for (let pos = off; pos < size;) {
-      const buf = Buffer.allocUnsafe(Math.min(CHUNK, size - pos)), n = fs.readSync(fd, buf, 0, buf.length, pos);
+    for (let pos = off; pos < size; ) {
+      const buf = Buffer.allocUnsafe(Math.min(CHUNK, size - pos)),
+        n = fs.readSync(fd, buf, 0, buf.length, pos);
       if (!n) break;
       pos += n;
-      const got = buf.subarray(0, n), end = got.lastIndexOf(10) + 1;
-      if (!end) { carry.push(got); continue; } // one line longer than CHUNK
+      const got = buf.subarray(0, n),
+        end = got.lastIndexOf(10) + 1;
+      if (!end) {
+        carry.push(got);
+        continue;
+      } // one line longer than CHUNK
       const whole = Buffer.concat([...carry, got.subarray(0, end)]);
       const lines = whole.toString("utf8").split("\n");
       lines.pop(); // "" after the last newline

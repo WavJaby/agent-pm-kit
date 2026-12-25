@@ -20,8 +20,7 @@ test("hook stdin is read by platform adapters", () => {
     "lib/worker-run.ts", // "-" argument
     "lib/project-docs/notes.ts", // move --stdin
   ]);
-  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
-    .filter((file) => !file.startsWith("lib/platform/") && !stdinClis.has(file) && readsHookStdin.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
+  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/")).filter((file) => !file.startsWith("lib/platform/") && !stdinClis.has(file) && readsHookStdin.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
   assert.deepEqual(offenders, []);
 });
 
@@ -34,8 +33,7 @@ test("CLAUDE_ env reads stay in platform adapters and allowlisted Claude-specifi
     "lib/memory.ts", // Claude auto-memory report
     "lib/export-usage.ts", // standalone over ssh: the Claude adapter needs the plugin root at load
   ]);
-  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
-    .filter((file) => !file.startsWith("lib/platform/") && !claudeEnvModules.has(file) && readsClaudeEnv.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
+  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/")).filter((file) => !file.startsWith("lib/platform/") && !claudeEnvModules.has(file) && readsClaudeEnv.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
   assert.deepEqual(offenders, []);
 });
 
@@ -50,7 +48,8 @@ test("transcript_path reads and JSONL transcript parsing stay in platform adapte
     "lib/worker-harness.ts", // headless worker CLI reads Codex rollout-*.jsonl (out of S1 scope)
     "lib/export-usage.ts", // keeps only the usage block of each record; the Transcript interface exposes content, not usage
   ]);
-  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
+  const offenders = files
+    .map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
     .filter((file) => {
       if (file.startsWith("lib/platform/") || transcriptClis.has(file)) return false;
       const code = stripComments(fs.readFileSync(path.join(PLUGIN, file), "utf8"));
@@ -59,43 +58,61 @@ test("transcript_path reads and JSONL transcript parsing stay in platform adapte
   assert.deepEqual(offenders, []);
 });
 
-test("Claude adapter: transcriptAt and readEvent expose Transcript methods", () => withHome(({ write }) => {
-  const promptId = SID.replace(/^.{8}/, "aaaa1111");
-  const file = write(`${SID}.jsonl`, [
-    JSON.stringify({ type: "user", promptId, timestamp: "2026-12-10T00:00:00.000Z", message: { role: "user", content: "hello" } }),
-    JSON.stringify({ type: "assistant", timestamp: "2026-12-10T00:00:05.000Z", message: { role: "assistant", content: [{ type: "tool_use", id: "tu1", name: "Agent", input: {} }, { type: "text", text: "done" }] } }),
-  ].join("\n") + "\n");
-  const t = transcriptAt(file);
-  assert.equal(t.ref, file);
-  assert.equal(t.sessionKey, SID.slice(0, 8));
-  assert.equal(t.firstPrompt(), "hello");
-  assert.equal(t.lastAssistantText(), "done");
-  assert.equal(t.toolUseTime("tu1"), Date.parse("2026-12-10T00:00:05.000Z"));
-  assert.deepEqual(t.compactState("t1"), { queued: false, boundary: null });
-  assert.deepEqual(t.managerMessages().map((m) => m.key), [`${SID.slice(0, 8)}.aaaa1111`]);
-  const ev = readEvent(JSON.stringify({ transcript_path: file }));
-  assert.equal(ev.transcript?.ref, file);
-  assert.equal(ev.transcript?.firstPrompt(), "hello");
-  const sub = readEvent(JSON.stringify({ hook_event_name: "SubagentStop", agent_id: "a1", agent_type: "agent-pm-kit:implementer", agent_transcript_path: file }));
-  assert.equal(sub.event, "SubagentStop");
-  assert.deepEqual(sub.subagent, { id: "a1", type: "agent-pm-kit:implementer", transcriptRef: file });
-}));
+test("Claude adapter: transcriptAt and readEvent expose Transcript methods", () =>
+  withHome(({ write }) => {
+    const promptId = SID.replace(/^.{8}/, "aaaa1111");
+    const file = write(
+      `${SID}.jsonl`,
+      [
+        JSON.stringify({ type: "user", promptId, timestamp: "2026-12-10T00:00:00.000Z", message: { role: "user", content: "hello" } }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: "2026-12-10T00:00:05.000Z",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "tool_use", id: "tu1", name: "Agent", input: {} },
+              { type: "text", text: "done" },
+            ],
+          },
+        }),
+      ].join("\n") + "\n",
+    );
+    const t = transcriptAt(file);
+    assert.equal(t.ref, file);
+    assert.equal(t.sessionKey, SID.slice(0, 8));
+    assert.equal(t.firstPrompt(), "hello");
+    assert.equal(t.lastAssistantText(), "done");
+    assert.equal(t.toolUseTime("tu1"), Date.parse("2026-12-10T00:00:05.000Z"));
+    assert.deepEqual(t.compactState("t1"), { queued: false, boundary: null });
+    assert.deepEqual(
+      t.managerMessages().map((m) => m.key),
+      [`${SID.slice(0, 8)}.aaaa1111`],
+    );
+    const ev = readEvent(JSON.stringify({ transcript_path: file }));
+    assert.equal(ev.transcript?.ref, file);
+    assert.equal(ev.transcript?.firstPrompt(), "hello");
+    const sub = readEvent(JSON.stringify({ hook_event_name: "SubagentStop", agent_id: "a1", agent_type: "agent-pm-kit:implementer", agent_transcript_path: file }));
+    assert.equal(sub.event, "SubagentStop");
+    assert.deepEqual(sub.subagent, { id: "a1", type: "agent-pm-kit:implementer", transcriptRef: file });
+  }));
 
-test("Claude adapter: replyIsRead, configDir, ruleFiles", () => withHome(({ home, write }) => {
-  assert.equal(replyIsRead({}), true);
-  assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), false);
-  assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli", T3CODE_THREAD_ID: "t1" }), true);
-  const customCfg = path.join(home, "custom-claude");
-  assert.equal(configDir({ CLAUDE_CONFIG_DIR: customCfg }), path.resolve(customCfg));
-  const userMd = write("custom-claude/CLAUDE.md", "# user\n");
-  const rootMd = write("proj/CLAUDE.md", "# root\n");
-  const dotMd = write("proj/.claude/CLAUDE.md", "# dot\n");
-  const localMd = write("proj/sub/CLAUDE.local.md", "# local\n");
-  const rf = ruleFiles(path.join(home, "proj", "sub"), { CLAUDE_CONFIG_DIR: customCfg });
-  assert.equal(rf.user, path.resolve(userMd));
-  assert.equal(rf.project.includes(rf.user), false);
-  assert.deepEqual(rf.project.slice(-3), [rootMd, dotMd, localMd]);
-}));
+test("Claude adapter: replyIsRead, configDir, ruleFiles", () =>
+  withHome(({ home, write }) => {
+    assert.equal(replyIsRead({}), true);
+    assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), false);
+    assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli", T3CODE_THREAD_ID: "t1" }), true);
+    const customCfg = path.join(home, "custom-claude");
+    assert.equal(configDir({ CLAUDE_CONFIG_DIR: customCfg }), path.resolve(customCfg));
+    const userMd = write("custom-claude/CLAUDE.md", "# user\n");
+    const rootMd = write("proj/CLAUDE.md", "# root\n");
+    const dotMd = write("proj/.claude/CLAUDE.md", "# dot\n");
+    const localMd = write("proj/sub/CLAUDE.local.md", "# local\n");
+    const rf = ruleFiles(path.join(home, "proj", "sub"), { CLAUDE_CONFIG_DIR: customCfg });
+    assert.equal(rf.user, path.resolve(userMd));
+    assert.equal(rf.project.includes(rf.user), false);
+    assert.deepEqual(rf.project.slice(-3), [rootMd, dotMd, localMd]);
+  }));
 
 test("Claude hook input accepts empty stdin and rejects malformed events", () => {
   assert.deepEqual(readEvent(""), readEvent("{}"));
@@ -105,9 +122,7 @@ test("Claude hook input accepts empty stdin and rejects malformed events", () =>
 });
 
 test("tool matchers of HOOKS match claude.tools and readEvent classifies every tool", () => {
-  const matcherNames = ["PreToolUse", "PostToolUse"]
-    .flatMap((event) => HOOKS[event])
-    .flatMap((group) => (group.matcher ? group.matcher.split("|") : []));
+  const matcherNames = ["PreToolUse", "PostToolUse"].flatMap((event) => HOOKS[event]).flatMap((group) => (group.matcher ? group.matcher.split("|") : []));
   const tableNames = Object.values(claudeTools).flat();
   assert.deepEqual([...new Set(matcherNames)].sort(), [...tableNames].sort());
   for (const [kind, names] of Object.entries(claudeTools)) {
@@ -121,21 +136,24 @@ test("tool matchers of HOOKS match claude.tools and readEvent classifies every t
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = path.normalize(fileURLToPath(import.meta.url));
 
-const walk = (dir, ext) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
-  if (d.name === "node_modules") return [];
-  const p = path.join(dir, d.name);
-  return d.isDirectory() ? walk(p, ext) : d.name.endsWith(ext) ? [p] : [];
-});
+const walk = (dir, ext) =>
+  fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+    if (d.name === "node_modules") return [];
+    const p = path.join(dir, d.name);
+    return d.isDirectory() ? walk(p, ext) : d.name.endsWith(ext) ? [p] : [];
+  });
 
 // Every file a command line runs: hooks.json, the launcher itself and its node table, the CLIs a hook or an agent spawns (detach: startDetached).
-const ENTRIES = new Set((() => {
-  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
-  const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
-  const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]);
-  // one file per handler: sessions that loaded a hooks.json naming them still start them
-  const single = Object.keys(HANDLERS).map((n) => `${n.startsWith("notes-") ? "skills/project-docs/hooks" : "hooks"}/${n}.mjs`);
-  return [...fromHooks, ...launch, ...single, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
-})());
+const ENTRIES = new Set(
+  (() => {
+    const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
+    const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
+    const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]);
+    // one file per handler: sessions that loaded a hooks.json naming them still start them
+    const single = Object.keys(HANDLERS).map((n) => `${n.startsWith("notes-") ? "skills/project-docs/hooks" : "hooks"}/${n}.mjs`);
+    return [...fromHooks, ...launch, ...single, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
+  })(),
+);
 
 // Computed `import(<expression>)` sites: file -> the one plugin file its expression names (notes-stop test: the core by its CORE constant).
 // null: the caller names the module (runInWorker: a library .ts, held to that by tools/build_plugin.ts).
@@ -153,22 +171,24 @@ test("thin entries: the entry set is non-empty and every entry exists", () => {
   for (const e of ENTRIES) assert.ok(fs.existsSync(e), e);
 });
 
-test("hook entry without a platform logs one hook error and exits 0", () => withHome(({ home, state, run }) => {
-  const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home), platform: null });
-  assert.equal(r.rc, 0, r.err);
-  assert.equal(r.out, "");
-  assert.equal(r.err.trim().split(/\r?\n/).length, 1);
-  const errors = rows(path.join(state, "hook-errors.log"));
-  assert.equal(errors.length, 1);
-  assert.match(errors[0].msg, /missing --platform/);
-}));
+test("hook entry without a platform logs one hook error and exits 0", () =>
+  withHome(({ home, state, run }) => {
+    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home), platform: null });
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(r.out, "");
+    assert.equal(r.err.trim().split(/\r?\n/).length, 1);
+    const errors = rows(path.join(state, "hook-errors.log"));
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].msg, /missing --platform/);
+  }));
 
 test("unknown hook platforms log one hook error and exit 0", () => {
-  for (const platform of ["other"]) withHome(({ home, state, run }) => {
-    const r = run(hook("bootstrap.mjs"), ["--platform", platform], { input: startPayload(home) });
-    assert.equal(r.rc, 0, r.err);
-    assert.equal(rows(path.join(state, "hook-errors.log")).length, 1);
-  });
+  for (const platform of ["other"])
+    withHome(({ home, state, run }) => {
+      const r = run(hook("bootstrap.mjs"), ["--platform", platform], { input: startPayload(home) });
+      assert.equal(r.rc, 0, r.err);
+      assert.equal(rows(path.join(state, "hook-errors.log")).length, 1);
+    });
 });
 
 test("Claude hook I/O: payload fields, role signals and exact output", () => {
@@ -208,12 +228,18 @@ test("hooks/: only command entries and hooks.json", () => {
 test("TypeScript port: .mjs under lib, hooks and project-docs hooks are entries", () => {
   const dirs = ["lib", "hooks", "skills/project-docs/hooks"];
   const offenders = dirs.flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => !ENTRIES.has(path.normalize(f)));
-  assert.deepEqual(offenders.map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")), []);
+  assert.deepEqual(
+    offenders.map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")),
+    [],
+  );
 });
 
 test("thin entries: no file under hooks/, lib/ or skills/ branches on argv[1] or keeps an isDirectRun / isMain self-run check", () => {
   const hits = ["hooks", "lib", "skills"].flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => /argv\[1\]|isDirectRun|isMain/.test(fs.readFileSync(f, "utf8")));
-  assert.deepEqual(hits.map((f) => path.relative(PLUGIN, f)), []);
+  assert.deepEqual(
+    hits.map((f) => path.relative(PLUGIN, f)),
+    [],
+  );
 });
 
 test("thin entries: no module or test imports an entry file (static, dynamic, and template-built import specifiers)", () => {
@@ -234,14 +260,29 @@ test("thin entries: every computed import() (non-literal specifier) is allowlist
   const computed = /\bimport\(\s*(?!["'])/;
   const files = [...walk(PLUGIN, ".mjs"), ...walk(PLUGIN, ".ts")].filter((f) => path.normalize(f) !== SELF);
   const found = new Set(files.filter((f) => computed.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")));
-  assert.deepEqual([...found].filter((f) => !COMPUTED_IMPORTS.has(f)), []);
-  assert.deepEqual([...COMPUTED_IMPORTS.keys()].filter((f) => !found.has(f)), []);
-  assert.deepEqual([...COMPUTED_IMPORTS.values()].filter((t) => t !== null).filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))), []);
+  assert.deepEqual(
+    [...found].filter((f) => !COMPUTED_IMPORTS.has(f)),
+    [],
+  );
+  assert.deepEqual(
+    [...COMPUTED_IMPORTS.keys()].filter((f) => !found.has(f)),
+    [],
+  );
+  assert.deepEqual(
+    [...COMPUTED_IMPORTS.values()].filter((t) => t !== null).filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))),
+    [],
+  );
 });
 
 test("hook errors: only config-links writes stderr from hook code (its manual relink); every other hook error goes through hookError (lib/hook-errors.ts)", () => {
   // hook code = hooks/ entries + the lib modules their entries run (entry split: lib/<name>.ts)
-  const bodies = [...fs.readdirSync(path.join(PLUGIN, "hooks")).filter((n) => n.endsWith(".mjs")).map((n) => path.join(PLUGIN, "hooks", n)), ...["config-links", "dispatch-log", "lang-check", "pace"].map((n) => path.join(PLUGIN, "lib", `${n}.ts`))];
+  const bodies = [
+    ...fs
+      .readdirSync(path.join(PLUGIN, "hooks"))
+      .filter((n) => n.endsWith(".mjs"))
+      .map((n) => path.join(PLUGIN, "hooks", n)),
+    ...["config-links", "dispatch-log", "lang-check", "pace"].map((n) => path.join(PLUGIN, "lib", `${n}.ts`)),
+  ];
   const direct = [...new Set(bodies.filter((f) => /process\.stderr\.write/.test(fs.readFileSync(f, "utf8"))).map((f) => path.basename(f)))];
   assert.deepEqual(direct, ["config-links.ts"]);
 });

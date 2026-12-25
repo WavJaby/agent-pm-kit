@@ -17,8 +17,12 @@ export type WorkerResult<T> = { ok: true; value: T } | { ok: false; failure: "ti
 /** POSIX: process groups of root and its live descendants, this process's own left out. A descendant that is itself a bounded runner starts its children in groups of their own. */
 function groupsUnder(root: number): number[] {
   const out = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], { encoding: "utf8", timeout: 20_000 }).stdout ?? "";
-  const table = out.trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number)), family = new Set([root]);
-  for (let size = 0; size !== family.size;) {
+  const table = out
+      .trim()
+      .split("\n")
+      .map((l) => l.trim().split(/\s+/).map(Number)),
+    family = new Set([root]);
+  for (let size = 0; size !== family.size; ) {
     size = family.size;
     for (const [pid, ppid] of table) if (family.has(ppid!)) family.add(pid!);
   }
@@ -29,14 +33,20 @@ function groupsUnder(root: number): number[] {
 /** Ends the process tree rooted at pid. POSIX callers spawn a detached process group with that id. */
 export function killProcessTree(pid: number): void {
   if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true });
-  else for (const group of groupsUnder(pid)) try { process.kill(-group, "SIGKILL"); } catch { } // listed before the first kill: a dead parent's children are re-parented
+  else
+    for (const group of groupsUnder(pid))
+      try {
+        process.kill(-group, "SIGKILL");
+      } catch {} // listed before the first kill: a dead parent's children are re-parented
 }
 
 /** Bounded run whose output goes to temp files, not pipes: ends when the child ends or at timeoutMs (tree killed, output so far kept), also while a grandchild still holds the child's stdio. Never rejects. */
 export function runToFiles(argv: readonly string[], { cwd, timeoutMs, env, input, windowsVerbatimArguments }: Omit<BoundedOptions, "signal"> & { input?: string } = {}): Promise<BoundedResult> {
   const [cmd, ...rest] = argv;
-  const temp = (): number => { // no name left behind: the open handle is the file
-    const file = path.join(os.tmpdir(), `agent-pm-kit-${randomUUID()}`), fd = fs.openSync(file, "wx+", 0o600);
+  const temp = (): number => {
+    // no name left behind: the open handle is the file
+    const file = path.join(os.tmpdir(), `agent-pm-kit-${randomUUID()}`),
+      fd = fs.openSync(file, "wx+", 0o600);
     fs.rmSync(file, { force: true });
     return fd;
   };
@@ -45,8 +55,11 @@ export function runToFiles(argv: readonly string[], { cwd, timeoutMs, env, input
     return buf.toString("utf8", 0, buf.length && fs.readSync(fd, buf, 0, buf.length, 0));
   };
   return new Promise((resolve) => {
-    const out = temp(), err = temp();
-    let timedOut = false, settled = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const out = temp(),
+      err = temp();
+    let timedOut = false,
+      settled = false,
+      timer: ReturnType<typeof setTimeout> | undefined;
     const done = (status: number | null, error: string | null): void => {
       if (settled) return;
       settled = true;
@@ -60,13 +73,14 @@ export function runToFiles(argv: readonly string[], { cwd, timeoutMs, env, input
       const child = spawn(cmd!, rest, { cwd, env, windowsHide: true, detached: process.platform !== "win32", windowsVerbatimArguments, stdio: [input === undefined ? "ignore" : "pipe", out, err] });
       child.on("error", (e) => done(null, e.message));
       child.on("exit", (code) => done(code ?? 1, null));
-      child.stdin?.on("error", () => { }); // the child ended before it read: its output still counts
+      child.stdin?.on("error", () => {}); // the child ended before it read: its output still counts
       child.stdin?.end(input);
-      if (timeoutMs !== undefined) timer = setTimeout(() => {
-        timedOut = true;
-        if (child.pid) killProcessTree(child.pid);
-        child.kill("SIGKILL");
-      }, timeoutMs);
+      if (timeoutMs !== undefined)
+        timer = setTimeout(() => {
+          timedOut = true;
+          if (child.pid) killProcessTree(child.pid);
+          child.kill("SIGKILL");
+        }, timeoutMs);
     } catch (e) {
       done(null, (e as Error).message);
     }
@@ -104,11 +118,16 @@ export function runBounded(argv: readonly string[], { cwd, timeoutMs, env, signa
       done({ status: null, stdout: "", stderr: msg, timedOut: false, error: msg });
       return;
     }
-    let stdout = "", stderr = "";
+    let stdout = "",
+      stderr = "";
     child.stdout!.setEncoding("utf8");
     child.stderr!.setEncoding("utf8");
-    child.stdout!.on("data", (d: string) => { stdout += d; });
-    child.stderr!.on("data", (d: string) => { stderr += d; });
+    child.stdout!.on("data", (d: string) => {
+      stdout += d;
+    });
+    child.stderr!.on("data", (d: string) => {
+      stderr += d;
+    });
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     if (timeoutMs != null) {
@@ -151,11 +170,13 @@ export function runInWorker<T>(module: string, fn: string, args: readonly unknow
     try {
       // execArgv []: the caller's --input-type or --test flags would change how the body runs
       worker = new Worker(WORKER_BODY, { eval: true, execArgv: [], workerData: { url: pathToFileURL(file).href, fn, args } });
-    } catch (e) { // args that cannot be cloned, no thread left
+    } catch (e) {
+      // args that cannot be cloned, no thread left
       resolve({ ok: false, failure: "crash", error: `${module}#${fn} did not start: ${(e as Error).message}` });
       return;
     }
-    const done = (r: WorkerResult<T>): void => { // first caller wins: resolve ignores later ones
+    const done = (r: WorkerResult<T>): void => {
+      // first caller wins: resolve ignores later ones
       clearTimeout(timer);
       void worker.terminate(); // not awaited: a thread inside a native call would hold the answer past the bound
       resolve(r);

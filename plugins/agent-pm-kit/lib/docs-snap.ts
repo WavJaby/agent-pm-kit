@@ -24,8 +24,7 @@ const CORPUS = `docs/${DOCS_TABLE.PRIVATE}`; // first: its commit does not depen
 const [AGENTS, CLAUDE] = RULE_REPOS as [string, string]; // .agents before .claude: the S4 outputs written after an .agents commit are committed by the .claude pass
 const REPO_ORDER = [CORPUS, AGENTS, CLAUDE];
 
-const git = (dir: string, args: string[], deadline: number): SpawnSyncReturns<string> =>
-  spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, timeout: Math.max(1, deadline - Date.now()) });
+const git = (dir: string, args: string[], deadline: number): SpawnSyncReturns<string> => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, timeout: Math.max(1, deadline - Date.now()) });
 const failed = (r: SpawnSyncReturns<string>): boolean => Boolean(r.error) || r.status !== 0;
 
 // git quotes each lock it refuses on ("...'<path>.lock': File exists."). Matches the quotes, not the English words.
@@ -43,13 +42,20 @@ function fail(r: SpawnSyncReturns<string>, step: string, dir: string, ev: HookEv
 // The hook never removes the lock: its holder may be alive, and removing it lets a second writer into the index or a ref.
 function staleLock(lock: string, ev: HookEvent): void {
   let ageMs: number;
-  try { ageMs = Date.now() - statSync(lock).mtimeMs; } catch { return; } // gone since git named it or the existsSync
+  try {
+    ageMs = Date.now() - statSync(lock).mtimeMs;
+  } catch {
+    return;
+  } // gone since git named it or the existsSync
   if (ageMs <= LOCK_STALE_MS) return;
   const sid = /^[0-9a-f-]{36}$/.test(ev.sessionId ?? "") ? ev.sessionId : "unknown";
   const marker = join(stateRoot(), "cache", "docs-snap-lock", `${sid}.${createHash("sha1").update(lock).digest("hex").slice(0, 12)}`);
   if (existsSync(marker)) return;
   hookError("docs-snap", new Error(`stale ${basename(lock)} at ${lock} (${Math.floor(ageMs / 60_000)} min old): docs/.agent is not committed until it is removed; the hook never removes it`));
-  try { mkdirSync(dirname(marker), { recursive: true }); writeFileSync(marker, ""); } catch { } // unwritable: the row repeats on the next Stop
+  try {
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "");
+  } catch {} // unwritable: the row repeats on the next Stop
 }
 
 // The repos of the main checkout to snap, in REPO_ORDER. The corpus is taken as is (no listing: an unmigrated project pays nothing extra).
@@ -61,9 +67,16 @@ function snapRepos(main: string, deadline: number): string[] {
     return present.filter((p) => {
       if (p === CORPUS) return true;
       const dir = join(main, p);
-      try { if (!statSync(join(dir, ".git")).isDirectory()) return false; } catch { return false; }
+      try {
+        if (!statSync(join(dir, ".git")).isDirectory()) return false;
+      } catch {
+        return false;
+      }
       const r = git(dir, ["remote"], deadline);
-      if (failed(r)) { hookError("docs-snap", new Error(`remote (${p}): ${r.error?.message ?? (String(r.stderr ?? "").trim() || `exit ${r.status}`)}`)); return false; }
+      if (failed(r)) {
+        hookError("docs-snap", new Error(`remote (${p}): ${r.error?.message ?? (String(r.stderr ?? "").trim() || `exit ${r.status}`)}`));
+        return false;
+      }
       return r.stdout.trim() === "";
     });
   }
@@ -79,17 +92,32 @@ function snapRepos(main: string, deadline: number): string[] {
 // -> true when this call committed. A held lock or a refusal returns false; the other repos of the turn still run.
 function snapRepo(dir: string, ev: HookEvent, deadline: number): boolean {
   const lock = join(dir, ".git", "index.lock");
-  if (existsSync(lock)) { staleLock(lock, ev); return false; }
+  if (existsSync(lock)) {
+    staleLock(lock, ev);
+    return false;
+  }
   // --no-renames: one path per entry ("XY path"), so the names come from this snapshot and no second git call is needed
   const st = git(dir, ["--no-optional-locks", "status", "--porcelain", "-z", "--no-renames"], deadline);
-  if (failed(st)) { fail(st, "status", dir, ev); return false; }
-  const names = st.stdout.split("\0").filter(Boolean).map((e) => e.slice(3).split("/")[0]);
+  if (failed(st)) {
+    fail(st, "status", dir, ev);
+    return false;
+  }
+  const names = st.stdout
+    .split("\0")
+    .filter(Boolean)
+    .map((e) => e.slice(3).split("/")[0]);
   if (!names.length) return false;
   const add = git(dir, ["add", "-A"], deadline);
-  if (failed(add)) { fail(add, "add", dir, ev); return false; }
+  if (failed(add)) {
+    fail(add, "add", dir, ev);
+    return false;
+  }
   const subject = `docs(snap): ${ev.sessionId || "unknown-session"} ${[...new Set(names)].sort().join(", ")}`;
   const commit = git(dir, ["commit", "-q", "-m", subject], deadline);
-  if (failed(commit)) { fail(commit, "commit", dir, ev); return false; }
+  if (failed(commit)) {
+    fail(commit, "commit", dir, ev);
+    return false;
+  }
   return true;
 }
 

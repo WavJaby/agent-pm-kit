@@ -21,8 +21,7 @@ import type { HookCall, PlatformName } from "./platform/types.ts";
 // No "report in English" line: rule module `language` carries it and is in context whenever that line would be.
 const WORKER_NOTE = {
   full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/.",
-  dispatchOnly:
-    "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
+  dispatchOnly: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
 };
 const AGENT_HEAD = "pm-kit worker agent: the Skill and Agent tools are off. ";
 const SANDBOX_LINE = "Sandbox: commands that read or write outside your worktree -- `uv` (its cache), `git` (the common git dir in the main checkout) -- need your platform's sandbox-exit request (rules section Reach); make it, never skip the command.";
@@ -63,7 +62,11 @@ export function workerNote({ route, cwd, root, platform, model }: NoteCtx): stri
   const dispatch = isDispatchOnly(cwd);
   const docs = route === "session" ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : (route === "agent" ? AGENT_HEAD : "") + docsRuleLine(root, dispatch);
   let caps = "";
-  try { caps = capLine(model ?? "", route === "agent" ? "native" : undefined, platform); } catch (e) { hookError("session-note:config", e); }
+  try {
+    caps = capLine(model ?? "", route === "agent" ? "native" : undefined, platform);
+  } catch (e) {
+    hookError("session-note:config", e);
+  }
   const state = stateRoot();
   const reached = route === "session" ? true : rulesReached(route, platform, state);
   const files = route === "agent" && reached ? workerRules(root, state, { reached: false, on: (n) => moduleOn(n) }).map(({ file }) => file) : []; // an older native agent definition may omit the global instructions
@@ -138,8 +141,7 @@ export function capLine(model: string, runtime?: string, platform: PlatformName 
   const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f, runtime)]);
   if (rows.every(([, caps]) => !caps)) return "";
   const row = (caps: Record<string, unknown> | null) => (caps ? subs.map((sub) => capOf(caps, sub)).join(" / ") : "off");
-  return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. By brief Kind: ${kinds(() => "")}. ` +
-    `${subs.join(" / ")}: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}.`;
+  return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. By brief Kind: ${kinds(() => "")}. ` + `${subs.join(" / ")}: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}.`;
 }
 
 /** Non-Claude worker (Codex, Gemini models: no Claude family entry): the `default` row, one line; "" when the caps are off. */
@@ -163,9 +165,18 @@ export function isDispatchOnly(cwd: string | null | undefined): boolean {
 /** One line for the hook errors since the last session start, "" when none. Moves the mark when it reports. Never throws: a broken log is noted on stderr; a mark that cannot be written leaves the rows to be reported again. */
 function errorLine(): string {
   let f;
-  try { f = unreportedHookErrors(); } catch (e) { hookError("session-note:errors", e); return ""; }
+  try {
+    f = unreportedHookErrors();
+  } catch (e) {
+    hookError("session-note:errors", e);
+    return "";
+  }
   if (!f) return "";
-  try { markHookErrorsReported(f.newest); } catch (e) { hookError("session-note:errors", e); }
+  try {
+    markHookErrorsReported(f.newest);
+  } catch (e) {
+    hookError("session-note:errors", e);
+  }
   const hooks = [...new Set(f.rows.map((r) => r.hook))].join(", ");
   const last = f.rows[f.rows.length - 1]!;
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
@@ -195,7 +206,11 @@ export function main(call: HookCall): string {
       if (r === WORKER) text = workerNote({ route: "session", cwd: ev.cwd, root, platform: ev.platform, model: ev.model ?? undefined });
       else {
         let extra = "";
-        try { extra = configLine(); } catch (e) { hookError("session-note:config", e); }
+        try {
+          extra = configLine();
+        } catch (e) {
+          hookError("session-note:config", e);
+        }
         const rootLine = ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
         const tools = kitToolsBlock(root);
         // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.

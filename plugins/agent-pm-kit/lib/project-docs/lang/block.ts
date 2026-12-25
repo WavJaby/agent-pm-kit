@@ -16,14 +16,17 @@ export function blockDoc(node: Node): Doc {
 
 /** Cuts by comment span, not by line, so a declaration sharing its documentation's line survives. */
 export function stripBlockDocs(text: string, cuts: readonly Cut[], comments: readonly Node[]): string {
-  const edits = cuts.map((cut) => {
-    const hits = comments.filter((n) => startLine(n) === cut.first && endLine(n) === cut.last);
-    if (hits.length !== 1) throw new Error(`lines ${cut.first}-${cut.last}: expected one doc block, found ${hits.length}`);
-    return { node: hits[0]!, cut };
-  }).sort((a, b) => b.node.startIndex - a.node.startIndex);
+  const edits = cuts
+    .map((cut) => {
+      const hits = comments.filter((n) => startLine(n) === cut.first && endLine(n) === cut.last);
+      if (hits.length !== 1) throw new Error(`lines ${cut.first}-${cut.last}: expected one doc block, found ${hits.length}`);
+      return { node: hits[0]!, cut };
+    })
+    .sort((a, b) => b.node.startIndex - a.node.startIndex);
   let data = text;
   for (const { node, cut } of edits) {
-    let start = node.startIndex, end = node.endIndex;
+    let start = node.startIndex,
+      end = node.endIndex;
     const lineStart = data.slice(0, start).lastIndexOf("\n") + 1;
     const newline = data.indexOf("\n", end);
     const lineEnd = newline < 0 ? data.length : newline + 1;

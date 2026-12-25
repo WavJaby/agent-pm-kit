@@ -11,21 +11,33 @@ import { at, cases, CORE, exists, FRESH_RULES, normal, NT, omitKeys, PERSONAL_HE
 import { HOOKS as HANDLER_TABLE } from "../../lib/hook-handlers.ts";
 
 const run = (h, platform, mode, more = [], opt) => h.run([mode, "--platform", platform, ...more], opt);
-const applyOn = (platform) => (h, choice = "import", more = [], opt) => run(h, platform, "apply", ["--choice", choice, ...more], opt);
-const agy = applyOn("antigravity"), codex = applyOn("codex");
+const applyOn =
+  (platform) =>
+  (h, choice = "import", more = [], opt) =>
+    run(h, platform, "apply", ["--choice", choice, ...more], opt);
+const agy = applyOn("antigravity"),
+  codex = applyOn("codex");
 const paths = (rows) => rows.map((r) => r.path);
 /** The home without setup's own state. */
 const outside = (h) => omitKeys(h.tree(), (k) => k.startsWith(STATE));
-const GIT = readRule("shared/git"), INDEX = `${STATE}/personal/index/INDEX.md`;
+const GIT = readRule("shared/git"),
+  INDEX = `${STATE}/personal/index/INDEX.md`;
 const onPath = (cmd) => spawnSync(NT ? "where" : "which", [cmd]).status === 0;
 
 // ---- Antigravity: ~/.gemini/config/rules/agent-pm-kit-<rule>.md importing the installed copy
 
-const RULES_DIR = ".gemini/config/rules", FILES = [...sharedOf(FRESH_RULES), "personal"];
-const agyFile = (rule) => `${RULES_DIR}/${NAME}-${rule}.md`, agyNames = (rules) => rules.map((r) => `${NAME}-${r}.md`).sort();
-const importing = (label, file) => `---\ntrigger: always_on\n---\n\n@[${label}](${slash(file)})\n`;  // the absolute form: the only one a live agy run loaded
-const imported = async (h) => { h.mkdir(".gemini"); return agy(h); };
-const dropRules = (h, keep) => { for (const f of h.names(RULES_DIR)) if (!agyNames(keep).includes(f)) fs.rmSync(h.p(RULES_DIR, f)); };
+const RULES_DIR = ".gemini/config/rules",
+  FILES = [...sharedOf(FRESH_RULES), "personal"];
+const agyFile = (rule) => `${RULES_DIR}/${NAME}-${rule}.md`,
+  agyNames = (rules) => rules.map((r) => `${NAME}-${r}.md`).sort();
+const importing = (label, file) => `---\ntrigger: always_on\n---\n\n@[${label}](${slash(file)})\n`; // the absolute form: the only one a live agy run loaded
+const imported = async (h) => {
+  h.mkdir(".gemini");
+  return agy(h);
+};
+const dropRules = (h, keep) => {
+  for (const f of h.names(RULES_DIR)) if (!agyNames(keep).includes(f)) fs.rmSync(h.p(RULES_DIR, f));
+};
 
 cases("Antigravity", {
   "no ~/.gemini: absent, nothing written": async (h) => {
@@ -47,7 +59,9 @@ cases("Antigravity", {
   },
   "a file an earlier setup recorded in the ~/ form is rewritten": async (h) => {
     await imported(h);
-    const before = h.tree(), old = "---\ntrigger: always_on\n---\n\n@[git](~/.agent-pm-kit/rules/git.md)\n", rec = h.record();
+    const before = h.tree(),
+      old = "---\ntrigger: always_on\n---\n\n@[git](~/.agent-pm-kit/rules/git.md)\n",
+      rec = h.record();
     h.write(agyFile("git"), old);
     rec.platforms.antigravity.files[`${NAME}-git.md`] = sha(old);
     h.write(`${STATE}/setup.json`, rec);
@@ -73,14 +87,18 @@ cases("Antigravity", {
     const saved = (await run(h, "antigravity", "backup")).trim();
     await agy(h);
     dropRules(h, ["git", "commits"]);
-    const roles = h.write(agyFile("roles"), "# my roles\n"), before = h.tree();
+    const roles = h.write(agyFile("roles"), "# my roles\n"),
+      before = h.tree();
     assert.deepEqual(paths((await agy(h, "import", [], { rc: 1 })).conflicts), [roles]);
     assert.deepEqual(h.tree(), before);
     const rm = await run(h, "antigravity", "remove");
     assert.deepEqual([h.names(RULES_DIR), rm.kept, rm.removed.length], [agyNames(["roles"]), [{ path: roles, status: "conflict" }], 2]);
     assert.ok(!("platforms" in h.record()));
     await h.run(["restore", saved]);
-    assert.deepEqual(Object.values(outside(h)).filter((v) => v !== "dir"), []);  // files as before the backup: none; dirs setup made stay
+    assert.deepEqual(
+      Object.values(outside(h)).filter((v) => v !== "dir"),
+      [],
+    ); // files as before the backup: none; dirs setup made stay
   },
   "older kit text in GEMINI.md: refused until drop-old took it": async (h) => {
     h.mkdir(".gemini");
@@ -102,8 +120,12 @@ cases("Antigravity", {
   "the user's own shared file: in the override and an import file; gone -> its import file goes": async (h) => {
     for (const d of [".claude", ".gemini", ".codex"]) h.mkdir(d);
     await h.run(["apply", "--choice", "import"]);
-    const own = h.write(`${STATE}/rules/shared/mine.md`, "# Mine rule\n\n- my own shared line\n"), file = h.p(agyFile("mine"));
-    assert.deepEqual((await run(h, "antigravity", "compare")).files.filter((f) => f.own), [{ rule: "mine", path: file, status: "absent", own: true }]);
+    const own = h.write(`${STATE}/rules/shared/mine.md`, "# Mine rule\n\n- my own shared line\n"),
+      file = h.p(agyFile("mine"));
+    assert.deepEqual(
+      (await run(h, "antigravity", "compare")).files.filter((f) => f.own),
+      [{ rule: "mine", path: file, status: "absent", own: true }],
+    );
     await codex(h);
     assert.match(h.bytes(".codex/AGENTS.override.md"), /# Mine rule\n\n- my own shared line/);
     await agy(h);
@@ -113,8 +135,9 @@ cases("Antigravity", {
     assert.ok(!exists(file));
   },
   // agy's include pattern ends the path at the first ")"
-  "a home path with spaces and \"(\" is imported whole; one with \")\" is refused, nothing written": async (h) => {
-    const open = at(h.mkdir("Jo Doe (work")), closed = at(h.mkdir("Jo Doe (work)"));
+  'a home path with spaces and "(" is imported whole; one with ")" is refused, nothing written': async (h) => {
+    const open = at(h.mkdir("Jo Doe (work")),
+      closed = at(h.mkdir("Jo Doe (work)"));
     await imported(open);
     const [, file] = /@\[[^\]]*\]\(([^)]+)\)/.exec(open.bytes(agyFile("git")));
     assert.equal(file, slash(open.p(STATE, "rules/shared/git.md")));
@@ -128,7 +151,10 @@ cases("Antigravity", {
 // ---- Codex: <home>/AGENTS.override.md = AGENTS.md + the shared rules + the personal index
 
 const HEAD = "<!-- agent-pm-kit:generated by /agent-pm-kit:setup = AGENTS.md + ~/.agent-pm-kit/rules; edit those, then rerun setup -->";
-const AGENTS = ".codex/AGENTS.md", OVERRIDE = ".codex/AGENTS.override.md", DENY = ".codex/rules/agent-pm-kit.rules", CONFIG = ".codex/config.toml";
+const AGENTS = ".codex/AGENTS.md",
+  OVERRIDE = ".codex/AGENTS.override.md",
+  DENY = ".codex/rules/agent-pm-kit.rules",
+  CONFIG = ".codex/config.toml";
 const ours = async (h) => (await run(h, "codex", "compare")).homes[0];
 /** ~/.codex + a second home named by CODEX_HOME, the first one imported. */
 const twoHomes = async (h) => {
@@ -142,9 +168,17 @@ cases("Codex", {
     for (const mode of ["compare", "settings"]) assert.deepEqual(await run(h, "codex", mode), { present: false });
   },
   "older kit text in AGENTS.md: listed, refused, dropped on request with BOM and CRLF kept, restored": async (h) => {
-    const mine = "\ufeff# Mine\r\n\r\nKeep me.\r\n", eff = "\r\n# Efficiency\r\n\r\n- my own efficiency line\r\n", text = `${mine}\r\n${GIT.replaceAll("\n", "\r\n")}${eff.slice(2)}`;
+    const mine = "\ufeff# Mine\r\n\r\nKeep me.\r\n",
+      eff = "\r\n# Efficiency\r\n\r\n- my own efficiency line\r\n",
+      text = `${mine}\r\n${GIT.replaceAll("\n", "\r\n")}${eff.slice(2)}`;
     const file = h.write(AGENTS, text);
-    assert.deepEqual((await ours(h)).older_pm_kit.map((x) => [x.section, x.match]), [["Git", "same"], ["Efficiency", "differs"]]);
+    assert.deepEqual(
+      (await ours(h)).older_pm_kit.map((x) => [x.section, x.match]),
+      [
+        ["Git", "same"],
+        ["Efficiency", "differs"],
+      ],
+    );
     assert.match(await codex(h, "import", [], { rc: 1 }), /drop-old --platform codex/);
     assert.ok(!exists(h.p(OVERRIDE)));
     const saved = (await run(h, "codex", "backup")).trim();
@@ -156,7 +190,8 @@ cases("Codex", {
     assert.equal(h.bytes(file), mine);
   },
   "import: the override is header + AGENTS.md + rules + index; rerun, changed AGENTS.md, skip": async (h) => {
-    const mine = "\ufeff# Mine\r\n\r\nKeep me.\r\n", rules = sharedOf(CORE);
+    const mine = "\ufeff# Mine\r\n\r\nKeep me.\r\n",
+      rules = sharedOf(CORE);
     h.write(AGENTS, mine);
     assert.deepEqual((await codex(h)).written, [h.p(OVERRIDE)]);
     const text = h.bytes(OVERRIDE);
@@ -179,15 +214,16 @@ cases("Codex", {
   },
   "settings: the deny rules file, checked by codex when it is on PATH; rerun writes nothing": async (h) => {
     h.mkdir(".codex");
-    const s = await run(h, "codex", "settings"), text = h.bytes(DENY);
-    assert.ok(text.startsWith("# agent-pm-kit:generated by /agent-pm-kit:setup from settings/snippets.json permissions.deny; rerun setup to update\n\nprefix_rule(\n    pattern = [\"git\", \"commit\", \"--no-verify\"],\n    decision = \"forbidden\",\n"), text.slice(0, 300));
+    const s = await run(h, "codex", "settings"),
+      text = h.bytes(DENY);
+    assert.ok(text.startsWith('# agent-pm-kit:generated by /agent-pm-kit:setup from settings/snippets.json permissions.deny; rerun setup to update\n\nprefix_rule(\n    pattern = ["git", "commit", "--no-verify"],\n    decision = "forbidden",\n'), text.slice(0, 300));
     assert.equal(text.split("prefix_rule(").length - 1, 4);
     assert.equal(s.execpolicy, onPath("codex") ? "forbidden" : "codex not found");
     assert.deepEqual((await run(h, "codex", "settings")).written, []);
   },
   "two homes: a write that fails on the second puts the first back; then only the second is written": async (h) => {
     const { env, second } = await twoHomes(h);
-    h.write(AGENTS, "# Mine\n\nNew line.\n");  // the first home's override is due too
+    h.write(AGENTS, "# Mine\n\nNew line.\n"); // the first home's override is due too
     const before = outside(h);
     assert.match(await codex(h, "import", ["--fail-write", second], { rc: 1, env }), /put back/);
     assert.deepEqual(outside(h), before);
@@ -211,23 +247,34 @@ cases("Codex", {
 
 // ---- dispatcher hooks
 
-const TIMEOUTS = Object.values(HANDLER_TABLE).flat().flatMap((g) => g.hooks.map((x) => x.timeoutS));
-const TIMEOUT = Math.max(...TIMEOUTS) + Math.min(...TIMEOUTS);  // the longest entry + the shortest as the margin for the dispatcher's start
+const TIMEOUTS = Object.values(HANDLER_TABLE)
+  .flat()
+  .flatMap((g) => g.hooks.map((x) => x.timeoutS));
+const TIMEOUT = Math.max(...TIMEOUTS) + Math.min(...TIMEOUTS); // the longest entry + the shortest as the margin for the dispatcher's start
 const command = (h, event, platform) => ({ type: "command", command: `node "${slash(h.p(STATE))}/launch.mjs" hook ${event} --platform ${platform}`, timeout: TIMEOUT });
 const foreign = (name, more = {}) => ({ ...more, hooks: [{ type: "command", command: name }] });
 const hooks = (h, platform, more, opt) => run(h, platform, "hooks", more, opt);
 
-const CODEX_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"], LIMITED = CODEX_EVENTS.slice(0, 4);  // the events Codex reads additionalContextLimit on
+const CODEX_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"],
+  LIMITED = CODEX_EVENTS.slice(0, 4); // the events Codex reads additionalContextLimit on
 const HOOKS = ".codex/hooks.json";
 const [A, B, C, D, P] = [foreign("foreign-a", { matcher: "startup" }), ...["b", "c", "d", "perm"].map((n) => foreign(`foreign-${n}`))];
 const codexGroup = (h, e, limit = LIMITED.includes(e)) => ({ hooks: [{ ...command(h, e, "codex"), ...(limit ? { additionalContextLimit: 12000 } : {}) }] });
-const hooked = async (h) => { h.write(HOOKS, { hooks: { SessionStart: [A], Stop: [B, C], PermissionRequest: [P] } }); return hooks(h, "codex"); };
-const withLater = (h) => { const d = h.json(HOOKS); d.hooks.Stop.push(D); h.write(HOOKS, d); };
+const hooked = async (h) => {
+  h.write(HOOKS, { hooks: { SessionStart: [A], Stop: [B, C], PermissionRequest: [P] } });
+  return hooks(h, "codex");
+};
+const withLater = (h) => {
+  const d = h.json(HOOKS);
+  d.hooks.Stop.push(D);
+  h.write(HOOKS, d);
+};
 
 cases("Codex hooks", {
   "no Codex home: absent": async (h) => assert.deepEqual(await hooks(h, "codex"), { present: false }),
   "one group per event after the user's groups, recorded; rerun changes no byte; config.toml never written": async (h) => {
-    const a = await hooked(h), mine = Object.fromEntries(CODEX_EVENTS.map((e) => [e, codexGroup(h, e)]));
+    const a = await hooked(h),
+      mine = Object.fromEntries(CODEX_EVENTS.map((e) => [e, codexGroup(h, e)]));
     assert.deepEqual(h.json(HOOKS).hooks, { ...Object.fromEntries(CODEX_EVENTS.map((e) => [e, [mine[e]]])), SessionStart: [A, mine.SessionStart], Stop: [B, C, mine.Stop], PermissionRequest: [P] });
     assert.deepEqual(a.homes[0].added, CODEX_EVENTS);
     assert.match(a.next, /\/hooks/);
@@ -242,14 +289,22 @@ cases("Codex hooks", {
     withLater(h);
     await hooks(h, "codex");
     assert.deepEqual(h.json(HOOKS).hooks.Stop, [B, C, codexGroup(h, "Stop"), D]);
-    const old = (e) => codexGroup(h, e, false), file = h.json(HOOKS), rec = h.record();
+    const old = (e) => codexGroup(h, e, false),
+      file = h.json(HOOKS),
+      rec = h.record();
     for (const e of LIMITED) file.hooks[e] = file.hooks[e].map((g) => (g.hooks[0].command.startsWith("foreign") ? g : old(e)));
     rec.platforms["codex-hooks"] = { [h.p(".codex")]: Object.fromEntries(CODEX_EVENTS.map((e) => [e, old(e)])) };
     h.write(HOOKS, file);
     h.write(`${STATE}/setup.json`, rec);
     const [r] = (await hooks(h, "codex")).homes;
     assert.deepEqual([r.replaced, r.added], [LIMITED, []]);
-    assert.deepEqual([h.json(HOOKS).hooks.Stop, h.json(HOOKS).hooks.SessionStart], [[B, C, codexGroup(h, "Stop"), D], [A, codexGroup(h, "SessionStart")]]);
+    assert.deepEqual(
+      [h.json(HOOKS).hooks.Stop, h.json(HOOKS).hooks.SessionStart],
+      [
+        [B, C, codexGroup(h, "Stop"), D],
+        [A, codexGroup(h, "SessionStart")],
+      ],
+    );
   },
   "--remove takes only the recorded groups": async (h) => {
     await hooked(h);
@@ -266,19 +321,29 @@ cases("Codex hooks", {
 });
 
 const AGY_EVENTS = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"];
-const T3 = ".t3/userdata/providers/antigravity/aaaa00000001", AGY_HOOKS = ".gemini/config/hooks.json", T3_HOOKS = `${T3}/config/hooks.json`;
+const T3 = ".t3/userdata/providers/antigravity/aaaa00000001",
+  AGY_HOOKS = ".gemini/config/hooks.json",
+  T3_HOOKS = `${T3}/config/hooks.json`;
 const OTHER = { "other-hook": { SessionStart: [{ type: "command", command: "other-cmd" }] } };
-const agyHooks = (h, more = {}) => Object.fromEntries(AGY_EVENTS.map((e) => {
-  const c = { ...command(h, e, "antigravity"), ...more };
-  return [e, [e.endsWith("ToolUse") ? { matcher: "", hooks: [c] } : c]];
-}));
-const agyHooked = async (h) => { h.mkdir(`${T3}/config`); h.write(AGY_HOOKS, OTHER); return hooks(h, "antigravity"); };
+const agyHooks = (h, more = {}) =>
+  Object.fromEntries(
+    AGY_EVENTS.map((e) => {
+      const c = { ...command(h, e, "antigravity"), ...more };
+      return [e, [e.endsWith("ToolUse") ? { matcher: "", hooks: [c] } : c]];
+    }),
+  );
+const agyHooked = async (h) => {
+  h.mkdir(`${T3}/config`);
+  h.write(AGY_HOOKS, OTHER);
+  return hooks(h, "antigravity");
+};
 const statuses = (r) => r.homes.map((x) => x.status);
 
 cases("Antigravity hooks", {
   "no ~/.gemini: absent": async (h) => assert.deepEqual(await hooks(h, "antigravity"), { present: false }),
   "our key beside the user's, in ~/.gemini and each T3 instance, recorded; rerun changes no byte": async (h) => {
-    const a = await agyHooked(h), mine = agyHooks(h);
+    const a = await agyHooked(h),
+      mine = agyHooks(h);
     assert.deepEqual(statuses(a), ["added", "added"]);
     assert.ok(fs.statSync(a.backup).isDirectory());
     assert.deepEqual([h.json(AGY_HOOKS), h.json(T3_HOOKS)], [{ ...OTHER, [NAME]: mine }, { [NAME]: mine }]);
@@ -289,7 +354,8 @@ cases("Antigravity hooks", {
   },
   "an earlier recorded definition is replaced; --remove takes only our key and a file it leaves empty": async (h) => {
     await agyHooked(h);
-    const old = agyHooks(h, { timeout: 30 }), rec = h.record();
+    const old = agyHooks(h, { timeout: 30 }),
+      rec = h.record();
     rec.platforms["antigravity-hooks"][h.p(".gemini")] = old;
     h.write(AGY_HOOKS, { ...OTHER, [NAME]: old });
     h.write(`${STATE}/setup.json`, rec);
@@ -300,7 +366,8 @@ cases("Antigravity hooks", {
     assert.ok(!h.record().platforms?.["antigravity-hooks"]);
   },
   "no JSON, or our key not recorded by setup: conflicts, untouched": async (h) => {
-    const files = [h.write(AGY_HOOKS, "{not json"), h.write(T3_HOOKS, { [NAME]: { SessionStart: [{ type: "command", command: "custom" }] } })], text = files.map(h.bytes);
+    const files = [h.write(AGY_HOOKS, "{not json"), h.write(T3_HOOKS, { [NAME]: { SessionStart: [{ type: "command", command: "custom" }] } })],
+      text = files.map(h.bytes);
     assert.deepEqual(paths((await hooks(h, "antigravity", [], { rc: 1 })).conflicts).sort(), [...files].sort());
     assert.deepEqual(files.map(h.bytes), text);
   },
@@ -308,16 +375,25 @@ cases("Antigravity hooks", {
 
 // ---- the personal store and Codex's right to write it
 
-const STORE = `${STATE}/personal`, SECTION = "[sandbox_workspace_write]\n", TAIL = "network_access = true\n", ORIG = `model = "x"\n\n${SECTION}${TAIL}`;
+const STORE = `${STATE}/personal`,
+  SECTION = "[sandbox_workspace_write]\n",
+  TAIL = "network_access = true\n",
+  ORIG = `model = "x"\n\n${SECTION}${TAIL}`;
 const roots = (...dirs) => `model = "x"\n\n${SECTION}writable_roots = [${dirs.map((d) => `"${d}"`).join(", ")}]\n${TAIL}`;
-const YES = ["--writable-root", "personal=yes"], NO = ["--writable-root", "personal=no"];
-const dirsOf = (h) => ({ me: slash(h.p(STORE)), notes: slash(h.p(STATE, "state-notes")) });  // state-notes: a root an earlier setup granted
-const recorded = (h, change) => { const rec = h.record(); change(rec.platforms["codex-store-root"]); h.write(`${STATE}/setup.json`, rec); };
+const YES = ["--writable-root", "personal=yes"],
+  NO = ["--writable-root", "personal=no"];
+const dirsOf = (h) => ({ me: slash(h.p(STORE)), notes: slash(h.p(STATE, "state-notes")) }); // state-notes: a root an earlier setup granted
+const recorded = (h, change) => {
+  const rec = h.record();
+  change(rec.platforms["codex-store-root"]);
+  h.write(`${STATE}/setup.json`, rec);
+};
 
 cases("personal store", {
   "import creates and links it, a rerun writes nothing in it, remove takes only the link": async (h) => {
     h.mkdir(".claude");
-    const link = h.p(`.claude/rules/${NAME}-personal`), apply = async () => (await h.run(["apply", "--choice", "import"])).personal;
+    const link = h.p(`.claude/rules/${NAME}-personal`),
+      apply = async () => (await h.run(["apply", "--choice", "import"])).personal;
     assert.deepEqual(await apply(), { store_created: true, linked: [link] });
     assert.deepEqual([h.names(link), h.bytes(path.join(link, "INDEX.md"))], [["INDEX.md"], PERSONAL_HEAD]);
     assert.ok(fs.statSync(h.p(STORE, "entries")).isDirectory());
@@ -337,7 +413,9 @@ cases("personal store", {
     assert.deepEqual(h.tree(STORE), before);
   },
   "Codex writable root: yes adds it, rerun writes nothing, remove restores the bytes and keeps the store": async (h) => {
-    const file = h.write(CONFIG, ORIG), { me } = dirsOf(h), wrote = { written: [file], conflicts: [] };
+    const file = h.write(CONFIG, ORIG),
+      { me } = dirsOf(h),
+      wrote = { written: [file], conflicts: [] };
     assert.deepEqual((await codex(h, "import", YES)).writable_roots, wrote);
     assert.equal(h.bytes(CONFIG), roots(me));
     assert.ok(!exists(h.p(STATE, "state-notes")));
@@ -347,9 +425,14 @@ cases("personal store", {
     assert.deepEqual([h.bytes(CONFIG), exists(h.p(STORE))], [ORIG, true]);
   },
   "Codex writable root: a recorded retired root goes at the next apply, alone or beside the store": async (h) => {
-    const file = h.write(CONFIG, ORIG), { me, notes } = dirsOf(h), wrote = { written: [file], conflicts: [] };
+    const file = h.write(CONFIG, ORIG),
+      { me, notes } = dirsOf(h),
+      wrote = { written: [file], conflicts: [] };
     await codex(h, "import", YES);
-    const grant = (...added) => recorded(h, (r) => { r[normal(file)] = { created_key: true, added }; });
+    const grant = (...added) =>
+      recorded(h, (r) => {
+        r[normal(file)] = { created_key: true, added };
+      });
     grant("personal", "state-notes");
     h.write(CONFIG, roots(me, notes));
     assert.deepEqual((await codex(h)).writable_roots, wrote);
@@ -362,7 +445,8 @@ cases("personal store", {
     assert.ok(!("codex-store-root" in h.record().platforms));
   },
   "Codex writable root: the user's own roots stay through yes and no": async (h) => {
-    const { me, notes } = dirsOf(h), line = (...dirs) => `${SECTION}writable_roots = [${dirs.map((d) => `"${d}"`).join(", ")}]\n`;
+    const { me, notes } = dirsOf(h),
+      line = (...dirs) => `${SECTION}writable_roots = [${dirs.map((d) => `"${d}"`).join(", ")}]\n`;
     h.write(CONFIG, `${SECTION}writable_roots = ['C:/work', '${notes}']\n`);
     await codex(h, "import", YES);
     assert.equal(h.bytes(CONFIG), line("C:/work", notes, me));
@@ -372,19 +456,23 @@ cases("personal store", {
   "Codex writable root: a record without names is the store's": async (h) => {
     h.write(CONFIG, ORIG);
     await codex(h, "import", YES);
-    recorded(h, (r) => { for (const e of Object.values(r)) delete e.added; });
+    recorded(h, (r) => {
+      for (const e of Object.values(r)) delete e.added;
+    });
     await codex(h, "import", NO);
     assert.equal(h.bytes(CONFIG), ORIG);
   },
   "Codex writable root: a multi-line list is a conflict that names the dir, untouched": async (h) => {
-    const text = `${SECTION}writable_roots = [\n  'C:/work',\n]\n`, file = h.write(CONFIG, text);
+    const text = `${SECTION}writable_roots = [\n  'C:/work',\n]\n`,
+      file = h.write(CONFIG, text);
     const { conflicts } = (await codex(h, "import", YES, { rc: 1 })).writable_roots;
     assert.deepEqual(paths(conflicts), [file]);
     assert.ok(conflicts[0].detail.includes(dirsOf(h).me));
     assert.equal(h.bytes(CONFIG), text);
   },
   "Codex writable root: a comment behind the table header or the list, CRLF, no final newline: the line is edited, the rest stays": async (h) => {
-    const { me } = dirsOf(h), text = (list) => `[sandbox_workspace_write] # mine\r\nwritable_roots = ${list}\r\n\r\n[z]\r\nb = 1`;
+    const { me } = dirsOf(h),
+      text = (list) => `[sandbox_workspace_write] # mine\r\nwritable_roots = ${list}\r\n\r\n[z]\r\nb = 1`;
     h.write(CONFIG, text("['C:/work',] # c"));
     await codex(h, "import", YES);
     assert.equal(h.bytes(CONFIG), text(`["C:/work", "${me}"]`));

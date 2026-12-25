@@ -17,59 +17,75 @@ for (const [event, groups] of Object.entries(hooks)) {
   for (const group of groups) {
     for (const command of group.hooks) {
       const [entry, ...args] = command.args.map((arg) => arg.replaceAll("${CLAUDE_PLUGIN_ROOT}", PLUGIN));
-      test(`distribution: ${event} ${path.basename(entry)} ${args.join(" ")}`.trimEnd(), () => withHome(({ home, state, run }) => {
-        assert.equal(command.command, "node");
-        const input = event === "Stop" ? stopPayload(home, worker) : startPayload(home, "startup", { ...worker, hook_event_name: event });
-        const result = run(entry, args, { cwd: home, input, extraEnv });
-        assert.equal(result.rc, REJECTS_GENERIC_PAYLOAD[event] ?? 0, result.err);
-        if (event in REJECTS_GENERIC_PAYLOAD) assert.match(result.err, /^worktree_set: /);
-        assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false, result.err);
-      }));
+      test(`distribution: ${event} ${path.basename(entry)} ${args.join(" ")}`.trimEnd(), () =>
+        withHome(({ home, state, run }) => {
+          assert.equal(command.command, "node");
+          const input = event === "Stop" ? stopPayload(home, worker) : startPayload(home, "startup", { ...worker, hook_event_name: event });
+          const result = run(entry, args, { cwd: home, input, extraEnv });
+          assert.equal(result.rc, REJECTS_GENERIC_PAYLOAD[event] ?? 0, result.err);
+          if (event in REJECTS_GENERIC_PAYLOAD) assert.match(result.err, /^worktree_set: /);
+          assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false, result.err);
+        }),
+      );
     }
   }
 }
 
-test("distribution: installed launcher runs the sample job", () => withHome(({ home, state, run }) => {
-  const bootstrap = run(hook("bootstrap.mjs"), [], { cwd: home, input: startPayload(home, "startup", worker), extraEnv });
-  assert.equal(bootstrap.rc, 0, bootstrap.err);
-  const sample = run(path.join(state, "launch.mjs"), ["sample", "--help"], { cwd: home });
-  assert.equal(sample.rc, 0, sample.err);
-  assert.match(sample.out, /^usage: quota_sample /);
-}));
+test("distribution: installed launcher runs the sample job", () =>
+  withHome(({ home, state, run }) => {
+    const bootstrap = run(hook("bootstrap.mjs"), [], { cwd: home, input: startPayload(home, "startup", worker), extraEnv });
+    assert.equal(bootstrap.rc, 0, bootstrap.err);
+    const sample = run(path.join(state, "launch.mjs"), ["sample", "--help"], { cwd: home });
+    assert.equal(sample.rc, 0, sample.err);
+    assert.match(sample.out, /^usage: quota_sample /);
+  }));
 
-test("distribution: own-rules scan knows the platforms' tool names", () => withHome(({ exec, write }) => {
-  write(".claude/CLAUDE.md", "# Tools\n\n- patch with apply_patch, read with read_file\n");
-  const scan = exec(process.execPath, [path.join(PLUGIN, "tools", "setup.mjs"), "own-rules", "scan"]);
-  assert.equal(scan.rc, 0, scan.err);
-  const signals = JSON.parse(scan.out).flatMap((row) => row.signals.map((s) => [s.platform, s.name]));
-  assert.deepEqual(signals, [["antigravity", "read_file"], ["codex", "apply_patch"]]);
-}));
+test("distribution: own-rules scan knows the platforms' tool names", () =>
+  withHome(({ exec, write }) => {
+    write(".claude/CLAUDE.md", "# Tools\n\n- patch with apply_patch, read with read_file\n");
+    const scan = exec(process.execPath, [path.join(PLUGIN, "tools", "setup.mjs"), "own-rules", "scan"]);
+    assert.equal(scan.rc, 0, scan.err);
+    const signals = JSON.parse(scan.out).flatMap((row) => row.signals.map((s) => [s.platform, s.name]));
+    assert.deepEqual(signals, [
+      ["antigravity", "read_file"],
+      ["codex", "apply_patch"],
+    ]);
+  }));
 
-test("distribution: detach entry runs the child and reports its exit", () => withHome(({ home, state, run }) => {
-  const childExit = 7;
-  const result = run(path.join(PLUGIN, "lib", "detach.mjs"), [process.execPath, "-e", `process.exit(${childExit})`], { cwd: home });
-  assert.equal(result.rc, childExit, result.err);
-  assert.match(rows(path.join(state, "hook-errors.log"))[0].msg, new RegExp(`exit ${childExit}`));
-}));
+test("distribution: detach entry runs the child and reports its exit", () =>
+  withHome(({ home, state, run }) => {
+    const childExit = 7;
+    const result = run(path.join(PLUGIN, "lib", "detach.mjs"), [process.execPath, "-e", `process.exit(${childExit})`], { cwd: home });
+    assert.equal(result.rc, childExit, result.err);
+    assert.match(rows(path.join(state, "hook-errors.log"))[0].msg, new RegExp(`exit ${childExit}`));
+  }));
 
-test("distribution: transcript CLI uses the bundled classifier", () => withHome(({ home, run, write }) => {
-  const transcript = write("de5340d9.jsonl", `${JSON.stringify({
-    type: "user",
-    uuid: "b1000002",
-    promptId: "b1000001",
-    promptSource: "sdk",
-    timestamp: "2026-12-12T00:00:00.000Z",
-    message: { role: "user", content: "built-tree message" },
-  })}\n`);
-  const result = run(path.join(PLUGIN, "lib", "transcripts.mjs"), ["messages", transcript], { cwd: home });
-  assert.equal(result.rc, 0, result.err);
-  const output = JSON.parse(result.out);
-  assert.deepEqual(output.messages.map(({ key, text }) => [key, text]), [["de5340d9.b1000001", "built-tree message"]]);
-  assert.deepEqual(output.notices, []);
-}));
+test("distribution: transcript CLI uses the bundled classifier", () =>
+  withHome(({ home, run, write }) => {
+    const transcript = write(
+      "de5340d9.jsonl",
+      `${JSON.stringify({
+        type: "user",
+        uuid: "b1000002",
+        promptId: "b1000001",
+        promptSource: "sdk",
+        timestamp: "2026-12-12T00:00:00.000Z",
+        message: { role: "user", content: "built-tree message" },
+      })}\n`,
+    );
+    const result = run(path.join(PLUGIN, "lib", "transcripts.mjs"), ["messages", transcript], { cwd: home });
+    assert.equal(result.rc, 0, result.err);
+    const output = JSON.parse(result.out);
+    assert.deepEqual(
+      output.messages.map(({ key, text }) => [key, text]),
+      [["de5340d9.b1000001", "built-tree message"]],
+    );
+    assert.deepEqual(output.notices, []);
+  }));
 
-test("distribution: transcript CLI rejects unsupported usage", () => withHome(({ home, run }) => {
-  const result = run(path.join(PLUGIN, "lib", "transcripts.mjs"), [], { cwd: home });
-  assert.equal(result.rc, 2, result.err);
-  assert.match(result.err, /^usage:/);
-}));
+test("distribution: transcript CLI rejects unsupported usage", () =>
+  withHome(({ home, run }) => {
+    const result = run(path.join(PLUGIN, "lib", "transcripts.mjs"), [], { cwd: home });
+    assert.equal(result.rc, 2, result.err);
+    assert.match(result.err, /^usage:/);
+  }));

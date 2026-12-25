@@ -12,14 +12,18 @@ import { PLUGIN, SID, SOURCE_PLUGIN, loadedMs, stopPayload, withHome } from "./h
 
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
 const CORE = path.join(SOURCE_PLUGIN, "skills", "project-docs", "hooks", "notes-stop-core.ts"); // library tests import the core, hook tests run the entry
-const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
+const BEGIN = "<!-- index:begin -->",
+  END = "<!-- index:end -->";
 
 test("notes-stop: a stale index block is never rewritten; once seeded, a new one blocks as drift `generated-stale`", () => {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "notes-stop-")));
   try {
-    const w = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+    const w = (rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    };
     const stop = () => spawnSync(process.execPath, [HOOK, "--platform", "claude"], { input: JSON.stringify({ cwd: root, session_id: "s", hook_event_name: "Stop", agent_id: "w1" }), encoding: "utf8", timeout: loadedMs(5) }); // quiet: the whole test, two stops, 4.6 s
-    w("pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
+    w("pyproject.toml", '[project]\nname = "x"\n'); // project root marker
     w("docs/.agent/.project-docs", ""); // opted in
     const marked = `---\nkind: plan\none_line: plans\n---\n# Plans\n\n${BEGIN}\n${END}\n`;
     w("docs/.agent/plan/README.md", marked);
@@ -46,7 +50,7 @@ test("notes-stop: a stale index block is never rewritten; once seeded, a new one
 // Opt-in: drift runs only under docs/.agent/.project-docs. `dangling` adds two unresolved links. docs_drift also reports the private index README as an orphan; the seeded baseline holds it too, so the tests below count the dangling entries, not the total.
 const ALPHA = (dangling) => `---\nkind: plan\none_line: the alpha plan\n---\n# Alpha\n\n${dangling ? "[gone](missing.md) [also gone](also-missing.md)\n" : "Settled.\n"}`;
 function corpus(write, dangling, optedIn = true) {
-  write("proj/pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
+  write("proj/pyproject.toml", '[project]\nname = "x"\n'); // project root marker
   write("proj/docs/README.md", `# Docs\n\n${BEGIN}\n`); // an index marker: an opted-out run must not rewrite it either
   // docs/.agent/*.md: what the opt-in offer keys on. Names the plan files: public docs must not link into .agent/
   write("proj/docs/.agent/README.md", "# Private corpus\n\n[alpha](plan/alpha.md) [plans](plan/README.md)\n");
@@ -64,12 +68,11 @@ const stopRun = (run, home, extra = {}) => run(HOOK, [], { input: stopPayload(ho
 const promptRun = (run, home, extra = {}) => run(HOOK, ["prompt"], { input: stopPayload(home, { cwd: path.join(home, "proj"), hook_event_name: "UserPromptSubmit", ...extra }) });
 const W = { agent_id: "w1" };
 // A worker's Stop blocks only on files it wrote this session: the notes-context outcome row an Edit/Write leaves (docs/.agent/.hook-log).
-const logWrite = (home, rel, session = SID, proj = path.join(home, "proj")) =>
-  fs.appendFileSync(path.join(proj, "docs", ".agent", ".hook-log"), `${JSON.stringify({ session, event: "PreToolUse", tool: "Write", file: path.join(proj, rel) })}\n`);
+const logWrite = (home, rel, session = SID, proj = path.join(home, "proj")) => fs.appendFileSync(path.join(proj, "docs", ".agent", ".hook-log"), `${JSON.stringify({ session, event: "PreToolUse", tool: "Write", file: path.join(proj, rel) })}\n`);
 
 test("notes-stop: old layout (corpus at docs/) -> silent for the PM, no file written", () => {
   withHome(({ home, run, write }) => {
-    write("proj/pyproject.toml", "[project]\nname = \"x\"\n");
+    write("proj/pyproject.toml", '[project]\nname = "x"\n');
     write("proj/docs/NOTES.md", "# H\n\n[gone](missing.md)\n");
     write("proj/docs/.project-docs", "");
     write("proj/docs/hidden-note/x.pyi", "def f(): ...\n");
@@ -88,7 +91,8 @@ test("notes-stop: not opted in -> no tool, no file in the project, never a block
   withHome(({ home, run, write }) => {
     corpus(write, true, false);
     write("proj/.git/HEAD", "ref: refs/heads/main\n");
-    const before = listing(home), readme = fs.readFileSync(path.join(docsDir(home), "README.md"), "utf8");
+    const before = listing(home),
+      readme = fs.readFileSync(path.join(docsDir(home), "README.md"), "utf8");
     for (const r of [stopRun(run, home, W), promptRun(run, home), stopRun(run, home)]) {
       assert.equal(r.rc, 0, r.err);
       assert.equal(r.out, "");
@@ -188,42 +192,45 @@ test("notes-stop: a new finding in an area another session owns warns, never blo
   });
 });
 
-test("notes-stop: linked worktree (.git is a file): gate status reads the common git dir -- missing and foreign hooks reported, an installed gate silent", () => withHome(({ home, run }) => {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
-  const git = (cwd, ...args) => {
-    const r = spawnSync("git", args, { cwd, encoding: "utf8", env });
-    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
-  };
-  const main = path.join(home, "main");
-  const wt = path.join(home, "wt");
-  fs.mkdirSync(main);
-  git(main, "init", "-q");
-  git(main, "commit", "-q", "--allow-empty", "-m", "init");
-  git(main, "worktree", "add", "-q", wt, "-b", "wt");
-  fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true }); // the notes tree, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
-  fs.writeFileSync(path.join(main, "docs", ".agent", ".project-docs"), ""); // layout on, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
-  const gateOf = () => {
-    const r = run(HOOK, [], { input: stopPayload(home, { cwd: wt }) });
-    assert.equal(r.rc, 0, r.err);
-    return r.out;
-  };
-  const hookFile = path.join(main, ".git", "hooks", "pre-commit"); // git reads hooks from the common dir, not the worktree's .git file
-  assert.match(gateOf(), /no pre-commit hook is installed/);
-  fs.writeFileSync(hookFile, "#!/bin/sh\necho other-tool\n");
-  assert.match(gateOf(), /the pre-commit hook has no project-docs gate/);
-  const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs");
-  const inst = spawnSync(process.execPath, [installer, "--init"], { cwd: wt, encoding: "utf8", env });
-  assert.equal(inst.status, 0, inst.stderr);
-  assert.match(fs.readFileSync(hookFile, "utf8"), /project-docs pre-commit/); // the installer wrote the same dir the status reads
-  assert.doesNotMatch(gateOf(), /pre-commit/);
-}));
+test("notes-stop: linked worktree (.git is a file): gate status reads the common git dir -- missing and foreign hooks reported, an installed gate silent", () =>
+  withHome(({ home, run }) => {
+    const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
+    const git = (cwd, ...args) => {
+      const r = spawnSync("git", args, { cwd, encoding: "utf8", env });
+      assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+    };
+    const main = path.join(home, "main");
+    const wt = path.join(home, "wt");
+    fs.mkdirSync(main);
+    git(main, "init", "-q");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    git(main, "worktree", "add", "-q", wt, "-b", "wt");
+    fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true }); // the notes tree, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
+    fs.writeFileSync(path.join(main, "docs", ".agent", ".project-docs"), ""); // layout on, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
+    const gateOf = () => {
+      const r = run(HOOK, [], { input: stopPayload(home, { cwd: wt }) });
+      assert.equal(r.rc, 0, r.err);
+      return r.out;
+    };
+    const hookFile = path.join(main, ".git", "hooks", "pre-commit"); // git reads hooks from the common dir, not the worktree's .git file
+    assert.match(gateOf(), /no pre-commit hook is installed/);
+    fs.writeFileSync(hookFile, "#!/bin/sh\necho other-tool\n");
+    assert.match(gateOf(), /the pre-commit hook has no project-docs gate/);
+    const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs");
+    const inst = spawnSync(process.execPath, [installer, "--init"], { cwd: wt, encoding: "utf8", env });
+    assert.equal(inst.status, 0, inst.stderr);
+    assert.match(fs.readFileSync(hookFile, "utf8"), /project-docs pre-commit/); // the installer wrote the same dir the status reads
+    assert.doesNotMatch(gateOf(), /pre-commit/);
+  }));
 
 // P2b: one shared .project-docs for every checkout of the repo; `owner: <name> [<checkout>]` names whose PM each line is (no checkout = the project root's).
 test("notes-stop: ownerOf per checkout from the shared .project-docs -- bare line = main checkout, relative and absolute checkout keys, an unnamed worktree has no identity", async () => {
   const { ownerOf } = await import(pathToFileURL(CORE).href);
   withHome(({ home }) => {
-    const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    const git = (cwd, ...args) => {
+      const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+    };
     const main = path.join(home, "main");
     fs.mkdirSync(path.join(main, "docs", ".agent"), { recursive: true });
     git(main, "init", "-q");
@@ -241,32 +248,37 @@ test("notes-stop: ownerOf per checkout from the shared .project-docs -- bare lin
 
 // 2026-12-07 bug: a worker in a linked worktree (no docs/.agent there; the corpus is the main checkout's) was blocked at Stop by old findings in files it never
 // touched, which read as new because a docs_drift release reworded them. Now: identity survives a rewording, and a worker blocks only on files it wrote.
-test("notes-stop: worker in a linked worktree -- an untouched old finding reworded does not block; a new finding in a file it wrote does", () => withHome((h) => {
-  const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
-  corpus(h.write, true);
-  const proj = path.join(h.home, "proj"), wt = path.join(h.home, "wt");
-  git(proj, "init", "-q");
-  git(proj, "add", "pyproject.toml"); // docs/ stays uncommitted: the worktree has no corpus of its own
-  git(proj, "commit", "-q", "-m", "init");
-  git(proj, "worktree", "add", "-q", wt, "-b", "wt");
-  assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds
-  const statePath = path.join(privDir(h.home), ".drift-state");
-  const st = driftState(h.home);
-  fs.writeFileSync(statePath, JSON.stringify({ ...st, baseline: st.baseline.map((f) => f.replace("which does not exist", "which is nowhere")) })); // older tool wording
-  h.write("proj/docs/.agent/README.md", "# Private corpus v2\n\n[alpha](plan/alpha.md) [plans](plan/README.md)\n"); // a docs change: drift runs again
-  const transcript = h.write("worker.jsonl", "{}\n");
-  const workerStop = () => stopRun(h.run, h.home, { cwd: wt, session_id: WORKER, agent_id: "w1", transcript_path: transcript });
-  const quiet = workerStop();
-  assert.equal(quiet.rc, 0, quiet.err);
-  assert.equal(blockReason(quiet), "", quiet.out);
-  assert.equal(contextOf(promptRun(h.run, h.home)), ""); // the PM: nothing new either
+test("notes-stop: worker in a linked worktree -- an untouched old finding reworded does not block; a new finding in a file it wrote does", () =>
+  withHome((h) => {
+    const git = (cwd, ...args) => {
+      const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    corpus(h.write, true);
+    const proj = path.join(h.home, "proj"),
+      wt = path.join(h.home, "wt");
+    git(proj, "init", "-q");
+    git(proj, "add", "pyproject.toml"); // docs/ stays uncommitted: the worktree has no corpus of its own
+    git(proj, "commit", "-q", "-m", "init");
+    git(proj, "worktree", "add", "-q", wt, "-b", "wt");
+    assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds
+    const statePath = path.join(privDir(h.home), ".drift-state");
+    const st = driftState(h.home);
+    fs.writeFileSync(statePath, JSON.stringify({ ...st, baseline: st.baseline.map((f) => f.replace("which does not exist", "which is nowhere")) })); // older tool wording
+    h.write("proj/docs/.agent/README.md", "# Private corpus v2\n\n[alpha](plan/alpha.md) [plans](plan/README.md)\n"); // a docs change: drift runs again
+    const transcript = h.write("worker.jsonl", "{}\n");
+    const workerStop = () => stopRun(h.run, h.home, { cwd: wt, session_id: WORKER, agent_id: "w1", transcript_path: transcript });
+    const quiet = workerStop();
+    assert.equal(quiet.rc, 0, quiet.err);
+    assert.equal(blockReason(quiet), "", quiet.out);
+    assert.equal(contextOf(promptRun(h.run, h.home)), ""); // the PM: nothing new either
 
-  logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
-  h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
-  const blocked = blockReason(workerStop());
-  assert.match(blocked, /^\[hook:notes-stop -> Worker; not from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
-  assert.doesNotMatch(blocked, /also-missing/);
-}));
+    logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
+    h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
+    const blocked = blockReason(workerStop());
+    assert.match(blocked, /^\[hook:notes-stop -> Worker; not from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
+    assert.doesNotMatch(blocked, /also-missing/);
+  }));
 
 test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ prefix, empty file owns nothing", async () => {
   const { parseAreas, areaOwner } = await import(pathToFileURL(CORE).href);
@@ -278,7 +290,10 @@ test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ pref
   assert.equal(areaOwner(parseAreas(""), "plan/a.md"), undefined);
   assert.equal(areaOwner(parseAreas("owner: ui-pm\nplan/ x\n"), "plan/a.md"), "x"); // the owner line is not an area
   assert.equal(areaOwner(parseAreas("owner: ui-pm\n"), "owner:/a.md"), undefined);
-  assert.deepEqual(parseAreas("migration: incremental\nplan/ x\n").map((r) => r.area), ["plan/"]); // a keyed setting is not an area `migration:` owned by `incremental`
+  assert.deepEqual(
+    parseAreas("migration: incremental\nplan/ x\n").map((r) => r.area),
+    ["plan/"],
+  ); // a keyed setting is not an area `migration:` owned by `incremental`
 });
 
 test("notes-stop: drift baseline keys = file + kind + targets (no line numbers, no wording); compared by count per key", async () => {
@@ -315,7 +330,7 @@ wt.Worker = class extends Worker { constructor(body, o) { log("worker " + o.work
 syncBuiltinESMExports();
 `;
 function projFixture(h, repo) {
-  h.write("proj/pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
+  h.write("proj/pyproject.toml", '[project]\nname = "x"\n'); // project root marker
   h.write("proj/docs/.agent/.code-root", repo);
   h.write("proj/docs/.agent/hidden-note/.keep", "");
   h.write("proj/docs/.agent/.project-docs", ""); // layout on // the notes tree: notes-stop checks only where it exists
@@ -329,82 +344,101 @@ function worktreeFixture(h) {
 }
 // One hook run under the spy: exit, output, and the paths it read and the commands it spawned.
 function spied(h, file, input) {
-  const spy = h.write("spy.mjs", SPY), log = path.join(h.home, "spy.log");
+  const spy = h.write("spy.mjs", SPY),
+    log = path.join(h.home, "spy.log");
   const r = h.run(file, [], { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}`, SPY_LOG: log } });
   const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
-  return { ...r, reads: lines.filter((l) => l.startsWith("read ")).map((l) => l.slice(5)), spawns: lines.filter((l) => l.startsWith("spawn ")).map((l) => l.slice(6)), staleRuns: lines.filter((l) => /^worker \S+\/notes\.(ts|mjs) staleReport$/.test(l)).length, driftRuns: lines.filter((l) => /^worker \S+\/drift\.(ts|mjs) driftFindings$/.test(l)).length };
+  return {
+    ...r,
+    reads: lines.filter((l) => l.startsWith("read ")).map((l) => l.slice(5)),
+    spawns: lines.filter((l) => l.startsWith("spawn ")).map((l) => l.slice(6)),
+    staleRuns: lines.filter((l) => /^worker \S+\/notes\.(ts|mjs) staleReport$/.test(l)).length,
+    driftRuns: lines.filter((l) => /^worker \S+\/drift\.(ts|mjs) driftFindings$/.test(l)).length,
+  };
 }
 // The PreToolUse / PostToolUse notes-context run that logs one row, as Claude delivers it.
-const logRow = (h, file, cwd, tool = "Edit", event = "PreToolUse", session = SID) =>
-  h.run(CONTEXT, [], { input: { session_id: session, cwd, hook_event_name: event, tool_name: tool, tool_input: { file_path: file } } });
+const logRow = (h, file, cwd, tool = "Edit", event = "PreToolUse", session = SID) => h.run(CONTEXT, [], { input: { session_id: session, cwd, hook_event_name: event, tool_name: tool, tool_input: { file_path: file } } });
 const stopSpied = (h, proj) => spied(h, HOOK, stopPayload(h.home, { cwd: proj }));
 
-test("notes-stop: a marker in a code-root worktree file this session edited is reported by its @code/ key; that file is read, and nothing spawns wsl", () => withHome((h) => {
-  const repo = worktreeFixture(h);
-  const proj = projFixture(h, repo);
-  const edited = h.write("code/wt/land/src/x.py", "def run():\n    return 1  # @@ marker\n");
-  assert.equal(logRow(h, edited, proj).rc, 0);
-  const r = stopSpied(h, proj);
-  assert.equal(r.rc, 0, r.err);
-  assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
-  assert.match(JSON.parse(r.out).systemMessage, /--checkout <worktree>/); // extract reads the primary by default: a worktree's marker needs its checkout
-  assert.ok(r.reads.includes(edited), "the edited file is read");
-  assert.deepEqual(r.spawns.filter((s) => /wsl/i.test(s)), []);
-}));
+test("notes-stop: a marker in a code-root worktree file this session edited is reported by its @code/ key; that file is read, and nothing spawns wsl", () =>
+  withHome((h) => {
+    const repo = worktreeFixture(h);
+    const proj = projFixture(h, repo);
+    const edited = h.write("code/wt/land/src/x.py", "def run():\n    return 1  # @@ marker\n");
+    assert.equal(logRow(h, edited, proj).rc, 0);
+    const r = stopSpied(h, proj);
+    assert.equal(r.rc, 0, r.err);
+    assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
+    assert.match(JSON.parse(r.out).systemMessage, /--checkout <worktree>/); // extract reads the primary by default: a worktree's marker needs its checkout
+    assert.ok(r.reads.includes(edited), "the edited file is read");
+    assert.deepEqual(
+      r.spawns.filter((s) => /wsl/i.test(s)),
+      [],
+    );
+  }));
 
-test("notes-stop: a code-root file this session did not edit (never named, only read, or edited in another session) is not read and not reported", () => withHome((h) => {
-  const proj = projFixture(h, worktreeFixture(h));
-  const edited = h.write("code/wt/land/src/x.py", "# @@ edited here\n");
-  const untouched = h.write("code/repo/src/untouched.py", "# @@ never named, in the primary checkout\n"); // a scan of the code root reads this
-  const readOnly = h.write("code/wt/land/src/read.py", "# @@ only read\n");
-  const elsewhere = h.write("code/wt/land/src/elsewhere.py", "# @@ another session's edit\n");
-  logRow(h, edited, proj);
-  logRow(h, readOnly, proj, "Read", "PostToolUse");
-  logRow(h, elsewhere, proj, "Edit", "PreToolUse", "another-session");
-  const r = stopSpied(h, proj);
-  assert.equal(r.rc, 0, r.err);
-  assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
-  assert.ok(r.reads.includes(edited));
-  for (const f of [untouched, readOnly, elsewhere]) assert.equal(r.reads.includes(f), false, `read: ${f}`);
-  assert.doesNotMatch(r.out, /untouched|read\.py|elsewhere/);
-}));
+test("notes-stop: a code-root file this session did not edit (never named, only read, or edited in another session) is not read and not reported", () =>
+  withHome((h) => {
+    const proj = projFixture(h, worktreeFixture(h));
+    const edited = h.write("code/wt/land/src/x.py", "# @@ edited here\n");
+    const untouched = h.write("code/repo/src/untouched.py", "# @@ never named, in the primary checkout\n"); // a scan of the code root reads this
+    const readOnly = h.write("code/wt/land/src/read.py", "# @@ only read\n");
+    const elsewhere = h.write("code/wt/land/src/elsewhere.py", "# @@ another session's edit\n");
+    logRow(h, edited, proj);
+    logRow(h, readOnly, proj, "Read", "PostToolUse");
+    logRow(h, elsewhere, proj, "Edit", "PreToolUse", "another-session");
+    const r = stopSpied(h, proj);
+    assert.equal(r.rc, 0, r.err);
+    assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
+    assert.ok(r.reads.includes(edited));
+    for (const f of [untouched, readOnly, elsewhere]) assert.equal(r.reads.includes(f), false, `read: ${f}`);
+    assert.doesNotMatch(r.out, /untouched|read\.py|elsewhere/);
+  }));
 
-test("notes-stop: an annotated code-root file whose bytes are unchanged starts no stale run", () => withHome((h) => {
-  const repo = worktreeFixture(h);
-  const proj = projFixture(h, repo);
-  const text = "def run():\n    return 1\n";
-  h.write("code/repo/src/x.py", text);
-  h.write("proj/docs/.agent/hidden-note/.notes-hashes.json", { files: { "@code/src/x.py": sha16(text) }, symbols: {}, bodies: {} });
-  const r = stopSpied(h, proj);
-  assert.equal(r.rc, 0, r.err);
-  assert.equal(r.out, "");
-  assert.equal(r.staleRuns, 0);
-}));
+test("notes-stop: an annotated code-root file whose bytes are unchanged starts no stale run", () =>
+  withHome((h) => {
+    const repo = worktreeFixture(h);
+    const proj = projFixture(h, repo);
+    const text = "def run():\n    return 1\n";
+    h.write("code/repo/src/x.py", text);
+    h.write("proj/docs/.agent/hidden-note/.notes-hashes.json", { files: { "@code/src/x.py": sha16(text) }, symbols: {}, bodies: {} });
+    const r = stopSpied(h, proj);
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(r.out, "");
+    assert.equal(r.staleRuns, 0);
+  }));
 
-test("notes-stop: an annotated code-root file that moved is STRANDED: `stale` reports its .note file and the stop is blocked", () => withHome((h) => {
-  const repo = path.join(h.home, "code", "repo");
-  h.write("code/repo/src/y.py", "def run():\n    return 1\n"); // the file moved here; src/x.py is gone
-  assert.equal(spawnSync("git", ["init", "-q", repo], { encoding: "utf8" }).status, 0);
-  const proj = projFixture(h, repo);
-  h.write("proj/docs/.agent/hidden-note/@code/src/x.py.note", "## run\nthe note for run\n");
-  h.write("proj/docs/.agent/hidden-note/.notes-index.json", { "@code/src/x.py": { run: "the note for run" } });
-  h.write("proj/docs/.agent/hidden-note/.notes-hashes.json", { files: { "@code/src/x.py": sha16("gone") }, symbols: {}, bodies: {} });
-  const r = stopSpied(h, proj);
-  assert.ok(r.out, r.err);
-  const out = JSON.parse(r.out);
-  assert.equal(out.decision, "block", r.out);
-  assert.match(out.reason, /STRANDED .*x\.py\.note/);
-  // Same finding: blocked once, ever -- a later Stop, a new prompt or a new session gets it as systemMessage, never a block.
-  for (const extra of [{}, { prompt_id: "p2" }, { session_id: "other-session", prompt_id: "p3" }]) {
-    const again = spied(h, HOOK, stopPayload(h.home, { cwd: proj, ...extra }));
-    assert.match(JSON.parse(again.out).systemMessage, /STRANDED .*x\.py\.note.*still open/, again.out);
-  }
-}));
+test("notes-stop: an annotated code-root file that moved is STRANDED: `stale` reports its .note file and the stop is blocked", () =>
+  withHome((h) => {
+    const repo = path.join(h.home, "code", "repo");
+    h.write("code/repo/src/y.py", "def run():\n    return 1\n"); // the file moved here; src/x.py is gone
+    assert.equal(spawnSync("git", ["init", "-q", repo], { encoding: "utf8" }).status, 0);
+    const proj = projFixture(h, repo);
+    h.write("proj/docs/.agent/hidden-note/@code/src/x.py.note", "## run\nthe note for run\n");
+    h.write("proj/docs/.agent/hidden-note/.notes-index.json", { "@code/src/x.py": { run: "the note for run" } });
+    h.write("proj/docs/.agent/hidden-note/.notes-hashes.json", { files: { "@code/src/x.py": sha16("gone") }, symbols: {}, bodies: {} });
+    const r = stopSpied(h, proj);
+    assert.ok(r.out, r.err);
+    const out = JSON.parse(r.out);
+    assert.equal(out.decision, "block", r.out);
+    assert.match(out.reason, /STRANDED .*x\.py\.note/);
+    // Same finding: blocked once, ever -- a later Stop, a new prompt or a new session gets it as systemMessage, never a block.
+    for (const extra of [{}, { prompt_id: "p2" }, { session_id: "other-session", prompt_id: "p3" }]) {
+      const again = spied(h, HOOK, stopPayload(h.home, { cwd: proj, ...extra }));
+      assert.match(JSON.parse(again.out).systemMessage, /STRANDED .*x\.py\.note.*still open/, again.out);
+    }
+  }));
 
 // Write-time one_line check: a doc created, a `##`/`###` heading added, a top-level symbol added to a .py with a module docstring -> one
 // reminder (context, never a block) naming each file, once per change. Drift may block first on the new doc; the reminder then waits for a later Stop.
 const REMINDER = /changed what these files hold/;
-const contextOf = (r) => { try { return JSON.parse(r.out).hookSpecificOutput?.additionalContext ?? ""; } catch { return ""; } };
+const contextOf = (r) => {
+  try {
+    return JSON.parse(r.out).hookSpecificOutput?.additionalContext ?? "";
+  } catch {
+    return "";
+  }
+};
 test("notes-stop: one_line reminder -- created doc, new section, new symbol in a docstring module; once per change; moves, archive, code without docstring silent", () => {
   withHome(({ home, run, write }) => {
     corpus(write, false);
@@ -444,8 +478,7 @@ test("notes-stop: one_line reminder -- created doc, new section, new symbol in a
 // Stop reminders go to the writer: two sessions share one corpus. The worker's Write rows are logged by notes-context (PreToolUse) with its transcript;
 // a writer is live while that transcript was written in the last ACTIVE_SECS.
 const WORKER = "worker-session";
-const writerRow = (h, rel, session, transcript) =>
-  h.run(CONTEXT, [], { input: { session_id: session, transcript_path: transcript, cwd: path.join(h.home, "proj"), hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: path.join(h.home, "proj", rel) } } });
+const writerRow = (h, rel, session, transcript) => h.run(CONTEXT, [], { input: { session_id: session, transcript_path: transcript, cwd: path.join(h.home, "proj"), hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: path.join(h.home, "proj", rel) } } });
 const ALPHA_REL = "docs/.agent/plan/alpha.md";
 const NEW_DRIFT = ALPHA(true) + "[new](new-missing.md)\n";
 function twoSessions(h) {
@@ -454,44 +487,54 @@ function twoSessions(h) {
   const transcript = h.write("worker.jsonl", "{}\n"); // written just now: live
   return { transcript, workerStop: () => stopRun(h.run, h.home, { session_id: WORKER, agent_id: "w1", transcript_path: transcript }) };
 }
-const blockReason = (r) => { try { return JSON.parse(r.out).decision === "block" ? JSON.parse(r.out).reason : ""; } catch { return ""; } };
-
-test("notes-stop: a live worker's drift finding and one_line reminder skip the PM's prompt runs (fingerprint held) and reach the worker's Stop", () => withHome((h) => {
-  const { transcript, workerStop } = twoSessions(h);
-  assert.equal(writerRow(h, ALPHA_REL, WORKER, transcript).rc, 0);
-  h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT + "\n## Rollout\n");
-  for (let i = 0; i < 2; i++) { // twice: the second PM Stop must not see an advanced fingerprint either
-    const pm = promptRun(h.run, h.home);
-    assert.equal(pm.rc, 0, pm.err);
-    assert.doesNotMatch(pm.out, /new-missing|Rollout/, pm.out);
+const blockReason = (r) => {
+  try {
+    return JSON.parse(r.out).decision === "block" ? JSON.parse(r.out).reason : "";
+  } catch {
+    return "";
   }
-  const w = workerStop();
-  assert.match(blockReason(w), /new-missing\.md/, w.out);
-  let ctx = "";
-  for (let i = 0; i < 3 && !ctx; i++) ctx = contextOf(workerStop()); // the drift block comes first; the reminder follows
-  assert.match(ctx, /plan\/alpha\.md: new section\(s\) ## Rollout/);
-}));
+};
 
-test("notes-stop: a worker whose transcript went quiet past ACTIVE_SECS no longer holds its file: the PM's next prompt reports it", () => withHome((h) => {
-  const { transcript } = twoSessions(h);
-  writerRow(h, ALPHA_REL, WORKER, transcript);
-  h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
-  const quiet = new Date(Date.now() - 11 * 60_000); // 11 min > 600 s
-  fs.utimesSync(transcript, quiet, quiet);
-  assert.match(contextOf(promptRun(h.run, h.home)), /new-missing\.md/);
-}));
+test("notes-stop: a live worker's drift finding and one_line reminder skip the PM's prompt runs (fingerprint held) and reach the worker's Stop", () =>
+  withHome((h) => {
+    const { transcript, workerStop } = twoSessions(h);
+    assert.equal(writerRow(h, ALPHA_REL, WORKER, transcript).rc, 0);
+    h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT + "\n## Rollout\n");
+    for (let i = 0; i < 2; i++) {
+      // twice: the second PM Stop must not see an advanced fingerprint either
+      const pm = promptRun(h.run, h.home);
+      assert.equal(pm.rc, 0, pm.err);
+      assert.doesNotMatch(pm.out, /new-missing|Rollout/, pm.out);
+    }
+    const w = workerStop();
+    assert.match(blockReason(w), /new-missing\.md/, w.out);
+    let ctx = "";
+    for (let i = 0; i < 3 && !ctx; i++) ctx = contextOf(workerStop()); // the drift block comes first; the reminder follows
+    assert.match(ctx, /plan\/alpha\.md: new section\(s\) ## Rollout/);
+  }));
 
-test("notes-stop: a doc the PM wrote last (after a live worker) and a doc no session logged (a Bash write) are reported to the PM's next prompt", () => withHome((h) => {
-  const { transcript } = twoSessions(h);
-  writerRow(h, ALPHA_REL, WORKER, transcript);
-  writerRow(h, ALPHA_REL, SID, path.join(h.home, "t.jsonl")); // the PM's own Write, after the worker's
-  h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
-  assert.match(contextOf(promptRun(h.run, h.home)), /new-missing\.md/);
+test("notes-stop: a worker whose transcript went quiet past ACTIVE_SECS no longer holds its file: the PM's next prompt reports it", () =>
+  withHome((h) => {
+    const { transcript } = twoSessions(h);
+    writerRow(h, ALPHA_REL, WORKER, transcript);
+    h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
+    const quiet = new Date(Date.now() - 11 * 60_000); // 11 min > 600 s
+    fs.utimesSync(transcript, quiet, quiet);
+    assert.match(contextOf(promptRun(h.run, h.home)), /new-missing\.md/);
+  }));
 
-  writerRow(h, "docs/.agent/README.md", WORKER, transcript); // the worker is live and wrote something else
-  h.write("proj/docs/.agent/plan/README.md", "# Plans\n\n- alpha.md\n[gone](bash-missing.md)\n"); // no row: written by a shell command
-  assert.match(contextOf(promptRun(h.run, h.home, { prompt_id: "p2" })), /bash-missing\.md/);
-}));
+test("notes-stop: a doc the PM wrote last (after a live worker) and a doc no session logged (a Bash write) are reported to the PM's next prompt", () =>
+  withHome((h) => {
+    const { transcript } = twoSessions(h);
+    writerRow(h, ALPHA_REL, WORKER, transcript);
+    writerRow(h, ALPHA_REL, SID, path.join(h.home, "t.jsonl")); // the PM's own Write, after the worker's
+    h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
+    assert.match(contextOf(promptRun(h.run, h.home)), /new-missing\.md/);
+
+    writerRow(h, "docs/.agent/README.md", WORKER, transcript); // the worker is live and wrote something else
+    h.write("proj/docs/.agent/plan/README.md", "# Plans\n\n- alpha.md\n[gone](bash-missing.md)\n"); // no row: written by a shell command
+    assert.match(contextOf(promptRun(h.run, h.home, { prompt_id: "p2" })), /bash-missing\.md/);
+  }));
 
 test("notes-stop: Antigravity PostToolUse edit holds the file while PostToolUse read does not; Codex PreToolUse apply_patch still holds", async () => {
   const { heldFiles } = await import(pathToFileURL(CORE).href);
@@ -504,18 +547,21 @@ test("notes-stop: Antigravity PostToolUse edit holds the file while PostToolUse 
     const codexSid = "55555555-5555-4555-8555-555555555555";
     const agyTranscript = h.write("agy-worker.jsonl", `${JSON.stringify({ type: "USER_INPUT", content: "Role: implementer\nTask: test\n" })}\n`);
     const codexTranscript = h.write("codex-worker.jsonl", "{}\n");
-    const agyLog = (name, rel) => h.run(CONTEXT, [], {
-      platform: "antigravity",
-      input: { hookEventName: "PostToolUse", conversationId: agySid, transcriptPath: agyTranscript, cwd: proj, toolCall: { name, args: { Path: path.join(proj, rel) } } },
-    });
+    const agyLog = (name, rel) =>
+      h.run(CONTEXT, [], {
+        platform: "antigravity",
+        input: { hookEventName: "PostToolUse", conversationId: agySid, transcriptPath: agyTranscript, cwd: proj, toolCall: { name, args: { Path: path.join(proj, rel) } } },
+      });
     assert.equal(agyLog("edit_file", ALPHA_REL).rc, 0);
     assert.equal(agyLog("read_file", "src/mod.py").rc, 0);
-    fs.appendFileSync(path.join(proj, "docs", ".agent", ".hook-log"),
-      `${JSON.stringify({ session: agySid, transcript: agyTranscript, event: "PostToolUse", tool: "read_file", file: path.join(proj, "docs/.agent/plan/README.md") })}\n`);
-    assert.equal(h.run(CONTEXT, [], {
-      platform: "codex",
-      input: { hook_event_name: "PreToolUse", session_id: codexSid, transcript_path: codexTranscript, cwd: proj, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: docs/.agent/README.md\n*** End Patch" } },
-    }).rc, 0);
+    fs.appendFileSync(path.join(proj, "docs", ".agent", ".hook-log"), `${JSON.stringify({ session: agySid, transcript: agyTranscript, event: "PostToolUse", tool: "read_file", file: path.join(proj, "docs/.agent/plan/README.md") })}\n`);
+    assert.equal(
+      h.run(CONTEXT, [], {
+        platform: "codex",
+        input: { hook_event_name: "PreToolUse", session_id: codexSid, transcript_path: codexTranscript, cwd: proj, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: docs/.agent/README.md\n*** End Patch" } },
+      }).rc,
+      0,
+    );
 
     const held = heldFiles(proj, SID);
     assert.equal(held.has(ALPHA_REL), true, "Antigravity PostToolUse edit_file is held");
@@ -543,8 +589,12 @@ test("notes-stop: Antigravity PostToolUse edit holds the file while PostToolUse 
 
 // L3b F1: a worker's markers sit in its own worktree, not in the main checkout the corpus belongs to.
 function plainWorktree(h) {
-  const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
-  const proj = path.join(h.home, "proj"), wt = path.join(h.home, "wt");
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const proj = path.join(h.home, "proj"),
+    wt = path.join(h.home, "wt");
   h.write("proj/src/m.py", "def f():\n    return 1\n");
   git(proj, "init", "-q");
   git(proj, "add", "src");
@@ -555,48 +605,55 @@ function plainWorktree(h) {
   return { proj, wt };
 }
 
-test("notes-stop: a worker in a linked worktree is told of the markers in its own checkout", () => withHome((h) => {
-  const { wt } = plainWorktree(h);
-  h.write("wt/src/n.py", "# @@ written by the worker\n");
-  const r = stopRun(h.run, h.home, { cwd: wt, session_id: WORKER, agent_id: "w1" });
-  assert.equal(r.rc, 0, r.err);
-  assert.match(r.out, /1 file\(s\) carry unextracted `@@` notes \(src\/n\.py\).*In this worktree .*: run it from there\./);
-}));
+test("notes-stop: a worker in a linked worktree is told of the markers in its own checkout", () =>
+  withHome((h) => {
+    const { wt } = plainWorktree(h);
+    h.write("wt/src/n.py", "# @@ written by the worker\n");
+    const r = stopRun(h.run, h.home, { cwd: wt, session_id: WORKER, agent_id: "w1" });
+    assert.equal(r.rc, 0, r.err);
+    assert.match(r.out, /1 file\(s\) carry unextracted `@@` notes \(src\/n\.py\).*In this worktree .*: run it from there\./);
+  }));
 
-test("notes-stop: a failing `notes.mjs stale` blocks once with its error, logs one hook error, and is not rerun until an input changes", () => withHome((h) => {
-  const { proj } = plainWorktree(h);
-  h.write("proj/src/n.py", "x = 1\n");
-  h.write("proj/docs/.agent/hidden-note/src/n.py.note", "stray text\n"); // no heading: the index rebuild refuses to read it
-  h.write("proj/docs/.agent/hidden-note/src/m.py.note", "## f\nthe note\n"); // no index: the Stop runs stale
-  const errors = () => fs.readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8").trim().split("\n");
-  const first = stopSpied(h, proj);
-  const out = JSON.parse(first.out);
-  assert.equal(out.decision, "block", first.out);
-  assert.match(out.reason, /`notes\.mjs stale` failed, so no note is being checked[\s\S]*text before the first/);
-  assert.equal(first.staleRuns, 1);
-  assert.ok(!first.spawns.some((s) => /notes\.(py|mjs)/.test(s)), "no process of its own");
-  const again = stopSpied(h, proj);
-  assert.match(JSON.parse(again.out).systemMessage, /notes\.mjs stale failed .*still open/, again.out);
-  assert.equal(again.staleRuns - first.staleRuns, 0, "the spy log accumulates: no further stale run");
-  assert.equal(errors().length, 1);
-  fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", "src", "n.py.note"));
-  const fixed = stopSpied(h, proj);
-  assert.equal(fixed.staleRuns - first.staleRuns, 1);
-  assert.doesNotMatch(fixed.out, /failed/);
-  assert.ok(fs.existsSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-index.json")), "the missing index was rebuilt");
-}));
+test("notes-stop: a failing `notes.mjs stale` blocks once with its error, logs one hook error, and is not rerun until an input changes", () =>
+  withHome((h) => {
+    const { proj } = plainWorktree(h);
+    h.write("proj/src/n.py", "x = 1\n");
+    h.write("proj/docs/.agent/hidden-note/src/n.py.note", "stray text\n"); // no heading: the index rebuild refuses to read it
+    h.write("proj/docs/.agent/hidden-note/src/m.py.note", "## f\nthe note\n"); // no index: the Stop runs stale
+    const errors = () =>
+      fs
+        .readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8")
+        .trim()
+        .split("\n");
+    const first = stopSpied(h, proj);
+    const out = JSON.parse(first.out);
+    assert.equal(out.decision, "block", first.out);
+    assert.match(out.reason, /`notes\.mjs stale` failed, so no note is being checked[\s\S]*text before the first/);
+    assert.equal(first.staleRuns, 1);
+    assert.ok(!first.spawns.some((s) => /notes\.(py|mjs)/.test(s)), "no process of its own");
+    const again = stopSpied(h, proj);
+    assert.match(JSON.parse(again.out).systemMessage, /notes\.mjs stale failed .*still open/, again.out);
+    assert.equal(again.staleRuns - first.staleRuns, 0, "the spy log accumulates: no further stale run");
+    assert.equal(errors().length, 1);
+    fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", "src", "n.py.note"));
+    const fixed = stopSpied(h, proj);
+    assert.equal(fixed.staleRuns - first.staleRuns, 1);
+    assert.doesNotMatch(fixed.out, /failed/);
+    assert.ok(fs.existsSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-index.json")), "the missing index was rebuilt");
+  }));
 
-test("notes-stop: a worker's notes notice does not skip its drift check: the block wins and carries the notice", () => withHome((h) => {
-  corpus(h.write, true);
-  const proj = path.join(h.home, "proj");
-  fs.mkdirSync(path.join(privDir(h.home), "hidden-note"), { recursive: true });
-  h.write("proj/src/n.py", "# @@ pending\n");
-  assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds the drift baseline
-  logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
-  h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
-  const reason = blockReason(stopRun(h.run, h.home, { cwd: proj, session_id: WORKER, agent_id: "w1", transcript_path: h.write("worker.jsonl", "{}\n") }));
-  assert.match(reason, /docs_drift reports[\s\S]*new-missing\.md[\s\S]*1 file\(s\) carry unextracted `@@` notes/);
-}));
+test("notes-stop: a worker's notes notice does not skip its drift check: the block wins and carries the notice", () =>
+  withHome((h) => {
+    corpus(h.write, true);
+    const proj = path.join(h.home, "proj");
+    fs.mkdirSync(path.join(privDir(h.home), "hidden-note"), { recursive: true });
+    h.write("proj/src/n.py", "# @@ pending\n");
+    assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds the drift baseline
+    logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
+    h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
+    const reason = blockReason(stopRun(h.run, h.home, { cwd: proj, session_id: WORKER, agent_id: "w1", transcript_path: h.write("worker.jsonl", "{}\n") }));
+    assert.match(reason, /docs_drift reports[\s\S]*new-missing\.md[\s\S]*1 file\(s\) carry unextracted `@@` notes/);
+  }));
 
 // S1 (dispatch-only I1): drift, one_line and notes halves follow layoutOn. `layout: off` with a dangling corpus and a `@@` marker -> silent, no .drift-state, no offer.
 test("notes-stop: `layout: off` -> no drift run, no notes reminder, no opt-in offer, no file written", () => {
@@ -617,72 +674,81 @@ test("notes-stop: `layout: off` -> no drift run, no notes reminder, no opt-in of
   });
 });
 
-test("notes-stop: a broken link under reference/src/ is reported", () => withHome((h) => {
-  corpus(h.write, false);
-  h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n");
-  assert.equal(promptRun(h.run, h.home).out, ""); // seeds
-  h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n\n[gone](src-missing.md)\n");
-  assert.match(contextOf(promptRun(h.run, h.home)), /src\/mod\.md: links to `src-missing\.md`/);
-}));
+test("notes-stop: a broken link under reference/src/ is reported", () =>
+  withHome((h) => {
+    corpus(h.write, false);
+    h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n");
+    assert.equal(promptRun(h.run, h.home).out, ""); // seeds
+    h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n\n[gone](src-missing.md)\n");
+    assert.match(contextOf(promptRun(h.run, h.home)), /src\/mod\.md: links to `src-missing\.md`/);
+  }));
 
 const driftRuns = (r) => r.driftRuns; // the spy log accumulates over a home
 const workerSpied = (h) => spied(h, HOOK, stopPayload(h.home, { cwd: path.join(h.home, "proj"), agent_id: "w1" })); // a worker's Stop runs drift and one_line
 
-test("notes-stop: an edit under papers/x/source/ starts no drift run and no reminder; one beside it does", () => withHome((h) => {
-  corpus(h.write, false);
-  h.write("proj/docs/.agent/papers/x/source/README.md", "# Template\n");
-  h.write("proj/docs/.agent/papers/x/notes.md", "# Notes\n");
-  const seed = workerSpied(h);
-  assert.equal(driftRuns(seed), 1, seed.err);
-  h.write("proj/docs/.agent/papers/x/source/README.md", "# Template\n\n## Added\n\n[gone](missing-in-source.md)\n");
-  h.write("proj/docs/.agent/papers/x/source/deep/new.md", "# New\n");
-  const source = workerSpied(h);
-  assert.equal(driftRuns(source), 1);
-  assert.equal(source.out, "");
-  h.write("proj/docs/.agent/papers/x/notes.md", "# Notes\n\nMore.\n");
-  assert.equal(driftRuns(workerSpied(h)), 2);
-}));
+test("notes-stop: an edit under papers/x/source/ starts no drift run and no reminder; one beside it does", () =>
+  withHome((h) => {
+    corpus(h.write, false);
+    h.write("proj/docs/.agent/papers/x/source/README.md", "# Template\n");
+    h.write("proj/docs/.agent/papers/x/notes.md", "# Notes\n");
+    const seed = workerSpied(h);
+    assert.equal(driftRuns(seed), 1, seed.err);
+    h.write("proj/docs/.agent/papers/x/source/README.md", "# Template\n\n## Added\n\n[gone](missing-in-source.md)\n");
+    h.write("proj/docs/.agent/papers/x/source/deep/new.md", "# New\n");
+    const source = workerSpied(h);
+    assert.equal(driftRuns(source), 1);
+    assert.equal(source.out, "");
+    h.write("proj/docs/.agent/papers/x/notes.md", "# Notes\n\nMore.\n");
+    assert.equal(driftRuns(workerSpied(h)), 2);
+  }));
 
-test("notes-stop: an edit of a rule file or .agents/AGENTS.md runs the check; the finding reaches the PM, and the worker that wrote it", () => withHome((h) => {
-  corpus(h.write, false);
-  h.write("proj/.agents/AGENTS.md", "# Project\n");
-  h.write("proj/.agents/rules/style.md", "# Style\n");
-  assert.equal(promptRun(h.run, h.home).out, ""); // seeds
-  h.write("proj/.agents/rules/style.md", "# Style\n\n[gone](rule-missing.md)\n");
-  assert.match(contextOf(promptRun(h.run, h.home)), /\.agents\/rules\/style\.md: links to `rule-missing\.md`/);
-  h.write("proj/.agents/AGENTS.md", "# Project\n\n[gone](agents-missing.md)\n");
-  logWrite(h.home, ".agents/AGENTS.md", WORKER);
-  assert.match(blockReason(stopRun(h.run, h.home, { session_id: WORKER, ...W })), /\.agents\/AGENTS\.md: links to `agents-missing\.md`/);
-}));
+test("notes-stop: an edit of a rule file or .agents/AGENTS.md runs the check; the finding reaches the PM, and the worker that wrote it", () =>
+  withHome((h) => {
+    corpus(h.write, false);
+    h.write("proj/.agents/AGENTS.md", "# Project\n");
+    h.write("proj/.agents/rules/style.md", "# Style\n");
+    assert.equal(promptRun(h.run, h.home).out, ""); // seeds
+    h.write("proj/.agents/rules/style.md", "# Style\n\n[gone](rule-missing.md)\n");
+    assert.match(contextOf(promptRun(h.run, h.home)), /\.agents\/rules\/style\.md: links to `rule-missing\.md`/);
+    h.write("proj/.agents/AGENTS.md", "# Project\n\n[gone](agents-missing.md)\n");
+    logWrite(h.home, ".agents/AGENTS.md", WORKER);
+    assert.match(blockReason(stopRun(h.run, h.home, { session_id: WORKER, ...W })), /\.agents\/AGENTS\.md: links to `agents-missing\.md`/);
+  }));
 
-test("notes-stop: a failing drift tool gives one notice and one hook error, is not rerun until a document changes, and never blocks", () => withHome((h) => {
-  corpus(h.write, false);
-  const errors = () => fs.readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8").trim().split("\n");
-  const bad = h.write("proj/docs/.agent/plan/bad/README.md", "");
-  fs.writeFileSync(bad, Buffer.from("<!-- index:begin -->\n\xff\n<!-- index:end -->\n", "latin1")); // no UTF-8: the listing cannot be rendered
-  const first = promptRun(h.run, h.home);
-  assert.equal(first.rc, 0, first.err);
-  assert.match(contextOf(first), /the docs check failed[\s\S]*docs_drift failed \(throw\): .*not UTF-8/);
-  for (let i = 0; i < 2; i++) assert.equal(promptRun(h.run, h.home).out, "");
-  assert.equal(errors().length, 1);
-  h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "More.\n");
-  const worker = stopRun(h.run, h.home, W);
-  assert.match(JSON.parse(worker.out).systemMessage, /docs_drift failed/); // a notice, no `decision`
-  assert.equal(JSON.parse(worker.out).decision, undefined);
-  assert.equal(errors().length, 2);
-  fs.rmSync(bad);
-  h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "Even more.\n");
-  assert.equal(promptRun(h.run, h.home).out, ""); // the tool works again: seeds
-  assert.equal(danglingSeeded(h.home), 0);
-}));
+test("notes-stop: a failing drift tool gives one notice and one hook error, is not rerun until a document changes, and never blocks", () =>
+  withHome((h) => {
+    corpus(h.write, false);
+    const errors = () =>
+      fs
+        .readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8")
+        .trim()
+        .split("\n");
+    const bad = h.write("proj/docs/.agent/plan/bad/README.md", "");
+    fs.writeFileSync(bad, Buffer.from("<!-- index:begin -->\n\xff\n<!-- index:end -->\n", "latin1")); // no UTF-8: the listing cannot be rendered
+    const first = promptRun(h.run, h.home);
+    assert.equal(first.rc, 0, first.err);
+    assert.match(contextOf(first), /the docs check failed[\s\S]*docs_drift failed \(throw\): .*not UTF-8/);
+    for (let i = 0; i < 2; i++) assert.equal(promptRun(h.run, h.home).out, "");
+    assert.equal(errors().length, 1);
+    h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "More.\n");
+    const worker = stopRun(h.run, h.home, W);
+    assert.match(JSON.parse(worker.out).systemMessage, /docs_drift failed/); // a notice, no `decision`
+    assert.equal(JSON.parse(worker.out).decision, undefined);
+    assert.equal(errors().length, 2);
+    fs.rmSync(bad);
+    h.write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "Even more.\n");
+    assert.equal(promptRun(h.run, h.home).out, ""); // the tool works again: seeds
+    assert.equal(danglingSeeded(h.home), 0);
+  }));
 
-test("notes-stop: a one_line snapshot taken with another skip set is re-seeded: docs new to the walk are not reported as created", () => withHome((h) => {
-  corpus(h.write, false);
-  promptRun(h.run, h.home);
-  const file = path.join(privDir(h.home), ".drift-state");
-  const { oneLineSkip, ...before } = driftState(h.home);
-  fs.writeFileSync(file, JSON.stringify(before));
-  h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n");
-  assert.doesNotMatch(promptRun(h.run, h.home).out, REMINDER);
-  assert.ok("docs/.agent/reference/src/mod.md" in driftState(h.home).oneLine);
-}));
+test("notes-stop: a one_line snapshot taken with another skip set is re-seeded: docs new to the walk are not reported as created", () =>
+  withHome((h) => {
+    corpus(h.write, false);
+    promptRun(h.run, h.home);
+    const file = path.join(privDir(h.home), ".drift-state");
+    const { oneLineSkip, ...before } = driftState(h.home);
+    fs.writeFileSync(file, JSON.stringify(before));
+    h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n");
+    assert.doesNotMatch(promptRun(h.run, h.home).out, REMINDER);
+    assert.ok("docs/.agent/reference/src/mod.md" in driftState(h.home).oneLine);
+  }));

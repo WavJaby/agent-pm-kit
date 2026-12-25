@@ -11,7 +11,9 @@ export function limitLoad(setPriority: (priority: number) => void = os.setPriori
   const low = os.constants.priority.PRIORITY_BELOW_NORMAL;
   try {
     if (os.getPriority() < low) setPriority(low);
-  } catch { /* host refuses: the run is as good at normal priority */ }
+  } catch {
+    /* host refuses: the run is as good at normal priority */
+  }
   const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
   Object.assign(process.env, { GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "maintenance.auto", [`GIT_CONFIG_VALUE_${n}`]: "false" });
 }
@@ -68,10 +70,15 @@ export function takeTurn(checkout: string, say: (line: string) => void = console
   if (process.env[HOLDER] && readTurn(lock)?.owner === Number(process.env[HOLDER])) return joinTurn(process.pid);
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const note = `${path.resolve(checkout)}\n${process.pid} ${processStart(process.pid) ?? ""}\n`;
-  const taken = (): boolean => { const turn = readTurn(lock); return !turn || living(turn) !== undefined; }; // unreadable = released meanwhile: the next poll decides
+  const taken = (): boolean => {
+    const turn = readTurn(lock);
+    return !turn || living(turn) !== undefined;
+  }; // unreadable = released meanwhile: the next poll decides
   let named = 0;
-  do { // bounded acquires, not one endless: a lock file this user may not touch then throws
-    const turn = readTurn(lock), pid = turn && living(turn);
+  do {
+    // bounded acquires, not one endless: a lock file this user may not touch then throws
+    const turn = readTurn(lock),
+      pid = turn && living(turn);
     if (!turn || !pid || turn.owner === named) continue;
     named = turn.owner;
     say(`waiting for the test run of pid ${pid} in ${turn.checkout} (${lock})`);

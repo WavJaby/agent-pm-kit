@@ -29,19 +29,32 @@ const stateFile = () => join(stateRoot(), "config-links.state");
 const sha = (p: string): string => createHash("sha256").update(readFileSync(p)).digest("hex");
 // dev + ino, not the path: a junction and its target are the same directory with two names
 export const sameFile = (a: string, b: string): boolean => {
-  const x = statSync(a, { bigint: true }), y = statSync(b, { bigint: true });
+  const x = statSync(a, { bigint: true }),
+    y = statSync(b, { bigint: true });
   return x.dev === y.dev && x.ino === y.ino;
 };
 
 /** "ok" | "link" (a link to elsewhere, or dangling) | "real" (a file or directory of its own) | "missing". */
 function linkKind(p: string, target: string): "ok" | "link" | "real" | "missing" {
-  try { if (!lstatSync(p).isSymbolicLink()) return "real"; } catch { return "missing"; }
-  try { return sameFile(p, target) ? "ok" : "link"; } catch { return "link"; }
+  try {
+    if (!lstatSync(p).isSymbolicLink()) return "real";
+  } catch {
+    return "missing";
+  }
+  try {
+    return sameFile(p, target) ? "ok" : "link";
+  } catch {
+    return "link";
+  }
 }
 
 /** Removes the link itself, never its target. Windows junctions refuse unlink; rmdir removes them. */
 function removeLink(p: string): void {
-  try { unlinkSync(p); } catch { rmdirSync(p); }
+  try {
+    unlinkSync(p);
+  } catch {
+    rmdirSync(p);
+  }
 }
 
 /** Hard link made at a temp name, then renamed over b: b is never missing. A failure before the rename leaves the old b in place; the caller reports it. */
@@ -53,22 +66,46 @@ function replaceWithLink(a: string, b: string): void {
 
 /** {problems, repaired}. create: also make missing hard links and junctions (relink). Unsafe cases are problems, never touched. */
 export function check(m: Manifest, state: State, { create = false }: { create?: boolean } = {}): { problems: string[]; repaired: string[] } {
-  const problems: string[] = [], repaired: string[] = [];
+  const problems: string[] = [],
+    repaired: string[] = [];
   const fail = (b: string, e: any) => problems.push(`${b}: ${e.code ?? e.message}`);
   for (const mirror of m.mirrors) {
     for (const name of m.hardlinks) {
-      const a = join(m.primary, name), b = join(mirror, name);
-      if (!existsSync(a)) { problems.push(`${a} missing (primary copy)`); continue; }
-      if (!existsSync(b)) {
-        if (!create) { problems.push(`${b} missing: fix = ${FIX()}`); continue; }
-        try { linkSync(a, b); state.good[b] = sha(a); repaired.push(`${b} linked`); } catch (e: any) { fail(b, e); }
+      const a = join(m.primary, name),
+        b = join(mirror, name);
+      if (!existsSync(a)) {
+        problems.push(`${a} missing (primary copy)`);
         continue;
       }
-      if (sameFile(a, b)) { state.good[b] = sha(a); continue; }
-      const ha = sha(a), hb = sha(b), g = state.good[b];
+      if (!existsSync(b)) {
+        if (!create) {
+          problems.push(`${b} missing: fix = ${FIX()}`);
+          continue;
+        }
+        try {
+          linkSync(a, b);
+          state.good[b] = sha(a);
+          repaired.push(`${b} linked`);
+        } catch (e: any) {
+          fail(b, e);
+        }
+        continue;
+      }
+      if (sameFile(a, b)) {
+        state.good[b] = sha(a);
+        continue;
+      }
+      const ha = sha(a),
+        hb = sha(b),
+        g = state.good[b];
       if (ha === hb || (g && (hb === g || ha === g))) {
         if (ha !== hb && ha === g) writeFileSync(a, readFileSync(b)); // mirror was edited: in-place write keeps the primary's file id
-        try { replaceWithLink(a, b); } catch (e: any) { fail(b, e); continue; } // not unlink-first: a failed link must not leave b missing
+        try {
+          replaceWithLink(a, b);
+        } catch (e: any) {
+          fail(b, e);
+          continue;
+        } // not unlink-first: a failed link must not leave b missing
         state.good[b] = sha(a);
         repaired.push(`${b} re-linked (${ha === hb ? "same contents" : ha === g ? "mirror edit kept" : "primary edit kept"})`);
         continue;
@@ -77,29 +114,49 @@ export function check(m: Manifest, state: State, { create = false }: { create?: 
       problems.push(`hard link broken: ${b} is no longer the same file as ${a} (${g ? "both sides changed since the last good check" : "no stored hash"}; newer = ${newer}). Fix: copy the newer file over the other, then relink`);
     }
     for (const name of m.junctions) {
-      const a = join(m.primary, name), b = join(mirror, name);
+      const a = join(m.primary, name),
+        b = join(mirror, name);
       const kind = linkKind(b, a);
       if (kind === "ok") continue;
-      if (kind === "real") { problems.push(`${b} is a real directory, not a junction: check first whether it holds files the primary lacks; then move it aside and relink`); continue; }
-      if (!create) { problems.push(`junction ${kind}: ${b} should point at ${a}: fix = ${FIX()}`); continue; }
-      if (!existsSync(a)) { problems.push(`${a} missing (primary copy)`); continue; }
+      if (kind === "real") {
+        problems.push(`${b} is a real directory, not a junction: check first whether it holds files the primary lacks; then move it aside and relink`);
+        continue;
+      }
+      if (!create) {
+        problems.push(`junction ${kind}: ${b} should point at ${a}: fix = ${FIX()}`);
+        continue;
+      }
+      if (!existsSync(a)) {
+        problems.push(`${a} missing (primary copy)`);
+        continue;
+      }
       try {
         if (kind === "link") removeLink(b);
         symlinkSync(a, b, "junction"); // type is ignored off Windows: a plain symlink there
         repaired.push(`${b} junction made`);
-      } catch (e: any) { fail(b, e); }
+      } catch (e: any) {
+        fail(b, e);
+      }
     }
   }
   return { problems, repaired };
 }
 
 function loadManifest(): Manifest | undefined {
-  try { return JSON.parse(readFileSync(manifestFile(), "utf8")); } catch { return undefined; }
+  try {
+    return JSON.parse(readFileSync(manifestFile(), "utf8"));
+  } catch {
+    return undefined;
+  }
 }
 
 function loadState(): State {
   const empty = { good: {}, reported: "", repaired: [] };
-  try { return { ...empty, ...JSON.parse(readFileSync(stateFile(), "utf8")) }; } catch { return empty; }
+  try {
+    return { ...empty, ...JSON.parse(readFileSync(stateFile(), "utf8")) };
+  } catch {
+    return empty;
+  }
 }
 
 function saveState(state: State): void {
@@ -120,7 +177,9 @@ function hook(mode: "session-start" | "stop", ev: HookEvent): string {
   state.reported = problems.length ? (block ? sig : state.reported) : "";
   saveState(state);
   if (!problems.length || !isPM) return "";
-  const msg = `Config-dir link check (hooks/config-links.mjs) found ${problems.length} problem(s) between the Claude config dirs that it left unrepaired; each line says why. Tell the Manager what broke and the exact steps to reconnect it (keep the newer contents; \`${FIX()}\` makes missing links and junctions):\n- ` + problems.join("\n- ");
+  const msg =
+    `Config-dir link check (hooks/config-links.mjs) found ${problems.length} problem(s) between the Claude config dirs that it left unrepaired; each line says why. Tell the Manager what broke and the exact steps to reconnect it (keep the newer contents; \`${FIX()}\` makes missing links and junctions):\n- ` +
+    problems.join("\n- ");
   if (mode === "session-start") return contextOutput({ platform: ev.platform, event: "SessionStart" }, sticky("config-links", PM, msg));
   return block ? blockOutput(ev, sticky("config-links", PM, msg)) : "";
 }

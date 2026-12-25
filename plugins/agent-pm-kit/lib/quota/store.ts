@@ -18,11 +18,18 @@ export const TRANSCRIPT_VERSION = 1; // dispatch-cost.ts, platform/claude-respon
 
 export const storeDir = (): string => path.join(stateRoot(), "cache", "quota-report", "v3");
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
-export const entryFile = (source: string): string => { const k = sha256(source); return path.join(storeDir(), k.slice(0, 2), `${k.slice(0, 32)}.json`); };
+export const entryFile = (source: string): string => {
+  const k = sha256(source);
+  return path.join(storeDir(), k.slice(0, 2), `${k.slice(0, 32)}.json`);
+};
 const memoFile = (key: string): string => path.join(storeDir(), "memo", `${key}.json`);
 
 function read(file: string): any {
-  try { return parseJson(fs.readFileSync(file, "utf8")); } catch { return undefined; }
+  try {
+    return parseJson(fs.readFileSync(file, "utf8"));
+  } catch {
+    return undefined;
+  }
 }
 
 let refused = false;
@@ -41,10 +48,17 @@ const READS = 64; // entries read at once: bounds open files and the parses held
 
 /** Parse of one listed source: the stored one, extended by the appended bytes, or a new one; written back when it moved. null when the source cannot be read (deleted since the listing). */
 async function parsed<T>({ file: source, size, mtime_ns }: Source, parser: Parser<T>): Promise<T | null> {
-  const file = entryFile(source), tag = `${parser.name}-${PARSER_VERSION}`, stored = parseJson(await fs.promises.readFile(file, "utf8").catch(() => ""));
+  const file = entryFile(source),
+    tag = `${parser.name}-${PARSER_VERSION}`,
+    stored = parseJson(await fs.promises.readFile(file, "utf8").catch(() => ""));
   const old = stored?.path === source && stored.parser === tag && isObj(stored.data) ? (stored as Parsed<T>) : null;
   let now: Parsed<T>;
-  try { now = update(source, old, size, mtime_ns, parser); } catch (e) { if ((e as NodeJS.ErrnoException).code) return null; throw e; }
+  try {
+    now = update(source, old, size, mtime_ns, parser);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code) return null;
+    throw e;
+  }
   if (now !== old) write(file, { path: source, parser: tag, ...now });
   return now.data;
 }
@@ -52,7 +66,8 @@ async function parsed<T>({ file: source, size, mtime_ns }: Source, parser: Parse
 /** The readable sources with their parses, in the order given. */
 export async function* parses<T>(sources: readonly Source[], parser: Parser<T>): AsyncGenerator<[file: string, data: T], void> {
   for (let i = 0; i < sources.length; i += READS) {
-    const batch = sources.slice(i, i + READS), got = await Promise.all(batch.map((s) => parsed(s, parser)));
+    const batch = sources.slice(i, i + READS),
+      got = await Promise.all(batch.map((s) => parsed(s, parser)));
     for (const [k, data] of got.entries()) if (data !== null) yield [batch[k]!.file, data];
   }
 }
@@ -60,7 +75,10 @@ export async function* parses<T>(sources: readonly Source[], parser: Parser<T>):
 /** Exact text of plain JSON data; undefined when a number JSON cannot hold (NaN, Infinity) sits in it. */
 function exact(v: unknown): string | undefined {
   let ok = true;
-  const s = JSON.stringify(v, (_, x) => { if (typeof x === "number" && !Number.isFinite(x)) ok = false; return x; });
+  const s = JSON.stringify(v, (_, x) => {
+    if (typeof x === "number" && !Number.isFinite(x)) ok = false;
+    return x;
+  });
   return ok ? s : undefined;
 }
 
@@ -70,10 +88,13 @@ export function memo<A extends unknown[], R>(name: string, version: number, fn: 
   return (...args) => {
     const text = exact(args);
     if (text === undefined) return fn(...args);
-    const file = memoFile(sha256(`${name}|${version}|${text}`)), hit = read(file);
+    const file = memoFile(sha256(`${name}|${version}|${text}`)),
+      hit = read(file);
     if (isObj(hit) && "result" in hit) {
       const now = Date.now() / 1000;
-      try { if (now - fs.statSync(file).mtimeMs / 1000 > MEMO_KEEP_S / 4) fs.utimesSync(file, now, now); } catch { } // the stamp only feeds the sweep: renewed once a quarter of the time has passed
+      try {
+        if (now - fs.statSync(file).mtimeMs / 1000 > MEMO_KEEP_S / 4) fs.utimesSync(file, now, now);
+      } catch {} // the stamp only feeds the sweep: renewed once a quarter of the time has passed
       return hit.result as R;
     }
     const result = fn(...args);
@@ -97,7 +118,9 @@ const HEAD_BYTES = 8192; // holds the path, an entry's first field; the parse be
 function sourceOf(file: string): string | null {
   const fd = fs.openSync(file, "r");
   try {
-    const head = Buffer.alloc(HEAD_BYTES), n = fs.readSync(fd, head, 0, HEAD_BYTES, 0), m = /^\{"path":("(?:[^"\\]|\\.)*")/.exec(head.toString("utf8", 0, n));
+    const head = Buffer.alloc(HEAD_BYTES),
+      n = fs.readSync(fd, head, 0, HEAD_BYTES, 0),
+      m = /^\{"path":("(?:[^"\\]|\\.)*")/.exec(head.toString("utf8", 0, n));
     return m ? (JSON.parse(m[1]!) as string) : null;
   } finally {
     fs.closeSync(fd);
@@ -109,16 +132,32 @@ export function sweep(now = Date.now() / 1000): number {
   let removed = 0;
   const each = (dir: string, wanted: RegExp, stale: (file: string) => boolean): void => {
     let names: string[] = [];
-    try { names = fs.readdirSync(dir); } catch { } // no store yet
+    try {
+      names = fs.readdirSync(dir);
+    } catch {} // no store yet
     for (const file of names.filter((n) => wanted.test(n)).map((n) => path.join(dir, n))) {
-      try { if (stale(file)) { fs.unlinkSync(file); removed++; } } catch { }
+      try {
+        if (stale(file)) {
+          fs.unlinkSync(file);
+          removed++;
+        }
+      } catch {}
     }
   };
-  const older = (s: number) => (file: string): boolean => now - fs.statSync(file).mtimeMs / 1000 > s;
+  const older =
+    (s: number) =>
+    (file: string): boolean =>
+      now - fs.statSync(file).mtimeMs / 1000 > s;
   const store = storeDir();
   let parts: string[] = [];
-  try { parts = fs.readdirSync(store).filter((n) => /^[0-9a-f]{2}$/.test(n)); } catch { }
-  for (const part of parts) each(path.join(store, part), /\.json$/, (file) => { const source = sourceOf(file); return source === null || !fs.existsSync(source); });
+  try {
+    parts = fs.readdirSync(store).filter((n) => /^[0-9a-f]{2}$/.test(n));
+  } catch {}
+  for (const part of parts)
+    each(path.join(store, part), /\.json$/, (file) => {
+      const source = sourceOf(file);
+      return source === null || !fs.existsSync(source);
+    });
   each(path.join(store, "memo"), /\.json$/, older(MEMO_KEEP_S));
   each(path.dirname(store), /^cache\.bin(\.lock)?$/, older(SWEEP_EVERY_S));
   return removed;

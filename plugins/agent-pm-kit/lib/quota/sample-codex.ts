@@ -12,7 +12,8 @@ import { QUOTAS, appendLocked } from "./lib.ts";
 import { isObj, parseJson } from "./parse.ts";
 
 const EXCHANGE_S = 20; // whole app-server exchange, spawn to reply (~0.7 s measured); the sample job's own bound for this sampler (30 s) sits above it
-const ID_INIT = 1, ID_READ = 2; // JSON-RPC request ids
+const ID_INIT = 1,
+  ID_READ = 2; // JSON-RPC request ids
 const NO_PLAN = "unknown"; // planType of a plan Codex cannot name
 
 /** A failed live read; the message is the one stderr line of the run. */
@@ -22,7 +23,8 @@ class ReadError extends Error {}
 function codexRow(t: number, windows: Windows, now: number): Record<string, unknown> {
   const row: Record<string, unknown> = { t: Math.trunc(t), platform: "codex", acct: CODEX_ACCT, read_t: Math.trunc(t) };
   for (const quota of ["5h", "7d"] as const) {
-    const [used, reset] = windows[quota] ?? [null, null], open = reset !== null && reset > now;
+    const [used, reset] = windows[quota] ?? [null, null],
+      open = reset !== null && reset > now;
     row[QUOTAS[quota].used] = open ? used : null;
     row[QUOTAS[quota].reset] = open ? reset : null;
   }
@@ -35,12 +37,16 @@ function bankedOf(result: any, now: number): number[] | null {
   if (!isObj(held)) return null;
   if (held.credits == null) return held.availableCount === 0 ? [] : null;
   if (!Array.isArray(held.credits)) return null;
-  return held.credits.filter((c) => isObj(c) && c.status === "available" && c.resetType === "codexRateLimits" && typeof c.expiresAt === "number" && c.expiresAt > now).map((c) => Math.trunc(c.expiresAt)).sort((a, b) => a - b);
+  return held.credits
+    .filter((c) => isObj(c) && c.status === "available" && c.resetType === "codexRateLimits" && typeof c.expiresAt === "number" && c.expiresAt > now)
+    .map((c) => Math.trunc(c.expiresAt))
+    .sort((a, b) => a - b);
 }
 
 /** The codex limit of an account/rateLimits/read result: its own bucket, else the single-bucket view when that is codex. Another limit id is another meter. */
 function snapshotOf(result: any): Record<string, any> | null {
-  const own = result?.rateLimitsByLimitId?.[CODEX_LIMIT_ID], single = result?.rateLimits;
+  const own = result?.rateLimitsByLimitId?.[CODEX_LIMIT_ID],
+    single = result?.rateLimits;
   const snap = own ?? (single?.limitId === CODEX_LIMIT_ID ? single : null);
   return isObj(snap) ? snap : null;
 }
@@ -53,7 +59,8 @@ function windowsOf(snap: Record<string, any>): Windows {
 
 /** Result of account/rateLimits/read: initialize, initialized, read. The child gets CODEX_HOME = root and is always ended, at the latest after boundS. */
 function exchange(root: string, boundS: number): Promise<unknown> {
-  const { exe, shim } = findExecutable("codex", { toolsJson: true }), file = exe ?? shim;
+  const { exe, shim } = findExecutable("codex", { toolsJson: true }),
+    file = exe ?? shim;
   if (!file) throw new ReadError("codex not found on PATH");
   const argv = cmdArgv(file, ["app-server"]);
   if (!argv) throw new ReadError(`cannot start ${file}: a quote or % in its path`);
@@ -62,8 +69,13 @@ function exchange(root: string, boundS: number): Promise<unknown> {
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(argv[0]!, argv.slice(1), { env: { ...process.env, CODEX_HOME: root }, windowsHide: true, detached: process.platform !== "win32", windowsVerbatimArguments: argv[0] !== file });
-    } catch (e) { return reject(notStarted(e)); } // Windows: a file that is no program throws here, a missing one emits error
-    let wanted = ID_INIT, rest = "", errors = "", settled = false;
+    } catch (e) {
+      return reject(notStarted(e));
+    } // Windows: a file that is no program throws here, a missing one emits error
+    let wanted = ID_INIT,
+      rest = "",
+      errors = "",
+      settled = false;
     const settle = (end: () => void): void => {
       if (settled) return;
       settled = true;
@@ -72,12 +84,19 @@ function exchange(root: string, boundS: number): Promise<unknown> {
       end();
     };
     const fail = (why: string | ReadError): void => settle(() => reject(typeof why === "string" ? new ReadError(why) : why));
-    const send = (message: object): void => { child.stdin.write(`${JSON.stringify(message)}\n`); };
+    const send = (message: object): void => {
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+    };
     const timer = setTimeout(() => fail(`timeout: no reply to request ${wanted} within ${boundS} s`), boundS * 1000);
     child.on("error", (e) => fail(notStarted(e)));
     child.stdin.on("error", () => {}); // the app-server is gone: its close below says so, with its last stderr line
-    child.on("close", () => { const last = errors.trim().split(/\r?\n/).at(-1); fail(`app-server exited before replying${last ? `: ${last}` : ""}`); });
-    child.stderr.setEncoding("utf8").on("data", (d: string) => { errors = (errors + d).slice(-4096); }); // only the last line is shown
+    child.on("close", () => {
+      const last = errors.trim().split(/\r?\n/).at(-1);
+      fail(`app-server exited before replying${last ? `: ${last}` : ""}`);
+    });
+    child.stderr.setEncoding("utf8").on("data", (d: string) => {
+      errors = (errors + d).slice(-4096);
+    }); // only the last line is shown
     child.stdout.setEncoding("utf8").on("data", (d: string) => {
       const lines = (rest + d).split("\n");
       rest = lines.pop()!;
@@ -97,9 +116,14 @@ function exchange(root: string, boundS: number): Promise<unknown> {
 
 /** Row of one live read, timed after the reply. */
 async function liveRow(root: string, boundS: number): Promise<Record<string, unknown>> {
-  const result = await exchange(root, boundS), now = Date.now() / 1000, snap = snapshotOf(result);
+  const result = await exchange(root, boundS),
+    now = Date.now() / 1000,
+    snap = snapshotOf(result);
   if (!snap) throw new ReadError("reply has no codex limit (rateLimitsByLimitId.codex, or rateLimits with limitId codex)");
-  const windows = windowsOf(snap), banked = bankedOf(result, now), row = codexRow(now, windows, now), plan = snap.planType;
+  const windows = windowsOf(snap),
+    banked = bankedOf(result, now),
+    row = codexRow(now, windows, now),
+    plan = snap.planType;
   if (!Object.keys(windows).length) throw new ReadError("codex limit has no 5h or 7d window");
   if (typeof plan === "string" && plan && plan !== NO_PLAN) row.plan = plan;
   return banked ? { ...row, banked, banked_at: row.read_t } : row;
@@ -117,7 +141,10 @@ async function backfillRows(root: string): Promise<Record<string, unknown>[]> {
     for (const r of own.reverse()) all.push(r);
   }
   const key = ({ windows }: Reading): string => JSON.stringify([windows["5h"], windows["7d"]]);
-  return all.sort((a, b) => a.t - b.t).filter((r, i) => i === 0 || key(r) !== key(all[i - 1]!)).map((r) => codexRow(r.t, r.windows, r.t));
+  return all
+    .sort((a, b) => a.t - b.t)
+    .filter((r, i) => i === 0 || key(r) !== key(all[i - 1]!))
+    .map((r) => codexRow(r.t, r.windows, r.t));
 }
 
 const HELP = `usage: quota_codex_sample [--write] [--log PATH] [--root DIR]
@@ -139,7 +166,12 @@ const OPTIONS = { backfill: { type: "boolean" }, write: { type: "boolean" }, log
 
 /** Command line -> exit code: 0, 1 = no reading or row not written, 2 = usage. boundS: test seam. */
 export async function run(argv: string[], { boundS = EXCHANGE_S }: { boundS?: number } = {}): Promise<number> {
-  const say = (line: string): void => { process.stdout.write(`${line}\n`); }, complain = (line: string): void => { process.stderr.write(`${line}\n`); };
+  const say = (line: string): void => {
+      process.stdout.write(`${line}\n`);
+    },
+    complain = (line: string): void => {
+      process.stderr.write(`${line}\n`);
+    };
   let v;
   try {
     v = parseArgs({ args: argv, options: OPTIONS }).values;
@@ -148,24 +180,41 @@ export async function run(argv: string[], { boundS = EXCHANGE_S }: { boundS?: nu
     complain(`quota_codex_sample: ${(e as Error).message}`);
     return 2;
   }
-  if (v.help) { process.stdout.write(HELP); return 0; }
-  const root = v.root ?? configDir(), log = v.log ?? usageLog();
+  if (v.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  const root = v.root ?? configDir(),
+    log = v.log ?? usageLog();
   let rows: Record<string, unknown>[];
   if (v.backfill) {
     rows = await backfillRows(root);
-    if (!rows.length) { complain(`no codex readings under ${root}`); return 1; }
+    if (!rows.length) {
+      complain(`no codex readings under ${root}`);
+      return 1;
+    }
     const utc = (row: Record<string, unknown>): string => new Date(Number(row.t) * 1000).toISOString().replace(".000Z", "+00:00");
     say(`${rows.length} rows, ${utc(rows[0]!)} .. ${utc(rows.at(-1)!)}; first: ${JSON.stringify(rows[0])}`);
   } else {
-    try { rows = [await liveRow(root, boundS)]; } catch (e) {
+    try {
+      rows = [await liveRow(root, boundS)];
+    } catch (e) {
       if (!(e instanceof ReadError)) throw e;
       complain(`codex read failed: ${e.message}`);
       return 1;
     }
     say(JSON.stringify(rows[0]));
   }
-  if (!v.write) { say("dry-run: nothing written (add --write)"); return 0; }
-  try { appendLocked(log, rows); } catch (e) { complain(`codex rows not written: ${(e as Error).message}`); return 1; }
+  if (!v.write) {
+    say("dry-run: nothing written (add --write)");
+    return 0;
+  }
+  try {
+    appendLocked(log, rows);
+  } catch (e) {
+    complain(`codex rows not written: ${(e as Error).message}`);
+    return 1;
+  }
   say(`appended ${rows.length} row(s) to ${log}`);
   return 0;
 }

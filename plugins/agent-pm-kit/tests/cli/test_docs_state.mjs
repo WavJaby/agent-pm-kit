@@ -29,13 +29,21 @@ const project = async (r, dir, rows, corpus, { marker = "", code } = {}) => {
   for (const [rel, text] of Object.entries(corpus)) r.put(`${dir}/${PRIVATE}/${rel}`, text);
 };
 const show = (r, dir, ...args) => r.ok("docs_state", dir, "show", ...args);
-const clean = async (r, dir, session) => { const p = await r.run("docs_state", dir, "show", "--clean", "--session", session); return [p.rc, p.out.trim()]; };
+const clean = async (r, dir, session) => {
+  const p = await r.run("docs_state", dir, "show", "--clean", "--session", session);
+  return [p.rc, p.out.trim()];
+};
 const rec = (r, dir, payload) => r.feed("docs_state", dir, payload, "rec");
 const head = async (r, dir, rev = "HEAD") => (await r.git(dir, "rev-parse", rev)).trim();
-const commit = async (r, dir, name, text = name) => { r.put(`${dir}/${name}`, text); await r.save(dir, name); return head(r, dir); };
+const commit = async (r, dir, name, text = name) => {
+  r.put(`${dir}/${name}`, text);
+  await r.save(dir, name);
+  return head(r, dir);
+};
 // The git tier of a code root on a WSL share. Windows only: elsewhere a share path is a relative file name.
 // Stand-in for wsl.exe: CreateProcess and Node both search the cwd first, so an exe of that name there wins. No program at hand takes wsl's own arguments, so a few lines of C#, built by the compiler every Windows ships, pass them to a Node script.
-const LAUNCHER = 'class P { static int Main() { string s = System.Environment.CommandLine; int i = s[0] == \'"\' ? s.IndexOf(\'"\', 1) + 1 : s.IndexOf(\' \'); var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.GetEnvironmentVariable("FAKE_NODE"), "fake-wsl.mjs" + s.Substring(i)) { UseShellExecute = false }); p.WaitForExit(); return p.ExitCode; } }\n';
+const LAUNCHER =
+  "class P { static int Main() { string s = System.Environment.CommandLine; int i = s[0] == '\"' ? s.IndexOf('\"', 1) + 1 : s.IndexOf(' '); var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Environment.GetEnvironmentVariable(\"FAKE_NODE\"), \"fake-wsl.mjs\" + s.Substring(i)) { UseShellExecute = false }); p.WaitForExit(); return p.ExitCode; } }\n";
 // FAKE_WSL: live = Git's own sh, git printing worktrees as a distro does (/c/...); else the first frame (the probe) is answered, then the named fault. hang ends when its stdin does, so a killed launcher leaves nothing behind.
 const FAKE_WSL = String.raw`import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -71,7 +79,11 @@ const onWindows = {
     const first = (await r.git(code, "rev-list", "--max-parents=0", "main")).trim();
     const odd = "0'$(x)`y`\"\\"; // reaches git on stdin
     const N = ".agent/plan/p.md";
-    const posix = (rel) => r.at(rel).replace(/^([A-Z]):/, (_, d) => `/${d.toLowerCase()}`).replaceAll("\\", "/");
+    const posix = (rel) =>
+      r
+        .at(rel)
+        .replace(/^([A-Z]):/, (_, d) => `/${d.toLowerCase()}`)
+        .replaceAll("\\", "/");
     r.put("wsl.cs", LAUNCHER);
     const built = await r.exec(path.join(process.env.SystemRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"), ["/nologo", "/out:wsl.exe", "wsl.cs"]);
     assert.equal(built.rc, 0, built.all);
@@ -85,13 +97,17 @@ const onWindows = {
       assert.equal(p.rc, 0, p.all);
       return { out: lines(p.out), err: p.err, started: r.exists(`${dir}/wsl.log`) ? lines(r.read(`${dir}/wsl.log`)) : [] };
     };
-    const [live, legacy, closed, header, short, hang] = await Promise.all([variant("live", "live", SHARE("Fake", posix(code))), variant("legacy", "live", SHARE("Fake", posix(code), "wsl$")),
-      ...["closed", "header", "short", "hang"].map((f) => variant(f, f, SHARE("Fake", posix(code))))]);
+    const [live, legacy, closed, header, short, hang] = await Promise.all([variant("live", "live", SHARE("Fake", posix(code))), variant("legacy", "live", SHARE("Fake", posix(code), "wsl$")), ...["closed", "header", "short", "hang"].map((f) => variant(f, f, SHARE("Fake", posix(code))))]);
     const missing = await variant("missing", "live", SHARE("NoSuchDistro-selftest", "/x"));
     const want = (host) => [`! ${N}#S2: recorded commit ${odd} is not in the repository`, `! ${N}#S1: state \`queued\` but commit ${first} is on main`, `git worktree wtb ${SHARE("Fake", posix("wt é"), host)} removable`];
     assert.deepEqual(live, { out: want(), err: "", started: ["sh"] });
     assert.deepEqual(legacy, { out: want("wsl$"), err: "", started: ["sh"] });
-    for (const [got, why] of [[closed, "output closed"], [header, "bad header "], [short, "short frame (3 of 10 bytes)"], [hang, "no frame in 10 s"]]) {
+    for (const [got, why] of [
+      [closed, "output closed"],
+      [header, "bad header "],
+      [short, "short frame (3 of 10 bytes)"],
+      [hang, "no frame in 10 s"],
+    ]) {
       assert.deepEqual(got.out, want(), why);
       assert.equal(lines(got.err).length, 1, got.err);
       has(got.err, `wsl:Fake stopped (${why}`, "later git calls start one wsl.exe each");
@@ -120,34 +136,71 @@ cases("docs_state", {
     const grammar = ["queued x", "held", "held P0", "manager do it", "dropped 2026-12-05 why", "dropped why", "dropped 2026-12-05"];
     r.put(`proj/${PRIVATE}/plan/topic/a.md`, ["# Plan", "## S1 Good", "## S2 Bad", "## S3 Dropped then cleared", "## S4 Prose only\nState: queued\n! AWAY 2026-12-01: prose -- not -- read", "## S5 Away cleared", ...grammar.map((_, i) => `## G${i} Value`), ""].join("\n\n"));
     const away = (node, date, text) => ({ t: "away", node, date, text, ts });
-    r.append("proj", { t: "req", id: "req:1", ts, msg: "a1b2c3d4.00000001", text: "a request" },
-      state(`${t}#S1`, "held P0 probe"), state(`${t}#S1`, "queued", late), state(`${t}#S2`, "waiting"), state(`${t}#S3`, "dropped 2026-12-05 no"), state(`${t}#S3`, null),
-      state("req:1", "ask which?"), state(`${t}#S9`, "queued"), ...grammar.map((v, i) => state(`${t}#G${i}`, v)),
-      away(t, "2026-12-03", "top -- why -- ev"), away(`${t}#S5`, "2026-12-04", "x -- y -- z"), away(`${t}#S5`, "2026-12-05", null), away("req:1", "2026-12-04", "picked B -- cheaper -- R3"),
-      { t: "commit", node: `${t}#S1`, sha: await head(r, "proj") });
+    r.append(
+      "proj",
+      { t: "req", id: "req:1", ts, msg: "a1b2c3d4.00000001", text: "a request" },
+      state(`${t}#S1`, "held P0 probe"),
+      state(`${t}#S1`, "queued", late),
+      state(`${t}#S2`, "waiting"),
+      state(`${t}#S3`, "dropped 2026-12-05 no"),
+      state(`${t}#S3`, null),
+      state("req:1", "ask which?"),
+      state(`${t}#S9`, "queued"),
+      ...grammar.map((v, i) => state(`${t}#G${i}`, v)),
+      away(t, "2026-12-03", "top -- why -- ev"),
+      away(`${t}#S5`, "2026-12-04", "x -- y -- z"),
+      away(`${t}#S5`, "2026-12-05", null),
+      away("req:1", "2026-12-04", "picked B -- cheaper -- R3"),
+      { t: "commit", node: `${t}#S1`, sha: await head(r, "proj") },
+    );
     const [g, out] = await Promise.all([r.graph("proj"), show(r, "proj", "--filter", "anomaly", "--filter", "away", "--filter", "ask")]);
     const marks = (key, pick) => Object.fromEntries(g.nodes.filter((n) => key in n && !/#G\d$/.test(n.id)).map((n) => [n.id.replace(`${t}#`, ""), pick(n)]));
-    assert.deepEqual(marks("item_state", (n) => [n.item_state, n.item_state_at]), { S1: ["queued", late], S2: ["waiting", ts], "req:1": ["ask which?", ts] });
-    assert.deepEqual(marks("away", (n) => n.away), { [t]: [{ date: "2026-12-03", text: "top -- why -- ev" }], "req:1": [{ date: "2026-12-04", text: "picked B -- cheaper -- R3" }] });
-    assert.deepEqual(lines(out).filter((l) => !/#G\d/.test(l)), [
-      "! no default branch (origin/HEAD, main, master all absent): landing not judged",
-      `! ${t}#S2: state \`waiting\`: unknown state \`waiting\`; known: queued, held, ask, manager, dropped`,
-      `! ${t}#S9: state row names no section or request of the graph`,
-      `! ${t}#S1: state \`queued\` in a doc that is not a live plan (no kind): \`next\` never lists it; move the item into a plan`,
-      "ask req:1 which?", "away plan/topic/a.md 2026-12-03 top -- why -- ev", "away req:1 2026-12-04 picked B -- cheaper -- R3"]);
-    assert.deepEqual(lines(out).filter((l) => /#G\d/.test(l)).map((l) => /#G(\d)/.exec(l)[1]), ["0", "1", "5", "6"]); // queued bare; held needs an argument; dropped needs date + why
+    assert.deepEqual(
+      marks("item_state", (n) => [n.item_state, n.item_state_at]),
+      { S1: ["queued", late], S2: ["waiting", ts], "req:1": ["ask which?", ts] },
+    );
+    assert.deepEqual(
+      marks("away", (n) => n.away),
+      { [t]: [{ date: "2026-12-03", text: "top -- why -- ev" }], "req:1": [{ date: "2026-12-04", text: "picked B -- cheaper -- R3" }] },
+    );
+    assert.deepEqual(
+      lines(out).filter((l) => !/#G\d/.test(l)),
+      [
+        "! no default branch (origin/HEAD, main, master all absent): landing not judged",
+        `! ${t}#S2: state \`waiting\`: unknown state \`waiting\`; known: queued, held, ask, manager, dropped`,
+        `! ${t}#S9: state row names no section or request of the graph`,
+        `! ${t}#S1: state \`queued\` in a doc that is not a live plan (no kind): \`next\` never lists it; move the item into a plan`,
+        "ask req:1 which?",
+        "away plan/topic/a.md 2026-12-03 top -- why -- ev",
+        "away req:1 2026-12-04 picked B -- cheaper -- R3",
+      ],
+    );
+    assert.deepEqual(
+      lines(out)
+        .filter((l) => /#G\d/.test(l))
+        .map((l) => /#G(\d)/.exec(l)[1]),
+      ["0", "1", "5", "6"],
+    ); // queued bare; held needs an argument; dropped needs date + why
   },
 
   "show: every group in order with its line shape and `(+N: ...)` lines; --filter uncapped, --plan, --max-chars, --json; --clean needs --session and stops at a merge in progress": async (r) => {
     const [P, SHOW] = ["plan/topic/p.md", "sess-show"];
     const N = `.agent/${P}`;
     const p = planDoc(["S1 First", "S2 Second", "**S10**: Tenth", "S3 Held", "S4 Ask", "S5 Manager", "S8 Landed", "S9 Held with commit", "S11 Review", "S12 Gone", "S13 Thirteenth", "D1 Decision\nCites (req:3) and `req:99`."]);
-    const queue = (letter, n, front) => planDoc(Array.from({ length: n }, (_, i) => `${letter}${i + 1}${letter + i === "T2" ? "" : ` Item ${letter}${i + 1}`}`), { front });
+    const queue = (letter, n, front) =>
+      planDoc(
+        Array.from({ length: n }, (_, i) => `${letter}${i + 1}${letter + i === "T2" ? "" : ` Item ${letter}${i + 1}`}`),
+        { front },
+      );
     const finding = (n, what) => `---\none_line: ${what}\n---\n\n## R${n} finding\n`;
     await project(r, "proj", [], {
-      [P]: p, "plan/topic/q.md": queue("Q", 5, "relations:\n  - {type: after, to: r.md}\n"), "plan/topic/r.md": queue("T", 4),
+      [P]: p,
+      "plan/topic/q.md": queue("Q", 5, "relations:\n  - {type: after, to: r.md}\n"),
+      "plan/topic/r.md": queue("T", 4),
       ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`report/R${n}.md`, finding(n, `finding ${n}`)])),
-      "report/R0.md": finding(0, "closed one"), "report/R8.md": finding(8, "asked finding"), "archive/report/R9.md": finding(9, "done one"),
+      "report/R0.md": finding(0, "closed one"),
+      "report/R8.md": finding(8, "asked finding"),
+      "archive/report/R9.md": finding(9, "done one"),
     });
     const base = await head(r, "proj");
     await r.git("proj", "checkout", "-qb", "feat");
@@ -158,34 +211,89 @@ cases("docs_state", {
     r.say(SHOW);
     const [gone, old, msg] = ["0".repeat(40), "2000-01-01T00:00:00.000Z", "a1b2c3d4.00000001"];
     const dispatch = (id, nodes, more) => ({ t: "dispatch", id, role: "implementer", nodes, task: "t", ...more });
-    r.append("proj", OPTIN,
-      { t: "req", id: "req:1", text: "review me", msg }, { t: "req", id: "req:2", text: "open one", msg, at: `${N}#D1` }, { t: "req", id: "req:3", text: "closed by ledger", msg },
-      { t: "close", node: "req:3", reason: "done" }, { t: "msg", key: msg, reqs: ["req:1", "req:2", "req:3"] }, { t: "msg", key: `${SHOW.slice(0, 8)}.00000001`, session: SHOW, ts: old, reqs: null },
-      dispatch("agent-run", [`${P}#S2`], { task: "build thing", model: "sonnet" }), { t: "dispatch", id: "agent-nonode", task: "no nodes" },
-      dispatch("agent-done", [`${P}#S11`]), dispatch("agent-bad", [`${P}#S13`]), report("agent-done"), report("agent-bad"),
-      ...[["S8", base], ["S9", feat], ["S11", feat], ["S12", gone]].map(([id, sha]) => ({ t: "commit", node: `${N}#${id}`, sha })), { t: "commit", node: "req:1", sha: feat },
+    r.append(
+      "proj",
+      OPTIN,
+      { t: "req", id: "req:1", text: "review me", msg },
+      { t: "req", id: "req:2", text: "open one", msg, at: `${N}#D1` },
+      { t: "req", id: "req:3", text: "closed by ledger", msg },
+      { t: "close", node: "req:3", reason: "done" },
+      { t: "msg", key: msg, reqs: ["req:1", "req:2", "req:3"] },
+      { t: "msg", key: `${SHOW.slice(0, 8)}.00000001`, session: SHOW, ts: old, reqs: null },
+      dispatch("agent-run", [`${P}#S2`], { task: "build thing", model: "sonnet" }),
+      { t: "dispatch", id: "agent-nonode", task: "no nodes" },
+      dispatch("agent-done", [`${P}#S11`]),
+      dispatch("agent-bad", [`${P}#S13`]),
+      report("agent-done"),
+      report("agent-bad"),
+      ...[
+        ["S8", base],
+        ["S9", feat],
+        ["S11", feat],
+        ["S12", gone],
+      ].map(([id, sha]) => ({ t: "commit", node: `${N}#${id}`, sha })),
+      { t: "commit", node: "req:1", sha: feat },
       ...Object.entries({ S1: "queued", S2: "queued", S10: "queued", S3: "held waiting for X", S4: "ask which option?", S5: "manager approve the merge", S8: "queued", S9: "held review owed", S13: "queued" }).map(([id, v]) => state(`${N}#${id}`, v, old)),
       ...["q.md#Q1", "q.md#Q2", "q.md#Q3", "q.md#Q4", "q.md#Q5", "r.md#T1", "r.md#T2", "r.md#T3", "r.md#T4"].map((id) => state(`.agent/plan/topic/${id}`, "queued", old)),
-      state(".agent/report/R0.md#R0", "dropped 2026-12-01 fixed", old), state(".agent/report/R1.md#R1", "queued", old), state(".agent/report/R8.md#R8", "ask which way?", old),
-      { t: "away", node: `${N}#D1`, date: "2026-12-01", text: "chose A -- manager away -- test", ts: old });
+      state(".agent/report/R0.md#R0", "dropped 2026-12-01 fixed", old),
+      state(".agent/report/R1.md#R1", "queued", old),
+      state(".agent/report/R8.md#R8", "ask which way?", old),
+      { t: "away", node: `${N}#D1`, date: "2026-12-01", text: "chose A -- manager away -- test", ts: old },
+    );
     const f7 = feat.slice(0, 7);
     const expected = [
-      `! ${N}#S12: recorded commit ${gone} is not in the repository`, `! ${N}#S8: state \`queued\` but commit ${base} is on main`,
-      '! -: dispatch agent-nonode brief has no `Nodes:` line (clear: rec {"resolve": {"agent-nonode": "<reason>"}})', unmet("agent-bad", `${N}#S13`),
+      `! ${N}#S12: recorded commit ${gone} is not in the repository`,
+      `! ${N}#S8: state \`queued\` but commit ${base} is on main`,
+      '! -: dispatch agent-nonode brief has no `Nodes:` line (clear: rec {"resolve": {"agent-nonode": "<reason>"}})',
+      unmet("agent-bad", `${N}#S13`),
       `! ${N}:${p.split("\n").indexOf("Cites (req:3) and `req:99`.") + 1}: cites \`req:99\`: no such request in the ledger`,
-      `running ${P}#S2 implementer agent-run build thing sonnet`, "running - implementer agent-nonode no nodes",
-      `review ${P}#S11 ${f7} feat`, `review req:1 ${f7} feat`, `request req:2 open @${P}#D1 "open one"`,
-      `held ${P}#S3 waiting for X`, `held ${P}#S9 review owed (${f7} on feat)`, `ask ${P}#S4 which option?`, "ask report/R8.md#R8 which way?", `manager ${P}#S5 approve the merge`,
+      `running ${P}#S2 implementer agent-run build thing sonnet`,
+      "running - implementer agent-nonode no nodes",
+      `review ${P}#S11 ${f7} feat`,
+      `review req:1 ${f7} feat`,
+      `request req:2 open @${P}#D1 "open one"`,
+      `held ${P}#S3 waiting for X`,
+      `held ${P}#S9 review owed (${f7} on feat)`,
+      `ask ${P}#S4 which option?`,
+      "ask report/R8.md#R8 which way?",
+      `manager ${P}#S5 approve the merge`,
       `away ${P}#D1 2026-12-01 chose A -- manager away -- test`,
-      `next ${P}#S1 First`, `next ${P}#S10 Tenth`, `next ${P}#S13 Thirteenth`, "next plan/topic/r.md#T1 Item T1", "next plan/topic/r.md#T2 Item T2", "next plan/topic/r.md#T3", "next plan/topic/q.md#Q1 Item Q1", "next plan/topic/q.md#Q2 Item Q2",
-      "(+5: docs_state.mjs show --filter next)", ...[7, 6, 5, 4, 3].map((n) => `report report/R${n}.md finding ${n}`), "(+1: docs_state.mjs show --filter report)"];
-    const [all, some, reports, one, cut, json, ready, bare] = await Promise.all([show(r, "proj"), show(r, "proj", "--filter", "request", "--filter", "next"), show(r, "proj", "--filter", "report"),
-      show(r, "proj", "--plan", "plan/topic/q.md"), show(r, "proj", "--max-chars", "700"), show(r, "proj", "--json", "--filter", "ask"), clean(r, "proj", SHOW), r.run("docs_state", "proj", "show", "--clean")]);
+      `next ${P}#S1 First`,
+      `next ${P}#S10 Tenth`,
+      `next ${P}#S13 Thirteenth`,
+      "next plan/topic/r.md#T1 Item T1",
+      "next plan/topic/r.md#T2 Item T2",
+      "next plan/topic/r.md#T3",
+      "next plan/topic/q.md#Q1 Item Q1",
+      "next plan/topic/q.md#Q2 Item Q2",
+      "(+5: docs_state.mjs show --filter next)",
+      ...[7, 6, 5, 4, 3].map((n) => `report report/R${n}.md finding ${n}`),
+      "(+1: docs_state.mjs show --filter report)",
+    ];
+    const [all, some, reports, one, cut, json, ready, bare] = await Promise.all([
+      show(r, "proj"),
+      show(r, "proj", "--filter", "request", "--filter", "next"),
+      show(r, "proj", "--filter", "report"),
+      show(r, "proj", "--plan", "plan/topic/q.md"),
+      show(r, "proj", "--max-chars", "700"),
+      show(r, "proj", "--json", "--filter", "ask"),
+      clean(r, "proj", SHOW),
+      r.run("docs_state", "proj", "show", "--clean"),
+    ]);
     const got = lines(all);
     assert.deepEqual(got.slice(0, expected.length), expected);
-    assert.deepEqual(got.slice(expected.length).map((l) => l.replace(/ (?:[A-Z]:)?\/.*\//, " ")).sort(), ["git worktree done wt-done removable", "git worktree feat wt feat unmerged"]);
+    assert.deepEqual(
+      got
+        .slice(expected.length)
+        .map((l) => l.replace(/ (?:[A-Z]:)?\/.*\//, " "))
+        .sort(),
+      ["git worktree done wt-done removable", "git worktree feat wt feat unmerged"],
+    );
     assert.ok(all.length <= 6000, `${all.length}`);
-    assert.deepEqual(lines(some).map((l) => l.split(" ")[0]), ["request", ...Array(13).fill("next")]); // 3 + 5 + 4 plan items + the queued report
+    assert.deepEqual(
+      lines(some).map((l) => l.split(" ")[0]),
+      ["request", ...Array(13).fill("next")],
+    ); // 3 + 5 + 4 plan items + the queued report
     assert.equal(lines(some).at(-1), "next report/R1.md#R1 finding"); // older than the 5 newest: the report cap would hide it
     lacks(reports, "report/R1.md");
     assert.deepEqual(lines(one), ["next plan/topic/q.md#Q1 Item Q1", "next plan/topic/q.md#Q2 Item Q2", "next plan/topic/q.md#Q3 Item Q3", "(+2: docs_state.mjs show --filter next)"]);
@@ -217,23 +325,42 @@ cases("docs_state", {
     const landed = await commit(r, "proj", "landed");
     await r.git("proj", "worktree", "add", "-q", "-b", "wtb", r.at("wt"));
     const old = "2000-01-01T00:00:00.000Z";
-    r.append("proj", ...["A1", "B1", "C1", "D1", "E1"].map((id) => ({ t: "commit", node: `${N}#${id}`, sha: landed })),
-      state(`${N}#A1`, "queued", old), state(`${N}#B1`, "held P0 probe", old), state(`${N}#C1`, "manager pick the cache layout", old), state(`${N}#D1`, "ask keep the v1 format?", old));
+    r.append("proj", ...["A1", "B1", "C1", "D1", "E1"].map((id) => ({ t: "commit", node: `${N}#${id}`, sha: landed })), state(`${N}#A1`, "queued", old), state(`${N}#B1`, "held P0 probe", old), state(`${N}#C1`, "manager pick the cache layout", old), state(`${N}#D1`, "ask keep the v1 format?", old));
     const before = await show(r, "proj");
-    assert.deepEqual(starting(before, "!").sort(), [["A1", "queued"], ["B1", "held"], ["C1", "manager"], ["D1", "ask"]].map(([id, kw]) => `! ${N}#${id}: state \`${kw}\` but commit ${landed} is on main`));
+    assert.deepEqual(
+      starting(before, "!").sort(),
+      [
+        ["A1", "queued"],
+        ["B1", "held"],
+        ["C1", "manager"],
+        ["D1", "ask"],
+      ].map(([id, kw]) => `! ${N}#${id}: state \`${kw}\` but commit ${landed} is on main`),
+    );
     lacks(before, "review ", "git unpushed", "git in-progress");
 
     await r.git("proj", "update-ref", "refs/remotes/origin/main", base);
     await r.git("proj", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-    for (const [k, v] of [["remote.origin.url", "."], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], ["branch.main.remote", "origin"], ["branch.main.merge", "refs/heads/main"]]) await r.git("proj", "config", k, v);
+    for (const [k, v] of [
+      ["remote.origin.url", "."],
+      ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+      ["branch.main.remote", "origin"],
+      ["branch.main.merge", "refs/heads/main"],
+    ])
+      await r.git("proj", "config", k, v);
     r.append("proj", { t: "commit", node: `${N}#E1`, sha: base }, state(`${N}#E1`, "queued", old));
     fs.writeFileSync(path.join(r.at("proj/.git"), "MERGE_HEAD"), `${base}\n`);
     fs.mkdirSync(r.at("proj/.git/rebase-merge"));
     fs.writeFileSync(r.at("proj/.git/worktrees/wt/CHERRY_PICK_HEAD"), `${base}\n`); // the linked worktree's own operation
     const after = await show(r, "proj");
     assert.deepEqual(starting(after, "!"), [`! ${N}#E1: state \`queued\` but commit ${base} is on origin/main`]);
-    assert.deepEqual(starting(after, "review "), ["A1", "C1", "D1"].map((id) => `review plan/p.md#${id} ${landed.slice(0, 7)} main,wtb`)); // a held item names its commit on the held line
-    assert.deepEqual(starting(after, "git ").filter((l) => !l.startsWith("git worktree")), ["git in-progress MERGE_HEAD", "git in-progress rebase-merge", "git unpushed main ahead 1"]);
+    assert.deepEqual(
+      starting(after, "review "),
+      ["A1", "C1", "D1"].map((id) => `review plan/p.md#${id} ${landed.slice(0, 7)} main,wtb`),
+    ); // a held item names its commit on the held line
+    assert.deepEqual(
+      starting(after, "git ").filter((l) => !l.startsWith("git worktree")),
+      ["git in-progress MERGE_HEAD", "git in-progress rebase-merge", "git unpushed main ahead 1"],
+    );
   },
 
   "dispatch anomalies: judged from the optin row on, an old `adopt` row is none; a context node is judged while the dispatch runs, a missing commit after an implementer's hand-back": async (r) => {
@@ -241,17 +368,28 @@ cases("docs_state", {
     const [early, late] = ["2026-12-04T00:00:00.000Z", "2026-12-06T00:00:00.000Z"];
     const context = (id, role) => ({ t: "dispatch", id, ts: late, role, nodes: [NODE, "gone/renamed.py#Sym"] });
     const optin = { ...OPTIN, ts: "2026-12-05T00:00:00.000Z" };
-    const pre = [{ t: "dispatch", id: "old", ts: early, nodes: [] }, { t: "adopt", ts: optin.ts }, { t: "dispatch", id: "new", ts: late, nodes: [] }];
+    const pre = [
+      { t: "dispatch", id: "old", ts: early, nodes: [] },
+      { t: "adopt", ts: optin.ts },
+      { t: "dispatch", id: "new", ts: late, nodes: [] },
+    ];
     await r.repo("code", { x: "" }, { commit: true });
     const variants = {
-      optin: [optin, ...pre], none: pre, running: [optin, context("d-ctx", "researcher")],
-      completed: [optin, context("d-ctx", "researcher"), report("d-ctx")], cancelled: [optin, context("d-ctx", "researcher"), report("d-ctx", "cancelled")],
+      optin: [optin, ...pre],
+      none: pre,
+      running: [optin, context("d-ctx", "researcher")],
+      completed: [optin, context("d-ctx", "researcher"), report("d-ctx")],
+      cancelled: [optin, context("d-ctx", "researcher"), report("d-ctx", "cancelled")],
       impl: [optin, context("d-ctx", "implementer"), report("d-ctx")],
     };
-    const got = Object.fromEntries(await Promise.all(Object.entries(variants).map(async ([name, rows]) => {
-      await project(r, name, rows, { "plan/p.md": planDoc(["L1 Item"]) }, { code: "code" });
-      return [name, starting(await show(r, name, "--filter", "anomaly"), "!")];
-    })));
+    const got = Object.fromEntries(
+      await Promise.all(
+        Object.entries(variants).map(async ([name, rows]) => {
+          await project(r, name, rows, { "plan/p.md": planDoc(["L1 Item"]) }, { code: "code" });
+          return [name, starting(await show(r, name, "--filter", "anomaly"), "!")];
+        }),
+      ),
+    );
     assert.deepEqual(got.optin, ['! -: dispatch new brief has no `Nodes:` line (clear: rec {"resolve": {"new": "<reason>"}})']);
     assert.equal(got.running.length, 1);
     has(got.running[0], `! ${NODE}: dispatch d-ctx gone/renamed.py#Sym: `, "names no file");
@@ -271,7 +409,10 @@ cases("docs_state", {
     const line = `owed req:1: ${P}#S1 landed ${sha}`;
     const landing = await rec(r, "proj", { state: { [`${P}#S2`]: "queued" }, commits: { [`${P}#S1`]: sha } });
     assert.equal(landing.rc, 0, landing.all);
-    assert.deepEqual(lines(landing.out).filter((l) => l.startsWith("owed")), [line, "owed: 1 (docs_state.mjs show --filter owed)"]);
+    assert.deepEqual(
+      lines(landing.out).filter((l) => l.startsWith("owed")),
+      [line, "owed: 1 (docs_state.mjs show --filter owed)"],
+    );
     assert.deepEqual(await owed(), [line]);
     const named = await rec(r, "proj", { state: { "req:1": "queued" } });
     assert.equal(named.rc, 0, named.all);
@@ -289,23 +430,55 @@ cases("docs_state", {
   },
 
   "archive candidates: a README is held by every live doc below it, a doc by its `parent:` descendants, an open request anchored at it and a running dispatch; dead docs hold nothing, of a parent cycle one edge is dropped": async (r) => {
-    const doc = (front, ...ids) => `---\nkind: plan\none_line: x\n${front}---\n\n# X\n\n${ids.map((id) => `## ${id} Item\nbody\n`).join("\n")}`, plain = (...ids) => doc("", ...ids), under = (to, ...ids) => doc(`parent: ${to}\n`, ...ids);
+    const doc = (front, ...ids) => `---\nkind: plan\none_line: x\n${front}---\n\n# X\n\n${ids.map((id) => `## ${id} Item\nbody\n`).join("\n")}`,
+      plain = (...ids) => doc("", ...ids),
+      under = (to, ...ids) => doc(`parent: ${to}\n`, ...ids);
     const files = {
-      "a/README.md": plain(), "a/sub/child.md": under("../../elsewhere.md", "S1"), "elsewhere.md": plain(), "done.md": plain("S1"), // held up both ways; done: dropped
-      "b/README.md": plain(), "b/old.md": doc("status: superseded\n", "S1"), "b/landed.md": plain("S1"),
-      "top.md": plain(), "mid.md": under("top.md"), "leaf.md": under("mid.md", "S1"), "rev/parent.md": plain(), "rev/child.md": under("parent.md", "S1"),
-      "p/README.md": plain(), "p/doc.md": plain("P4"), "q/doc.md": plain("S1"), "r/doc.md": plain(),
-      "d/README.md": plain(), "d/child.md": plain("S1"), "c1.md": under("c2.md", "S1"), "c2.md": under("c1.md"),
+      "a/README.md": plain(),
+      "a/sub/child.md": under("../../elsewhere.md", "S1"),
+      "elsewhere.md": plain(),
+      "done.md": plain("S1"), // held up both ways; done: dropped
+      "b/README.md": plain(),
+      "b/old.md": doc("status: superseded\n", "S1"),
+      "b/landed.md": plain("S1"),
+      "top.md": plain(),
+      "mid.md": under("top.md"),
+      "leaf.md": under("mid.md", "S1"),
+      "rev/parent.md": plain(),
+      "rev/child.md": under("parent.md", "S1"),
+      "p/README.md": plain(),
+      "p/doc.md": plain("P4"),
+      "q/doc.md": plain("S1"),
+      "r/doc.md": plain(),
+      "d/README.md": plain(),
+      "d/child.md": plain("S1"),
+      "c1.md": under("c2.md", "S1"),
+      "c2.md": under("c1.md"),
     };
-    const N = ".agent/plan", req = (n, at) => ({ t: "req", id: `req:${n}`, text: "x", msg: "a1b2c3d4.00000001", at: `${N}/${at}` });
+    const N = ".agent/plan",
+      req = (n, at) => ({ t: "req", id: `req:${n}`, text: "x", msg: "a1b2c3d4.00000001", at: `${N}/${at}` });
     await project(r, "proj", [], { ...Object.fromEntries(Object.entries(files).map(([f, text]) => [`plan/${f}`, text])), "archive/plan/b/arch.md": under("../../../plan/b/README.md", "S1") });
     const base = await head(r, "proj");
     await r.git("proj", "checkout", "-qb", "feat");
     const feat = await commit(r, "proj", "feat");
     await r.git("proj", "checkout", "-q", "main");
-    r.append("proj", OPTIN, state(`${N}/a/sub/child.md#S1`, "queued"), state(`${N}/done.md#S1`, "dropped 2026-12-01 superseded"), state(`${N}/b/old.md#S1`, "queued"), state(".agent/archive/plan/b/arch.md#S1", "queued"),
-      state(`${N}/leaf.md#S1`, "held waiting"), state(`${N}/c1.md#S1`, "queued"), { t: "commit", node: `${N}/b/landed.md#S1`, sha: base }, { t: "commit", node: `${N}/rev/child.md#S1`, sha: feat },
-      req(1, "p/doc.md#P4"), req(2, "q/doc.md#S1"), { t: "close", node: "req:2", reason: "answered" }, req(3, "r/doc.md#missing"), { t: "dispatch", id: "d1", ts: "2026-12-18T00:00:00Z", role: "researcher", nodes: [`${N}/d/child.md#S1`] });
+    r.append(
+      "proj",
+      OPTIN,
+      state(`${N}/a/sub/child.md#S1`, "queued"),
+      state(`${N}/done.md#S1`, "dropped 2026-12-01 superseded"),
+      state(`${N}/b/old.md#S1`, "queued"),
+      state(".agent/archive/plan/b/arch.md#S1", "queued"),
+      state(`${N}/leaf.md#S1`, "held waiting"),
+      state(`${N}/c1.md#S1`, "queued"),
+      { t: "commit", node: `${N}/b/landed.md#S1`, sha: base },
+      { t: "commit", node: `${N}/rev/child.md#S1`, sha: feat },
+      req(1, "p/doc.md#P4"),
+      req(2, "q/doc.md#S1"),
+      { t: "close", node: "req:2", reason: "answered" },
+      req(3, "r/doc.md#missing"),
+      { t: "dispatch", id: "d1", ts: "2026-12-18T00:00:00Z", role: "researcher", nodes: [`${N}/d/child.md#S1`] },
+    );
     const candidates = async () => starting(await show(r, "proj", "--filter", "owed"), "archive? ").map((l) => /^archive\? \.agent\/plan\/(.*): /.exec(l)[1]);
     assert.deepEqual(await candidates(), ["b/README.md", "b/landed.md", "c2.md", "done.md", "q/doc.md"]);
     r.append("proj", report("d1"));
@@ -323,18 +496,26 @@ cases("docs_state", {
     await r.git("main", "worktree", "add", "-qb", "worker", r.at("wt"));
     for (const rel of Object.keys(nested)) await r.git(`main/${rel}`, "worktree", "add", "-qb", "worker", r.at(`wt/${rel}`));
     await r.git("main", "config", "status.showUntrackedFiles", "no");
-    const wt = r.at("wt").replaceAll("\\", "/"), git = async () => lines(await show(r, "main", "--filter", "git", "--max-chars", "0")), outer = (verdict) => `git worktree worker ${wt} ${verdict}`;
+    const wt = r.at("wt").replaceAll("\\", "/"),
+      git = async () => lines(await show(r, "main", "--filter", "git", "--max-chars", "0")),
+      outer = (verdict) => `git worktree worker ${wt} ${verdict}`;
     const member = (rel, verdict) => `git member ${rel} worker ${wt}/${rel} ${verdict}`;
     r.put("wt/untracked.txt", "outer work\n");
     assert.ok((await git()).includes(outer("dirty")));
     fs.rmSync(r.at("wt/untracked.txt"));
     r.put("wt/.agents/README.md", "new rules\n");
-    assert.deepEqual((await git()).filter((l) => /dirty/.test(l)), [outer("dirty"), member(".agents", "dirty")]);
+    assert.deepEqual(
+      (await git()).filter((l) => /dirty/.test(l)),
+      [outer("dirty"), member(".agents", "dirty")],
+    );
     await r.git("wt/.agents", "commit", "-qam", "update rules");
     await r.git("main/.agents", "branch", "saved", "worker");
     assert.deepEqual((await git()).sort(), [outer("unmerged"), member(".agents", "unmerged"), member("docs/.agent", "landed"), "git unlanded member .agents saved", "git unlanded member .agents worker"].sort());
     await r.git("main/.agents", "merge", "-q", "--ff-only", "worker");
-    assert.deepEqual((await git()).filter((l) => !l.startsWith("git member")), [outer("removable")]);
+    assert.deepEqual(
+      (await git()).filter((l) => !l.startsWith("git member")),
+      [outer("removable")],
+    );
     for (const status of ["completed", "failed", "cancelled", "closed"]) {
       r.put(`main/${PRIVATE}/.ledger.jsonl`, jsonl([{ t: "dispatch", tool: "headless", id: "worker", task: "example", worktrees: [{ path: r.at("wt") }] }]));
       assert.ok((await git()).includes(outer("in use")));
@@ -350,8 +531,13 @@ cases("docs_state", {
     const context = (...args) => r.ok("docs_state", "proj", "context", ...args).then(lines);
     const [good, bad] = await Promise.all([context("--work", "plan/p.md#S2", "req:1", "plan/p.md", "src/m.mjs#run", "src", "word"), context("--work", "plan/p.md#S11", "plan/p.md#S100", "plan/none.md#S1", "req:9", "src/gone.mjs", "src/m.mjs#runs")]);
     assert.deepEqual(good, []);
-    assert.deepEqual(bad.slice(0, 5), ["work plan/p.md#S11: names no id'd section or request; did you mean plan/p.md#S10", "plan/p.md#S100: names no id'd section or request; did you mean plan/p.md#S10",
-      "plan/none.md#S1: names no id'd section or request", "req:9: names no id'd section or request", "src/gone.mjs: names no file of the code root"]);
+    assert.deepEqual(bad.slice(0, 5), [
+      "work plan/p.md#S11: names no id'd section or request; did you mean plan/p.md#S10",
+      "plan/p.md#S100: names no id'd section or request; did you mean plan/p.md#S10",
+      "plan/none.md#S1: names no id'd section or request",
+      "req:9: names no id'd section or request",
+      "src/gone.mjs: names no file of the code root",
+    ]);
     assert.equal(bad.length, 6);
     has(bad[5], "src/m.mjs#runs: ", "did you mean run");
   },
@@ -380,49 +566,104 @@ cases("docs_state", {
     for (const b of ["we", "wf"]) await r.git("code", "worktree", "add", "-q", "-b", b, r.at(`real/${b}`), "main"); // clean at main's HEAD: we has a running worker, wf none
     const wt = (...names) => names.map((n) => ({ path: r.at(`alias/${n}`) }));
     const run = (id, node, worktrees, more) => ({ t: "dispatch", id, role: "implementer", nodes: [`${P}#${node}`], task: id.slice(1).toLowerCase(), worktrees, ...more });
-    const rows = [OPTIN, ...[["A1", "manager verify on hardware"], ["A2", "manager verify the release"], ["A3", "queued"], ["A4", "queued"], ["A5", "queued"]].map(([id, v]) => state(`${N}#${id}`, v, WRITE)),
-      run("dA", "A1", wt("gone-a")), run("dB", "A2", wt("gone-b")), run("dC", "A3", wt("wc")), run("dD", "A4", wt("gone-d")),
+    const rows = [
+      OPTIN,
+      ...[
+        ["A1", "manager verify on hardware"],
+        ["A2", "manager verify the release"],
+        ["A3", "queued"],
+        ["A4", "queued"],
+        ["A5", "queued"],
+      ].map(([id, v]) => state(`${N}#${id}`, v, WRITE)),
+      run("dA", "A1", wt("gone-a")),
+      run("dB", "A2", wt("gone-b")),
+      run("dC", "A3", wt("wc")),
+      run("dD", "A4", wt("gone-d")),
       run("dE", "A5", wt("we"), { nodes: [`${P}#A5,`, `${P}#A1`] }), // a row from before the comma split
-      { t: "dispatch", id: "dF", role: "researcher", nodes: [`${P}#Z9`], task: "f" }, report("dA"), report("dB"), report("dD"),
-      { t: "commit", node: `${N}#A1`, sha: tips.wa }, { t: "commit", node: `${N}#A2`, sha: tips.wb }];
+      { t: "dispatch", id: "dF", role: "researcher", nodes: [`${P}#Z9`], task: "f" },
+      report("dA"),
+      report("dB"),
+      report("dD"),
+      { t: "commit", node: `${N}#A1`, sha: tips.wa },
+      { t: "commit", node: `${N}#A2`, sha: tips.wb },
+    ];
     const done = [...rows, report("dE")];
     // T3 delegate_task returns before T3 adds the worktree: isolation, no `worktrees`
     const t3 = { t: "dispatch", id: "dG", ts: "2026-12-06T19:51:26.079Z", tool: "delegate_task", task: "docs-review", role: "researcher", nodes: [`${P}#A3`], isolation: "worktree" };
     const variants = {
-      first: rows, rewritten: [...rows, state(`${N}#A2`, "manager verify the release on hardware", REWRITE)], reported: done,
-      t3: [...done, t3], t3Since: [...done, { ...t3, since: "2999-01-01T00:00:00.000Z" }], t3Cancelled: [...done, t3, report("dG", "cancelled")], t3Shared: [...done, { ...t3, isolation: "shared" }],
-      ended: [...rows, report("dC", "cancelled"), report("dE", "killed")], parallel: [...done, run("dH", "A6", wt("wf", "gone-a"))],
+      first: rows,
+      rewritten: [...rows, state(`${N}#A2`, "manager verify the release on hardware", REWRITE)],
+      reported: done,
+      t3: [...done, t3],
+      t3Since: [...done, { ...t3, since: "2999-01-01T00:00:00.000Z" }],
+      t3Cancelled: [...done, t3, report("dG", "cancelled")],
+      t3Shared: [...done, { ...t3, isolation: "shared" }],
+      ended: [...rows, report("dC", "cancelled"), report("dE", "killed")],
+      parallel: [...done, run("dH", "A6", wt("wf", "gone-a"))],
     };
     const open = async (name) => {
       const out = await show(r, name, "--max-chars", "0");
       return { out: lines(out), trees: Object.fromEntries(starting(out, "git worktree ").map((l) => [l.split(" ")[2], /(in use|\S+)$/.exec(l)[1]])), running: starting(out, "running ").map((l) => l.split(" ")[3]) };
     };
     const doc = { [P]: planDoc(["A1 a", "A2 b", "A3 c", "A4 d", "A5 e", "A6 f"]) };
-    const got = Object.fromEntries(await Promise.all(Object.entries(variants).map(async ([name, ledger]) => { await project(r, name, ledger, doc, { code: "code" }); return [name, await open(name)]; })));
+    const got = Object.fromEntries(
+      await Promise.all(
+        Object.entries(variants).map(async ([name, ledger]) => {
+          await project(r, name, ledger, doc, { code: "code" });
+          return [name, await open(name)];
+        }),
+      ),
+    );
     const landed = (id, b) => `! ${N}#${id}: state \`manager\` but commit ${tips[b]} is on main`;
     const bangs = (v) => v.out.filter((l) => l.startsWith("!")).sort();
     const undefinedNode = `! ${P}#Z9: dispatch dF names no id'd section or request (clear: rec {"resolve": {"dF": "<reason>"}})`;
     assert.deepEqual(bangs(got.first), [landed("A1", "wa"), landed("A2", "wb"), unmet("dD", `${N}#A4`), undefinedNode]); // written before the merge, after the tip; `#A5,` is normalised
-    assert.deepEqual(got.first.out.filter((l) => /^(running|review|next) /.test(l)), [`running ${P}#A3 implementer dC c`, `running ${P}#A5 implementer dE e`, `running ${P}#Z9 researcher dF f`, `next ${P}#A4 d`]); // unmerged branch commits derive no review
+    assert.deepEqual(
+      got.first.out.filter((l) => /^(running|review|next) /.test(l)),
+      [`running ${P}#A3 implementer dC c`, `running ${P}#A5 implementer dE e`, `running ${P}#Z9 researcher dF f`, `next ${P}#A4 d`],
+    ); // unmerged branch commits derive no review
     assert.deepEqual(bangs(got.rewritten), [landed("A1", "wa"), unmet("dD", `${N}#A4`), undefinedNode]);
     assert.deepEqual(bangs(got.ended), bangs(got.first)); // ended without a hand-back: no missing commit
     assert.deepEqual(got.ended.running, ["dF"]);
     const trees = (wc, we, wf) => ({ wc, we, wf });
     assert.deepEqual(Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v.trees])), {
-      first: trees("in use", "in use", "removable"), rewritten: trees("in use", "in use", "removable"), reported: trees("in use", "removable", "removable"),
+      first: trees("in use", "in use", "removable"),
+      rewritten: trees("in use", "in use", "removable"),
+      reported: trees("in use", "removable", "removable"),
       t3: trees("in use", "removable", "in use"), // claims the worktrees born after it that no row records
-      t3Since: trees("in use", "removable", "removable"), t3Cancelled: trees("in use", "removable", "removable"), t3Shared: trees("in use", "removable", "removable"),
-      ended: trees("unmerged", "removable", "removable"), parallel: trees("in use", "removable", "in use"),
+      t3Since: trees("in use", "removable", "removable"),
+      t3Cancelled: trees("in use", "removable", "removable"),
+      t3Shared: trees("in use", "removable", "removable"),
+      ended: trees("unmerged", "removable", "removable"),
+      parallel: trees("in use", "removable", "in use"),
     });
 
-    const refused = await Promise.all([[{ dX: "lost" }, "close 'dX': no running dispatch"], [{ dA: "done already" }, "close 'dA': no running dispatch"], [{ dC: "" }, "close 'dC': the reason must be one non-empty line"]]
-      .map(async ([close, why]) => { const p = await rec(r, "first", { close }); has(p.err, why); return p.rc; }));
+    const refused = await Promise.all(
+      [
+        [{ dX: "lost" }, "close 'dX': no running dispatch"],
+        [{ dA: "done already" }, "close 'dA': no running dispatch"],
+        [{ dC: "" }, "close 'dC': the reason must be one non-empty line"],
+      ].map(async ([close, why]) => {
+        const p = await rec(r, "first", { close });
+        has(p.err, why);
+        return p.rc;
+      }),
+    );
     assert.deepEqual(refused, [2, 2, 2]);
     assert.equal(r.ledger("first").length, rows.length);
     const closed = await rec(r, "first", { close: { dC: "thread stopped", [`${P}#A5`]: "session gone" } }); // by id, by item
     assert.equal(closed.rc, 0, closed.all);
     has(closed.out, "x dC closed: thread stopped", "x dE closed: session gone");
-    assert.deepEqual(r.ledger("first").slice(rows.length).map((x) => [x.t, x.id, x.status, x.reason]), [["report", "dC", "closed", "thread stopped"], ["report", "dE", "closed", "session gone"]]);
+    assert.deepEqual(
+      r
+        .ledger("first")
+        .slice(rows.length)
+        .map((x) => [x.t, x.id, x.status, x.reason]),
+      [
+        ["report", "dC", "closed", "thread stopped"],
+        ["report", "dE", "closed", "session gone"],
+      ],
+    );
     const after = await open("first");
     assert.deepEqual([after.running, after.trees.we], [["dF"], "removable"]);
   },
@@ -431,13 +672,21 @@ cases("docs_state", {
     const FLAG = "owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n";
     const item = (front) => `${front ? `---\n${front}\n---\n\n` : ""}# x\n\n## S1 Open\n`;
     const rows = [OPTIN, ...["README", "a", "b"].map((n) => state(`.agent/plan/t/${n}.md#S1`, "queued"))];
-    const both = { // plan/t/ mirrors t/ and each plan holds an open item; archived docs are history
-      "plan/t/README.md": item("kind: plan\none_line: clean README"), "archive/plan/t/old.md": item("kind: working-state\none_line: kept\nstatus: done"), "archive/legacy/HANDOFF.md": item("kind: archive"),
+    const both = {
+      // plan/t/ mirrors t/ and each plan holds an open item; archived docs are history
+      "plan/t/README.md": item("kind: plan\none_line: clean README"),
+      "archive/plan/t/old.md": item("kind: working-state\none_line: kept\nstatus: done"),
+      "archive/legacy/HANDOFF.md": item("kind: archive"),
     };
     await r.repo("code", { "t/x.py": "X = 1\n" }, { commit: true });
     await project(r, "left", rows, { ...both, "report/R1.md": item("kind: plan\none_line: kind contradicts the path"), "plan/t/a.md": item(), "plan/t/b.md": item("one_line: no kind") }, { marker: FLAG, code: "code" });
-    await project(r, "zero", rows, { ...both, "report/R1.md": item("one_line: clean"), "plan/t/a.md": item("kind: state\none_line: a"), "plan/t/b.md": item("kind: evidence\none_line: b"),
-      "reference/README.md": item("one_line: root module"), "reference/t/README.md": item("one_line: t module") }, { marker: FLAG, code: "code" });
+    await project(
+      r,
+      "zero",
+      rows,
+      { ...both, "report/R1.md": item("one_line: clean"), "plan/t/a.md": item("kind: state\none_line: a"), "plan/t/b.md": item("kind: evidence\none_line: b"), "reference/README.md": item("one_line: root module"), "reference/t/README.md": item("one_line: t module") },
+      { marker: FLAG, code: "code" },
+    );
     const marker = (dir) => r.read(`${dir}/${PRIVATE}/.project-docs`);
     const migration = async (dir, ...args) => starting(await show(r, dir, ...args), "migration");
     const [count, listed, zero] = await Promise.all([migration("left"), migration("left", "--filter", "migration"), migration("zero")]);
@@ -447,7 +696,12 @@ cases("docs_state", {
     const done = "migration incremental done: no legacy doc left and no module open; ";
     assert.deepEqual(zero, [`${done}the next \`rec\` removes the \`migration:\` line from docs/.agent/.project-docs`]);
     assert.deepEqual([marker("left"), marker("zero")], [FLAG, FLAG]);
-    const record = async (session) => { r.say(session); const p = await rec(r, "zero", { msgs: { [`${session}.00000001`]: null } }); assert.equal(p.rc, 0, p.all); return starting(p.all, "migration"); };
+    const record = async (session) => {
+      r.say(session);
+      const p = await rec(r, "zero", { msgs: { [`${session}.00000001`]: null } });
+      assert.equal(p.rc, 0, p.all);
+      return starting(p.all, "migration");
+    };
     assert.deepEqual(await record("aaaaaaaa"), [`${done}removed the \`migration:\` line from docs/.agent/.project-docs`]);
     assert.deepEqual(await record("bbbbbbbb"), []);
     assert.equal(marker("zero"), "owner: pm-a\r\nplan/ pm-a\r\n");
@@ -458,7 +712,12 @@ cases("docs_state", {
     await r.repo("code");
     for (const d of ["t", "u", "v"]) r.put(`code/${d}/x.py`, "X = 1\n");
     await r.save("code", "code 1");
-    for (const [d, n] of [["v", 2], ["t", 2], ["t", 3]]) await commit(r, "code", `${d}/x.py`, `X = ${n}\n`); // commits: t 3, v 2, u 1
+    for (const [d, n] of [
+      ["v", 2],
+      ["t", 2],
+      ["t", 3],
+    ])
+      await commit(r, "code", `${d}/x.py`, `X = ${n}\n`); // commits: t 3, v 2, u 1
     const FLAG = "owner: pm-a\r\nmigration: incremental\r\n";
     const ON = `${FLAG}migration-drain: on\r\n`;
     const ref = (m) => ({ [`reference/${m}README.md`]: "---\none_line: module\n---\n\n# m\n" });
@@ -467,17 +726,34 @@ cases("docs_state", {
     const tv = { ...ref("t/"), ...ref("v/") };
     const clear = { ...planned, ...tv, "report/R1.md": "---\none_line: fixed\n---\n\n# R1\n" };
     const variants = {
-      absent: [FLAG, legacy, []], off: [`${FLAG}migration-drain: off\r\n`, legacy, []], on: [ON, legacy, ["drain next: t/ (0 legacy doc(s), 3 commits 30 d)"]],
-      tDone: [ON, { ...legacy, ...ref("t/") }, ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"]], vHeld: [ON, { ...legacy, ...tv }, ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"]],
-      vDone: [ON, { ...planned, ...tv }, ["drain next: u/ (0 legacy doc(s), 1 commits 30 d)"]], clear: [ON, clear, ["drain next: u/ (0 legacy doc(s), 1 commits 30 d)"]],
+      absent: [FLAG, legacy, []],
+      off: [`${FLAG}migration-drain: off\r\n`, legacy, []],
+      on: [ON, legacy, ["drain next: t/ (0 legacy doc(s), 3 commits 30 d)"]],
+      tDone: [ON, { ...legacy, ...ref("t/") }, ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"]],
+      vHeld: [ON, { ...legacy, ...tv }, ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"]],
+      vDone: [ON, { ...planned, ...tv }, ["drain next: u/ (0 legacy doc(s), 1 commits 30 d)"]],
+      clear: [ON, clear, ["drain next: u/ (0 legacy doc(s), 1 commits 30 d)"]],
     };
     const item = state(".agent/plan/u/b.md#P1", "queued");
-    const out = Object.fromEntries(await Promise.all(Object.entries(variants).map(async ([name, [marker, corpus]]) => { await project(r, name, [OPTIN, item], corpus, { marker, code: "code" }); return [name, await show(r, name)]; })));
+    const out = Object.fromEntries(
+      await Promise.all(
+        Object.entries(variants).map(async ([name, [marker, corpus]]) => {
+          await project(r, name, [OPTIN, item], corpus, { marker, code: "code" });
+          return [name, await show(r, name)];
+        }),
+      ),
+    );
     for (const [name, [, , want]] of Object.entries(variants)) assert.deepEqual(starting(out[name], "drain"), want, name);
     has(out.clear, "migration incremental: no legacy doc left, modules still to migrate");
     await project(r, "all", [OPTIN, item], { ...clear, ...ref("u/"), ...ref("") }, { marker: ON, code: "code" });
     r.say("aaaaaaaa");
-    const flags = await Promise.all(["clear", "all"].map(async (dir) => { const p = await rec(r, dir, { msgs: { "aaaaaaaa.00000001": null } }); assert.equal(p.rc, 0, p.all); return r.read(`${dir}/${PRIVATE}/.project-docs`).includes("migration:"); }));
+    const flags = await Promise.all(
+      ["clear", "all"].map(async (dir) => {
+        const p = await rec(r, dir, { msgs: { "aaaaaaaa.00000001": null } });
+        assert.equal(p.rc, 0, p.all);
+        return r.read(`${dir}/${PRIVATE}/.project-docs`).includes("migration:");
+      }),
+    );
     assert.deepEqual(flags, [true, false]);
   },
 
@@ -488,12 +764,27 @@ cases("docs_state", {
     const keys = Object.fromEntries(await Promise.all(names.map(async (n) => [n, { project: await projectKey(r, n) }])));
     await Promise.all(names.map((n) => project(r, n, [OPTIN], {}, { code: "code" })));
     const { two, four, closed } = keys;
-    r.put(LOG, jsonl([attempt(1, "alpha", two), attempt(2, "beta", two), attempt(3, "beta", { ...two, candidate: OPUS, chain: [OPUS] }), attempt(3.5, "other", { project: "C:/elsewhere" }), attempt(3.6, "legacy"), outcome(4, "beta", HAIKU, "fail", two),
-      ...["alpha", "beta", "gamma", "delta"].map((task, i) => attempt(i + 1, task, four)), attempt(1, "alpha", closed), outcome(5, "alpha", HAIKU, "done", closed)]));
+    r.put(
+      LOG,
+      jsonl([
+        attempt(1, "alpha", two),
+        attempt(2, "beta", two),
+        attempt(3, "beta", { ...two, candidate: OPUS, chain: [OPUS] }),
+        attempt(3.5, "other", { project: "C:/elsewhere" }),
+        attempt(3.6, "legacy"),
+        outcome(4, "beta", HAIKU, "fail", two),
+        ...["alpha", "beta", "gamma", "delta"].map((task, i) => attempt(i + 1, task, four)),
+        attempt(1, "alpha", closed),
+        outcome(5, "alpha", HAIKU, "done", closed),
+      ]),
+    );
     for (const task of ["alpha", "stray"]) r.put(`.agent-pm-kit/state-notes/${path.resolve(four.project).replace(/[^A-Za-z0-9]/g, "-")}/${task}.md`, "x");
     const out = await Promise.all(names.map(async (n) => starting(await show(r, n), "routing")));
-    assert.deepEqual(out, [["routing 2 open attempt(s), this project; oldest: alpha, beta (route.mjs audit)"],
-      ["routing 4 open attempt(s), this project; oldest: alpha, beta, gamma (route.mjs audit)", "routing 1 leftover state note(s): stray (no outcome); remove those no continuation will read: route.mjs note --remove stray"], []]);
+    assert.deepEqual(out, [
+      ["routing 2 open attempt(s), this project; oldest: alpha, beta (route.mjs audit)"],
+      ["routing 4 open attempt(s), this project; oldest: alpha, beta, gamma (route.mjs audit)", "routing 1 leftover state note(s): stray (no outcome); remove those no continuation will read: route.mjs note --remove stray"],
+      [],
+    ]);
   },
 
   "--clean --session: this session's ended attempts and commit-less hand-backs block until resolved, or while a later-started dispatch of the same task runs": async (r) => {
@@ -519,21 +810,58 @@ cases("docs_state", {
     session("continued", false, (s) => worker("c-2", s, "continued", "02:00"));
     session("handover", false, () => worker("h-2", "another-session", "handover", "02:00")); // another session of the project continues it
     session("alone", true);
-    session("overtook", true, (s) => { worker("o-2", s, "overtook", "02:00"); ledger.push(report("o-2", "cancelled")); });
+    session("overtook", true, (s) => {
+      worker("o-2", s, "overtook", "02:00");
+      ledger.push(report("o-2", "cancelled"));
+    });
     session("othertask", true, (s) => worker("t-2", s, "something-else", "02:00"));
     session("earlier", true, (s) => worker("e-0", s, "earlier", "00:30"));
     session("sametime", true, (s) => worker("s-2", s, "sametime", "01:00"));
     session("unnamed", true, (s) => worker("u-2", s, null, "02:00"));
-    const plain = (name, fill, answer) => { const s = `${name}-session`; r.put(`.claude/projects/t/${s}.jsonl`, `${JSON.stringify({ type: "assistant" })}\n`); fill(s); want[s] = answer; };
+    const plain = (name, fill, answer) => {
+      const s = `${name}-session`;
+      r.put(`.claude/projects/t/${s}.jsonl`, `${JSON.stringify({ type: "assistant" })}\n`);
+      fill(s);
+      want[s] = answer;
+    };
     plain("nothing1", () => {}, [0, "clean"]); // others' open attempts and hand-backs never block
-    plain("running1", (s) => { route.push(attempt(1, "busy", { ...key, session: s, id: "b-1" })); worker("b-1", s, "busy", "01:00"); }, [0, "clean"]);
-    plain("notask11", (s) => { worker("n-1", s, null, "01:00"); ledger.push(report("n-1")); worker("n-2", s, null, "02:00"); }, [1, handBack("n-1")]);
-    plain("closed11", (s) => { worker("x-1", s, null, "01:00"); ledger.push(report("x-1", "closed"), report("x-1")); }, [0, "clean"]); // a completion read after the PM closed it is no hand-back
-    plain("resolved", (s) => {
-      for (const id of ["r-1", "r-2"]) { worker(id, s, null, "01:00", { nodes: id === "r-1" ? [NODE] : [] }); ledger.push(report(id), { t: "resolve", id, reason: "checked by hand" }); }
-      worker("r-3", s, null, "01:00", { nodes: [] });
-      ledger.push(report("r-3"));
-    }, [1, "implementer hand-back r-3 has no Nodes item or commit row"]);
+    plain(
+      "running1",
+      (s) => {
+        route.push(attempt(1, "busy", { ...key, session: s, id: "b-1" }));
+        worker("b-1", s, "busy", "01:00");
+      },
+      [0, "clean"],
+    );
+    plain(
+      "notask11",
+      (s) => {
+        worker("n-1", s, null, "01:00");
+        ledger.push(report("n-1"));
+        worker("n-2", s, null, "02:00");
+      },
+      [1, handBack("n-1")],
+    );
+    plain(
+      "closed11",
+      (s) => {
+        worker("x-1", s, null, "01:00");
+        ledger.push(report("x-1", "closed"), report("x-1"));
+      },
+      [0, "clean"],
+    ); // a completion read after the PM closed it is no hand-back
+    plain(
+      "resolved",
+      (s) => {
+        for (const id of ["r-1", "r-2"]) {
+          worker(id, s, null, "01:00", { nodes: id === "r-1" ? [NODE] : [] });
+          ledger.push(report(id), { t: "resolve", id, reason: "checked by hand" });
+        }
+        worker("r-3", s, null, "01:00", { nodes: [] });
+        ledger.push(report("r-3"));
+      },
+      [1, "implementer hand-back r-3 has no Nodes item or commit row"],
+    );
     r.put(LOG, jsonl(route));
     r.put(`proj/${PRIVATE}/.ledger.jsonl`, jsonl(ledger));
     const got = Object.fromEntries(await Promise.all(Object.keys(want).map(async (s) => [s, await clean(r, "proj", s)])));
@@ -555,7 +883,15 @@ cases("docs_state", {
     const land = async (id, sha) => {
       const p = await rec(r, "proj", { commits: { [`${P}#${id}`]: sha.slice(0, 7) } });
       assert.equal(p.rc, 0, p.all);
-      return [lines(p.out).filter((l) => l.includes(" routing")).map((l) => l.replace(/(closed: done) .*/, "$1")), lines(r.read(LOG)).map((l) => JSON.parse(l)).filter((x) => x.type === "outcome").map((x) => [x.task, x.outcome, x.project])];
+      return [
+        lines(p.out)
+          .filter((l) => l.includes(" routing"))
+          .map((l) => l.replace(/(closed: done) .*/, "$1")),
+        lines(r.read(LOG))
+          .map((l) => JSON.parse(l))
+          .filter((x) => x.type === "outcome")
+          .map((x) => [x.task, x.outcome, x.project]),
+      ];
     };
     const outcomes = [["land-a", "done", key.project]];
     assert.deepEqual(await land("S1", feat), [[], []]);
@@ -566,23 +902,33 @@ cases("docs_state", {
   },
 
   "rec of a landing leaves a task open that took two rounds or has two candidates, with what it owes; a recorded fail stays": async (r) => {
-    const P = "plan/topic/p.md", tasks = { "land-rounds": "S1", "land-two": "S2", "land-fail": "S3" };
+    const P = "plan/topic/p.md",
+      tasks = { "land-rounds": "S1", "land-two": "S2", "land-fail": "S3" };
     await project(r, "proj", [OPTIN], { [P]: planDoc(["S1 First", "S2 Second", "S3 Third"]) });
     const [sha, key] = [(await head(r, "proj")).slice(0, 7), { project: await projectKey(r, "proj") }];
     r.append("proj", ...Object.entries(tasks).flatMap(([task, id]) => [{ t: "dispatch", id: `d-${task}`, task, role: "implementer", nodes: [`${P}#${id}`] }, report(`d-${task}`)]));
-    const log = jsonl([attempt(1, "land-rounds", key), attempt(2, "land-rounds", key), attempt(3, "land-two", key), attempt(4, "land-two", { ...key, chain: [OPUS], candidate: OPUS }),
-      attempt(5, "land-fail", key), outcome(6, "land-fail", HAIKU, "fail", { cause: "brief", ...key })]);
+    const log = jsonl([attempt(1, "land-rounds", key), attempt(2, "land-rounds", key), attempt(3, "land-two", key), attempt(4, "land-two", { ...key, chain: [OPUS], candidate: OPUS }), attempt(5, "land-fail", key), outcome(6, "land-fail", HAIKU, "fail", { cause: "brief", ...key })]);
     r.put(LOG, log);
     const p = await rec(r, "proj", { commits: Object.fromEntries(Object.values(tasks).map((id) => [`${P}#${id}`, sha])) });
     assert.equal(p.rc, 0, p.all);
-    assert.deepEqual(lines(p.out).filter((l) => l.includes(" routing")).sort(), ["! land-rounds routing: 2 rounds: record done or fail --cause", "! land-two routing: several open attempts: record --candidate"]);
+    assert.deepEqual(
+      lines(p.out)
+        .filter((l) => l.includes(" routing"))
+        .sort(),
+      ["! land-rounds routing: 2 rounds: record done or fail --cause", "! land-two routing: several open attempts: record --candidate"],
+    );
     assert.equal(r.read(LOG), log); // no outcome written
   },
 });
 
 if (process.platform === "win32") cases("docs_state, code root in WSL", onWindows);
 
-const files = (r, dir) => fs.readdirSync(r.at(dir), { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => !f.split("/").includes(".git")).sort();
+const files = (r, dir) =>
+  fs
+    .readdirSync(r.at(dir), { recursive: true })
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => !f.split("/").includes(".git"))
+    .sort();
 const init = (r, dir, ...args) => r.run("docs_state", dir, "init", ...args);
 const exclude = (dir) => `${dir}/.git/info/exclude`;
 
@@ -638,7 +984,8 @@ cases("docs_state init", {
 
   "a baseline commit that fails removes the corpus repository, its read-only objects included": async (r) => {
     await r.repo("repo");
-    const excluded = r.read(exclude("repo")), [cmd, ...pre] = tool("docs_state");
+    const excluded = r.read(exclude("repo")),
+      [cmd, ...pre] = tool("docs_state");
     const p = await r.exec(cmd, [...pre, "init"], { cwd: "repo", extraEnv: { GIT_COMMITTER_DATE: "no date" } });
     assert.equal(p.rc, 2, p.all);
     has(p.err, "restored, nothing changed");
@@ -654,7 +1001,8 @@ cases("docs_state init", {
     assert.equal(gated.rc, 2);
     has(gated.err, "--gate");
     assert.deepEqual(files(r, "repo"), []);
-    for (let i = 0; i < 2; i++) { // the second changes nothing
+    for (let i = 0; i < 2; i++) {
+      // the second changes nothing
       const p = await off();
       assert.equal(p.rc, 0, p.all);
       assert.deepEqual([marker(), r.ledger("repo").map((x) => x.t), r.exists(`${priv}/.git/HEAD`), r.exists("repo/.git/hooks/pre-commit")], ["layout: off\n", ["optin"], true, false]);

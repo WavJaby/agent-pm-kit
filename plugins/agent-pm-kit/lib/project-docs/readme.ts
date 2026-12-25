@@ -36,11 +36,18 @@ const isFile = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })
 const docsOf = (root: string): string => path.join(root, "docs");
 
 /** Documents a directory's listing names, by file name. */
-const children = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.name.endsWith(".md") && e.name !== README && isFile(path.join(dir, e.name))).map((e) => e.name);
+const children = (dir: string): string[] =>
+  fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.name.endsWith(".md") && e.name !== README && isFile(path.join(dir, e.name)))
+    .map((e) => e.name);
 
 /** Ids by letter and number (`R2` before `R10`), before every other name. */
 function byId(a: string, b: string): number {
-  const key = (name: string): [number, string, number, string] => { const m = /^([A-Z]+)(\d+)([a-z]?)\.md$/.exec(name); return m ? [0, m[1]!, Number(m[2]), m[3]!] : [1, name, 0, ""]; };
+  const key = (name: string): [number, string, number, string] => {
+    const m = /^([A-Z]+)(\d+)([a-z]?)\.md$/.exec(name);
+    return m ? [0, m[1]!, Number(m[2]), m[3]!] : [1, name, 0, ""];
+  };
   const [x, y] = [key(a), key(b)];
   const i = x.findIndex((v, k) => v !== y[k]);
   return i < 0 ? 0 : x[i]! < y[i]! ? -1 : 1;
@@ -48,22 +55,32 @@ function byId(a: string, b: string): number {
 
 /** The listing table of dir; "" when it holds nothing to list. */
 function render(root: string, dir: string, legacy: ReadonlyMap<string, string>): string {
-  const docs = docsOf(root), parent = relPosix(dir, docs);
+  const docs = docsOf(root),
+    parent = relPosix(dir, docs);
   const fields = (file: string): { kind: string | null; line: string | undefined } => {
-    const { text } = readDoc(file), front = frontmatter(text);
+    const { text } = readDoc(file),
+      front = frontmatter(text);
     const scalar = (name: string): string | undefined => (typeof front[name] === "string" ? front[name] : undefined);
     return { kind: docKind(relPosix(file, docs), text, scalar("kind")), line: scalar("one_line") };
   };
-  const rows = children(dir).sort(byId).map((name) => {
-    const file = path.join(dir, name), { kind, line } = fields(file);
-    return `| [\`${name}\`](${name})${legacy.has(relPosix(file, docs)) ? " legacy" : ""} | ${kind ?? "**?**"} | ${line ?? "**no frontmatter**"} |`;
-  });
-  const subs = fs.readdirSync(dir).filter((n) => !n.startsWith(".")).map((n) => path.join(dir, n)).filter((d) => {
-    const rel = relPosix(d, docs);
-    return fs.statSync(d, { throwIfNoEntry: false })?.isDirectory() && !isUnmanaged(rel) && isPrivate(rel) === isPrivate(parent);
-  });
+  const rows = children(dir)
+    .sort(byId)
+    .map((name) => {
+      const file = path.join(dir, name),
+        { kind, line } = fields(file);
+      return `| [\`${name}\`](${name})${legacy.has(relPosix(file, docs)) ? " legacy" : ""} | ${kind ?? "**?**"} | ${line ?? "**no frontmatter**"} |`;
+    });
+  const subs = fs
+    .readdirSync(dir)
+    .filter((n) => !n.startsWith("."))
+    .map((n) => path.join(dir, n))
+    .filter((d) => {
+      const rel = relPosix(d, docs);
+      return fs.statSync(d, { throwIfNoEntry: false })?.isDirectory() && !isUnmanaged(rel) && isPrivate(rel) === isPrivate(parent);
+    });
   for (const sub of sorted(subs)) {
-    const entry = path.join(sub, README), name = `${path.basename(sub)}/`;
+    const entry = path.join(sub, README),
+      name = `${path.basename(sub)}/`;
     const { kind, line } = isFile(entry) ? fields(entry) : { kind: null, line: "" };
     rows.push(`| [\`${name}\`](${name}) | ${kind ?? "—"} | ${line ?? ""} |`);
   }
@@ -79,7 +96,8 @@ export async function regenerate(root: string, readmes: readonly string[], graph
   const legacy = migrationMode(root) === "incremental" ? await new Layout(graph()).legacy(listed) : new Map<string, string>();
   return read.map(({ readme, text, newline, marked }) => {
     if (!marked) return { readme, text: null, newline, next: text, rows: 0 };
-    const head = text.slice(0, text.indexOf(INDEX_BEGIN)), rest = text.slice(head.length + INDEX_BEGIN.length);
+    const head = text.slice(0, text.indexOf(INDEX_BEGIN)),
+      rest = text.slice(head.length + INDEX_BEGIN.length);
     const table = render(root, path.dirname(readme), legacy);
     const end = rest.indexOf(INDEX_END);
     if (end < 0) return { readme, text: null, newline, next: text, rows: 0 }; // the end marker stands before the begin marker
@@ -90,9 +108,13 @@ export async function regenerate(root: string, readmes: readonly string[], graph
 /** Keeps the listings current after a tool changed docs: every marked README on the parent chain of each docs-relative path in rels (its own directory lists it, each ancestor lists a subdirectory by its README) is regenerated.
  * Pass the old and the new paths of a move. Creates no README. write false: names those that may change (nothing is written yet, so nothing can be rendered). */
 export async function refresh(root: string, rels: readonly string[], { write, quiet = false }: { write: boolean; quiet?: boolean }): Promise<void> {
-  const docs = docsOf(root), dirs = new Set<string>();
+  const docs = docsOf(root),
+    dirs = new Set<string>();
   for (const rel of rels) {
-    const parts = rel.replace(/^\/+|\/+$/g, "").split("/").slice(0, -1);
+    const parts = rel
+      .replace(/^\/+|\/+$/g, "")
+      .split("/")
+      .slice(0, -1);
     for (let i = parts.length; i >= 0; i--) dirs.add(path.join(docs, ...parts.slice(0, i)));
   }
   const readmes = [...dirs].map((d) => path.join(d, README)).filter((f) => isFile(f) && readDoc(f).text.includes(INDEX_BEGIN));
@@ -117,21 +139,29 @@ function directory(root: string, arg: string): string {
   throw new Refusal(`'${arg}' is not a directory under docs/ (docs-relative \`.agent/plan/x\`, root-relative \`docs/.agent/plan/x\` or a path)`);
 }
 
-export const main = (argv: readonly string[]): Promise<number> => runCli(HELP, { write: { type: "boolean" } }, argv, async ({ values, positionals }) => {
-  const root = requireRoot(), docs = docsOf(root);
-  const dirs = positionals.length ? positionals.map((d) => directory(root, d)) : sorted(walkTree(docs, [README]).files.filter((f) => path.basename(f) === README).map((f) => path.dirname(f)));
-  const skipped = dirs.filter((d) => !isFile(path.join(d, README))).map((d) => `${relPosix(d, docs) || "."}: no README.md`);
-  const listings = await regenerate(root, dirs.map((d) => path.join(d, README)).filter(isFile));
-  skipped.push(...listings.filter((l) => l.text === null).map((l) => `${relPosix(l.readme, docs)}: no index markers`));
-  const planned = listings.filter((l) => l.text !== null && l.next !== l.text);
-  for (const l of planned) say(`  ${relPosix(l.readme, docs).padEnd(40)} ${l.rows} row(s)`);
-  if (skipped.length) say([`\n${skipped.length} skipped:`, ...skipped.map((l) => `  ${l}`)].join("\n"));
-  say(`\n${planned.length} README(s) to regenerate.`);
-  if (!values.write) {
-    say(DRY_RUN);
+export const main = (argv: readonly string[]): Promise<number> =>
+  runCli(HELP, { write: { type: "boolean" } }, argv, async ({ values, positionals }) => {
+    const root = requireRoot(),
+      docs = docsOf(root);
+    const dirs = positionals.length
+      ? positionals.map((d) => directory(root, d))
+      : sorted(
+          walkTree(docs, [README])
+            .files.filter((f) => path.basename(f) === README)
+            .map((f) => path.dirname(f)),
+        );
+    const skipped = dirs.filter((d) => !isFile(path.join(d, README))).map((d) => `${relPosix(d, docs) || "."}: no README.md`);
+    const listings = await regenerate(root, dirs.map((d) => path.join(d, README)).filter(isFile));
+    skipped.push(...listings.filter((l) => l.text === null).map((l) => `${relPosix(l.readme, docs)}: no index markers`));
+    const planned = listings.filter((l) => l.text !== null && l.next !== l.text);
+    for (const l of planned) say(`  ${relPosix(l.readme, docs).padEnd(40)} ${l.rows} row(s)`);
+    if (skipped.length) say([`\n${skipped.length} skipped:`, ...skipped.map((l) => `  ${l}`)].join("\n"));
+    say(`\n${planned.length} README(s) to regenerate.`);
+    if (!values.write) {
+      say(DRY_RUN);
+      return 0;
+    }
+    for (const l of planned) writeDoc(l.readme, l.next, l.newline);
+    say(`regenerated ${planned.length} README(s).`);
     return 0;
-  }
-  for (const l of planned) writeDoc(l.readme, l.next, l.newline);
-  say(`regenerated ${planned.length} README(s).`);
-  return 0;
-});
+  });

@@ -9,9 +9,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { NODES_SEP } from "../brief.ts";
 import { locked, writeFileAtomic } from "../lockfile.ts";
-import {
-  AGENTS_MD, codeRootEntry, DOCS_TABLE, docsPaths, findRoot, isPrivateRepo, layoutOn, mainCheckout, optInLines, projectRoot, projectStateRoot, realPath, RULES_DIR, stateOn,
-} from "../paths.ts";
+import { AGENTS_MD, codeRootEntry, DOCS_TABLE, docsPaths, findRoot, isPrivateRepo, layoutOn, mainCheckout, optInLines, projectRoot, projectStateRoot, realPath, RULES_DIR, stateOn } from "../paths.ts";
 import { SESSION_ENVS } from "../platform/types.ts";
 
 const { PRIVATE, ARCHIVE, LEGACY, REFERENCE } = DOCS_TABLE;
@@ -19,17 +17,41 @@ const { PRIVATE, ARCHIVE, LEGACY, REFERENCE } = DOCS_TABLE;
 /** A tool stops on purpose: its entry prints the message and exits 1, no stack. */
 export class Refusal extends Error {}
 
-const isFile = (p: string): boolean => { try { return fs.statSync(p).isFile(); } catch { return false; } };
-const isDir = (p: string): boolean => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const isFile = (p: string): boolean => {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+const isDir = (p: string): boolean => {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
 /** File text, "" when it cannot be read. */
-const textOf = (file: string): string => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } };
+const textOf = (file: string): string => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+};
 /** [before, after] the first sep; after = null when s holds none. */
-const cut = (s: string, sep: string): [string, string | null] => { const i = s.indexOf(sep); return i < 0 ? [s, null] : [s.slice(0, i), s.slice(i + sep.length)]; };
+const cut = (s: string, sep: string): [string, string | null] => {
+  const i = s.indexOf(sep);
+  return i < 0 ? [s, null] : [s.slice(0, i), s.slice(i + sep.length)];
+};
 const escaped = (s: string): string => s.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 
 /** Path order of every listing: component by component, case ignored on Windows, so `a/b` stands before `a-b` on every host. */
 export const sorted = (files: Iterable<string>): string[] =>
-  [...files].map((f) => [(process.platform === "win32" ? f.toLowerCase() : f).replaceAll(path.sep, "\0"), f] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, f]) => f);
+  [...files]
+    .map((f) => [(process.platform === "win32" ? f.toLowerCase() : f).replaceAll(path.sep, "\0"), f] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, f]) => f);
 
 export const relPosix = (file: string, dir: string): string => path.relative(dir, file).split(path.sep).join("/");
 
@@ -77,8 +99,7 @@ export function repoTop(dir: string): string | null {
 const INSTRUCTION_FILES: readonly string[] = ["CLAUDE.md", "AGENTS.md", AGENTS_MD];
 
 /** An editable project instruction file, repo-relative posix; the generated .claude/CLAUDE.md is none. */
-export const isInstructionFile = (rel: string): boolean =>
-  INSTRUCTION_FILES.includes(rel) || (rel.endsWith(".md") && path.posix.dirname(rel) === RULES_DIR);
+export const isInstructionFile = (rel: string): boolean => INSTRUCTION_FILES.includes(rel) || (rel.endsWith(".md") && path.posix.dirname(rel) === RULES_DIR);
 
 /** The existing ones under root, from disk: .agents is a repo of its own, invisible to `git ls-files`. */
 export function instructionFiles(root: string): string[] {
@@ -135,18 +156,22 @@ export const docKind = (rel: string, text: string, written: string | null | unde
 
 /** Entries of docs/.agent/.external-roots as written: one directory per line, relative to the project root or absolute. A `#` comments a whole line only (a path may hold one). */
 export const externalRootEntries = (root: string): string[] =>
-  textOf(path.join(root, "docs", DOCS_TABLE.EXTERNAL_ROOTS)).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  textOf(path.join(root, "docs", DOCS_TABLE.EXTERNAL_ROOTS))
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
 
 /** Directories outside the corpus a name may resolve under: the declared entries, then extra (--external-root flags). Declared, not derived: the names are in the text, the places are not. */
-export const externalRoots = (root: string, extra: readonly string[] = []): { entry: string; dir: string }[] =>
-  [...externalRootEntries(root), ...extra].map((entry) => ({ entry, dir: path.resolve(root, entry) }));
+export const externalRoots = (root: string, extra: readonly string[] = []): { entry: string; dir: string }[] => [...externalRootEntries(root), ...extra].map((entry) => ({ entry, dir: path.resolve(root, entry) }));
 
 /** Docs-relative prefixes of the project's own, human-maintained docs: external roots inside docs/ but outside docs/.agent ("" = every public doc). Read-only for every tool: not walked, judged, moved or rewritten.
  * Dispatch-only (state on, `layout: off`) implies [""]: the user's docs are never ours. */
 export function ownRoots(root: string): string[] {
   if (stateOn(root) && !layoutOn(root)) return [""];
   const docs = realPath(path.join(root, "docs"));
-  return externalRoots(root).map(({ dir }) => relPosix(realPath(dir), docs)).filter((rel) => rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel) && !isPrivate(rel));
+  return externalRoots(root)
+    .map(({ dir }) => relPosix(realPath(dir), docs))
+    .filter((rel) => rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel) && !isPrivate(rel));
 }
 export const isOwn = (rel: string, roots: readonly string[]): boolean => !isPrivate(rel) && roots.some((r) => r === "" || atOrUnder(rel, r));
 
@@ -154,10 +179,15 @@ const NOT_WALKED = new Set([".venv", ".uv-cache", ".git"]); // .git: docs/.agent
 
 /** Files (with one of suffixes; none given: all) and directories below dir, in path order; links to directories are listed, not entered; an unreadable directory is empty. */
 export function walkTree(dir: string, suffixes?: readonly string[]): { files: string[]; dirs: string[] } {
-  const files: string[] = [], dirs: string[] = [];
+  const files: string[] = [],
+    dirs: string[] = [];
   const walk = (here: string): void => {
     let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(here, { withFileTypes: true }); } catch { return; }
+    try {
+      entries = fs.readdirSync(here, { withFileTypes: true });
+    } catch {
+      return;
+    }
     for (const e of entries) {
       const p = path.join(here, e.name);
       if (e.isDirectory() || (e.isSymbolicLink() && isDir(p))) {
@@ -171,14 +201,22 @@ export function walkTree(dir: string, suffixes?: readonly string[]): { files: st
   return { files: sorted(files), dirs: sorted(dirs) };
 }
 
-const PAPER_SOURCE_RE = new RegExp(`^${DOCS_TABLE.PAPER_SOURCE.split("/").map((s) => (s === "**" ? "[^]+" : s === "*" ? "[^/]+" : escaped(s))).join("/")}$`);
+const PAPER_SOURCE_RE = new RegExp(
+  `^${DOCS_TABLE.PAPER_SOURCE.split("/")
+    .map((s) => (s === "**" ? "[^]+" : s === "*" ? "[^/]+" : escaped(s)))
+    .join("/")}$`,
+);
 /** A file of a fetched e-print (papers/<paper>/source/): the authors' text verbatim, not ours. */
 export const isPaperSource = (rel: string): boolean => PAPER_SOURCE_RE.test(rel);
 
 /** The managed markdown of the corpus, absolute, in path order: no paper sources, none of the project's own docs. */
 export function corpusDocs(root: string): string[] {
-  const docs = path.join(root, "docs"), own = ownRoots(root);
-  return walkTree(docs, [".md"]).files.filter((f) => { const rel = relPosix(f, docs); return !isPaperSource(rel) && !isOwn(rel, own); });
+  const docs = path.join(root, "docs"),
+    own = ownRoots(root);
+  return walkTree(docs, [".md"]).files.filter((f) => {
+    const rel = relPosix(f, docs);
+    return !isPaperSource(rel) && !isOwn(rel, own);
+  });
 }
 
 // Entries never legal in public docs/: one there = a 0.1.x layout. `memory`: a retired dir name.
@@ -197,7 +235,8 @@ export function misplacedPrivate(root: string): string[] {
 
 /** docs/.agent/.gitignore holds every PRIVATE_IGNORE line (its own lines and endings kept); then a first commit of everything, or a commit into the existing repo. -> what it did. */
 export async function initPrivateRepo(root: string, message: string): Promise<string> {
-  const { privateDir } = docsPaths(root), ignore = path.join(privateDir, ".gitignore");
+  const { privateDir } = docsPaths(root),
+    ignore = path.join(privateDir, ".gitignore");
   const { text, newline } = isFile(ignore) ? readDoc(ignore) : { text: "", newline: "\n" as const };
   const have = new Set(text.split("\n").map((l) => l.trim()));
   const missing = PRIVATE_IGNORE.filter((l) => !have.has(l));
@@ -238,9 +277,14 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); // igno
 export function readDoc(file: string): { text: string; newline: Newline } {
   const bytes = fs.readFileSync(file);
   let raw: string;
-  try { raw = UTF8.decode(bytes); } catch { throw new Error(`${file}: not UTF-8`); }
+  try {
+    raw = UTF8.decode(bytes);
+  } catch {
+    throw new Error(`${file}: not UTF-8`);
+  }
   const text = raw.replaceAll("\r\n", "\n");
-  const crlf = raw.length - text.length, all = raw.split("\n").length - 1;
+  const crlf = raw.length - text.length,
+    all = raw.split("\n").length - 1;
   return { text, newline: crlf && crlf * 2 >= all ? "\r\n" : "\n" };
 }
 
@@ -257,16 +301,18 @@ export function writeDoc(file: string, text: string, newline: Newline = "\n"): v
 export type Ran = { rc: number; stdout: Buffer; stderr: Buffer };
 
 /** Runs argv to its end; rejects when it cannot start. */
-const exec = (argv: readonly string[], input?: string): Promise<Ran> => new Promise((resolve, reject) => {
-  const child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-  const out: Buffer[] = [], err: Buffer[] = [];
-  child.stdout.on("data", (b: Buffer) => out.push(b));
-  child.stderr.on("data", (b: Buffer) => err.push(b));
-  child.on("error", reject);
-  child.on("close", (rc) => resolve({ rc: rc ?? -1, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
-  child.stdin.on("error", () => {}); // it ended without reading its input: rc tells
-  child.stdin.end(input);
-});
+const exec = (argv: readonly string[], input?: string): Promise<Ran> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const out: Buffer[] = [],
+      err: Buffer[] = [];
+    child.stdout.on("data", (b: Buffer) => out.push(b));
+    child.stderr.on("data", (b: Buffer) => err.push(b));
+    child.on("error", reject);
+    child.on("close", (rc) => resolve({ rc: rc ?? -1, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+    child.stdin.on("error", () => {}); // it ended without reading its input: rc tells
+    child.stdin.end(input);
+  });
 
 /** Host git in the corpus repo, which lives where the agent runs; throws when it fails. */
 async function corpusGit(dir: string, args: readonly string[], input?: string): Promise<string> {
@@ -277,7 +323,10 @@ async function corpusGit(dir: string, args: readonly string[], input?: string): 
 
 const WSL_SHARE = /^([\\/])\1wsl(?:\.localhost|\$)\1([^\\/]+)/i; // 1 = the slash, 2 = the distro
 /** The path git sees for a root: POSIX inside its distro, else unchanged. For `-C` only. */
-const toRunner = (p: string): string => { const m = WSL_SHARE.exec(p); return m ? p.slice(m[0].length).replaceAll("\\", "/") || "/" : p; };
+const toRunner = (p: string): string => {
+  const m = WSL_SHARE.exec(p);
+  return m ? p.slice(m[0].length).replaceAll("\\", "/") || "/" : p;
+};
 
 /** A path git printed for root, seen from this host: POSIX under a WSL root -> its share, in root's spelling (both runners print POSIX there); any other unchanged. */
 export function toHost(root: string, printed: string): string {
@@ -321,11 +370,20 @@ export class Coprocess {
   /** shell: the argv that starts a POSIX sh, `-c <loop>` appended. */
   constructor(shell: readonly string[], deadlineMs = FRAME_MS) {
     this.#deadlineMs = deadlineMs;
-    const child = this.#child = spawn(shell[0]!, [...shell.slice(1), "-c", COPROCESS_LOOP], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const child = (this.#child = spawn(shell[0]!, [...shell.slice(1), "-c", COPROCESS_LOOP], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true }));
     child.on("error", (e) => this.#end(`did not start (${e.message})`));
     child.stdin.on("error", (e) => this.#end(`pipe failed (${e.message})`));
-    child.stdout.on("data", (b: Buffer) => { this.#body.push(b); this.#size += b.length; this.#wake(); });
-    this.#exit = new Promise((resolve) => { child.on("close", (rc) => { this.#end(CLOSED); resolve(rc ?? -1); }); });
+    child.stdout.on("data", (b: Buffer) => {
+      this.#body.push(b);
+      this.#size += b.length;
+      this.#wake();
+    });
+    this.#exit = new Promise((resolve) => {
+      child.on("close", (rc) => {
+        this.#end(CLOSED);
+        resolve(rc ?? -1);
+      });
+    });
     for (const h of [child, child.stdin as Socket, child.stdout as Socket]) h.unref(); // idle, it never keeps this process alive; a running call holds it by its timer
   }
 
@@ -362,18 +420,23 @@ export class Coprocess {
   async #until(ready: () => boolean): Promise<void> {
     while (!ready()) {
       if (this.#ended !== null) throw new Error(this.#ended);
-      await new Promise<void>((resolve) => { this.#wake = resolve; });
+      await new Promise<void>((resolve) => {
+        this.#wake = resolve;
+      });
     }
   }
 
   async #call(argv: readonly string[], input?: string): Promise<Ran | null> {
     if (this.dead !== null) return null;
     const command = `${input === undefined ? "" : `printf %s ${quoted(input)} | `}${argv.map(quoted).join(" ")}`; // a pipeline's rc = its last command's
-    const timer = setTimeout(() => { this.#end(`no frame in ${this.#deadlineMs / 1000} s`); }, this.#deadlineMs);
+    const timer = setTimeout(() => {
+      this.#end(`no frame in ${this.#deadlineMs / 1000} s`);
+    }, this.#deadlineMs);
     try {
       this.#child.stdin.write(`${command.split("\n").length}\n${command}\n`);
       await this.#until(() => this.#join().includes(10));
-      const start = this.#got.indexOf(10) + 1, head = this.#got.toString("latin1", 0, start);
+      const start = this.#got.indexOf(10) + 1,
+        head = this.#got.toString("latin1", 0, start);
       const m = /^(\d+) +(\d+) +(\d+)\n$/.exec(head);
       if (!m) throw new Error(`bad header ${JSON.stringify(head.slice(0, 40))}`);
       const [rc, out, err] = m.slice(1).map(Number) as [number, number, number];
@@ -419,7 +482,7 @@ export function openGit(wsl: (distro: string) => string[] = (distro) => ["wsl.ex
     const distro = WSL_SHARE.exec(root)?.[2];
     if (distro === undefined) return null;
     let tier = tiers.get(distro);
-    if (!tier) tiers.set(distro, tier = probe(distro));
+    if (!tier) tiers.set(distro, (tier = probe(distro)));
     return tier.then((t) => ({ distro, tier: t }));
   }
   async function runner(root: string): Promise<Runner> {
@@ -494,18 +557,29 @@ const keptDir = (name: string): boolean => !PRUNED.has(name) && (!name.startsWit
 
 function namedFiles(dir: string): string[] {
   let names: string[];
-  try { names = fs.readdirSync(dir); } catch { return []; } // a dangling junction or unreadable dir is no source
-  return names.flatMap((n) => { const p = path.join(dir, n); return !isDir(p) ? [p] : keptDir(n) ? namedFiles(p) : []; });
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  } // a dangling junction or unreadable dir is no source
+  return names.flatMap((n) => {
+    const p = path.join(dir, n);
+    return !isDir(p) ? [p] : keptDir(n) ? namedFiles(p) : [];
+  });
 }
 
 /** Every file the project holds, absolute, in path order. */
 export async function projectFiles(repo: string): Promise<string[]> {
   const listed = await required(repo, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
-  const ignored = listed && await required(repo, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]);
-  const found = !listed ? namedFiles(repo) : [
-    ...records(listed).map((p) => path.join(repo, p)),
-    ...records(ignored!).filter((p) => p.endsWith("/") && p.split("/").some((d) => DOT_DIRS_KEPT.has(d))).flatMap((p) => namedFiles(path.join(repo, p))),
-  ];
+  const ignored = listed && (await required(repo, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]));
+  const found = !listed
+    ? namedFiles(repo)
+    : [
+        ...records(listed).map((p) => path.join(repo, p)),
+        ...records(ignored!)
+          .filter((p) => p.endsWith("/") && p.split("/").some((d) => DOT_DIRS_KEPT.has(d)))
+          .flatMap((p) => namedFiles(path.join(repo, p))),
+      ];
   return sorted(new Set(found)).filter((p) => relPosix(p, repo).split("/").slice(0, -1).every(keptDir) && isFile(p)); // isFile: --cached lists a file deleted in the work tree
 }
 
@@ -524,7 +598,8 @@ export const moduleDoc = ({ dir, stem }: Module): string => [REFERENCE, dir, ste
 /** The module a doc's path binds; null outside reference/, under an evidence/ dir, or not markdown. */
 export function moduleOfDoc(rel: string): Module | null {
   if (!rel.startsWith(`${REFERENCE}/`) || !rel.endsWith(".md")) return null;
-  const dirs = rel.slice(REFERENCE.length + 1).split("/"), name = dirs.pop()!;
+  const dirs = rel.slice(REFERENCE.length + 1).split("/"),
+    name = dirs.pop()!;
   return dirs.includes(EVIDENCE_DIR) ? null : { dir: dirs.join("/"), stem: name === README ? null : name.slice(0, -3) };
 }
 
@@ -532,11 +607,15 @@ export function moduleOfDoc(rel: string): Module | null {
 export const fileStem = (name: string): string => cut(name, ".")[0];
 /** The stem a file joins a stem group by; "" for markdown: it counts for its dir's README only. */
 export const groupStem = (name: string): string => (name.toLowerCase().endsWith(".md") ? "" : fileStem(name));
-export const inStemGroup = (name: string, stem: string): boolean => { const s = groupStem(name); return s !== "" && (s === stem || s.startsWith(`${stem}_`)); };
+export const inStemGroup = (name: string, stem: string): boolean => {
+  const s = groupStem(name);
+  return s !== "" && (s === stem || s.startsWith(`${stem}_`));
+};
 
 /** Does m cover the code file at rel (code-root-relative posix)? */
 export function covers(m: Module, rel: string): boolean {
-  const slash = rel.lastIndexOf("/"), dir = rel.slice(0, Math.max(slash, 0));
+  const slash = rel.lastIndexOf("/"),
+    dir = rel.slice(0, Math.max(slash, 0));
   return m.stem === null ? !m.dir || atOrUnder(dir, m.dir) : dir === m.dir && inStemGroup(rel.slice(slash + 1), m.stem);
 }
 
@@ -559,8 +638,7 @@ export const drainMode = (root: string): string | null => settings(root, "migrat
 
 /** Shell glob over a whole path: `*` and `?` cross `/`, `[abc]`, `[!abc]`. */
 function globMatch(glob: string, s: string): boolean {
-  const re = glob.replace(/\[(!?)(\][^\]]*|[^\]]+)\]|[^]/g, (c, not: string | undefined, set: string | undefined) =>
-    set !== undefined ? `[${not ? "^" : ""}${set.replace(/[\\[\]^]/g, "\\$&")}]` : c === "*" ? "[^]*" : c === "?" ? "[^]" : escaped(c));
+  const re = glob.replace(/\[(!?)(\][^\]]*|[^\]]+)\]|[^]/g, (c, not: string | undefined, set: string | undefined) => (set !== undefined ? `[${not ? "^" : ""}${set.replace(/[\\[\]^]/g, "\\$&")}]` : c === "*" ? "[^]*" : c === "?" ? "[^]" : escaped(c)));
   return new RegExp(`^${re}$`).test(s);
 }
 
@@ -568,7 +646,8 @@ function globMatch(glob: string, s: string): boolean {
 export function moduleExclusion(rel: string, head: string, attrs: Readonly<Record<string, string>>, globs: readonly string[]): string | null {
   const glob = globs.find((g) => (g.endsWith("/") ? rel.startsWith(g) : globMatch(g, rel)));
   if (glob !== undefined) return `setting ${glob}`;
-  const dirs = rel.split("/"), name = dirs.pop()!;
+  const dirs = rel.split("/"),
+    name = dirs.pop()!;
   if (dirs.some((d) => TEST_DIRS.has(d)) || TEST_FILE.test(name)) return "test";
   for (const [attr, why] of Object.entries(LINGUIST)) {
     if (attrs[attr] !== undefined) return ["set", "true"].includes(attrs[attr]) ? why : null; // null: explicitly counted, over the rules below
@@ -581,7 +660,7 @@ export function moduleExclusion(rel: string, head: string, attrs: Readonly<Recor
 async function linguistAttributes(code: string, rels: readonly string[]): Promise<Map<string, Record<string, string>>> {
   const found = new Map<string, Record<string, string>>();
   if (!rels.length || !fs.existsSync(path.join(code, ".git"))) return found;
-  const fields = (await git(code, ["check-attr", "-z", "--stdin", ...Object.keys(LINGUIST)], `${rels.join("\0")}\0`) ?? "").split("\0");
+  const fields = ((await git(code, ["check-attr", "-z", "--stdin", ...Object.keys(LINGUIST)], `${rels.join("\0")}\0`)) ?? "").split("\0");
   for (let i = 0; i + 2 < fields.length; i += 3) {
     const [rel, attr, value] = fields.slice(i, i + 3) as [string, string, string];
     if (value !== "unspecified") found.set(rel, { ...found.get(rel), [attr]: value });
@@ -596,7 +675,7 @@ const codeOf = new Map<string, Promise<CodeFile[]>>();
 export function moduleCode(code: string, root: string): Promise<CodeFile[]> {
   const key = `${code}\0${root}`;
   let files = codeOf.get(key);
-  if (!files) codeOf.set(key, files = readModuleCode(code, root));
+  if (!files) codeOf.set(key, (files = readModuleCode(code, root)));
   return files;
 }
 
@@ -605,9 +684,14 @@ async function readModuleCode(code: string, root: string): Promise<CodeFile[]> {
     try {
       const text = UTF8.decode(fs.readFileSync(p)).replaceAll("\r\n", "\n");
       return text.includes("\0") ? [] : [{ rel: relPosix(p, code), chars: text.length - (text.match(/[\ud800-\udbff]/g)?.length ?? 0), head: text.split("\n", GENERATED_HEAD).join("\n") }];
-    } catch { return []; }
+    } catch {
+      return [];
+    }
   });
-  const attrs = await linguistAttributes(code, files.map((f) => f.rel));
+  const attrs = await linguistAttributes(
+    code,
+    files.map((f) => f.rel),
+  );
   const globs = settings(root, "module-exclude");
   return files.map(({ rel, chars, head }) => ({ rel, chars, excluded: moduleExclusion(rel, head, attrs.get(rel) ?? {}, globs) }));
 }
@@ -621,7 +705,12 @@ export type LedgerRow = { [key: string]: any }; // t = its type; each writer own
 /** Rows of the ledger in file order; absent file: none; a torn or non-object line is skipped. */
 export function readLedger(file: string): LedgerRow[] {
   let text;
-  try { text = fs.readFileSync(file, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
   return text.split("\n").flatMap((l) => ledgerRow(l) ?? []);
 }
 
@@ -629,7 +718,9 @@ function ledgerRow(line: string): LedgerRow | null {
   try {
     const row: unknown = JSON.parse(line);
     return row !== null && typeof row === "object" && !Array.isArray(row) ? row : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 const LEDGER_LOCK_WAIT_MS = 30_000; // a holder does one append + a few file replaces (milliseconds); 30 s is slow-disk headroom
@@ -644,8 +735,7 @@ export function runningDispatches(rows: readonly LedgerRow[]): LedgerRow[] {
 }
 
 /** Node ids of a dispatch row, split as a brief's `Nodes:` line: old rows hold `a#V8b,`. */
-export const dispatchNodes = (row: LedgerRow): string[] =>
-  (Array.isArray(row.nodes) ? row.nodes : []).flatMap((n: unknown) => (typeof n === "string" ? n.split(NODES_SEP).filter(Boolean) : []));
+export const dispatchNodes = (row: LedgerRow): string[] => (Array.isArray(row.nodes) ? row.nodes : []).flatMap((n: unknown) => (typeof n === "string" ? n.split(NODES_SEP).filter(Boolean) : []));
 
 /** (`docs/...` path, anchor or "") -> the path after a move or split, the same path when untouched. */
 export type Relocate = (file: string, anchor: string) => string;
@@ -675,12 +765,16 @@ export function rewriteLedgerNodes(root: string, after: Relocate, { write }: { w
       if (to !== v) changed++;
       return to;
     };
-    const lines = fs.readFileSync(ledger, "utf8").split("\n").map((line) => {
-      const row = ledgerRow(line), before = changed;
-      for (const key of ["node", "at"]) if (row && key in row) row[key] = map(row[key]);
-      if (Array.isArray(row?.nodes)) row.nodes = row.nodes.map(map);
-      return changed === before ? line : JSON.stringify(row);
-    });
+    const lines = fs
+      .readFileSync(ledger, "utf8")
+      .split("\n")
+      .map((line) => {
+        const row = ledgerRow(line),
+          before = changed;
+        for (const key of ["node", "at"]) if (row && key in row) row[key] = map(row[key]);
+        if (Array.isArray(row?.nodes)) row.nodes = row.nodes.map(map);
+        return changed === before ? line : JSON.stringify(row);
+      });
     return { changed, text: lines.join("\n") };
   };
   const { changed } = pass();
@@ -723,7 +817,8 @@ const STATE_VALUES = new Map<string, RegExp | null>([
 
 /** Why value is no item state; null when it is one. */
 export function stateProblem(value: string): string | null {
-  const [keyword, rest] = cut(value, " "), arg = rest?.trim() ?? "";
+  const [keyword, rest] = cut(value, " "),
+    arg = rest?.trim() ?? "";
   const pattern = STATE_VALUES.get(keyword);
   if (pattern === undefined) return `unknown state \`${keyword}\`; known: ${[...STATE_VALUES.keys()].join(", ")}`;
   if (pattern === null) return arg ? `\`${keyword}\` takes no argument` : null;
@@ -737,7 +832,11 @@ const joined = (dir: string, name: string): string => path.posix.normalize(name.
 
 /** The first repo-relative target exists accepts for name: beside the citing file (rel), under docs/, from the project root; null = it names nothing here. */
 export function resolveRef(citingDir: string, name: string, exists: (target: string) => boolean): { form: "rel" | "docs" | "root"; target: string } | null {
-  for (const [form, dir] of [["rel", citingDir], ["docs", "docs"], ["root", ""]] as const) {
+  for (const [form, dir] of [
+    ["rel", citingDir],
+    ["docs", "docs"],
+    ["root", ""],
+  ] as const) {
     const target = joined(dir, name);
     if (target !== ".." && !target.startsWith("../") && exists(target)) return { form, target };
   }
@@ -762,15 +861,31 @@ export type Front = Record<string, string | FrontItem[]>;
 export function frontmatter(text: string): Front {
   const out: Front = {};
   let list: FrontItem[] | null = null;
-  const pair = (s: string): [string, string] | null => { const [k, v] = cut(s, ":"); return v === null ? null : [k.trim(), v.trim()]; };
+  const pair = (s: string): [string, string] | null => {
+    const [k, v] = cut(s, ":");
+    return v === null ? null : [k.trim(), v.trim()];
+  };
   for (const line of FRONTMATTER.exec(text.replaceAll("\r\n", "\n"))?.[1]!.split("\n") ?? []) {
     const s = line.trim();
     if (!s || s.startsWith("#")) continue;
     if (list && /^[ \t-]/.test(line)) {
       const last = list.at(-1);
       if (s.startsWith("- ")) {
-        const item = s.slice(2).trim(), flow = /^\{(.*)\}$/.exec(item), one = pair(item);
-        list.push(flow ? Object.fromEntries(flow[1]!.split(",").flatMap((p) => { const kv = pair(p); return kv ? [kv] : []; })) : one ? Object.fromEntries([one]) : item);
+        const item = s.slice(2).trim(),
+          flow = /^\{(.*)\}$/.exec(item),
+          one = pair(item);
+        list.push(
+          flow
+            ? Object.fromEntries(
+                flow[1]!.split(",").flatMap((p) => {
+                  const kv = pair(p);
+                  return kv ? [kv] : [];
+                }),
+              )
+            : one
+              ? Object.fromEntries([one])
+              : item,
+        );
       } else if (typeof last === "object") {
         const more = pair(s);
         if (more) last[more[0]] = more[1];
@@ -794,10 +909,15 @@ const SECTION_CITE = new RegExp(`(?<![${WORD}.\\-])(${SECTION_ID_BODY})${SECTION
  * privateIds: ids only private docs define; a reader of a clone cannot follow a citation of one. */
 export function privateRefs(text: string, rel: string, privateIds: ReadonlySet<string> = new Set()): { line: number; target: string }[] {
   if (isPrivate(rel)) return [];
-  return text.split("\n").flatMap((l, i) => [
-    ...[...l.matchAll(PRIVATE_PATH)].map(([, name]) => { const local = joined(path.posix.dirname(rel), name!); return isPrivate(local) ? local : name!; }),
-    ...[...l.matchAll(SECTION_CITE)].map((m) => m[1]!).filter((id) => privateIds.has(id)),
-  ].map((target) => ({ line: i + 1, target })));
+  return text.split("\n").flatMap((l, i) =>
+    [
+      ...[...l.matchAll(PRIVATE_PATH)].map(([, name]) => {
+        const local = joined(path.posix.dirname(rel), name!);
+        return isPrivate(local) ? local : name!;
+      }),
+      ...[...l.matchAll(SECTION_CITE)].map((m) => m[1]!).filter((id) => privateIds.has(id)),
+    ].map((target) => ({ line: i + 1, target })),
+  );
 }
 
 // --- code citations: doc -> code ---
@@ -838,7 +958,8 @@ export function prose(text: string, { spans = true } = {}): string {
 export function codeCitations(text: string, isDoc: (target: string) => boolean = () => false): Citation[] {
   const out = new Map<string, Citation>();
   const plain = prose(text);
-  let at = 0, line = 1; // matches come in order: count on from the last one
+  let at = 0,
+    line = 1; // matches come in order: count on from the last one
   const add = (offset: number, c: Omit<Citation, "line">): void => {
     if (offset < at) [at, line] = [0, 1];
     for (; at < offset; at++) if (text[at] === "\n") line++;
@@ -846,7 +967,8 @@ export function codeCitations(text: string, isDoc: (target: string) => boolean =
     if (!out.has(key)) out.set(key, { ...c, line });
   };
   for (const m of plain.matchAll(CITE_LINK)) {
-    const start = m.index + m[0].length, end = destinationEnd(plain, start);
+    const start = m.index + m[0].length,
+      end = destinationEnd(plain, start);
     if (end === null) continue;
     const url = text.slice(start, end);
     if (url.includes("://") || url.startsWith("#")) continue;
@@ -854,7 +976,8 @@ export function codeCitations(text: string, isDoc: (target: string) => boolean =
     if (citable(target) && !isDoc(target)) add(m.index, { path: target, symbol: fragment || null, form: "link", refused: LINE_FRAGMENT.test(fragment ?? "") });
   }
   for (const m of text.matchAll(CITE_MENTION)) {
-    const [, name, symbol] = m, both = SIBLINGS.exec(name!);
+    const [, name, symbol] = m,
+      both = SIBLINGS.exec(name!);
     for (const p of both ? [both[2]!, ...both[3]!.split("/").slice(1)].map((ext) => both[1]! + ext) : [name!]) {
       if (citable(p)) add(m.index, { path: p, symbol: symbol ?? null, form: "mention", refused: false });
     }

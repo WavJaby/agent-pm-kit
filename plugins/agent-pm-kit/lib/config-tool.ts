@@ -57,7 +57,9 @@ type Expiry = number | "" | null; // null = flag absent, "" = remove the end
 type Fields = { policy: string | null; plan: string | null; provider: string | null; ends: string | null }; // null = not given, "" = remove
 
 const nowS = (): number => Date.now() / 1000;
-const say = (line: string): void => { process.stdout.write(`${line}\n`); };
+const say = (line: string): void => {
+  process.stdout.write(`${line}\n`);
+};
 const repr = (s: string): string => (s.includes("'") && !s.includes('"') ? `"${s}"` : `'${s.replaceAll("'", "\\'")}'`);
 
 function number(n: number): string {
@@ -68,18 +70,26 @@ function number(n: number): string {
 export function dumps(v: unknown): string {
   if (typeof v === "number") return number(v);
   if (Array.isArray(v)) return `[${v.map(dumps).join(", ")}]`;
-  if (isDict(v)) return `{${Object.entries(v).map(([k, x]) => `${dumps(k)}: ${dumps(x)}`).join(", ")}}`;
+  if (isDict(v))
+    return `{${Object.entries(v)
+      .map(([k, x]) => `${dumps(k)}: ${dumps(x)}`)
+      .join(", ")}}`;
   return (JSON.stringify(v) ?? "null").replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /** body's change of a JSON file under its lock: body gets the file's object and changes it in place; the result is written whole. */
 function update<T>(file: string, body: (o: Record<string, any>) => T, waitMs?: number): T {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  return locked(`${file}.lock`, () => {
-    const o = readJson(file), out = body(o);
-    writeFileAtomic(file, `${JSON.stringify(o, null, 2)}\n`);
-    return out;
-  }, waitMs);
+  return locked(
+    `${file}.lock`,
+    () => {
+      const o = readJson(file),
+        out = body(o);
+      writeFileAtomic(file, `${JSON.stringify(o, null, 2)}\n`);
+      return out;
+    },
+    waitMs,
+  );
 }
 
 // ---- skill config
@@ -122,7 +132,9 @@ function whyIgnored(d: Record<string, any>, key: string, v: unknown): string | n
 
 function show(skill: string | undefined, doc: boolean, now: number): void {
   for (const s of skill ? [skill] : skills()) {
-    const d: Record<string, any> = defaults(s), eff = effective(s, now), perm = permanent(s);
+    const d: Record<string, any> = defaults(s),
+      eff = effective(s, now),
+      perm = permanent(s);
     say(`[${s}] user file ${userFile(s)}`);
     for (const [k, e] of Object.entries(d)) {
       say(`  ${k} = ${dumps(eff[k])}  ${isDeepStrictEqual(eff[k], e.value) ? "default" : `user (default ${dumps(e.value)})`}`);
@@ -150,7 +162,9 @@ function dropTemps(u: Record<string, any>, key: string | null, now: number): voi
 
 /** Temporary override of KEY or KEY.SUB until epoch s; validated over the value in force. */
 export function setTemp(given: string, value: unknown, until: number, skill: string | undefined, now: number): void {
-  const { s, key, sub } = resolve(given, skill), addr = sub === null ? key : `${key}.${sub}`, d = defaults(s);
+  const { s, key, sub } = resolve(given, skill),
+    addr = sub === null ? key : `${key}.${sub}`,
+    d = defaults(s);
   if (applyTemp(d, effective(s, now), addr, value) === null) throw new UsageError(typeError(addr, value, d[key]));
   update(userFile(s), (u) => {
     dropTemps(u, null, now);
@@ -168,7 +182,8 @@ function store(u: Record<string, any>, key: string, value: unknown, e: any): voi
 
 /** Ends one temporary KEY.SUB: keep promotes its value, null drops it; sibling overrides survive. */
 export function finishTempSub(addr: string, keep: unknown, skill: string | undefined, now: number): void {
-  const { s, key, sub } = resolve(addr, skill), d = defaults(s);
+  const { s, key, sub } = resolve(addr, skill),
+    d = defaults(s);
   if (sub === null) throw new UsageError(`${addr}: expected KEY.SUB`);
   if (keep !== null && applyTemp(d, effective(s, now), addr, keep) === null) throw new UsageError(typeError(addr, keep, d[key]));
   update(userFile(s), (u) => {
@@ -189,10 +204,12 @@ export function finishTempSub(addr: string, keep: unknown, skill: string | undef
 
 /** Permanent value of KEY or KEY.SUB; null = back to the default. */
 function set(addr: string, given: unknown, skill: string | undefined, now: number): void {
-  const { s, key, sub } = resolve(addr, skill), e = defaults(s)[key];
+  const { s, key, sub } = resolve(addr, skill),
+    e = defaults(s)[key];
   const user = update(userFile(s), (u) => {
     let value = given;
-    if (sub !== null) { // one entry of a dict: the others keep their permanent values, read under the lock
+    if (sub !== null) {
+      // one entry of a dict: the others keep their permanent values, read under the lock
       const whole = { ...permanent(s)[key] };
       if (given !== null) whole[sub] = given;
       else if (Object.hasOwn(e.value, sub)) whole[sub] = e.value[sub];
@@ -247,15 +264,23 @@ export function parseEnds(text: string, now: number): string {
  *  The end at a 7 d window reset or stop's even rate is the sampler's (quota/lib.ts endAtWindowReset, endAtEvenRate). */
 export function expireStale(entries: Policies, now: number): void {
   for (const [budget, e] of Object.entries(entries)) {
-    if ("reset_at" in e && !live(e.reset_at, now)) { delete e.reset_at; delete e.reset_ref; }
-    if (e.policy_until != null && !live(e.policy_until, now)) { delete e.policy; delete e.policy_until; delete e.policy_end; }
+    if ("reset_at" in e && !live(e.reset_at, now)) {
+      delete e.reset_at;
+      delete e.reset_ref;
+    }
+    if (e.policy_until != null && !live(e.policy_until, now)) {
+      delete e.policy;
+      delete e.policy_until;
+      delete e.policy_end;
+    }
     if (!Object.keys(e).length) delete entries[budget];
   }
 }
 
 /** Listing text: `policy burn`, `policy burn until 17:30`, `policy pace (burn expired at 17:30)`. */
 export function policyText(entries: Policies, budget: string, now: number): string {
-  const e = entries[budget] ?? {}, text = `policy ${policyOf(e, now).policy}`;
+  const e = entries[budget] ?? {},
+    text = `policy ${policyOf(e, now).policy}`;
   if (e.policy_until == null) return text;
   const when = localWhen(e.policy_until, now);
   return live(e.policy_until, now) ? `${text} until ${when}${END_TEXT[e.policy_end ?? ""] ?? ""}` : `${text} (${e.policy || "pace"} expired at ${when})`;
@@ -264,12 +289,17 @@ export function policyText(entries: Policies, budget: string, now: number): stri
 function listAccounts(now: number): void {
   const entries: Policies = readJson(accountsFile()).accounts ?? {};
   const targets = budgetTargets().filter((t) => t.acct);
-  const latest = latest7d(targets.map((t) => t.acct!), null); // one pass over the log for all budgets
+  const latest = latest7d(
+    targets.map((t) => t.acct!),
+    null,
+  ); // one pass over the log for all budgets
   for (const { name, acct } of targets) {
     const e = entries[acct!] ?? {};
     const { resetAt, bank } = resetPlan(entries, acct!, now, bankRows((latest[acct!]?.row ?? null) as Sample | null)); // k unknown here: a Claude bank expiring after the 7 d reset is not counted
     const reset = resetAt === null ? "" : ` reset-at ${localWhen(resetAt, now)}${bank ? " (bank)" : ""}`;
-    const plan = Object.entries(PLAN_FIELDS).map(([flag, k]) => (e[k] ? ` ${flag} ${e[k]}` : "")).join("");
+    const plan = Object.entries(PLAN_FIELDS)
+      .map(([flag, k]) => (e[k] ? ` ${flag} ${e[k]}` : ""))
+      .join("");
     say(`${name.padEnd(12)} ${acct} ${policyText(entries, acct!, now)}${reset}${plan}${e.ends ? ` ${endsText(e.ends, now)}` : ""}`);
   }
 }
@@ -278,13 +308,18 @@ function listAccounts(now: number): void {
 export function updateEntry(entries: Policies, budget: string, fields: Fields, expiry: Expiry, resetAt: Expiry, ref: number | null, now: number): void {
   expireStale(entries, now);
   const e = (entries[budget] ??= {});
-  const put = (key: string, v: string | null): void => { if (v === "") delete e[key]; else if (v !== null) e[key] = v; };
+  const put = (key: string, v: string | null): void => {
+    if (v === "") delete e[key];
+    else if (v !== null) e[key] = v;
+  };
   put("policy", fields.policy);
-  if (fields.policy !== null) { // a plain set or a removal replaces any override
+  if (fields.policy !== null) {
+    // a plain set or a removal replaces any override
     delete e.policy_until;
     delete e.policy_end;
     const end = END_AT_RESET[fields.policy];
-    if (end && expiry === null) { // ends at the provider's 7 d reset; none known -> now + 7 d, the latest a reset can be
+    if (end && expiry === null) {
+      // ends at the provider's 7 d reset; none known -> now + 7 d, the latest a reset can be
       e.policy_until = Math.trunc(ref ?? now + WINDOW_S["7d"]);
       if (ref !== null || fields.policy === "stop") e.policy_end = end; // stop's even end needs no reset reading; burn / unlimited mark the reset only when it is known
     }
@@ -307,18 +342,32 @@ export function updateEntry(entries: Policies, budget: string, fields: Fields, e
 
 /** `accounts NAME --policy stop --until ""` for a budget key, unless a stop is in force: that one stays as it is, its end included. -> whether it changed; decided under the lock, so of two callers one gets true. */
 export function stopBudget(budget: string, waitMs?: number, now = nowS()): boolean {
-  return update(accountsFile(), (pol) => {
-    const entries: Policies = (pol.accounts ??= {});
-    if (policyOf(entries[budget], now).policy === "stop") return false;
-    updateEntry(entries, budget, { policy: "stop", plan: null, provider: null, ends: null }, "", null, null, now);
-    return true;
-  }, waitMs);
+  return update(
+    accountsFile(),
+    (pol) => {
+      const entries: Policies = (pol.accounts ??= {});
+      if (policyOf(entries[budget], now).policy === "stop") return false;
+      updateEntry(entries, budget, { policy: "stop", plan: null, provider: null, ends: null }, "", null, null, now);
+      return true;
+    },
+    waitMs,
+  );
 }
 
 function setAccount(name: string, fields: Fields, expiry: Expiry, resetAt: Expiry, now: number): void {
-  const targets = budgetTargets(), found = targets.filter((t) => t.name === name), target = found[0];
+  const targets = budgetTargets(),
+    found = targets.filter((t) => t.name === name),
+    target = found[0];
   if (found.length > 1) throw new UsageError(`${repr(name)} names ${found.length} budgets`);
-  if (!target) throw new UsageError(`no budget named ${repr(name)}; known: ${targets.map((t) => t.name).filter(Boolean).join(", ") || "none"}`);
+  if (!target)
+    throw new UsageError(
+      `no budget named ${repr(name)}; known: ${
+        targets
+          .map((t) => t.name)
+          .filter(Boolean)
+          .join(", ") || "none"
+      }`,
+    );
   const budget = target.acct;
   if (!budget) throw new UsageError(`${repr(name)} has no login on record (${target.dir}): log in once, then set its policy`);
   if (target.platform !== DEFAULT_PLATFORM && (fields.plan !== null || fields.provider !== null)) throw new UsageError("--plan and --provider apply only to Claude accounts");
@@ -349,20 +398,24 @@ const COMMANDS: Record<string, { usage: string; options: NonNullable<ParseArgsCo
   unset: { usage: "unset KEY [--skill S]", options: { skill: text }, words: [1, 1] },
   accounts: {
     usage: "accounts [NAME [ends DATE] [--policy P] [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]]",
-    options: { policy: text, ...END, "reset-at": text, plan: text, provider: text }, words: [0, 3],
+    options: { policy: text, ...END, "reset-at": text, plan: text, provider: text },
+    words: [0, 3],
   },
 };
 const NEGATIVE = /^-(\d+|\d*\.\d+)$/; // a value, not an option
 const MARK = "\0";
 
 function run(cmd: string, words: string[], v: Record<string, string | undefined>, doc: boolean): void {
-  const now = nowS(), { skill } = v, key = words[0]!;
+  const now = nowS(),
+    { skill } = v,
+    key = words[0]!;
   const expiry: Expiry = v.until ? parseWhen(v.until, now) : v.for ? parseFor(v.for, now) : v.until === "" || v.for === "" ? "" : null;
   if (skill && !skills().includes(skill)) throw new UsageError(`no config in skill ${repr(skill)}; skills with config: ${skills().join(", ")}`);
   if (cmd === "show") return show(skill, doc, now);
   if (cmd === "unset") return set(key, null, skill, now);
   if (cmd === "get") {
-    const { s, key: k, sub } = resolve(key, skill), value = effective(s)[k];
+    const { s, key: k, sub } = resolve(key, skill),
+      value = effective(s)[k];
     if (sub !== null && !Object.hasOwn(value, sub)) throw new UsageError(`${k} has no entry ${repr(sub)}`);
     return say(dumps(sub === null ? value : value[sub]));
   }
@@ -390,9 +443,16 @@ function badUsage(msg: string, cmd?: string): number {
 /** CLI: argv after the script name -> exit code (2 = usage error, nothing written). */
 export function main(argv: string[]): number {
   const [cmd, ...rest] = argv;
-  if (cmd === "-h" || cmd === "--help") { process.stdout.write(HELP); return 0; }
+  if (cmd === "-h" || cmd === "--help") {
+    process.stdout.write(HELP);
+    return 0;
+  }
   if (cmd === undefined || !Object.hasOwn(COMMANDS, cmd)) return badUsage(cmd === undefined ? "a command is required" : `invalid command ${repr(cmd)}`);
-  const { options, usage, words: [min, max] } = COMMANDS[cmd]!;
+  const {
+    options,
+    usage,
+    words: [min, max],
+  } = COMMANDS[cmd]!;
   let parsed;
   try {
     parsed = parseArgs({ args: rest.map((a) => (NEGATIVE.test(a) ? MARK + a : a)), options: { ...options, help: { type: "boolean", short: "h" } }, allowPositionals: true, strict: true });
@@ -400,7 +460,10 @@ export function main(argv: string[]): number {
     return badUsage((e as Error).message, cmd);
   }
   const { help, doc, ...flags } = parsed.values as Record<string, any>;
-  if (help) { process.stdout.write(`usage: config.mjs ${usage}\n`); return 0; }
+  if (help) {
+    process.stdout.write(`usage: config.mjs ${usage}\n`);
+    return 0;
+  }
   const words = parsed.positionals.map((w) => w.replace(MARK, ""));
   if (words.length < min || words.length > max) return badUsage(words.length < min ? "missing argument" : `unrecognized arguments: ${words.slice(max).join(" ")}`, cmd);
   if (cmd === "accounts" && words[1] !== undefined && words[1] !== "ends") return badUsage(`invalid choice ${repr(words[1])} (choose from 'ends')`, cmd);

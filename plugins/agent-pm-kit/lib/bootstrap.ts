@@ -31,11 +31,19 @@ type Notice = { text: string; mark?: () => void };
 
 /** Replace file when content differs; temp + rename so a job starting the launcher never reads half a file. */
 function sync(file: string, bytes: Buffer): void {
-  try { if (fs.readFileSync(file).equals(bytes)) return; } catch { }
+  try {
+    if (fs.readFileSync(file).equals(bytes)) return;
+  } catch {}
   writeFileAtomic(file, bytes);
 }
 
-const readJson = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
+const readJson = (f: string): any => {
+  try {
+    return JSON.parse(fs.readFileSync(f, "utf8"));
+  } catch {
+    return {};
+  }
+};
 
 // A notice = {text ("" = nothing to say), mark?: records it as delivered, run only after the emit}, or null.
 
@@ -48,12 +56,16 @@ function nudge(state: string, root: string): Notice | null {
   if (done.choice === "import" && setUnchanged(root, done)) return null; // texts only: syncRules applies them
   const mark = path.join(state, "setup-nudged");
   let last = "";
-  try { last = fs.readFileSync(mark, "utf8").trim(); } catch { }
+  try {
+    last = fs.readFileSync(mark, "utf8").trim();
+  } catch {}
   if (last === shipped) return null;
   // rules "declined" = the manager reviewed them and chose not to import (setup skip): nudge again only because they changed, and say so
-  const what = !done.rules_sha ? "agent-pm-kit is installed but its setup has not run."
-    : done.rules === "declined" ? `The rules shipped by agent-pm-kit (version ${version}) changed since the Manager reviewed and declined them.`
-    : `The rules shipped by agent-pm-kit (version ${version}) changed since setup last recorded them.`;
+  const what = !done.rules_sha
+    ? "agent-pm-kit is installed but its setup has not run."
+    : done.rules === "declined"
+      ? `The rules shipped by agent-pm-kit (version ${version}) changed since the Manager reviewed and declined them.`
+      : `The rules shipped by agent-pm-kit (version ${version}) changed since setup last recorded them.`;
   const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and never writes CLAUDE.md). Do not run setup yourself.`;
   return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
 }
@@ -75,10 +87,12 @@ const PLATFORM_NAME: Record<string, string> = { antigravity: "Antigravity", code
 
 /** T3 Code instances without an enabled agent-pm-kit key in config/hooks.json. */
 function t3HooksLacking(instances: readonly { id: string; dir: string }[]): string[] {
-  return instances.filter(({ dir }) => {
-    const own = readJson(path.join(dir, "config", "hooks.json"))?.[NAME];
-    return !(own && typeof own === "object" && !Array.isArray(own) && own.enabled !== false);
-  }).map(({ id }) => id);
+  return instances
+    .filter(({ dir }) => {
+      const own = readJson(path.join(dir, "config", "hooks.json"))?.[NAME];
+      return !(own && typeof own === "object" && !Array.isArray(own) && own.enabled !== false);
+    })
+    .map(({ id }) => id);
 }
 
 /** Platform rules or hooks stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, each Codex home whose override inputs changed but that sync cannot regenerate (codexStale blocked), and each T3 Antigravity instance lacking the hooks key. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
@@ -100,7 +114,9 @@ function platformNudge(state: string, root: string): Notice | null {
   const list = [...details].join("; ");
   const digest = list ? createHash("sha256").update(list).digest("hex") : "";
   let last = "";
-  try { last = fs.readFileSync(mark, "utf8").trim(); } catch { }
+  try {
+    last = fs.readFileSync(mark, "utf8").trim();
+  } catch {}
   const text = list && last !== digest ? `The rules agent-pm-kit installed for Codex or Antigravity are stale: ${list}. Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to refresh them. Do not run setup yourself.` : "";
   return { text, mark: () => (digest ? sync(mark, Buffer.from(digest, "utf8")) : fs.rmSync(mark, { force: true })) };
 }
@@ -111,13 +127,17 @@ function updateNotice(state: string, root: string): Notice | null {
   if (!installed) return null;
   const mark = path.join(state, "plugin-version");
   let recorded = "";
-  try { recorded = fs.readFileSync(mark, "utf8").trim(); } catch { }
+  try {
+    recorded = fs.readFileSync(mark, "utf8").trim();
+  } catch {}
   // No record but setup ran: an install from before this record existed (<= 0.1.5); setup.json's version is the last one it knew. Fresh install: neither -> silent.
   if (!recorded) recorded = readJson(path.join(state, "setup.json")).version ?? "";
   if (recorded === installed) return null;
   let items: string[] = [];
   if (recorded) {
-    try { items = actionSince(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), recorded, installed); } catch { } // no CHANGELOG in this copy: nothing to relay
+    try {
+      items = actionSince(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), recorded, installed);
+    } catch {} // no CHANGELOG in this copy: nothing to relay
   }
   const text = items.length ? `agent-pm-kit is now ${installed} (was ${recorded}). Action needed for the Manager:\n${items.map((i) => `- ${i}`).join("\n")}\nRelay each item to the Manager once, in this turn's closing message. Do not act on them yourself.` : "";
   return { text, mark: () => sync(mark, Buffer.from(installed + "\n", "utf8")) };
@@ -143,13 +163,22 @@ function t3Registration(cwd: string | null): Notice | null {
   const main = mainCheckout(checkout);
   const paths = privateRepos(main).map((repo) => path.join(main, repo));
   if (!paths.length) return null;
-  return { text: [
-    `T3 worktree registration. Compare \`t3_project_read\` \`trackedFolders\` paths with these private repos of the main checkout: ${JSON.stringify(paths)}`,
-    "If every path is registered, continue. If any are missing, ask the Manager to switch this PM thread to Full access for one turn. In that turn call `t3_project_update` with the existing `trackedFolders` plus the missing repos (the field replaces the list), then ask the Manager to switch back to Auto.",
-  ].join("\n") };
+  return {
+    text: [
+      `T3 worktree registration. Compare \`t3_project_read\` \`trackedFolders\` paths with these private repos of the main checkout: ${JSON.stringify(paths)}`,
+      "If every path is registered, continue. If any are missing, ask the Manager to switch this PM thread to Full access for one turn. In that turn call `t3_project_update` with the existing `trackedFolders` plus the missing repos (the field replaces the list), then ask the Manager to switch back to Auto.",
+    ].join("\n"),
+  };
 }
 
-const guarded = <T>(fn: () => T): T | null => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };
+const guarded = <T>(fn: () => T): T | null => {
+  try {
+    return fn();
+  } catch (e) {
+    hookError("bootstrap", e);
+    return null;
+  }
+};
 
 export function main(call: HookCall): HookResult {
   try {
@@ -159,7 +188,9 @@ export function main(call: HookCall): HookResult {
     sync(path.join(state, "launch.mjs"), fs.readFileSync(path.join(root, "lib", "launch.mjs")));
     sync(path.join(state, "root"), Buffer.from(root, "utf8"));
     let p: HookEvent | undefined;
-    try { p = callEvent(call); } catch { }
+    try {
+      p = callEvent(call);
+    } catch {}
     // Only a SessionStart payload spends the notices: a script or `schedule.mjs install` (empty stdin) would use them up unseen.
     // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
     // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
@@ -176,7 +207,12 @@ export function main(call: HookCall): HookResult {
       const notices = [() => updateNotice(state, root), () => oldLayoutNotice(old, project), () => memory(state, cwd, root), ...setupNudges, () => t3Registration(cwd)].map(guarded).filter((n): n is Notice => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
       if (!hostOld) guarded(() => syncIfStale(state, root)); // detached; a stale index loads one session late at most
-      return { out: texts.length ? contextOutput(p, texts.join("\n\n")) : "", delivered: () => { for (const n of notices) if (n.mark) guarded(n.mark); } };
+      return {
+        out: texts.length ? contextOutput(p, texts.join("\n\n")) : "",
+        delivered: () => {
+          for (const n of notices) if (n.mark) guarded(n.mark);
+        },
+      };
     }
   } catch (e) {
     hookError("bootstrap", e); // Windows: rename over a file another process holds open fails; the next session retries

@@ -10,13 +10,18 @@ import { NAME } from "../../lib/paths.ts";
 import { PLUGIN, PLUGIN_VERSION } from "../harness.mjs";
 import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, omitKeys, readRule, RULES, rulesSha, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
 
-const IMPORT = ["apply", "--choice", "import"], SKIP = ["apply", "--choice", "skip"];
+const IMPORT = ["apply", "--choice", "import"],
+  SKIP = ["apply", "--choice", "skip"];
 const on = (platform, [mode, ...rest]) => [mode, "--platform", platform, ...rest];
-const LINK = `.claude/rules/${NAME}`, PERSONAL_LINK = `${LINK}-personal`;
+const LINK = `.claude/rules/${NAME}`,
+  PERSONAL_LINK = `${LINK}-personal`;
 const SHARED = `${STATE}/rules/shared`;
 const md = (names) => names.map((n) => `${n}.md`).sort();
 /** Installed rule files under <state>/rules, "shared/git.md". */
-const installed = (h) => Object.keys(h.tree(`${STATE}/rules`)).filter((n) => n.endsWith(".md")).sort();
+const installed = (h) =>
+  Object.keys(h.tree(`${STATE}/rules`))
+    .filter((n) => n.endsWith(".md"))
+    .sort();
 const statuses = (rows) => Object.fromEntries(rows.map((r) => [r.rule, r.status]));
 
 // ---- one Claude home from backup to remove
@@ -54,11 +59,14 @@ const HOMES = {
   },
 };
 const lifeCycle = (want) => async (h) => {
-  const cfg = h.mkdir(".claude"), link = h.p(LINK), FILES = ["CLAUDE.md", "settings.json"];
+  const cfg = h.mkdir(".claude"),
+    link = h.p(LINK),
+    FILES = ["CLAUDE.md", "settings.json"];
   for (const [f, text] of Object.entries(want.files)) h.write(`.claude/${f}`, text);
   const now = () => Object.fromEntries(FILES.map((f) => [f, h.bytes(`.claude/${f}`)]));
   const mtimes = () => FILES.map((f) => fs.statSync(path.join(cfg, f), { throwIfNoEntry: false })?.mtimeMs);
-  const orig = now(), settings = () => h.json(".claude/settings.json");
+  const orig = now(),
+    settings = () => h.json(".claude/settings.json");
   const saved = (await h.run(["backup"])).trim();
   assert.ok(saved.startsWith(h.home) && fs.statSync(saved).isDirectory(), saved);
   want.compared(await h.run(["compare"]));
@@ -66,10 +74,10 @@ const lifeCycle = (want) => async (h) => {
   const a = await h.run(IMPORT);
   assert.deepEqual([a.rules, a.linked, a.rules_sha], [FRESH_RULES, [link], rulesSha(FRESH)]);
   assert.equal(linkTarget(link), normal(h.p(SHARED)));
-  if (NT) assert.match(spawnSync("cmd", ["/c", "dir", "/AL", path.dirname(link)], { encoding: "utf8" }).stdout, new RegExp(`<JUNCTION>\\s+${NAME} `));  // a symlink would need admin rights
+  if (NT) assert.match(spawnSync("cmd", ["/c", "dir", "/AL", path.dirname(link)], { encoding: "utf8" }).stdout, new RegExp(`<JUNCTION>\\s+${NAME} `)); // a symlink would need admin rights
   assert.deepEqual(h.names(LINK), md(sharedOf(FRESH_RULES)));
   assert.equal(now()["CLAUDE.md"], orig["CLAUDE.md"]);
-  const rows = (await h.run(["compare"])).filter((r) => !r.module || FRESH.includes(r.rule.split("/")[1]));  // a group member that was not chosen stays new
+  const rows = (await h.run(["compare"])).filter((r) => !r.module || FRESH.includes(r.rule.split("/")[1])); // a group member that was not chosen stays new
   assert.deepEqual([...new Set(rows.map((r) => r.status))], ["imported"]);
   const s = await h.run(["settings"]);
   want.merged?.(s, settings());
@@ -78,7 +86,7 @@ const lifeCycle = (want) => async (h) => {
   assert.deepEqual((await h.run(IMPORT)).linked, []);
   const again = await h.run(["settings"]);
   assert.deepEqual([again.changed, again.added], [false, []]);
-  assert.deepEqual([now(), mtimes(), h.tree()], [files, times, tree]);  // a second run: no byte, no mtime, no link
+  assert.deepEqual([now(), mtimes(), h.tree()], [files, times, tree]); // a second run: no byte, no mtime, no link
   if (want.taken) {
     assert.equal((await h.run(["settings", "--take", want.taken])).taken.length, 1);
     assert.equal(settings().attribution.commit, "");
@@ -94,7 +102,9 @@ const lifeCycle = (want) => async (h) => {
 const removal = (want) => async (h) => {
   h.mkdir(".claude");
   for (const [f, text] of Object.entries(want.files)) h.write(`.claude/${f}`, text);
-  const file = ".claude/settings.json", orig = h.bytes(file), claudeMd = h.bytes(".claude/CLAUDE.md");
+  const file = ".claude/settings.json",
+    orig = h.bytes(file),
+    claudeMd = h.bytes(".claude/CLAUDE.md");
   await h.run(IMPORT);
   await h.run(["settings"]);
   if (want.taken) await h.run(["settings", "--take", want.taken]);
@@ -102,10 +112,11 @@ const removal = (want) => async (h) => {
   assert.deepEqual(r.rules_link, { removed: [h.p(LINK)], kept: [] });
   assert.ok(!exists(h.p(LINK)));
   assert.equal(h.bytes(".claude/CLAUDE.md"), claudeMd);
-  assert.deepEqual(installed(h), md(FRESH_RULES));  // not deleted through the link
+  assert.deepEqual(installed(h), md(FRESH_RULES)); // not deleted through the link
   assert.ok(r.settings.reverted.length);
   assert.deepEqual(r.settings.kept, []);
-  if (orig === null) assert.ok(!exists(h.p(file)));  // setup made it: gone again
+  if (orig === null)
+    assert.ok(!exists(h.p(file))); // setup made it: gone again
   else assert.deepEqual(h.json(file), JSON.parse(orig));
   assert.ok(!("settings" in h.record()));
   assert.deepEqual((await h.run(["remove"])).settings, { reverted: [], kept: [] });
@@ -150,7 +161,8 @@ const mirrored = (h) => {
 const linkConflict = (status, make) => async (h) => {
   h.mkdir(".claude");
   make(h);
-  const before = h.tree(), at = { path: h.p(LINK), status };
+  const before = h.tree(),
+    at = { path: h.p(LINK), status };
   const [c] = (await h.run(IMPORT, { rc: 1 })).conflicts;
   assert.deepEqual({ path: c.path, status: c.status }, at);
   if (status === "foreign") for (const part of ["rules/shared/", "rules/pm/", "rules/worker/", "PMs and workers"]) assert.ok(c.detail.includes(part), c.detail);
@@ -161,7 +173,10 @@ const linkConflict = (status, make) => async (h) => {
 cases("rules link", {
   "a real dir there: conflict, untouched by apply and remove": linkConflict("real", (h) => h.write(`${LINK}/mine.md`, "# my own rules\n")),
   "a link elsewhere: conflict with advice, untouched": linkConflict("foreign", (h) => dirLink(h.mkdir("elsewhere"), h.p(LINK))),
-  "a broken link elsewhere: conflict, untouched": linkConflict("foreign", (h) => { dirLink(h.mkdir("elsewhere"), h.p(LINK)); fs.rmdirSync(h.p("elsewhere")); }),
+  "a broken link elsewhere: conflict, untouched": linkConflict("foreign", (h) => {
+    dirLink(h.mkdir("elsewhere"), h.p(LINK));
+    fs.rmdirSync(h.p("elsewhere"));
+  }),
   "our link whose target is gone: repaired": async (h) => {
     dirLink(h.mkdir(SHARED), h.p(LINK));
     fs.rmdirSync(h.p(SHARED));
@@ -186,10 +201,11 @@ cases("rules link", {
   "the second link cannot be made: the first goes again": async (h) => {
     const { mirror, links } = mirrored(h);
     await h.run([...IMPORT, ...mirror]);
-    for (const l of links) for (const f of [l, `${l}-personal`]) fs.rmSync(f);  // the links only
+    for (const l of links) for (const f of [l, `${l}-personal`]) fs.rmSync(f); // the links only
     fs.rmdirSync(h.p(".claude-mirror/rules"));
     h.write(".claude-mirror/rules", "not a dir\n");
-    const tree = () => h.tree(".", { skip: [`${STATE}/setup.json`] }), before = tree();
+    const tree = () => h.tree(".", { skip: [`${STATE}/setup.json`] }),
+      before = tree();
     assert.match(await h.run(IMPORT, { rc: 1 }), /put back/);
     assert.deepEqual(tree(), before);
   },
@@ -198,10 +214,16 @@ cases("rules link", {
 // ---- rule modules and groups, on a fixture manifest
 
 const ENTRY = { question: "Keep it tidy?", example: "tidy", binds: "all", settings_keys: [] };
-const TIDY = "# Tidy\n\n- keep it tidy\n", TIDIER = "# Tidy\n\n- keep it tidier\n", LOUD = "# Loud\n\n- say it loud\n";
-const TWO = [{ tidy: ENTRY, loud: { ...ENTRY, binds: "pm" } }, { tidy: TIDY, loud: LOUD }];  // tidy -> shared/, loud -> pm/: never global
+const TIDY = "# Tidy\n\n- keep it tidy\n",
+  TIDIER = "# Tidy\n\n- keep it tidier\n",
+  LOUD = "# Loud\n\n- say it loud\n";
+const TWO = [
+  { tidy: ENTRY, loud: { ...ENTRY, binds: "pm" } },
+  { tidy: TIDY, loud: LOUD },
+]; // tidy -> shared/, loud -> pm/: never global
 const CORE_SHARED = sharedOf(CORE);
-const AGY_RULES = ".gemini/config/rules", agyNames = (rules) => rules.map((n) => `${NAME}-${n}.md`).sort();
+const AGY_RULES = ".gemini/config/rules",
+  agyNames = (rules) => rules.map((n) => `${NAME}-${n}.md`).sort();
 const brokenManifest = (entries, files, want) => async (h) => {
   h.mkdir(".claude");
   h.write("fixture-mods/modules.json", entries);
@@ -249,7 +271,9 @@ cases("rule modules", {
     assert.deepEqual(h.tree(), before);
   },
   "the chosen set: files, record in manifest order, sha; narrowed; kept when --modules is omitted": async (h) => {
-    const fake = fixtureModules(h, ...TWO), mods = h.p("fixture-mods"), both = [...CORE, "shared/tidy", "pm/loud"];
+    const fake = fixtureModules(h, ...TWO),
+      mods = h.p("fixture-mods"),
+      both = [...CORE, "shared/tidy", "pm/loud"];
     h.mkdir(".claude");
     const a = await h.run([...IMPORT, "--modules", "loud,tidy", ...fake]);
     assert.deepEqual(installed(h), md(both));
@@ -264,7 +288,7 @@ cases("rule modules", {
     const { rules_sha } = h.record();
     h.write("fixture-mods/modules/loud.md", "# Loud\n\n- say it louder\n");
     await h.run([...IMPORT, ...fake]);
-    assert.deepEqual([h.record().modules, h.record().rules_sha], [["tidy"], rules_sha]);  // an unchosen module's text is not in the sha
+    assert.deepEqual([h.record().modules, h.record().rules_sha], [["tidy"], rules_sha]); // an unchosen module's text is not in the sha
     assert.equal(rules_sha, rulesSha(["tidy"], mods));
   },
   "Antigravity and Codex install the same set; an unchosen module's file goes": async (h) => {
@@ -281,18 +305,25 @@ cases("rule modules", {
     await h.run([...on("antigravity", IMPORT), ...fake]);
     assert.deepEqual(h.names(AGY_RULES), agyNames([...CORE_SHARED, "personal"]));
   },
-  ...Object.fromEntries([["a per-rule merge", (r) => ({ ...r, choice: "merge", rules: ["git"] })], ["a choice without a module set", (r) => omitKeys(r, (k) => k === "modules")]].map(([name, old]) =>
-    [`an old record (${name}): every write refuses, compare reads, nothing written`, async (h) => {
-      const fake = fixtureModules(h, ...TWO);
-      for (const d of [".claude", ".gemini", ".codex"]) h.mkdir(d);
-      await h.run([...SKIP, "--modules", "", ...fake]);
-      h.write(`${STATE}/setup.json`, old(h.record()));
-      const before = h.tree();
-      for (const args of [IMPORT, on("antigravity", IMPORT), ["sync"], ["remove"]]) assert.match(await h.run([...args, ...fake], { rc: 1 }), /0\.1\.19_rules_modules/, args.join(" "));
-      await h.run(["compare", ...fake]);
-      await h.run(["compare", "--platform", "codex", ...fake]);
-      assert.deepEqual(h.tree(), before);
-    }])),
+  ...Object.fromEntries(
+    [
+      ["a per-rule merge", (r) => ({ ...r, choice: "merge", rules: ["git"] })],
+      ["a choice without a module set", (r) => omitKeys(r, (k) => k === "modules")],
+    ].map(([name, old]) => [
+      `an old record (${name}): every write refuses, compare reads, nothing written`,
+      async (h) => {
+        const fake = fixtureModules(h, ...TWO);
+        for (const d of [".claude", ".gemini", ".codex"]) h.mkdir(d);
+        await h.run([...SKIP, "--modules", "", ...fake]);
+        h.write(`${STATE}/setup.json`, old(h.record()));
+        const before = h.tree();
+        for (const args of [IMPORT, on("antigravity", IMPORT), ["sync"], ["remove"]]) assert.match(await h.run([...args, ...fake], { rc: 1 }), /0\.1\.19_rules_modules/, args.join(" "));
+        await h.run(["compare", ...fake]);
+        await h.run(["compare", "--platform", "codex", ...fake]);
+        assert.deepEqual(h.tree(), before);
+      },
+    ]),
+  ),
   ...Object.fromEntries(Object.entries(BROKEN).map(([name, args]) => [`a broken manifest, ${name}: refused, nothing written`, brokenManifest(...args)])),
 });
 
@@ -304,14 +335,24 @@ cases("rule groups", {
     assert.match(await h.run([...IMPORT, "--modules", "cs-auto,cs-built", ...fake], { rc: 1 }), /group 'cs': two members chosen/);
     assert.deepEqual((await h.run([...IMPORT, "--modules", "cs-built,tidy", ...fake])).modules, ["tidy", "cs-built"]);
   },
-  ...Object.fromEntries(Object.entries(COUNTED).map(([name, [record, counted]]) => [`which modules a record counts, ${name}`, async (h) => {
-    const fake = fixtureModules(h, Object.fromEntries(Object.entries(GROUPED).map(([n, e]) => [n, { ...e, settings_keys: [OWNED[n]] }])));
-    h.mkdir(".claude");
-    h.write(`${STATE}/setup.json`, Object.keys(record).length ? { ...record, installed: CORE } : record);
-    const skipped = ((await h.run(["settings", ...fake])).skipped ?? []).map((s) => s.module).sort();
-    assert.deepEqual(skipped, Object.keys(OWNED).filter((n) => !counted.includes(n)).sort());
-    assert.deepEqual((await h.run([...SKIP, ...fake])).modules, counted);
-  }])),
+  ...Object.fromEntries(
+    Object.entries(COUNTED).map(([name, [record, counted]]) => [
+      `which modules a record counts, ${name}`,
+      async (h) => {
+        const fake = fixtureModules(h, Object.fromEntries(Object.entries(GROUPED).map(([n, e]) => [n, { ...e, settings_keys: [OWNED[n]] }])));
+        h.mkdir(".claude");
+        h.write(`${STATE}/setup.json`, Object.keys(record).length ? { ...record, installed: CORE } : record);
+        const skipped = ((await h.run(["settings", ...fake])).skipped ?? []).map((s) => s.module).sort();
+        assert.deepEqual(
+          skipped,
+          Object.keys(OWNED)
+            .filter((n) => !counted.includes(n))
+            .sort(),
+        );
+        assert.deepEqual((await h.run([...SKIP, ...fake])).modules, counted);
+      },
+    ]),
+  ),
   "sync: a group the record never offered installs its default member, the answers stay": async (h) => {
     fixtureModules(h, { tidy: GROUPED.tidy });
     h.mkdir(".claude");
@@ -326,8 +367,11 @@ cases("rule groups", {
 
 // ---- the person's own files under <state>/rules
 
-const MINE = "# Git\n\n- my own git line\n", KEEP_GIT = ["--keep", "shared/git"];
-const GIT = `${SHARED}/git.md`, EXECUTION = `${SHARED}/execution.md`, OVERRIDE = ".codex/AGENTS.override.md";
+const MINE = "# Git\n\n- my own git line\n",
+  KEEP_GIT = ["--keep", "shared/git"];
+const GIT = `${SHARED}/git.md`,
+  EXECUTION = `${SHARED}/execution.md`,
+  OVERRIDE = ".codex/AGENTS.override.md";
 /** A home with every platform and the shipped set imported on Claude. */
 const everywhere = async (h) => {
   for (const d of [".claude", ".gemini", ".codex"]) h.mkdir(d);
@@ -335,7 +379,13 @@ const everywhere = async (h) => {
 };
 const keptRows = async (h) => [...new Set((await h.run(["compare"])).filter((r) => r.kept).map((r) => r.rule))];
 /** [args, whether they install the rule set]: a platform's skip writes no rule file. */
-const APPLIES = [[IMPORT, true], [SKIP, true], [on("codex", IMPORT), true], [on("antigravity", IMPORT), true], [on("antigravity", SKIP), false]];
+const APPLIES = [
+  [IMPORT, true],
+  [SKIP, true],
+  [on("codex", IMPORT), true],
+  [on("antigravity", IMPORT), true],
+  [on("antigravity", SKIP), false],
+];
 
 cases("kept and foreign files", {
   "--keep: only with apply; a name outside the set refused by every platform's apply, nothing written": async (h) => {
@@ -346,7 +396,7 @@ cases("kept and foreign files", {
     assert.match(await h.run(["compare", ...KEEP_GIT], { rc: 2 }), /--keep goes with apply/);
     assert.deepEqual(h.tree(), before);
   },
-  "a kept file survives every later apply and reaches the Codex override; \"\" brings the shipped text back": async (h) => {
+  'a kept file survives every later apply and reaches the Codex override; "" brings the shipped text back': async (h) => {
     await everywhere(h);
     h.write(GIT, MINE);
     assert.deepEqual((await h.run([...IMPORT, "--keep", "shared/git.md"])).keep, ["shared/git"]);
@@ -378,17 +428,27 @@ cases("kept and foreign files", {
     await h.run([...IMPORT, "--modules", ""]);
     assert.deepEqual([exists(h.p(SHARED, `${FRESH[0]}.md`)), "keep" in h.record()], [false, false]);
   },
-  ...Object.fromEntries([IMPORT, on("codex", IMPORT), on("antigravity", IMPORT)].map((args) => [`${args.join(" ")}: a file setup never installed stays, a recorded one no longer in the set goes`, async (h) => {
-    await everywhere(h);
-    const mine = h.write(`${SHARED}/mine.md`, "# Mine\n"), olden = h.write(`${SHARED}/olden.md`, "# Olden\n");
-    h.write(`${STATE}/setup.json`, { ...h.record(), installed: [...h.record().installed, "shared/olden"] });
-    await h.run(args);
-    assert.deepEqual([h.bytes(mine), exists(olden)], ["# Mine\n", false]);
-    assert.deepEqual((await h.run(["compare"])).filter((r) => r.status === "foreign"), [{ rule: "shared/mine", status: "foreign", path: mine }]);
-  }])),
+  ...Object.fromEntries(
+    [IMPORT, on("codex", IMPORT), on("antigravity", IMPORT)].map((args) => [
+      `${args.join(" ")}: a file setup never installed stays, a recorded one no longer in the set goes`,
+      async (h) => {
+        await everywhere(h);
+        const mine = h.write(`${SHARED}/mine.md`, "# Mine\n"),
+          olden = h.write(`${SHARED}/olden.md`, "# Olden\n");
+        h.write(`${STATE}/setup.json`, { ...h.record(), installed: [...h.record().installed, "shared/olden"] });
+        await h.run(args);
+        assert.deepEqual([h.bytes(mine), exists(olden)], ["# Mine\n", false]);
+        assert.deepEqual(
+          (await h.run(["compare"])).filter((r) => r.status === "foreign"),
+          [{ rule: "shared/mine", status: "foreign", path: mine }],
+        );
+      },
+    ]),
+  ),
   "a module no longer chosen goes, the user's file beside it stays": async (h) => {
     await everywhere(h);
-    const mine = h.write(`${SHARED}/mine.md`, "# Mine\n"), last = FRESH.at(-1);
+    const mine = h.write(`${SHARED}/mine.md`, "# Mine\n"),
+      last = FRESH.at(-1);
     assert.ok(exists(h.p(SHARED, `${last}.md`)));
     await h.run([...IMPORT, "--modules", FRESH.slice(0, -1).join(",")]);
     assert.deepEqual([exists(h.p(SHARED, `${last}.md`)), exists(mine)], [false, true]);
@@ -421,12 +481,15 @@ cases("sync", {
     assert.ok(!exists(h.p(STATE)));
   },
   "changed texts reach the copies and the Codex override, a kept file stays; the sha is recorded only for an unchanged, imported set": async (h) => {
-    const fake = fixtureModules(h, { tidy: ENTRY }, { tidy: TIDY }), mods = h.p("fixture-mods");
-    const sync = () => h.run(["sync", ...fake]), tidy = (text) => h.write("fixture-mods/modules/tidy.md", text);
+    const fake = fixtureModules(h, { tidy: ENTRY }, { tidy: TIDY }),
+      mods = h.p("fixture-mods");
+    const sync = () => h.run(["sync", ...fake]),
+      tidy = (text) => h.write("fixture-mods/modules/tidy.md", text);
     for (const d of [".claude", ".codex"]) h.mkdir(d);
     await h.run([...IMPORT, "--modules", "tidy", ...KEEP_GIT, ...fake]);
     await h.run([...on("codex", IMPORT), ...fake]);
-    const old = rulesSha(["tidy"], mods), shas = () => [h.record().rules_sha, h.record().platforms.codex.rules_sha];
+    const old = rulesSha(["tidy"], mods),
+      shas = () => [h.record().rules_sha, h.record().platforms.codex.rules_sha];
     assert.deepEqual(h.record().offered, ["tidy"]);
     assert.deepEqual(await sync(), { written: [], codex: [], recorded: true });
     assert.deepEqual(shas(), [old, old]);
@@ -434,23 +497,24 @@ cases("sync", {
     h.write(GIT, MINE);
     h.write(EXECUTION, "# stale\n");
     tidy(TIDIER);
-    const s = await sync(), now = rulesSha(["tidy"], mods);
+    const s = await sync(),
+      now = rulesSha(["tidy"], mods);
     assert.deepEqual([s.written.sort(), s.codex, s.recorded], [["shared/execution", "shared/tidy"], [h.p(OVERRIDE)], true]);
     assert.deepEqual([h.bytes(`${SHARED}/tidy.md`), h.bytes(GIT), h.bytes(EXECUTION)], [TIDIER, MINE, shippedRule("shared/execution")]);
     assert.match(h.bytes(OVERRIDE), /- my own git line[^]*- keep it tidier/);
     assert.notEqual(now, old);
     assert.deepEqual(shas(), [now, now]);
 
-    await h.run([...SKIP, ...fake]);  // declined on Claude: its sha stays, so the nudge asks again
+    await h.run([...SKIP, ...fake]); // declined on Claude: its sha stays, so the nudge asks again
     tidy(TIDY);
     assert.deepEqual((await sync()).written, ["shared/tidy"]);
     assert.deepEqual(shas(), [now, old]);
 
-    const before = h.record();  // a new module in the manifest: texts synced, every sha kept
+    const before = h.record(); // a new module in the manifest: texts synced, every sha kept
     fixtureModules(h, { tidy: ENTRY, loud: ENTRY }, { tidy: TIDIER });
     const more = await sync();
     assert.deepEqual([more.written, more.recorded, exists(h.p(SHARED, "loud.md"))], [["shared/tidy"], false, false]);
-    delete before.platforms.codex.homes;  // follows the regenerated override
+    delete before.platforms.codex.homes; // follows the regenerated override
     const after = h.record();
     delete after.platforms.codex.homes;
     assert.deepEqual(after, before);
@@ -472,7 +536,8 @@ cases("sync", {
     await everywhere(h);
     await h.run(on("codex", IMPORT));
     await h.run(on("antigravity", IMPORT));
-    const own = h.write(`${SHARED}/mine.md`, "# Mine rule\n\n- my own shared line\n"), agy = h.p(AGY_RULES, `${NAME}-mine.md`);
+    const own = h.write(`${SHARED}/mine.md`, "# Mine rule\n\n- my own shared line\n"),
+      agy = h.p(AGY_RULES, `${NAME}-mine.md`);
     await h.run(["sync"]);
     assert.equal(h.bytes(agy), `---\ntrigger: always_on\n---\n\n@[mine](${slash(own)})\n`);
     assert.match(h.bytes(OVERRIDE), /# Mine rule\n\n- my own shared line/);
@@ -492,15 +557,16 @@ cases("own-rules scan", {
     const twin = h.p(".claude-b/CLAUDE.md");
     fs.linkSync(claude, twin);
     const mine = h.write(".claude/rules/mine.md", `Intro for Haiku.\n\n# Tools\n\n- patch with apply_patch, never \`Read\` ~/.gemini/GEMINI.md\n${readRule("shared/git")}`);
-    const codex = h.write(".codex/AGENTS.md", "# Shell\n\n- use pwsh for scripts\n  and bash for pipes\n");  // the same text, wrapped
+    const codex = h.write(".codex/AGENTS.md", "# Shell\n\n- use pwsh for scripts\n  and bash for pipes\n"); // the same text, wrapped
     const gemini = h.write(".gemini/AGENTS.md", "# Shell\n\n- use bash\n");
     for (const args of [IMPORT, on("codex", IMPORT), on("antigravity", IMPORT)]) await h.run(args);
-    assert.ok(exists(h.p(OVERRIDE)) && h.names(AGY_RULES).length);  // kit files the scan must leave out
+    assert.ok(exists(h.p(OVERRIDE)) && h.names(AGY_RULES).length); // kit files the scan must leave out
     const key = (platform, file, title) => `${platform}:${normal(file)}#${title}`;
     const [ca, cx, ag] = [key("claude", claude, "shell"), key("codex", codex, "shell"), key("antigravity", gemini, "shell")];
     const [intro, tools, git] = ["", "tools", "git"].map((t) => key("claude", mine, t));
     const scan = async () => Object.fromEntries((await h.run(["own-rules", "scan"])).map((r) => [r.key, r]));
-    const before = h.tree(), rows = await scan();
+    const before = h.tree(),
+      rows = await scan();
     assert.deepEqual(h.tree(), before);
     assert.deepEqual(Object.keys(rows).sort(), [ca, cx, ag, intro, tools, git].sort());
     const same = sha("use pwsh for scripts and bash for pipes");
@@ -508,22 +574,41 @@ cases("own-rules scan", {
     assert.deepEqual(rows[ca].paths, [claude, twin]);
     assert.deepEqual([rows[ca].twins, rows[ca].rivals, rows[ag].twins, rows[ag].rivals.sort()], [[cx], [ag], [], [ca, cx].sort()]);
     assert.deepEqual([rows[ca].text, rows[ca].signals, rows[ca].state, rows[ca].recorded], ["# Shell\n\n- use pwsh for scripts and bash for pipes", [], "new", null]);
-    assert.deepEqual(rows[tools].signals, [["antigravity", ".gemini"], ["antigravity", "GEMINI.md"], ["codex", "apply_patch"]].map(([platform, name]) => ({ kind: "platform", platform, name })));
+    assert.deepEqual(
+      rows[tools].signals,
+      [
+        ["antigravity", ".gemini"],
+        ["antigravity", "GEMINI.md"],
+        ["codex", "apply_patch"],
+      ].map(([platform, name]) => ({ kind: "platform", platform, name })),
+    );
     assert.deepEqual(rows[intro].signals, [{ kind: "model", name: "haiku" }]);
-    assert.deepEqual(rows[git].signals.filter((s) => s.kind === "kit").map((s) => s.rule), ["shared/git"]);  // pm/git has the same heading
+    assert.deepEqual(
+      rows[git].signals.filter((s) => s.kind === "kit").map((s) => s.rule),
+      ["shared/git"],
+    ); // pm/git has the same heading
 
     h.write(`${STATE}/setup.json`, { ...h.record(), own_rules: { [ca]: { sha: same, answer: "shared" }, [cx]: { sha: "stale", answer: "platform" } } });
     const later = await scan();
-    assert.deepEqual([ca, cx, ag].map((k) => [later[k].state, later[k].recorded]), [["answered", "shared"], ["changed", "platform"], ["new", null]]);
+    assert.deepEqual(
+      [ca, cx, ag].map((k) => [later[k].state, later[k].recorded]),
+      [
+        ["answered", "shared"],
+        ["changed", "platform"],
+        ["new", null],
+      ],
+    );
   },
 });
 
 // ---- the record's lock
 
-const HOLD_MS = 3000;  // how long the other writer sits between taking the lock and writing: a setup that takes no lock reads and writes inside it (a run takes about 1 s on a fully loaded host); below its 10 s lock wait
+const HOLD_MS = 3000; // how long the other writer sits between taking the lock and writing: a setup that takes no lock reads and writes inside it (a run takes about 1 s on a fully loaded host); below its 10 s lock wait
 cases("concurrent record updates", {
   "setup waits for the holder of setup.json.lock, then keeps the holder's key, its own and the older one": async (h) => {
-    const file = h.write(`${STATE}/setup.json`, { antigravity: false }), lock = h.write(`${file}.lock`, ""), before = h.bytes(file);
+    const file = h.write(`${STATE}/setup.json`, { antigravity: false }),
+      lock = h.write(`${file}.lock`, ""),
+      before = h.bytes(file);
     const answer = h.run(["t3", "yes"]);
     await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
     assert.equal(h.bytes(file), before);
@@ -541,22 +626,41 @@ cases("concurrent record updates", {
  *  Core is always installed and a module may be off: a core line that names a module (`name`, name.md, modules/name, its title) dangles.
  *  Each line with a letter or digit has one home; exempt: the members of one group (never installed together) and a heading shared by the audience parts of one core file. */
 function treeProblems(root) {
-  const entries = JSON.parse(fs.readFileSync(path.join(root, "modules.json"), "utf8")), out = [];
-  const read = (dir) => fs.readdirSync(path.join(root, dir)).filter((f) => f.endsWith(".md")).sort().map((f) => [`${dir}/${f}`, fs.readFileSync(path.join(root, dir, f), "utf8").split(/\r?\n/)]);
-  const core = ["pm", "shared", "worker"].flatMap(read), modules = read("modules"), files = modules.map(([f]) => f);
+  const entries = JSON.parse(fs.readFileSync(path.join(root, "modules.json"), "utf8")),
+    out = [];
+  const read = (dir) =>
+    fs
+      .readdirSync(path.join(root, dir))
+      .filter((f) => f.endsWith(".md"))
+      .sort()
+      .map((f) => [`${dir}/${f}`, fs.readFileSync(path.join(root, dir, f), "utf8").split(/\r?\n/)]);
+  const core = ["pm", "shared", "worker"].flatMap(read),
+    modules = read("modules"),
+    files = modules.map(([f]) => f);
   const nameOf = (f) => path.posix.basename(f, ".md");
   for (const f of files) if (!(nameOf(f) in entries)) out.push(`${f}: no modules.json entry`);
   for (const n of Object.keys(entries)) if (!files.includes(`modules/${n}.md`)) out.push(`modules.json: ${n}: no modules/${n}.md`);
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const [f, lines] of modules) {
-    const n = nameOf(f), title = lines.find((l) => l.startsWith("# "))?.slice(2).trim();
+    const n = nameOf(f),
+      title = lines
+        .find((l) => l.startsWith("# "))
+        ?.slice(2)
+        .trim();
     const ref = new RegExp([`\`${esc(n)}\``, `\\b${esc(n)}\\.md\\b`, `\\bmodules/${esc(n)}\\b`, ...(title ? [`\\b${esc(title)}\\b`] : [])].join("|"));
-    for (const [c, text] of core) text.forEach((l, i) => { if (ref.test(l)) out.push(`${c}:${i + 1}: names module ${n}`); });
+    for (const [c, text] of core)
+      text.forEach((l, i) => {
+        if (ref.test(l)) out.push(`${c}:${i + 1}: names module ${n}`);
+      });
   }
   const seen = new Map();
-  for (const [f, lines] of [...core, ...modules]) lines.forEach((l, i) => { if (/[\p{L}\p{N}]/u.test(l)) seen.set(l.trim(), [...(seen.get(l.trim()) ?? []), [f, i + 1]]); });
+  for (const [f, lines] of [...core, ...modules])
+    lines.forEach((l, i) => {
+      if (/[\p{L}\p{N}]/u.test(l)) seen.set(l.trim(), [...(seen.get(l.trim()) ?? []), [f, i + 1]]);
+    });
   for (const [line, at] of seen) {
-    const from = at.map(([f]) => f), groups = new Set(from.map((f) => (f.startsWith("modules/") ? entries[nameOf(f)]?.group : undefined)));
+    const from = at.map(([f]) => f),
+      groups = new Set(from.map((f) => (f.startsWith("modules/") ? entries[nameOf(f)]?.group : undefined)));
     const alternatives = groups.size === 1 && !groups.has(undefined);
     const parts = line.startsWith("#") && new Set(from).size === from.length && from.every((f) => !f.startsWith("modules/")) && new Set(from.map(nameOf)).size === 1;
     if (at.length > 1 && !alternatives && !parts) out.push(`line in ${at.length} places (${at.map((a) => a.join(":")).join(", ")}): ${line.slice(0, 80)}`);
@@ -566,9 +670,12 @@ function treeProblems(root) {
 
 test("the shipped rules tree is sound", () => assert.deepEqual(treeProblems(RULES), []));
 
-const linesOf = (name) => readRule(name).split("\n"), endOf = (name) => linesOf(name).length;  // the line an appended one gets: each file ends with a line end
-const FIRST = MODULES[0], LAST = MODULES.filter((n) => MANIFEST[n].group === undefined).at(-1);  // a group member's title may be its alternatives' too
-const MODULE_LINE = linesOf(`modules/${FIRST}`).find((l) => l.startsWith("- ")), GIT_LINE = linesOf("shared/git").find((l) => l.startsWith("- "));
+const linesOf = (name) => readRule(name).split("\n"),
+  endOf = (name) => linesOf(name).length; // the line an appended one gets: each file ends with a line end
+const FIRST = MODULES[0],
+  LAST = MODULES.filter((n) => MANIFEST[n].group === undefined).at(-1); // a group member's title may be its alternatives' too
+const MODULE_LINE = linesOf(`modules/${FIRST}`).find((l) => l.startsWith("- ")),
+  GIT_LINE = linesOf("shared/git").find((l) => l.startsWith("- "));
 const lineNo = (name, line) => linesOf(name).indexOf(line) + 1;
 /** One broken invariant each: [file changed, line appended (null = the file removed), the one problem it must give]. */
 const UNSOUND = {
@@ -580,9 +687,17 @@ const UNSOUND = {
   "a rule line in two audience parts": ["pm/git.md", GIT_LINE, `line in 2 places (pm/git.md:${endOf("pm/git")}, shared/git.md:${lineNo("shared/git", GIT_LINE)}): ${GIT_LINE.slice(0, 80)}`],
   "a heading of another core file": ["shared/git.md", "# Execution", `line in 3 places (pm/execution.md:1, shared/execution.md:1, shared/git.md:${endOf("shared/git")}): # Execution`],
 };
-cases("rules tree check", Object.fromEntries(Object.entries(UNSOUND).map(([name, [file, line, want]]) => [`${name}: found, nothing else`, (h) => {
-  fs.cpSync(RULES, h.p("rules"), { recursive: true });
-  if (line === null) fs.rmSync(h.p("rules", file));
-  else fs.appendFileSync(h.p("rules", file), `${line}\n`);
-  assert.deepEqual(treeProblems(h.p("rules")), [want]);
-}])));
+cases(
+  "rules tree check",
+  Object.fromEntries(
+    Object.entries(UNSOUND).map(([name, [file, line, want]]) => [
+      `${name}: found, nothing else`,
+      (h) => {
+        fs.cpSync(RULES, h.p("rules"), { recursive: true });
+        if (line === null) fs.rmSync(h.p("rules", file));
+        else fs.appendFileSync(h.p("rules", file), `${line}\n`);
+        assert.deepEqual(treeProblems(h.p("rules")), [want]);
+      },
+    ]),
+  ),
+);

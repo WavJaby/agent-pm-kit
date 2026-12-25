@@ -76,93 +76,99 @@ function extract(h, archive) {
   return files;
 }
 
-test("archive: hashed names, usage fields only, subagent layer kept, a file without usage records left out", () => withHome((h) => {
-  seed(h);
-  const r = exportUsage(h);
-  assert.equal(r.rc, 0, r.err);
-  assert.match(r.err, /^export_usage: 3 session files, 4 usage records\r?\n$/);
-  const got = extract(h, r.out);
-  assert.deepEqual(Object.keys(got).sort(), [
-    `${PA}/${OLD}.jsonl`,
-    `${PA}/${S1}.jsonl`,
-    `${PA}/subagents/${SUB1}.jsonl`,
-  ].sort());
-  assert.deepEqual(got[`${PA}/${S1}.jsonl`], [KEPT1, KEPT2]);
-  assert.deepEqual(got[`${PA}/${OLD}.jsonl`], [KEPT_OLD]);
-  assert.deepEqual(got[`${PA}/subagents/${SUB1}.jsonl`], [KEPT_SUB]);
-  assert.ok(!fs.existsSync(path.join(h.home, "extracted", PB)));  // a file without usage records is not written, its directory neither
-  const plain = zlib.gunzipSync(r.out).toString("latin1");
-  for (const hidden of ["secret", "proj-a", "proj-b", "msg-2", "msg-3", "reply", "content"]) assert.ok(!plain.includes(hidden), hidden);  // prompts, paths, titles, dropped lines
-}));
+test("archive: hashed names, usage fields only, subagent layer kept, a file without usage records left out", () =>
+  withHome((h) => {
+    seed(h);
+    const r = exportUsage(h);
+    assert.equal(r.rc, 0, r.err);
+    assert.match(r.err, /^export_usage: 3 session files, 4 usage records\r?\n$/);
+    const got = extract(h, r.out);
+    assert.deepEqual(Object.keys(got).sort(), [`${PA}/${OLD}.jsonl`, `${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
+    assert.deepEqual(got[`${PA}/${S1}.jsonl`], [KEPT1, KEPT2]);
+    assert.deepEqual(got[`${PA}/${OLD}.jsonl`], [KEPT_OLD]);
+    assert.deepEqual(got[`${PA}/subagents/${SUB1}.jsonl`], [KEPT_SUB]);
+    assert.ok(!fs.existsSync(path.join(h.home, "extracted", PB))); // a file without usage records is not written, its directory neither
+    const plain = zlib.gunzipSync(r.out).toString("latin1");
+    for (const hidden of ["secret", "proj-a", "proj-b", "msg-2", "msg-3", "reply", "content"]) assert.ok(!plain.includes(hidden), hidden); // prompts, paths, titles, dropped lines
+  }));
 
-test("--since: files last modified before the date are skipped; progress line counts the kept ones", () => withHome((h) => {
-  seed(h);
-  const r = exportUsage(h, ["--since", "2024-01-01"]);
-  assert.equal(r.rc, 0, r.err);
-  assert.match(r.err, /export_usage: 2 session files, 3 usage records/);
-  assert.deepEqual(Object.keys(extract(h, r.out)).sort(), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
-}));
+test("--since: files last modified before the date are skipped; progress line counts the kept ones", () =>
+  withHome((h) => {
+    seed(h);
+    const r = exportUsage(h, ["--since", "2024-01-01"]);
+    assert.equal(r.rc, 0, r.err);
+    assert.match(r.err, /export_usage: 2 session files, 3 usage records/);
+    assert.deepEqual(Object.keys(extract(h, r.out)).sort(), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
+  }));
 
-test("--since accepts a datetime too", () => withHome((h) => {
-  seed(h);
-  const r = exportUsage(h, ["--since", "2024-01-01T00:00"]);
-  assert.equal(r.rc, 0, r.err);
-  assert.equal(Object.keys(extract(h, r.out)).length, 2);
-}));
+test("--since accepts a datetime too", () =>
+  withHome((h) => {
+    seed(h);
+    const r = exportUsage(h, ["--since", "2024-01-01T00:00"]);
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(Object.keys(extract(h, r.out)).length, 2);
+  }));
 
 // s1 last modified 2024-01-01T00:30:00Z: a cut at 00:00Z keeps it, a cut at 01:00Z drops it. The cuts are zoned, so they hold in any local time zone.
 const setS1 = (h) => fs.utimesSync(path.join(h.home, PROJECTS, "-proj-a/s1.jsonl"), new Date("2024-01-01T00:30:00Z"), new Date("2024-01-01T00:30:00Z"));
 const keptNames = (r) => Object.keys(extract(r.h, r.out)).sort();
 
-test("--since with Z: the zone is UTC", () => withHome((h) => {
-  seed(h);
-  setS1(h);
-  const late = exportUsage(h, ["--since", "2024-01-01T01:00:00Z"]);
-  assert.equal(late.rc, 0, late.err);
-  assert.deepEqual(keptNames({ h, out: late.out }), [`${PA}/subagents/${SUB1}.jsonl`]);  // s1 is older than the cut
-  const early = exportUsage(h, ["--since", "2024-01-01T00:00:00Z"]);
-  assert.equal(early.rc, 0, early.err);
-  assert.deepEqual(keptNames({ h, out: early.out }), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
-}));
+test("--since with Z: the zone is UTC", () =>
+  withHome((h) => {
+    seed(h);
+    setS1(h);
+    const late = exportUsage(h, ["--since", "2024-01-01T01:00:00Z"]);
+    assert.equal(late.rc, 0, late.err);
+    assert.deepEqual(keptNames({ h, out: late.out }), [`${PA}/subagents/${SUB1}.jsonl`]); // s1 is older than the cut
+    const early = exportUsage(h, ["--since", "2024-01-01T00:00:00Z"]);
+    assert.equal(early.rc, 0, early.err);
+    assert.deepEqual(keptNames({ h, out: early.out }), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
+  }));
 
-test("--since with an offset: the cut is wall time minus the offset", () => withHome((h) => {
-  seed(h);
-  setS1(h);
-  const plus = exportUsage(h, ["--since", "2024-01-01T02:00:00+02:00"]);  // = 00:00Z: s1 kept
-  assert.equal(plus.rc, 0, plus.err);
-  assert.deepEqual(keptNames({ h, out: plus.out }), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
-  const minus = exportUsage(h, ["--since", "2024-01-01T00:00:00-01:00"]);  // = 01:00Z: s1 dropped
-  assert.equal(minus.rc, 0, minus.err);
-  assert.deepEqual(keptNames({ h, out: minus.out }), [`${PA}/subagents/${SUB1}.jsonl`]);
-}));
+test("--since with an offset: the cut is wall time minus the offset", () =>
+  withHome((h) => {
+    seed(h);
+    setS1(h);
+    const plus = exportUsage(h, ["--since", "2024-01-01T02:00:00+02:00"]); // = 00:00Z: s1 kept
+    assert.equal(plus.rc, 0, plus.err);
+    assert.deepEqual(keptNames({ h, out: plus.out }), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
+    const minus = exportUsage(h, ["--since", "2024-01-01T00:00:00-01:00"]); // = 01:00Z: s1 dropped
+    assert.equal(minus.rc, 0, minus.err);
+    assert.deepEqual(keptNames({ h, out: minus.out }), [`${PA}/subagents/${SUB1}.jsonl`]);
+  }));
 
-test("released file on stdin from a directory outside the plugin: node reads it, archive unpacks", { skip: PLUGIN === SOURCE_PLUGIN && "built tree only: node tools/test_plugin.mjs --built" }, () => withHome((h) => {
-  seed(h);
-  const file = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "export_usage.mjs");
-  const env = { ...process.env, HOME: h.home, USERPROFILE: h.home };
-  delete env.CLAUDE_CONFIG_DIR;
-  const r = spawnSync(process.execPath, ["--input-type=module", "-", "--since", "2024-01-01"], { input: fs.readFileSync(file), cwd: h.home, env });
-  assert.equal(r.status, 0, r.stderr.toString("utf8"));
-  assert.deepEqual(keptNames({ h, out: r.stdout }), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
-}));
+test("released file on stdin from a directory outside the plugin: node reads it, archive unpacks", { skip: PLUGIN === SOURCE_PLUGIN && "built tree only: node tools/test_plugin.mjs --built" }, () =>
+  withHome((h) => {
+    seed(h);
+    const file = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "export_usage.mjs");
+    const env = { ...process.env, HOME: h.home, USERPROFILE: h.home };
+    delete env.CLAUDE_CONFIG_DIR;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-", "--since", "2024-01-01"], { input: fs.readFileSync(file), cwd: h.home, env });
+    assert.equal(r.status, 0, r.stderr.toString("utf8"));
+    assert.deepEqual(keptNames({ h, out: r.stdout }), [`${PA}/${S1}.jsonl`, `${PA}/subagents/${SUB1}.jsonl`].sort());
+  }),
+);
 
-test("bad --since: exit 2, no archive", () => withHome((h) => {
-  seed(h);
-  const r = exportUsage(h, ["--since", "not-a-date"]);
-  assert.equal(r.rc, 2);
-  assert.equal(r.out.length, 0);
-  assert.match(r.err, /bad --since/);
-}));
+test("bad --since: exit 2, no archive", () =>
+  withHome((h) => {
+    seed(h);
+    const r = exportUsage(h, ["--since", "not-a-date"]);
+    assert.equal(r.rc, 2);
+    assert.equal(r.out.length, 0);
+    assert.match(r.err, /bad --since/);
+  }));
 
-test("no projects dir: exit 1, no archive", () => withHome((h) => {
-  const r = exportUsage(h);
-  assert.equal(r.rc, 1);
-  assert.equal(r.out.length, 0);
-  assert.match(r.err, /no .*projects/);
-}));
+test("no projects dir: exit 1, no archive", () =>
+  withHome((h) => {
+    const r = exportUsage(h);
+    assert.equal(r.rc, 1);
+    assert.equal(r.out.length, 0);
+    assert.match(r.err, /no .*projects/);
+  }));
 
-test("--help: exit 0 and names --since", () => withHome((h) => {
-  const r = exportUsage(h, ["--help"]);
-  assert.equal(r.rc, 0);
-  assert.match(r.out.toString("utf8"), /--since/);
-}));
+test("--help: exit 0 and names --since", () =>
+  withHome((h) => {
+    const r = exportUsage(h, ["--help"]);
+    assert.equal(r.rc, 0);
+    assert.match(r.out.toString("utf8"), /--since/);
+  }));

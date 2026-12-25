@@ -21,7 +21,7 @@ export function main(call: HookCall): string {
   try {
     const ev = callEvent(call);
     const a = account(call.platform, ev);
-    const thread = process.env.AGENT_PM_KIT_WORKER ? `thread:delegated-task:worker-run:${process.env.AGENT_PM_KIT_WORKER}` : process.env.T3CODE_THREAD_ID ?? "";
+    const thread = process.env.AGENT_PM_KIT_WORKER ? `thread:delegated-task:worker-run:${process.env.AGENT_PM_KIT_WORKER}` : (process.env.T3CODE_THREAD_ID ?? "");
     const row = { t: Math.floor(Date.now() / 1000), session_id: ev.sessionId, acct: a.acct, cfg: a.cfg, source: ev.source, thread };
     mkdirSync(stateRoot(), { recursive: true });
     appendFileSync(join(stateRoot(), "session-acct.jsonl"), JSON.stringify(row) + "\n"); // one write per row: O_APPEND keeps concurrent rows whole

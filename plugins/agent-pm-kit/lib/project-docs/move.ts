@@ -41,7 +41,10 @@ const EXTERNAL = /^(?:[a-z][a-z0-9+.-]*:|#|\/|<)/; // URL, in-page anchor, absol
 const SEP = String.raw`[\\/]+`;
 
 const { dirname, basename, normalize } = path.posix;
-const dirOf = (rel: string): string => { const d = dirname(rel); return d === "." ? "" : d; };
+const dirOf = (rel: string): string => {
+  const d = dirname(rel);
+  return d === "." ? "" : d;
+};
 /** Docs-relative argument in one spelling. */
 export const spelled = (arg: string): string => normalize(arg.replaceAll("\\", "/")).replace(/(?<=.)\/$/, "");
 /** Posix path of `to` seen from directory `from`, both repo-relative; "." for itself. */
@@ -55,7 +58,11 @@ export function citingFiles(root: string, dirs: readonly string[] = ["docs", "sc
 
 /** readDoc; null for a file that cannot be read or is not UTF-8 text. */
 export function readText(file: string): { text: string; newline: Newline } | null {
-  try { return readDoc(file); } catch { return null; }
+  try {
+    return readDoc(file);
+  } catch {
+    return null;
+  }
 }
 
 /** May a mover rewrite the repo-relative file? Others are listed: code that names an old path on purpose (an importer of the old layout) cannot be told apart from prose about the corpus. */
@@ -74,7 +81,13 @@ export class Moves {
     this.#byOld = [...all].sort((a, b) => b[0].length - a[0].length); // the innermost pair wins
     this.#byNew = [...all].sort((a, b) => b[1].length - a[1].length);
     // The root as written with either separator, any count (JSON escapes `\\`), then names; never ending in a dot (a sentence period), never a longer directory name (`ATL2`).
-    const base = root.split(path.sep).join("/").replace(/\/+$/, "").split("/").map((s) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join(SEP);
+    const base = root
+      .split(path.sep)
+      .join("/")
+      .replace(/\/+$/, "")
+      .split("/")
+      .map((s) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
+      .join(SEP);
     this.#absolute = new RegExp(String.raw`(?<![\p{L}\p{N}_.\\/\-])(${base})((?:${SEP}[A-Za-z0-9_.\-]*[A-Za-z0-9_\-])+)`, process.platform === "win32" ? "giu" : "gu");
   }
 
@@ -97,7 +110,9 @@ export class Moves {
   absolute(text: string): { text: string; count: number } {
     let count = 0;
     const out = text.replace(this.#absolute, (all: string, base: string, tail: string) => {
-      const names = tail.split(/[\\/]+/).filter(Boolean), target = names.join("/"), goal = this.after(target);
+      const names = tail.split(/[\\/]+/).filter(Boolean),
+        target = names.join("/"),
+        goal = this.after(target);
       if (names.includes(".") || names.includes("..") || goal === target || !this.before(target)) return all;
       count++;
       const sep = /^[\\/]+/.exec(tail)![0];
@@ -132,7 +147,8 @@ function retarget(name: string, oldDir: string, newDir: string, moves: Moves, { 
 export function rewrite(text: string, oldDir: string, newDir: string, moves: Moves, options: RewriteOptions = {}): { text: string; count: number } {
   let count = 0;
   const respell = (raw: string, link: boolean): string => {
-    let name = raw, tail = "";
+    let name = raw,
+      tail = "";
     if (link) {
       if (EXTERNAL.test(raw)) return raw;
       const at = raw.indexOf("#");
@@ -146,22 +162,26 @@ export function rewrite(text: string, oldDir: string, newDir: string, moves: Mov
     const to = retarget(name, oldDir, newDir, moves, options, !link && !name.replace(/\/+$/, "").includes("/"));
     return to === null ? raw : to + (tail === "#" ? "" : tail);
   };
-  const pass = (s: string, pattern: RegExp, link: boolean): string => s.replace(pattern, (all: string, open: string, raw: string, close: string) => {
-    const to = respell(raw, link);
-    if (to === raw) return all;
-    count++;
-    return open + to + close;
-  });
+  const pass = (s: string, pattern: RegExp, link: boolean): string =>
+    s.replace(pattern, (all: string, open: string, raw: string, close: string) => {
+      const to = respell(raw, link);
+      if (to === raw) return all;
+      count++;
+      return open + to + close;
+    });
   const absolute = moves.absolute(pass(pass(text, LINK, true), SPAN, false));
   return { text: absolute.text, count: count + absolute.count };
 }
 
 /** Text copied out of docs-relative src into each of docs keeps paths written for src's directory, which dangle from the new one: the move rule with no move. */
 function rebase(root: string, src: string, docs: readonly string[], write: boolean): void {
-  const own = ownRoots(root), from = spelled(src), targets = docs.map(spelled);
+  const own = ownRoots(root),
+    from = spelled(src),
+    targets = docs.map(spelled);
   for (const d of targets) if (isOwn(d, own) || !fs.statSync(path.join(root, "docs", d), { throwIfNoEntry: false })?.isFile()) throw new Refusal(`docs/${d}: not a document of the corpus`);
   for (const d of targets) {
-    const file = path.join(root, "docs", d), { text, newline } = readDoc(file);
+    const file = path.join(root, "docs", d),
+      { text, newline } = readDoc(file);
     const r = rewrite(text, dirOf(`docs/${from}`), dirOf(`docs/${d}`), new Moves(root, []), { rebase: true });
     say(`  docs/${d}: ${r.count} reference(s) respelled from docs/${from}'s directory`);
     if (write && r.count) writeDoc(file, r.text, newline);
@@ -205,7 +225,8 @@ function areaRewrite(root: string, moves: Moves): { text: string; count: number;
   const lines = text.split("\n").map((line) => {
     const words = line.replace(/#.*/, "").trim().split(/\s+/);
     if (words.length < 2 || KEYED_LINE.test(words.join(" "))) return line;
-    const token = words[0]!, [, lead, file, slash] = /^((?:\.\/)?(?:docs\/)?)(.*?)(\/?)$/.exec(token)!;
+    const token = words[0]!,
+      [, lead, file, slash] = /^((?:\.\/)?(?:docs\/)?)(.*?)(\/?)$/.exec(token)!;
     const to = file ? moves.after(`docs/${file}`).slice("docs/".length) : file;
     if (to === file) return line;
     count++;
@@ -216,7 +237,8 @@ function areaRewrite(root: string, moves: Moves): { text: string; count: number;
 
 /** Refuses a pair the move cannot take; nothing has changed yet. */
 function check(root: string, pairs: readonly Pair[], renameOk: boolean): void {
-  const docs = path.join(root, "docs"), own = ownRoots(root);
+  const docs = path.join(root, "docs"),
+    own = ownRoots(root);
   for (const [old, now] of pairs) {
     if (isOwn(old, own) || isOwn(now, own)) throw new Refusal(`'${old}:${now}': the project's own docs (an own-docs root in docs/${DOCS_TABLE.EXTERNAL_ROOTS}) are read-only: no move into or out of them`);
     if (!fs.existsSync(path.join(docs, old))) throw new Refusal(`docs/${old} does not exist`);
@@ -224,11 +246,15 @@ function check(root: string, pairs: readonly Pair[], renameOk: boolean): void {
     // Only an ambiguous old basename makes a rename unsafe: a distinctive name has one referent, so its bare mentions are rewritten.
     const name = basename(spelled(old));
     if (name === basename(spelled(now)) || renameOk) continue;
-    const { files, dirs } = walkTree(docs), twins = [...files, ...dirs].filter((f) => path.basename(f) === name).length;
+    const { files, dirs } = walkTree(docs),
+      twins = [...files, ...dirs].filter((f) => path.basename(f) === name).length;
     if (twins < 2) continue;
-    const bare = citingFiles(root).filter((f) => readText(f)?.text.includes(`\`${name}\``)).map((f) => relPosix(f, root));
-    throw new Refusal(`'${old}:${now}' renames, and \`${name}\` names ${twins} files here -- a bare mention cannot be attributed, so it cannot be rewritten safely.\n`
-      + `${bare.length} file(s) mention it barely; read them, and pass --allow-basename-change if none of them means this document:\n  ${bare.slice(0, 12).join("\n  ")}`);
+    const bare = citingFiles(root)
+      .filter((f) => readText(f)?.text.includes(`\`${name}\``))
+      .map((f) => relPosix(f, root));
+    throw new Refusal(
+      `'${old}:${now}' renames, and \`${name}\` names ${twins} files here -- a bare mention cannot be attributed, so it cannot be rewritten safely.\n` + `${bare.length} file(s) mention it barely; read them, and pass --allow-basename-change if none of them means this document:\n  ${bare.slice(0, 12).join("\n  ")}`,
+    );
   }
 }
 
@@ -236,16 +262,22 @@ type Edit = { file: string; text: string; newline: Newline };
 
 async function move(root: string, pairs: readonly Pair[], { write, renameOk }: { write: boolean; renameOk: boolean }): Promise<void> {
   // Dry run too: a source the sparse worktree left out resolves as no target, and `git rm` of its paper dir would keep it in the index.
-  const papers = await materialize(root, pairs.map(([old]) => old));
+  const papers = await materialize(
+    root,
+    pairs.map(([old]) => old),
+  );
   if (papers.length) say(`checked out the sources of ${papers.length} paper(s) this worktree left out: ${papers.join(", ")}`);
   check(root, pairs, renameOk);
-  const moves = new Moves(root, pairs), own = ownRoots(root);
+  const moves = new Moves(root, pairs),
+    own = ownRoots(root);
   // What replaces a retired doc in a project rule is the manager's decision: listed and left to dangle, where drift shows it.
   const retiring = pairs.some(([old, now]) => old.startsWith(`${PRIVATE}/`) && !isArchived(old) && isArchived(now));
-  const edits: Edit[] = [], listed: string[] = [];
+  const edits: Edit[] = [],
+    listed: string[] = [];
   let total = 0;
   for (const file of citingFiles(root)) {
-    const found = readText(file), rel = relPosix(file, root);
+    const found = readText(file),
+      rel = relPosix(file, root);
     if (!found) continue;
     const inDocs = rel.startsWith("docs/") ? rel.slice("docs/".length) : null;
     const { text, count } = rewrite(found.text, dirOf(rel), dirOf(moves.after(rel)), moves, { archive: rel.endsWith(".md") && inDocs !== null && isArchived(inDocs) });
@@ -258,13 +290,25 @@ async function move(root: string, pairs: readonly Pair[], { write, renameOk }: {
     } else listed.push(`${rel}: ${count} reference(s), not rewritten`);
   }
   const ledger = (apply: boolean): number => rewriteLedgerNodes(root, (p) => moves.after(p), { write: apply });
-  const nodes = ledger(false), areas = areaRewrite(root, moves), { optIn } = docsPaths(root);
+  const nodes = ledger(false),
+    areas = areaRewrite(root, moves),
+    { optIn } = docsPaths(root);
   if (nodes) say(`  docs/${DOCS_TABLE.LEDGER}: ${nodes} node field(s)`);
   if (areas) say(`  ${relPosix(optIn, root)}: ${areas.count} area prefix(es)`);
   if (listed.length) say([`\n${listed.length} file(s) outside the rewritten set name a moved path -- check each by hand:`, ...listed.map((l) => `  ${l}`)].join("\n"));
   say([`\n${pairs.length} file(s) to move, ${total} reference(s) to rewrite in ${edits.length} file(s):`, ...pairs.map(([old, now]) => `  docs/${old} -> docs/${now}`)].join("\n"));
   if (!write) return;
-  writeAll(root, pairs, edits, nodes ? () => { ledger(true); } : null, areas && { file: optIn, ...areas });
+  writeAll(
+    root,
+    pairs,
+    edits,
+    nodes
+      ? () => {
+          ledger(true);
+        }
+      : null,
+    areas && { file: optIn, ...areas },
+  );
   say(`\nRewrote ${total} reference(s), moved ${pairs.length} file(s). Run the drift gate to confirm nothing dangles.`);
 }
 
@@ -278,52 +322,89 @@ function heldHint(e: unknown): string {
 /** The write phase, all or nothing: references, one rename per pair (never a copy: a refused rename once left a half-deleted source beside a full copy), ledger, areas. A failure undoes all of it. No probe first: a rename is the only reliable test of a rename. */
 function writeAll(root: string, pairs: readonly Pair[], edits: readonly Edit[], ledger: (() => void) | null, areas: Edit | null): void {
   const docs = path.join(root, "docs");
-  const saved: [file: string, bytes: Buffer][] = [], done: Pair[] = [], made: string[] = [];
-  const keep = (file: string): void => { saved.push([file, fs.readFileSync(file)]); };
-  const put = ({ file, text, newline }: Edit): void => { keep(file); writeDoc(file, text, newline); };
+  const saved: [file: string, bytes: Buffer][] = [],
+    done: Pair[] = [],
+    made: string[] = [];
+  const keep = (file: string): void => {
+    saved.push([file, fs.readFileSync(file)]);
+  };
+  const put = ({ file, text, newline }: Edit): void => {
+    keep(file);
+    writeDoc(file, text, newline);
+  };
   let step = "rewriting references";
   const hold = (): void => {}; // a handled signal waits for the event loop, so none ends this synchronous phase half-way
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, hold);
   try {
     edits.forEach(put); // references first: a rewrite that fails leaves every path naming a file that is still there
     for (const [old, now] of pairs) {
-      const src = path.join(docs, old), dst = path.join(docs, now);
+      const src = path.join(docs, old),
+        dst = path.join(docs, now);
       step = `moving docs/${old} -> docs/${now}`;
       const missing: string[] = [];
       for (let d = path.dirname(dst); !fs.existsSync(d); d = path.dirname(d)) missing.unshift(d);
-      for (const d of missing) { fs.mkdirSync(d); made.push(d); }
+      for (const d of missing) {
+        fs.mkdirSync(d);
+        made.push(d);
+      }
       renameRetry(src, dst, { dropTmp: false });
       done.push([src, dst]);
     }
     step = "rewriting the ledger / area lines";
-    if (ledger) { keep(docsPaths(root).ledger); ledger(); }
+    if (ledger) {
+      keep(docsPaths(root).ledger);
+      ledger();
+    }
     if (areas) put(areas);
   } catch (e) {
     const stuck: string[] = [];
     for (const [src, dst] of done.reverse()) {
-      try { renameRetry(dst, src, { dropTmp: false }); } catch (back) { stuck.push(`docs/${relPosix(dst, docs)} (not moved back: ${(back as Error).message})`); }
+      try {
+        renameRetry(dst, src, { dropTmp: false });
+      } catch (back) {
+        stuck.push(`docs/${relPosix(dst, docs)} (not moved back: ${(back as Error).message})`);
+      }
     }
-    for (const [file, bytes] of saved.reverse()) { // after the renames: every saved path is in its old place again
-      try { fs.writeFileSync(file, bytes); } catch (back) { stuck.push(`${file} (old bytes not restored: ${(back as Error).message})`); }
+    for (const [file, bytes] of saved.reverse()) {
+      // after the renames: every saved path is in its old place again
+      try {
+        fs.writeFileSync(file, bytes);
+      } catch (back) {
+        stuck.push(`${file} (old bytes not restored: ${(back as Error).message})`);
+      }
     }
-    for (const d of made.reverse()) try { fs.rmdirSync(d); } catch { } // holds what could not be moved back
+    for (const d of made.reverse())
+      try {
+        fs.rmdirSync(d);
+      } catch {} // holds what could not be moved back
     throw new Refusal(`${step} failed: ${(e as Error).message}${heldHint(e)}; ${stuck.length ? `restore incomplete, fix by hand: ${stuck.join("; ")}` : "nothing changed"}`);
   } finally {
     for (const s of ["SIGINT", "SIGTERM"] as const) process.off(s, hold);
   }
 }
 
-export const main = (argv: readonly string[]): Promise<number> => runCli(HELP, {
-  archive: { type: "boolean" }, "allow-basename-change": { type: "boolean" }, "copied-from": { type: "string" }, write: { type: "boolean" },
-}, argv, async ({ values, positionals }) => {
-  if (!positionals.length) throw new UsageError("nothing to move");
-  const root = requireRoot(), write = values.write === true, src = values["copied-from"];
-  if (typeof src === "string") rebase(root, src, positionals, write);
-  else {
-    const pairs = values.archive ? positionals.map(archivePair) : movePairs(positionals);
-    await move(root, pairs, { write, renameOk: values["allow-basename-change"] === true });
-    await refresh(root, pairs.flat(), { write });
-  }
-  if (!write) say(`\n${DRY_RUN}`);
-  return 0;
-});
+export const main = (argv: readonly string[]): Promise<number> =>
+  runCli(
+    HELP,
+    {
+      archive: { type: "boolean" },
+      "allow-basename-change": { type: "boolean" },
+      "copied-from": { type: "string" },
+      write: { type: "boolean" },
+    },
+    argv,
+    async ({ values, positionals }) => {
+      if (!positionals.length) throw new UsageError("nothing to move");
+      const root = requireRoot(),
+        write = values.write === true,
+        src = values["copied-from"];
+      if (typeof src === "string") rebase(root, src, positionals, write);
+      else {
+        const pairs = values.archive ? positionals.map(archivePair) : movePairs(positionals);
+        await move(root, pairs, { write, renameOk: values["allow-basename-change"] === true });
+        await refresh(root, pairs.flat(), { write });
+      }
+      if (!write) say(`\n${DRY_RUN}`);
+      return 0;
+    },
+  );

@@ -55,9 +55,12 @@ function target(doc: string, name: string): string | null {
 type Block = { begin: number; end: number; name: string; args: string }; // begin, end: 0-based marker lines; name as written
 
 function markers(lines: readonly string[]): { blocks: Block[]; problems: { line: number; why: string }[] } {
-  const blocks: Block[] = [], problems: { line: number; why: string }[] = [];
+  const blocks: Block[] = [],
+    problems: { line: number; why: string }[] = [];
   let open: Omit<Block, "end"> | null = null;
-  const unclosed = (): void => { if (open) problems.push({ line: open.begin + 1, why: "`data:begin` with no `data:end`" }); };
+  const unclosed = (): void => {
+    if (open) problems.push({ line: open.begin + 1, why: "`data:begin` with no `data:end`" });
+  };
   lines.forEach((line, i) => {
     const m = BEGIN.exec(line);
     if (m) {
@@ -77,7 +80,10 @@ function markers(lines: readonly string[]): { blocks: Block[]; problems: { line:
 export function dataRefs(doc: string, text: string): { line: number; target: string }[] {
   const lines = text.split("\n");
   const named = [...markers(lines).blocks.map((b) => ({ line: b.begin + 1, name: b.name })), ...lines.flatMap((l, i) => [...l.matchAll(DATA_LINK)].map((m) => ({ line: i + 1, name: m[1]! })))];
-  return named.flatMap(({ line, name }) => { const to = target(doc, name); return to === null ? [] : [{ line, target: to }]; });
+  return named.flatMap(({ line, name }) => {
+    const to = target(doc, name);
+    return to === null ? [] : [{ line, target: to }];
+  });
 }
 
 // --- data files ---
@@ -131,10 +137,15 @@ function spelled(token: string): string {
 /** One line's object: key -> value as text, a string as it is. */
 function jsonRow(line: string): Map<string, string> {
   const tokens = line.match(JSON_TOKEN) ?? [];
-  try { JSON.parse(tokens.map((t) => (NOT_FINITE.has(t) ? "null" : t)).join(" ")); } catch (e) { throw new DataError(`not JSON (${(e as Error).message})`); }
+  try {
+    JSON.parse(tokens.map((t) => (NOT_FINITE.has(t) ? "null" : t)).join(" "));
+  } catch (e) {
+    throw new DataError(`not JSON (${(e as Error).message})`);
+  }
   if (tokens[0] !== "{") throw new DataError("not a JSON object");
   const row = new Map<string, string>();
-  let depth = 0, from = 1; // from: the key token of the open member
+  let depth = 0,
+    from = 1; // from: the key token of the open member
   tokens.forEach((t, i) => {
     if (depth === 1 && (t === "," || t === "}") && i > from) {
       const value = tokens.slice(from + 2, i);
@@ -150,7 +161,11 @@ function jsonRow(line: string): Map<string, string> {
 function jsonlTable(text: string): Table {
   const rows = text.split("\n").flatMap((line, i) => {
     if (!line.trim()) return [];
-    try { return [jsonRow(line)]; } catch (e) { throw e instanceof DataError ? new DataError(`line ${i + 1}: ${e.message}`) : e; }
+    try {
+      return [jsonRow(line)];
+    } catch (e) {
+      throw e instanceof DataError ? new DataError(`line ${i + 1}: ${e.message}`) : e;
+    }
   });
   return { cols: [...new Set(rows.flatMap((r) => [...r.keys()]))], rows };
 }
@@ -176,11 +191,13 @@ function parseBlockArgs(args: string): { cols: string[] | null; where: [col: str
 
 /** The table lines of one block; DataError on any refusal. */
 function render(file: string, args: string): string[] {
-  const name = path.basename(file), suffix = path.extname(file);
+  const name = path.basename(file),
+    suffix = path.extname(file);
   if (!SUFFIXES.includes(suffix)) throw new DataError(`\`${name}\`: suffix not one of ${SUFFIXES.join(", ")}`);
   if (!isFile(file)) throw new DataError(`\`${name}\`: no such file`);
   if (!provenance(file)) throw new DataError(`\`${name}\`: no provenance -- first line \`# <command>\` (csv) or \`${stem(file)}.cmd\` beside it`);
-  const { cols: named, where } = parseBlockArgs(args), { text } = readDoc(file);
+  const { cols: named, where } = parseBlockArgs(args),
+    { text } = readDoc(file);
   const { cols: have, rows } = suffix === ".csv" ? csvTable(text) : jsonlTable(text);
   const unknown = [...(named ?? []), ...where.map(([c]) => c)].filter((c) => !have.includes(c));
   if (unknown.length) throw new DataError(`\`${name}\`: no column ${unknown.join(", ")} (has ${have.join(", ")})`);
@@ -192,9 +209,11 @@ function render(file: string, args: string): string[] {
 
 /** The doc's text with every block rendered again; refused: `doc:line: why`, and one refusal leaves the whole text as it was. */
 export function regenerate(root: string, doc: string, text: string): { next: string; refused: string[] } {
-  const lines = text.split("\n"), { blocks, problems } = markers(lines);
+  const lines = text.split("\n"),
+    { blocks, problems } = markers(lines);
   const refused = problems.map(({ line, why }) => `${doc}:${line}: ${why}`);
-  for (const { begin, end, name, args } of blocks.reverse()) { // from the end: a splice moves only what is below it
+  for (const { begin, end, name, args } of blocks.reverse()) {
+    // from the end: a splice moves only what is below it
     try {
       const rel = target(doc, name);
       if (rel === null) throw new DataError(`\`${name}\`: outside docs/`);
@@ -216,12 +235,26 @@ const EMPTY_CELLS = new Set(["", "-", "—", "–", "?", "n/a"]);
 
 /** Pipe tables outside fenced blocks and data markers. line: the header's, 1-based; body: rows of cells, bold and backticks stripped. */
 export function tables(text: string): { line: number; body: string[][] }[] {
-  const lines = prose(text, { spans: false }).split("\n"), found: { line: number; body: string[][] }[] = [];
-  const { blocks } = markers(lines), row = (i: number): boolean => lines[i]?.trimStart().startsWith("|") ?? false;
+  const lines = prose(text, { spans: false }).split("\n"),
+    found: { line: number; body: string[][] }[] = [];
+  const { blocks } = markers(lines),
+    row = (i: number): boolean => lines[i]?.trimStart().startsWith("|") ?? false;
   for (let i = 0; i < lines.length; i++) {
     if (!row(i) || !TABLE_RULE.test(lines[i + 1] ?? "") || blocks.some((b) => b.begin <= i && i <= b.end)) continue;
-    const line = i + 1, body: string[][] = [];
-    for (i += 2; row(i); i++) body.push(lines[i]!.trim().replace(/^\|+|\|+$/g, "").split("|").map((c) => c.trim().replace(/^[`*]+|[`*]+$/g, "").trim()));
+    const line = i + 1,
+      body: string[][] = [];
+    for (i += 2; row(i); i++)
+      body.push(
+        lines[i]!.trim()
+          .replace(/^\|+|\|+$/g, "")
+          .split("|")
+          .map((c) =>
+            c
+              .trim()
+              .replace(/^[`*]+|[`*]+$/g, "")
+              .trim(),
+          ),
+      );
     found.push({ line, body });
     i--;
   }
@@ -244,7 +277,10 @@ function chunks(rels: readonly string[]): string[][] {
   const out: string[][] = [];
   let size = Infinity;
   for (const rel of rels) {
-    if (size + rel.length > PATHSPEC_BUDGET) { out.push([]); size = 0; }
+    if (size + rel.length > PATHSPEC_BUDGET) {
+      out.push([]);
+      size = 0;
+    }
     out.at(-1)!.push(rel);
     size += rel.length + 1;
   }
@@ -254,9 +290,11 @@ function chunks(rels: readonly string[]): string[][] {
 /** Seconds since the epoch at which each file last changed: its last commit's time, or its mtime when it has uncommitted changes (untracked, renamed away), was never committed or is outside git. null: no such file.
  * The commit, from the repo holding the file, so a checkout or clone that resets mtimes cannot fake a change. One `status` and one `log` per repo and chunk of paths, not per file. */
 export async function changeTimes(files: readonly string[]): Promise<Map<string, number | null>> {
-  const out = new Map<string, number | null>(), repos = new Map<string, Map<string, string>>(); // top -> repo-relative path -> file
+  const out = new Map<string, number | null>(),
+    repos = new Map<string, Map<string, string>>(); // top -> repo-relative path -> file
   for (const file of files) {
-    const stat = fs.statSync(file, { throwIfNoEntry: false }), top = stat?.isFile() ? repoTop(path.dirname(file)) : null;
+    const stat = fs.statSync(file, { throwIfNoEntry: false }),
+      top = stat?.isFile() ? repoTop(path.dirname(file)) : null;
     out.set(file, stat?.isFile() ? stat.mtimeMs / 1000 : null);
     if (top !== null) repos.set(top, (repos.get(top) ?? new Map<string, string>()).set(relPosix(file, top), file));
   }
@@ -265,7 +303,11 @@ export async function changeTimes(files: readonly string[]): Promise<Map<string,
       const status = await gitRecords(top, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", ...chunk]);
       if (status === null) continue; // git cannot answer: every file keeps its mtime
       const dirty = new Set(status.map((r) => r.slice(3)));
-      for (const [rel, time] of await commitTimes(top, chunk.filter((r) => !dirty.has(r)))) out.set(members.get(rel)!, time);
+      for (const [rel, time] of await commitTimes(
+        top,
+        chunk.filter((r) => !dirty.has(r)),
+      ))
+        out.set(members.get(rel)!, time);
     }
   }
   return out;
@@ -289,23 +331,38 @@ export function changedAfter(doc: string, data: string, when: ReadonlyMap<string
   return at === null ? null : at > when.get(doc)!;
 }
 
-export const main = (argv: readonly string[]): Promise<number> => runCli(HELP, { write: { type: "boolean" } }, argv, ({ values, positionals }) => {
-  const root = requireRoot(), docs = path.join(root, "docs"), own = ownRoots(root);
-  const rels = positionals.length ? positionals.map((d) => path.posix.normalize(d.replaceAll("\\", "/"))) : corpusDocs(root).filter((f) => fs.readFileSync(f, "utf8").includes("<!-- data:begin")).map((f) => relPosix(f, docs));
-  const planned: { rel: string; next: string; newline: Newline }[] = [], refused: string[] = [];
-  for (const rel of rels) {
-    if (rel.startsWith("../") || !isFile(path.join(docs, rel))) { refused.push(`${rel}: no such doc under docs/`); continue; }
-    if (isOwn(rel, own)) { refused.push(`${rel}: the project's own docs (an own-docs root in .external-roots) are read-only`); continue; }
-    const { text, newline } = readDoc(path.join(docs, rel)), r = regenerate(root, rel, text);
-    refused.push(...r.refused);
-    if (r.next !== text) planned.push({ rel, next: r.next, newline });
-  }
-  for (const { rel } of planned) say(`  ${rel}: regenerate`);
-  for (const line of refused) say(`  REFUSED ${line}`);
-  say(`\n${planned.length} doc(s) to regenerate, ${refused.length} refused.`);
-  if (values.write) {
-    for (const { rel, next, newline } of planned) writeDoc(path.join(docs, rel), next, newline);
-    say(`regenerated ${planned.length} doc(s).`);
-  } else say(DRY_RUN);
-  return refused.length ? 1 : 0;
-});
+export const main = (argv: readonly string[]): Promise<number> =>
+  runCli(HELP, { write: { type: "boolean" } }, argv, ({ values, positionals }) => {
+    const root = requireRoot(),
+      docs = path.join(root, "docs"),
+      own = ownRoots(root);
+    const rels = positionals.length
+      ? positionals.map((d) => path.posix.normalize(d.replaceAll("\\", "/")))
+      : corpusDocs(root)
+          .filter((f) => fs.readFileSync(f, "utf8").includes("<!-- data:begin"))
+          .map((f) => relPosix(f, docs));
+    const planned: { rel: string; next: string; newline: Newline }[] = [],
+      refused: string[] = [];
+    for (const rel of rels) {
+      if (rel.startsWith("../") || !isFile(path.join(docs, rel))) {
+        refused.push(`${rel}: no such doc under docs/`);
+        continue;
+      }
+      if (isOwn(rel, own)) {
+        refused.push(`${rel}: the project's own docs (an own-docs root in .external-roots) are read-only`);
+        continue;
+      }
+      const { text, newline } = readDoc(path.join(docs, rel)),
+        r = regenerate(root, rel, text);
+      refused.push(...r.refused);
+      if (r.next !== text) planned.push({ rel, next: r.next, newline });
+    }
+    for (const { rel } of planned) say(`  ${rel}: regenerate`);
+    for (const line of refused) say(`  REFUSED ${line}`);
+    say(`\n${planned.length} doc(s) to regenerate, ${refused.length} refused.`);
+    if (values.write) {
+      for (const { rel, next, newline } of planned) writeDoc(path.join(docs, rel), next, newline);
+      say(`regenerated ${planned.length} doc(s).`);
+    } else say(DRY_RUN);
+    return refused.length ? 1 : 0;
+  });

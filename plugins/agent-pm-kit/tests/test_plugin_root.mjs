@@ -37,7 +37,10 @@ test("PLUGIN_ROOT: the tree's root, from the module's own place (source file or 
 
 test("pluginRoot: no .claude-plugin/plugin.json at or above the URL throws, naming the URL", () => {
   const outside = pathToFileURL(path.join(path.parse(PLUGIN).root, "entry.mjs")).href; // the drive root holds no plugin marker
-  assert.throws(() => pluginRoot(outside), (e) => e.message.startsWith("pluginRoot: no .claude-plugin/plugin.json above ") && e.message.includes(outside));
+  assert.throws(
+    () => pluginRoot(outside),
+    (e) => e.message.startsWith("pluginRoot: no .claude-plugin/plugin.json above ") && e.message.includes(outside),
+  );
 });
 
 // Source line per grammar and the root node type its grammar.js names.
@@ -72,7 +75,12 @@ test("release: every WASM package's licence lies beside its files", { skip: !BUI
 test("wasmPath: the vendored file when the tree has one", async () => {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "wasm-root-")));
   try {
-    const put = (rel, data) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); return f; };
+    const put = (rel, data) => {
+      const f = path.join(root, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, data);
+      return f;
+    };
     put(".claude-plugin/plugin.json", "{}");
     const module = put("lib/plugin-root.ts", fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", "plugin-root.ts")));
     const vendored = put("vendor/tree-sitter/tree-sitter-c.wasm", "");

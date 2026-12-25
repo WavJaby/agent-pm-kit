@@ -15,13 +15,17 @@ type Op = { path: string[] } & ({ op: "set"; value: unknown } | { op: "append"; 
 type Report = { added: string[]; taken: Json[]; conflicts: Json[]; ops: Op[] };
 
 const fileOf = (cfg: string): string => path.join(cfg, "settings.json");
-const read = (cfg: string): Json => { const text = readText(fileOf(cfg)); return text.trim() ? JSON.parse(text) : {}; };
+const read = (cfg: string): Json => {
+  const text = readText(fileOf(cfg));
+  return text.trim() ? JSON.parse(text) : {};
+};
 const save = (cfg: string, s: Json): boolean => writeIfChanged(fileOf(cfg), `${JSON.stringify(s, null, 2)}\n`);
 
 /** Objects recurse, arrays gain missing items, absent keys are set; a different scalar is a conflict unless its dotted path is in take. */
 function merge(cur: Json, snip: Json, keys: string[], take: readonly string[], out: Report): void {
   for (const [k, v] of Object.entries(snip)) {
-    const at = [...keys, k], dotted = at.join(".");
+    const at = [...keys, k],
+      dotted = at.join(".");
     if (!Object.hasOwn(cur, k)) {
       cur[k] = v;
       out.added.push(dotted);
@@ -45,24 +49,33 @@ function merge(cur: Json, snip: Json, keys: string[], take: readonly string[], o
 
 /** Merges the snippets (keys: a subset, [] = all). A key owned by a module that is off is skipped, and what setup wrote there before is undone. */
 export function mergeSettings(cfg: string, keys: readonly string[], take: readonly string[]): Json {
-  const snippets: Json = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "settings", "snippets.json"), "utf8")), missing = keys.filter((k) => !Object.hasOwn(snippets, k));
+  const snippets: Json = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "settings", "snippets.json"), "utf8")),
+    missing = keys.filter((k) => !Object.hasOwn(snippets, k));
   if (missing.length) throw new Refusal(`no snippet for: ${missing.join(", ")}; have: ${Object.keys(snippets).join(", ")}`);
-  const m = manifest(), owner = new Map(Object.entries(m).flatMap(([n, e]) => (e.settings_keys as string[]).map((k): [string, string] => [k, n])));
-  const wanted = keys.length ? keys : Object.keys(snippets), off = wanted.filter((k) => owner.has(k) && !moduleOn(owner.get(k)!, stateRoot(), PLUGIN_ROOT, m));
+  const m = manifest(),
+    owner = new Map(Object.entries(m).flatMap(([n, e]) => (e.settings_keys as string[]).map((k): [string, string] => [k, n])));
+  const wanted = keys.length ? keys : Object.keys(snippets),
+    off = wanted.filter((k) => owner.has(k) && !moduleOn(owner.get(k)!, stateRoot(), PLUGIN_ROOT, m));
   const undone = off.length ? revertSettings(cfg, off) : null;
-  const existed = readBytes(fileOf(cfg)) !== null, cur = read(cfg), orig = structuredClone(cur), out: Report = { added: [], taken: [], conflicts: [], ops: [] };
+  const existed = readBytes(fileOf(cfg)) !== null,
+    cur = read(cfg),
+    orig = structuredClone(cur),
+    out: Report = { added: [], taken: [], conflicts: [], ops: [] };
   merge(cur, Object.fromEntries(wanted.filter((k) => !off.includes(k)).map((k) => [k, snippets[k]])), [], take, out);
-  const changed = !equal(cur, orig) && save(cfg, cur), { ops, ...report } = out;
-  if (ops.length) updateRecord((rec) => {
-    const mine = rec.settings?.[canon(cfg)] ?? { created: !existed, ops: [] };
-    return { ...rec, settings: { ...rec.settings, [canon(cfg)]: { ...mine, ops: [...mine.ops, ...ops] } } };
-  });
+  const changed = !equal(cur, orig) && save(cfg, cur),
+    { ops, ...report } = out;
+  if (ops.length)
+    updateRecord((rec) => {
+      const mine = rec.settings?.[canon(cfg)] ?? { created: !existed, ops: [] };
+      return { ...rec, settings: { ...rec.settings, [canon(cfg)]: { ...mine, ops: [...mine.ops, ...ops] } } };
+    });
   return { ...report, changed, ...(off.length ? { skipped: off.map((key) => ({ key, module: owner.get(key) })), off_reverted: undone } : {}) };
 }
 
 /** Undoes one recorded change where the value is still the one setup wrote. -> undone. */
 function undo(cur: Json, op: Op): boolean {
-  const k = op.path.at(-1)!, parent = op.path.slice(0, -1).reduce<any>((o, x) => (isDict(o) ? o[x] : undefined), cur);
+  const k = op.path.at(-1)!,
+    parent = op.path.slice(0, -1).reduce<any>((o, x) => (isDict(o) ? o[x] : undefined), cur);
   if (!isDict(parent) || !Object.hasOwn(parent, k)) return false;
   if (op.op === "append") {
     const i = Array.isArray(parent[k]) ? parent[k].findIndex((x: unknown) => equal(x, op.item)) : -1;
@@ -70,24 +83,30 @@ function undo(cur: Json, op: Op): boolean {
     return i >= 0;
   }
   if (!equal(parent[k], op.op === "set" ? op.value : op.now)) return false;
-  if (op.op === "set") delete parent[k]; else parent[k] = op.was;
+  if (op.op === "set") delete parent[k];
+  else parent[k] = op.was;
   return true;
 }
 
 /** Undoes setup's changes of cfg, newest first; only = the top-level keys to undo, the rest stays recorded. A settings.json setup made and that ends empty goes. */
 export function revertSettings(cfg: string, only?: readonly string[]): { reverted: string[]; kept: string[] } {
-  const out = { reverted: [] as string[], kept: [] as string[] }, id = canon(cfg);
+  const out = { reverted: [] as string[], kept: [] as string[] },
+    id = canon(cfg);
   if (!record().settings?.[id]) return out; // before the lock: it would create <state>
   updateRecord((rec) => {
     const mine: { created: boolean; ops: Op[] } | undefined = rec.settings?.[id];
     if (!mine) return rec;
-    const due = (op: Op): boolean => !only || only.includes(op.path[0]!), rest = mine.ops.filter((op) => !due(op));
+    const due = (op: Op): boolean => !only || only.includes(op.path[0]!),
+      rest = mine.ops.filter((op) => !due(op));
     if (only && rest.length === mine.ops.length) return rec;
-    const cur = read(cfg), orig = structuredClone(cur);
+    const cur = read(cfg),
+      orig = structuredClone(cur);
     for (const op of mine.ops.filter(due).reverse()) out[undo(cur, op) ? "reverted" : "kept"].push(op.path.join(".") + (op.op === "append" ? `[]=${dumps(op.item)}` : ""));
     if (mine.created && equal(cur, {})) fs.rmSync(fileOf(cfg), { force: true });
     else if (!equal(cur, orig)) save(cfg, cur);
-    const { [id]: _, ...others } = rec.settings, settings = rest.length ? { ...others, [id]: { ...mine, ops: rest } } : others, { settings: __, ...bare } = rec;
+    const { [id]: _, ...others } = rec.settings,
+      settings = rest.length ? { ...others, [id]: { ...mine, ops: rest } } : others,
+      { settings: __, ...bare } = rec;
     return Object.keys(settings).length ? { ...bare, settings } : bare;
   });
   return out;

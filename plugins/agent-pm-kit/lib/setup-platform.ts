@@ -47,7 +47,8 @@ export interface PlatformSetup {
 export const platformRecord = (key: string): Json | undefined => record().platforms?.[key];
 /** rec with platforms.<key> = value; an empty value drops the key, no key left drops "platforms". */
 function withPlatform({ platforms, ...rec }: Json, key: string, value: Json | null): Json {
-  const { [key]: _, ...rest } = platforms ?? {}, next = value && Object.keys(value).length ? { ...rest, [key]: value } : rest;
+  const { [key]: _, ...rest } = platforms ?? {},
+    next = value && Object.keys(value).length ? { ...rest, [key]: value } : rest;
   return Object.keys(next).length ? { ...rec, platforms: next } : rec;
 }
 export const updatePlatform = (key: string, change: (now: Json) => Json | null): void => updateRecord((rec) => withPlatform(rec, key, change(rec.platforms?.[key] ?? {})));
@@ -59,8 +60,18 @@ export function olderText(files: readonly string[]): Json[] {
   return files.filter(isFile).flatMap((file) => {
     const lines = readText(file).split("\n");
     return kitSections(file, { every: true }).map(({ start, end, ...x }) => ({
-      path: file, ...x, user_text: lines.slice(start, end).join("\n").trim(),
-      ...(x.match === "differs" ? { rule_text: sections(readText(sourceFile(x.rule))).find((s) => norm(s.title) === norm(x.section))?.body.join("\n").trim() ?? "" } : {}),
+      path: file,
+      ...x,
+      user_text: lines.slice(start, end).join("\n").trim(),
+      ...(x.match === "differs"
+        ? {
+            rule_text:
+              sections(readText(sourceFile(x.rule)))
+                .find((s) => norm(s.title) === norm(x.section))
+                ?.body.join("\n")
+                .trim() ?? "",
+          }
+        : {}),
     }));
   });
 }
@@ -72,21 +83,33 @@ function refuseOlder(p: PlatformSetup): void {
 function dropSections(file: string, named: readonly string[]): string[] {
   const hits = kitSections(file, { every: true }).filter((x) => x.match === "same" || named.map(norm).includes(norm(x.section)));
   if (!hits.length) return [];
-  const raw = readBytes(file)!.toString("utf8"), lines = readText(file).split("\n"), keep = lines.filter((_, i) => !hits.some((x) => i >= x.start && i < x.end));
+  const raw = readBytes(file)!.toString("utf8"),
+    lines = readText(file).split("\n"),
+    keep = lines.filter((_, i) => !hits.some((x) => i >= x.start && i < x.end));
   if (lines.at(-1) === "" && keep.length && keep.at(-1) !== "") keep.push(""); // the cut took the final newline with the last section
   writeSet([[file, (raw.startsWith("\uFEFF") ? "\uFEFF" : "") + keep.join(raw.includes("\r\n") ? "\r\n" : "\n")]]);
   return hits.map((x) => x.section);
 }
 export const dropOld = (p: PlatformSetup, named: readonly string[]): Record<string, string[]> =>
-  Object.fromEntries(p.userFiles().filter(isFile).map((f): [string, string[]] => [f, dropSections(f, named)]).filter(([, titles]) => titles.length));
+  Object.fromEntries(
+    p
+      .userFiles()
+      .filter(isFile)
+      .map((f): [string, string[]] => [f, dropSections(f, named)])
+      .filter(([, titles]) => titles.length),
+  );
 
 // ---- the rule files
 
 /** Installs the recorded set and writes the platform's files from it (import), or records "declined" and leaves every file (skip). keepNames null = as recorded. */
 export function applyPlatform(p: PlatformSetup, choice: "import" | "skip", keepNames: readonly string[] | null, roots: Readonly<Record<string, boolean>>): Json {
-  const mods = recordedModules(), keep = pickKeep(keepNames, mods), importing = choice === "import";
+  const mods = recordedModules(),
+    keep = pickKeep(keepNames, mods),
+    importing = choice === "import";
   const head = { ...versionAndSha(mods), choice, rules: importing ? installedNames(mods) : "declined" };
-  const keepAnswer = (): void => { if (keepNames !== null) saveKeep(keep); };
+  const keepAnswer = (): void => {
+    if (keepNames !== null) saveKeep(keep);
+  };
   if (!importing) {
     keepAnswer();
     updatePlatform(p.name, (now) => ({ ...now, ...head }));
@@ -107,14 +130,16 @@ export function applyPlatform(p: PlatformSetup, choice: "import" | "skip", keepN
 export function syncPlatform(p: PlatformSetup, delivered: readonly string[]): string[] {
   const rec = platformRecord(p.name);
   if (rec?.choice !== "import") return [];
-  const { written, entry } = p.deliver(delivered, rec), next = { ...rec, ...entry };
+  const { written, entry } = p.deliver(delivered, rec),
+    next = { ...rec, ...entry };
   if (!equal(next, rec)) writeRecord(withPlatform(record(), p.name, next));
   return written;
 }
 
 /** Deletes setup's own files; the person's under one of their names is listed as kept. */
 export function removePlatform(p: PlatformSetup): Json {
-  const files = p.owned(), out = { removed: writeSet(files.filter((f) => f.status === "ours").map((f) => [f.path, null] as const)), kept: files.filter((f) => f.status === "conflict") };
+  const files = p.owned(),
+    out = { removed: writeSet(files.filter((f) => f.status === "ours").map((f) => [f.path, null] as const)), kept: files.filter((f) => f.status === "conflict") };
   updatePlatform(p.name, () => null);
   return { ...out, ...p.undo?.() };
 }
@@ -125,29 +150,44 @@ export const backupPlatform = (p: PlatformSetup): string => backupFiles([...p.us
 
 // Seconds: the largest handler limit in lib/hook-handlers.ts HOOKS + its smallest as margin for node and the dispatcher to start. Codex trusts a hook by its definition: a change asks the person again for every event.
 const HOOK_TIMEOUT = 130 + 10;
-export const hookHandler = (platform: PlatformName, event: string): Json =>
-  ({ type: "command", command: `node "${stateRoot().replaceAll("\\", "/")}/launch.mjs" hook ${event} --platform ${platform}`, timeout: HOOK_TIMEOUT });
+export const hookHandler = (platform: PlatformName, event: string): Json => ({ type: "command", command: `node "${stateRoot().replaceAll("\\", "/")}/launch.mjs" hook ${event} --platform ${platform}`, timeout: HOOK_TIMEOUT });
 
 /** A hook file's object, {} when absent or empty; no JSON object -> throws. */
 function readHooks(file: string): Json {
-  const text = readText(file), doc: unknown = text.trim() ? JSON.parse(text) : {};
+  const text = readText(file),
+    doc: unknown = text.trim() ? JSON.parse(text) : {};
   if (!isDict(doc)) throw new Error("hooks.json is not a JSON object");
   return doc;
 }
 /** Adds setup's hooks to every home's hook file, or takes the recorded ones out; the person's stay. A file it cannot read as hooks is a conflict, untouched. Backup first. */
 export function platformHooks(p: PlatformSetup, remove: boolean): Json {
-  const all = p.hookHomes(), homes: Json[] = [], conflicts: Json[] = [];
+  const all = p.hookHomes(),
+    homes: Json[] = [],
+    conflicts: Json[] = [];
   if (!all.length) return { present: false };
   const backup = backupFiles(all.map(p.hookFile));
   updatePlatform(`${p.name}-hooks`, (now) => {
     const rec = { ...now };
     for (const home of all) {
-      const file = p.hookFile(home), key = path.resolve(home), conflict = (error: string): void => { conflicts.push({ path: file, status: "conflict", error: error.slice(0, 200) }); };
+      const file = p.hookFile(home),
+        key = path.resolve(home),
+        conflict = (error: string): void => {
+          conflicts.push({ path: file, status: "conflict", error: error.slice(0, 200) });
+        };
       let doc: Json;
-      try { doc = readHooks(file); } catch (e) { conflict(message(e)); continue; }
+      try {
+        doc = readHooks(file);
+      } catch (e) {
+        conflict(message(e));
+        continue;
+      }
       const edit = p.editHooks(doc, rec[key], remove);
-      if ("conflict" in edit) { conflict(edit.conflict); continue; }
-      if (edit.mine) rec[key] = edit.mine; else delete rec[key];
+      if ("conflict" in edit) {
+        conflict(edit.conflict);
+        continue;
+      }
+      if (edit.mine) rec[key] = edit.mine;
+      else delete rec[key];
       if (edit.changed && Object.keys(doc).length) writeIfChanged(file, `${JSON.stringify(doc, null, 2)}\n`);
       else if (edit.changed && present(file)) fs.unlinkSync(file); // held our hooks only
       homes.push({ home, file, ...edit.row });

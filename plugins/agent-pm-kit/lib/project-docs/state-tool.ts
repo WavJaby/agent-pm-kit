@@ -79,7 +79,8 @@ Default: mutating
   --work ID       the item a brief works on: must be an id'd section or a request
 `;
 
-const flag = { type: "boolean" } as const, text = { type: "string" } as const;
+const flag = { type: "boolean" } as const,
+  text = { type: "string" } as const;
 const COMMANDS = {
   show: { usage: "docs_state.mjs show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] | --clean --session ID", options: { filter: { type: "string", multiple: true }, plan: text, "max-chars": text, json: flag, clean: flag, session: text } },
   context: { usage: "docs_state.mjs context [--work ID] [ID...]", args: [0, Infinity], options: { work: text } },
@@ -95,41 +96,45 @@ function readInput(): unknown {
   }
 }
 
-export const main = (argv: readonly string[]): Promise<number> => exitCode(async () => {
-  const parsed = parseCommand(argv, COMMANDS);
-  if (!parsed) {
-    process.stdout.write(HELP);
+export const main = (argv: readonly string[]): Promise<number> =>
+  exitCode(async () => {
+    const parsed = parseCommand(argv, COMMANDS);
+    if (!parsed) {
+      process.stdout.write(HELP);
+      return 0;
+    }
+    const { command, args, values: v } = parsed;
+    if (command === "rec") {
+      say((await record(requireRoot(), readInput())).join("\n"));
+      if (ownSession() === null) process.stderr.write(`${SEAT_UNKNOWN}\n`);
+      return 0;
+    }
+    if (command === "init") {
+      if (v.layout !== undefined && v.layout !== "off") throw new UsageError(`--layout ${v.layout}: only \`off\`; without it the full layout`);
+      say((await init(requireRoot(), { gate: v.gate === true, off: v.layout === "off" })).join("\n"));
+      return 0;
+    }
+    if (command === "context") {
+      for (const line of await briefProblems(requireRoot(), v.work as string | undefined, args)) say(line);
+      return 0;
+    }
+    const session = v.session as string | undefined,
+      asked = (v.filter ?? []) as unknown as Group[],
+      bound = String(v["max-chars"] ?? MAX_CHARS),
+      unknown = asked.filter((n) => !NAMES.includes(n));
+    if (v.clean && !session) throw new UsageError("--clean needs --session <this PM session's full id> (the SessionStart injection names it)");
+    if (unknown.length) throw new UsageError(`--filter ${unknown.join(", ")}: one of ${NAMES.join(", ")}`);
+    if (!/^\d+$/.test(bound)) throw new UsageError(`--max-chars ${bound}: a number of characters, 0 = no bound`);
+    const g = build(requireRoot());
+    if (v.clean) {
+      const reasons = await cleanReasons(g, session!);
+      say(reasons.join("\n") || "clean");
+      return reasons.length ? 1 : 0;
+    }
+    const plan = v.plan ? lookup(g, v.plan as string) : null;
+    if (v.plan && !g.is(plan, "doc")) throw new UsageError(`--plan ${v.plan}: not a doc of the graph`);
+    const shown = await show(g, asked, Number(bound), plan);
+    if (v.json) say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name }, null, 1));
+    else say(showText(shown));
     return 0;
-  }
-  const { command, args, values: v } = parsed;
-  if (command === "rec") {
-    say((await record(requireRoot(), readInput())).join("\n"));
-    if (ownSession() === null) process.stderr.write(`${SEAT_UNKNOWN}\n`);
-    return 0;
-  }
-  if (command === "init") {
-    if (v.layout !== undefined && v.layout !== "off") throw new UsageError(`--layout ${v.layout}: only \`off\`; without it the full layout`);
-    say((await init(requireRoot(), { gate: v.gate === true, off: v.layout === "off" })).join("\n"));
-    return 0;
-  }
-  if (command === "context") {
-    for (const line of await briefProblems(requireRoot(), v.work as string | undefined, args)) say(line);
-    return 0;
-  }
-  const session = v.session as string | undefined, asked = (v.filter ?? []) as unknown as Group[], bound = String(v["max-chars"] ?? MAX_CHARS), unknown = asked.filter((n) => !NAMES.includes(n));
-  if (v.clean && !session) throw new UsageError("--clean needs --session <this PM session's full id> (the SessionStart injection names it)");
-  if (unknown.length) throw new UsageError(`--filter ${unknown.join(", ")}: one of ${NAMES.join(", ")}`);
-  if (!/^\d+$/.test(bound)) throw new UsageError(`--max-chars ${bound}: a number of characters, 0 = no bound`);
-  const g = build(requireRoot());
-  if (v.clean) {
-    const reasons = await cleanReasons(g, session!);
-    say(reasons.join("\n") || "clean");
-    return reasons.length ? 1 : 0;
-  }
-  const plan = v.plan ? lookup(g, v.plan as string) : null;
-  if (v.plan && !g.is(plan, "doc")) throw new UsageError(`--plan ${v.plan}: not a doc of the graph`);
-  const shown = await show(g, asked, Number(bound), plan);
-  if (v.json) say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name }, null, 1));
-  else say(showText(shown));
-  return 0;
-});
+  });

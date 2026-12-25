@@ -20,7 +20,7 @@ jobs:
         run: |
           tag=$(node tools/release_branch.ts drift-tag)
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
-      - name: Check out the source tag in its own worktree  # the tool stays this branch's: a 0.1.x tag may not have the one called here
+      - name: Check out the source tag in its own worktree # the tool stays this branch's: a 0.1.x tag may not have the one called here
         if: steps.refs.outputs.tag != ''
         env:
           TAG: ${{ steps.refs.outputs.tag }}

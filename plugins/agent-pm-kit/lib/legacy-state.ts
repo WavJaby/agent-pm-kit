@@ -22,16 +22,44 @@ const BRANCH = "0.1.x";
 // 0.1.x migrations that only append `close` rows, judged from citations: `apply --all` would close unfinished requests a plan merely cites, so the command declines them first.
 const NEVER_RUN = ["0.1.22_req_citations", "0.1.33_req_record_retire"];
 
-const text = (f: string): string => { try { return fs.readFileSync(f, "utf8").replace(/^\uFEFF/, ""); } catch { return ""; } };
-const obj = (v: unknown): Record<string, any> => (v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, any> : {});
-const json = (f: string): Record<string, any> => { try { return obj(JSON.parse(text(f))); } catch { return {}; } };
-const isFile = (f: string): boolean => { try { return fs.statSync(f).isFile(); } catch { return false; } };
-const isDir = (f: string): boolean => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
+const text = (f: string): string => {
+  try {
+    return fs.readFileSync(f, "utf8").replace(/^\uFEFF/, "");
+  } catch {
+    return "";
+  }
+};
+const obj = (v: unknown): Record<string, any> => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
+const json = (f: string): Record<string, any> => {
+  try {
+    return obj(JSON.parse(text(f)));
+  } catch {
+    return {};
+  }
+};
+const isFile = (f: string): boolean => {
+  try {
+    return fs.statSync(f).isFile();
+  } catch {
+    return false;
+  }
+};
+const isDir = (f: string): boolean => {
+  try {
+    return fs.statSync(f).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 /** A file below dir whose docs-relative path passes; links not followed, dirs named in skip not entered. */
 function anyFile(dir: string, pass: (file: string) => boolean, skip: (dir: string) => boolean = () => false): boolean {
   let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
   return entries.some((e) => {
     const p = path.join(dir, e.name);
     return e.isDirectory() ? !skip(p) && anyFile(p, pass, skip) : e.isFile() && pass(p);
@@ -46,7 +74,10 @@ const preModules = (rec: Record<string, any>): boolean => "choice" in rec && (re
 function preSplit(rec: Record<string, any>): boolean {
   const platforms = Object.values(obj(rec["platforms"])).map(obj);
   const lists = "installed" in rec ? [rec["installed"], ...platforms.filter((p) => p["choice"] === "import").map((p) => p["rules"])] : [rec["rules"], rec["modules"], ...platforms.map((p) => p["rules"])];
-  return lists.filter(Array.isArray).flat().some((n) => typeof n === "string" && !n.includes("/"));
+  return lists
+    .filter(Array.isArray)
+    .flat()
+    .some((n) => typeof n === "string" && !n.includes("/"));
 }
 
 const configDirs = (): string[] => candidates().map((c) => c.dir);
@@ -55,7 +86,13 @@ const configDirs = (): string[] => candidates().map((c) => c.dir);
 function flatLink(state: string): boolean {
   const links = json(path.join(state, "config-links.json"));
   const group = [links["primary"], ...(Array.isArray(links["mirrors"]) ? links["mirrors"] : [])].filter((p): p is string => typeof p === "string");
-  const real = (p: string): string | null => { try { return fs.realpathSync.native(p); } catch { return null; } };
+  const real = (p: string): string | null => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return null;
+    }
+  };
   const rules = real(path.join(state, "rules"));
   return rules !== null && [...configDirs(), ...group].some((d) => real(path.join(d, "rules", NAME)) === rules);
 }
@@ -98,23 +135,35 @@ function stateLines(root: string): boolean {
   if (!stateOn(root) || ledgerRows(root).some((r) => r["t"] === "state" || r["t"] === "away")) return false;
   const { docs, privateDir } = docsPaths(root);
   const skip = new Set([path.join(docs, DOCS_TABLE.PAPERS), path.join(privateDir, "archive")]);
-  return anyFile(privateDir, (f) => {
-    if (!f.endsWith(".md")) return false;
-    let fenced = false, item = false;
-    return text(f).split(/\r?\n/).some((line) => {
-      if (/^ {0,3}(`{3,}|~{3,})/.test(line)) { fenced = !fenced; return false; }
-      if (fenced) return false;
-      if (/^#{1,6}\s/.test(line)) { item = SECTION_HEAD.test(line); return false; }
-      return (item && /^State:/.test(line)) || /! AWAY \d{4}-\d{2}-\d{2}: \S/.test(line);
-    });
-  }, (d) => skip.has(d) || path.basename(d).startsWith("."));
+  return anyFile(
+    privateDir,
+    (f) => {
+      if (!f.endsWith(".md")) return false;
+      let fenced = false,
+        item = false;
+      return text(f)
+        .split(/\r?\n/)
+        .some((line) => {
+          if (/^ {0,3}(`{3,}|~{3,})/.test(line)) {
+            fenced = !fenced;
+            return false;
+          }
+          if (fenced) return false;
+          if (/^#{1,6}\s/.test(line)) {
+            item = SECTION_HEAD.test(line);
+            return false;
+          }
+          return (item && /^State:/.test(line)) || /! AWAY \d{4}-\d{2}-\d{2}: \S/.test(line);
+        });
+    },
+    (d) => skip.has(d) || path.basename(d).startsWith("."),
+  );
 }
 
 function dottedNoteKeys(root: string): boolean {
   const { notesHashes, notesIndex } = docsPaths(root);
   const hashes = json(notesHashes);
-  return ["symbols", "bodies"].some((part) => Object.keys(obj(hashes[part])).some((k) => !isNoteKey(k)))
-    || Object.entries(json(notesIndex)).some(([key, notes]) => Object.keys(obj(notes)).some((n) => n !== key && !n.startsWith(`${key}#`)));
+  return ["symbols", "bodies"].some((part) => Object.keys(obj(hashes[part])).some((k) => !isNoteKey(k))) || Object.entries(json(notesIndex)).some(([key, notes]) => Object.keys(obj(notes)).some((n) => n !== key && !n.startsWith(`${key}#`)));
 }
 
 /** Version order (the 0.1.x runner's order). */
@@ -130,10 +179,37 @@ const TABLE: readonly Row[] = [
   { id: "0.1.22_optin_row", scope: "project", what: "the ledger holds no opt-in row", old: (r) => stateOn(r) && optInAt(ledgerRows(r)) === null },
   { id: "0.1.23_cost_usd_only", scope: "global", what: "the routing download has the old cost block", old: oldCost },
   { id: "0.1.25_routing_keys", scope: "global", what: "the routing config holds retired route.* or mode.* keys", old: (s) => routingKey(s, (k) => RETIRED_KEYS.some((r) => k === r || k.startsWith(`${r}.`))) },
-  { id: "0.1.25_rules_split", scope: "global", what: "the installed rules lie flat in <state>/rules", old: (s) => { const rec = setup(s); return !preModules(rec) && (preSplit(rec) || flatLink(s)); } },
+  {
+    id: "0.1.25_rules_split",
+    scope: "global",
+    what: "the installed rules lie flat in <state>/rules",
+    old: (s) => {
+      const rec = setup(s);
+      return !preModules(rec) && (preSplit(rec) || flatLink(s));
+    },
+  },
   { id: "0.1.28_reply_language", scope: "global", what: "the reply language is set only as a Claude plugin option", old: pluginLanguage },
-  { id: "0.1.30_private_repos", scope: "project", what: "agent tools lie in scripts/.agent/", old: (r) => path.resolve(r) !== path.resolve(home()) && anyFile(path.join(r, "scripts", ".agent"), () => true, (d) => [".git", "__pycache__"].includes(path.basename(d))) },
-  { id: "0.1.31_codex_memory_global", scope: "global", what: "setup.json records Codex memory settings per project", old: (s) => { const p = obj(setup(s)["platforms"]); return "memory-codex" in p || "memory-codex-trust" in p; } },
+  {
+    id: "0.1.30_private_repos",
+    scope: "project",
+    what: "agent tools lie in scripts/.agent/",
+    old: (r) =>
+      path.resolve(r) !== path.resolve(home()) &&
+      anyFile(
+        path.join(r, "scripts", ".agent"),
+        () => true,
+        (d) => [".git", "__pycache__"].includes(path.basename(d)),
+      ),
+  },
+  {
+    id: "0.1.31_codex_memory_global",
+    scope: "global",
+    what: "setup.json records Codex memory settings per project",
+    old: (s) => {
+      const p = obj(setup(s)["platforms"]);
+      return "memory-codex" in p || "memory-codex-trust" in p;
+    },
+  },
   { id: "0.1.36_t3_rules_entry", scope: "global", what: "setup.json records rules entries in T3 Code's Antigravity instances", old: (s) => "t3" in obj(obj(setup(s)["platforms"])["antigravity"]) },
 ];
 export const IDS = TABLE.map((r) => r.id);
@@ -157,24 +233,31 @@ export function owed(project: string | null, { scope, state = stateRoot() }: { s
 function command(list: readonly Owed[], project: string | null, state: string, root: string): string {
   const manifest = json(path.join(root, ".claude-plugin", "plugin.json"));
   const url = typeof manifest["repository"] === "string" ? manifest["repository"] : obj(manifest["repository"])["url"];
-  const dir = path.join(os.tmpdir(), `${NAME}-${BRANCH}-${Date.now().toString(36)}`).split(path.sep).join("/");
+  const dir = path
+    .join(os.tmpdir(), `${NAME}-${BRANCH}-${Date.now().toString(36)}`)
+    .split(path.sep)
+    .join("/");
   const inProject = list.some((o) => o.scope !== "global");
   const where = inProject ? `${list.some((o) => o.scope === "global") ? "" : "--scope project "}--project "${project}"` : "--scope global";
   const run = (args: string): string => `uv run --no-project --quiet "${dir}/plugins/${NAME}/tools/migrate.py" ${args}`; // that branch's tools are Python
   const record = json(path.join(state, "migrations.json")); // only to word the command: 0.1.x keeps its declined marks here
-  const declined = [record["global"], inProject ? obj(record["projects"])[project!] : null].flatMap((e) => (Array.isArray(obj(e)["declined"]) ? obj(e)["declined"] as unknown[] : []));
-  return [`git clone --quiet --depth 1 --branch ${BRANCH} "${url}" "${dir}"`,
+  const declined = [record["global"], inProject ? obj(record["projects"])[project!] : null].flatMap((e) => (Array.isArray(obj(e)["declined"]) ? (obj(e)["declined"] as unknown[]) : []));
+  return [
+    `git clone --quiet --depth 1 --branch ${BRANCH} "${url}" "${dir}"`,
     ...(inProject ? NEVER_RUN.filter((id) => !declined.includes(id)).map((id) => run(`decline ${id} --project "${project}"`)) : []),
     ...list.filter((o) => declined.includes(o.id)).map((o) => run(`apply ${o.id} ${where}`)),
-    run(`apply --all ${where}`)].join(" && ");
+    run(`apply --all ${where}`),
+  ].join(" && ");
 }
 
 /** The one refusal text; "" when nothing is owed. */
 export function refuseOld(list: readonly Owed[], project: string | null, { state = stateRoot(), root = PLUGIN_ROOT }: { state?: string; root?: string } = {}): string {
   if (!list.length) return "";
   const version = json(path.join(root, ".claude-plugin", "plugin.json"))["version"];
-  return `${NAME} ${version} has no code for the old layout found ${list.some((o) => o.scope !== "global") ? `in ${project}` : "on this host"}:\n${list.map((o) => `- ${o.id} (${o.scope}): ${o.what}`).join("\n")}\n`
-    + `Nothing was changed. The last ${BRANCH} release converts it (each step verifies and restores on failure). One command, needs git and uv:\n${command(list, project, state, root)}`;
+  return (
+    `${NAME} ${version} has no code for the old layout found ${list.some((o) => o.scope !== "global") ? `in ${project}` : "on this host"}:\n${list.map((o) => `- ${o.id} (${o.scope}): ${o.what}`).join("\n")}\n` +
+    `Nothing was changed. The last ${BRANCH} release converts it (each step verifies and restores on failure). One command, needs git and uv:\n${command(list, project, state, root)}`
+  );
 }
 
 const USAGE = "usage: migrate.mjs list|check [--project DIR] [--scope global|project]";

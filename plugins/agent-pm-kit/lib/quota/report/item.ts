@@ -32,7 +32,8 @@ export const BOTH = ["5h", "7d"] as const;
 /** An item in its frame. */
 export function itemHtml({ t }: Texts, name: string, item: Item): string {
   if ("html" in item) return `<div class="item" data-item="${name}">${item.html}</div>`;
-  const lacks = item.kind === "few", text = lacks ? t("empty_few", { n: item.n, k: item.k, unit: t(item.why) }) : t("empty_cannot", { why: t(item.why) });
+  const lacks = item.kind === "few",
+    text = lacks ? t("empty_few", { n: item.n, k: item.k, unit: t(item.why) }) : t("empty_cannot", { why: t(item.why) });
   return `<div class="item" data-item="${name}"><div class="frame"><div class="empty" data-empty="${item.kind}" data-why="${item.why}"${lacks ? ` data-n="${item.n}" data-k="${item.k}"` : ""}>${escapeHtml(text)}</div></div></div>`;
 }
 /** Heading of one pool's block inside All. */

@@ -20,7 +20,17 @@ export type AwayRow = Written & { t: "away"; node: string; date: string; text: s
 export type CommitRow = Written & { t: "commit"; node: string; sha: string };
 /** A worker started. since: start of the call, on worktree-isolated ones. */
 export type DispatchRow = Written & {
-  t: "dispatch"; tool: string; id: string; thread?: string; task: string | null; role?: string; nodes?: string[]; model?: string; isolation?: string; since?: string; worktrees?: { path: string }[];
+  t: "dispatch";
+  tool: string;
+  id: string;
+  thread?: string;
+  task: string | null;
+  role?: string;
+  nodes?: string[];
+  model?: string;
+  isolation?: string;
+  since?: string;
+  worktrees?: { path: string }[];
 };
 /** A worker's end, whatever its status. cost: what it spent, added once read. */
 export type ReportRow = Written & { t: "report"; id: string; status: string; reason?: string; cost?: object };
@@ -36,10 +46,16 @@ export const rowsOf = <K extends Row["t"]>(rows: readonly LedgerRow[], kind: K):
 export const running = (rows: readonly LedgerRow[]): DispatchRow[] => runningDispatches(rows) as DispatchRow[];
 
 /** Ids of the dispatches the PM closed by hand. Final: a completion that arrives later hands nothing back. */
-export const closedByPm = (rows: readonly LedgerRow[]): Set<string> => new Set(rowsOf(rows, "report").filter((r) => r.status === "closed").map((r) => r.id));
+export const closedByPm = (rows: readonly LedgerRow[]): Set<string> =>
+  new Set(
+    rowsOf(rows, "report")
+      .filter((r) => r.status === "closed")
+      .map((r) => r.id),
+  );
 /** Ids of the dispatches that handed work back. A cancel, a native stop and a close end one without. */
 export function handedBack(rows: readonly LedgerRow[]): Set<string> {
-  const back = new Set<string>(), closed = new Set<string>();
+  const back = new Set<string>(),
+    closed = new Set<string>();
   for (const { id, status } of rowsOf(rows, "report")) {
     if (status === "closed") closed.add(id);
     else if (status !== "cancelled" && status !== "killed" && !closed.has(id)) back.add(id); // handed back before the close: still judged
@@ -52,4 +68,8 @@ export const resolved = (rows: readonly LedgerRow[]): Set<string> => new Set(row
 
 /** Node -> its recorded commit. */
 export const commitsOf = (rows: readonly LedgerRow[]): Map<string, string> =>
-  new Map(rowsOf(rows, "commit").filter((r) => typeof r.node === "string" && typeof r.sha === "string").map((r) => [r.node, r.sha]));
+  new Map(
+    rowsOf(rows, "commit")
+      .filter((r) => typeof r.node === "string" && typeof r.sha === "string")
+      .map((r) => [r.node, r.sha]),
+  );

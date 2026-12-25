@@ -13,7 +13,14 @@ const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime() 
 const NOW = at(2026, 12, 1, 18, 5);
 
 test("parseWhen HH:MM: today, or tomorrow once passed (equal = passed); out of range refused", () => {
-  for (const [text, want] of [["18:06", at(2026, 12, 1, 18, 6)], ["23:59", at(2026, 12, 1, 23, 59)], ["18:05", at(2026, 12, 2, 18, 5)], ["09:00", at(2026, 12, 2, 9)], ["0:00", at(2026, 12, 2)]]) assert.equal(parseWhen(text, NOW), want, text);
+  for (const [text, want] of [
+    ["18:06", at(2026, 12, 1, 18, 6)],
+    ["23:59", at(2026, 12, 1, 23, 59)],
+    ["18:05", at(2026, 12, 2, 18, 5)],
+    ["09:00", at(2026, 12, 2, 9)],
+    ["0:00", at(2026, 12, 2)],
+  ])
+    assert.equal(parseWhen(text, NOW), want, text);
   for (const bad of ["24:00", "12:60"]) assert.throws(() => parseWhen(bad, NOW), UsageError, bad);
 });
 
@@ -26,7 +33,12 @@ test("parseWhen ISO: no zone = local; equal, past, invalid date and other text r
 });
 
 test("parseFor: a count of m, h or d", () => {
-  for (const [text, s] of [["30m", 30 * 60], ["3h", 3 * 3600], ["2d", 2 * 24 * 3600]]) assert.equal(parseFor(text, NOW), NOW + s, text);
+  for (const [text, s] of [
+    ["30m", 30 * 60],
+    ["3h", 3 * 3600],
+    ["2d", 2 * 24 * 3600],
+  ])
+    assert.equal(parseFor(text, NOW), NOW + s, text);
   for (const bad of ["0m", "1.5h", "3", "h", "2w", "-1h", ""]) assert.throws(() => parseFor(bad, NOW), UsageError, bad);
 });
 
@@ -40,8 +52,10 @@ test("parseEnds and endsText: today is the last allowed and still `ends`; the da
 
 test("policyText: end today, passed, another day, none, unlisted", () => {
   const entries = {
-    live: { policy: "burn", policy_until: at(2026, 12, 1, 20) }, passed: { policy: "burn", policy_until: at(2026, 12, 1, 9) },
-    later: { policy: "burn", policy_until: at(2026, 12, 3, 9) }, permanent: { policy: "pace" },
+    live: { policy: "burn", policy_until: at(2026, 12, 1, 20) },
+    passed: { policy: "burn", policy_until: at(2026, 12, 1, 9) },
+    later: { policy: "burn", policy_until: at(2026, 12, 3, 9) },
+    permanent: { policy: "pace" },
   };
   const want = { live: "policy burn until 20:00", passed: "policy pace (burn expired at 09:00)", later: "policy burn until 2026-12-03 09:00", permanent: "policy pace", unlisted: "policy pace" };
   for (const [budget, text] of Object.entries(want)) assert.equal(policyText(entries, budget, NOW), text);
@@ -59,18 +73,23 @@ test("dumps: one line, `, ` and `: `, ASCII only", () => {
 
 test("finishTempSub keeps or drops one model in both stored forms; its sibling stays temporary", (t) => {
   t.mock.method(process.stdout, "write", () => true);
-  for (const form of ["map", "entry"]) for (const keep of [true, false]) withHome(({ home, write }) => {
-    const until = NOW + 600, [one, other] = ["gpt-6.1-terra", "gpt-6.2-sol"];
-    write(`.agent-pm-kit/${SKILL}/config.json`, { _temp: form === "map" ? { "route.trust": { value: { [one]: "low", [other]: "high" }, until } } : { [`route.trust.${one}`]: { value: "low", until }, [`route.trust.${other}`]: { value: "high", until } } });
-    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    Object.assign(process.env, { HOME: home, USERPROFILE: home });
-    try {
-      finishTempSub(`route.trust.${one}`, keep ? "low" : null, SKILL, NOW);
-      const [during, after] = [NOW, until + 1].map((n) => effective(SKILL, n)["route.trust"]);
-      assert.deepEqual([during[one], during[other], after[one], after[other]], [keep ? "low" : undefined, "high", keep ? "low" : undefined, "max"], `${form} ${keep}`);
-      assert.ok(fs.existsSync(path.join(home, ".agent-pm-kit", SKILL, "config.json")));
-    } finally {
-      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
-  });
+  for (const form of ["map", "entry"])
+    for (const keep of [true, false])
+      withHome(({ home, write }) => {
+        const until = NOW + 600,
+          [one, other] = ["gpt-6.1-terra", "gpt-6.2-sol"];
+        write(`.agent-pm-kit/${SKILL}/config.json`, { _temp: form === "map" ? { "route.trust": { value: { [one]: "low", [other]: "high" }, until } } : { [`route.trust.${one}`]: { value: "low", until }, [`route.trust.${other}`]: { value: "high", until } } });
+        const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+        Object.assign(process.env, { HOME: home, USERPROFILE: home });
+        try {
+          finishTempSub(`route.trust.${one}`, keep ? "low" : null, SKILL, NOW);
+          const [during, after] = [NOW, until + 1].map((n) => effective(SKILL, n)["route.trust"]);
+          assert.deepEqual([during[one], during[other], after[one], after[other]], [keep ? "low" : undefined, "high", keep ? "low" : undefined, "max"], `${form} ${keep}`);
+          assert.ok(fs.existsSync(path.join(home, ".agent-pm-kit", SKILL, "config.json")));
+        } finally {
+          for (const [k, v] of Object.entries(saved))
+            if (v === undefined) delete process.env[k];
+            else process.env[k] = v;
+        }
+      });
 });

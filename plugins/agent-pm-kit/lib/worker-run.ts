@@ -88,21 +88,25 @@ const manifest = (dir: string) => path.join(dir, "run.json");
 const completion = (dir: string) => path.join(dir, "result.json");
 const stopFile = (dir: string) => path.join(dir, "stop.json");
 const reportFile = (dir: string) => path.join(dir, "report.md");
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
 const lastLine = (s: string) => s.trimEnd().split(/\r?\n/).at(-1)?.trim() || null;
 // run state belongs to the repo: a worktree's cwd keys on the main checkout's project
 const currentProject = (): string => projectStateRoot(projectRoot(process.cwd()) ?? process.cwd());
-const samePath = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+const samePath = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
 
 function readText(file: string): string | null {
-  try { return fs.readFileSync(file, "utf8"); }
-  catch (e) { if (errorCode(e) === "ENOENT") return null; throw e; }
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (errorCode(e) === "ENOENT") return null;
+    throw e;
+  }
 }
 
 function readJson<T>(file: string): T | null {
   const text = readText(file);
-  return text === null ? null : JSON.parse(text) as T;
+  return text === null ? null : (JSON.parse(text) as T);
 }
 
 function writeJson(file: string, data: object): void {
@@ -131,9 +135,7 @@ function owned(pid: number | null, started: string | null): boolean {
   return now === started;
 }
 
-const supervised = (run: Run) => run.supervisor_pid !== null
-  ? owned(run.supervisor_pid, run.supervisor_started)
-  : owned(run.launcher_pid, run.launcher_started);
+const supervised = (run: Run) => (run.supervisor_pid !== null ? owned(run.supervisor_pid, run.supervisor_started) : owned(run.launcher_pid, run.launcher_started));
 
 function killRecordedChild(run: Run): string | null {
   const pid = run.child_pid;
@@ -209,8 +211,12 @@ function claim(project: string, task: string): { id: string; dir: string } {
     const id = `${task}-${n}`;
     if (branchExists(project, `refs/heads/${id}`)) continue;
     const dir = path.join(runs(), id);
-    try { fs.mkdirSync(dir); return { id, dir }; }
-    catch (e) { if (errorCode(e) !== "EEXIST") throw e; }
+    try {
+      fs.mkdirSync(dir);
+      return { id, dir };
+    } catch (e) {
+      if (errorCode(e) !== "EEXIST") throw e;
+    }
   }
 }
 
@@ -218,8 +224,12 @@ function claimAttempt(chainId: string, startNum: number): { id: string; dir: str
   for (let k = startNum; ; k++) {
     const id = `${chainId}.${k}`;
     const dir = path.join(runs(), id);
-    try { fs.mkdirSync(dir); return { id, dir }; }
-    catch (e) { if (errorCode(e) !== "EEXIST") throw e; }
+    try {
+      fs.mkdirSync(dir);
+      return { id, dir };
+    } catch (e) {
+      if (errorCode(e) !== "EEXIST") throw e;
+    }
   }
 }
 
@@ -244,11 +254,17 @@ function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promis
     fds.push(fs.openSync(path.join(dir, "events.jsonl"), "w"));
     fds.push(fs.openSync(path.join(dir, "stderr.log"), "w"));
     const child = spawn(run.executable[0], args, {
-      cwd: cwdOf(run), env, stdio: fds, windowsHide: true, detached: process.platform !== "win32",
+      cwd: cwdOf(run),
+      env,
+      stdio: fds,
+      windowsHide: true,
+      detached: process.platform !== "win32",
     });
     const done = new Promise<Termination>((resolve) => {
       let error: string | null = null;
-      child.once("error", (err) => { error = err.message; });
+      child.once("error", (err) => {
+        error = err.message;
+      });
       child.once("close", (exit, signal) => resolve({ exit, error: error ?? signal }));
     });
     return { child, done };
@@ -264,10 +280,14 @@ function commit(run: Run): Pick<Result, "commit" | "commits" | "commit_error"> {
   try {
     const done = commitSet(run.worktree, `wip(${run.task}): headless hand-back`);
     all = done.commits;
-    for (const [p, e] of Object.entries(done.errors)) errors.push(p === "." ? lastLine(e) ?? e : `${p}: ${lastLine(e) ?? e}`);
+    for (const [p, e] of Object.entries(done.errors)) errors.push(p === "." ? (lastLine(e) ?? e) : `${p}: ${lastLine(e) ?? e}`);
   } catch (e) {
     errors.push(message(e));
-    try { all = { ".": git(run.worktree, "rev-parse", "HEAD") }; } catch (e2) { errors.push(message(e2)); }
+    try {
+      all = { ".": git(run.worktree, "rev-parse", "HEAD") };
+    } catch (e2) {
+      errors.push(message(e2));
+    }
   }
   const { ".": head = null, ...members } = all;
   const commits = Object.fromEntries(Object.entries(members).filter(([p, h]) => h !== run.member_bases?.[p]));
@@ -287,26 +307,36 @@ async function finalize(dir: string, run: Run, termination: Termination, lost = 
     if (observed.reportText !== null) fs.writeFileSync(reportFile(dir), observed.reportText);
     mirrorStateNote(cwdOf(run), run.project, run.task);
     const status = stop ? "cancelled" : termination.exit === 0 && observed.completed ? "completed" : "failed";
-    const outcomeError = stop ? stop.reason : status === "completed" ? null : lost ? "supervisor lost"
-      : observed.error ?? termination.error
-        ?? (termination.exit === 0 ? observed.missingCompletionError : `${run.harness} exit ${termination.exit}`);
+    const outcomeError = stop ? stop.reason : status === "completed" ? null : lost ? "supervisor lost" : (observed.error ?? termination.error ?? (termination.exit === 0 ? observed.missingCompletionError : `${run.harness} exit ${termination.exit}`));
     const error = [outcomeError, childError].filter(Boolean).join("\n") || null;
     const result: Result = {
-      id: run.id, status, exit: termination.exit, session: observed.session, ...commit(run), error,
-      report: reportFile(dir), escalations: observed.escalations, denials: observed.denials,
+      id: run.id,
+      status,
+      exit: termination.exit,
+      session: observed.session,
+      ...commit(run),
+      error,
+      report: reportFile(dir),
+      escalations: observed.escalations,
+      denials: observed.denials,
       consult: status === "completed" ? question(readText(reportFile(dir)) ?? "") : null,
-      notice: null, started: run.started, ended: new Date().toISOString(),
+      notice: null,
+      started: run.started,
+      ended: new Date().toISOString(),
     };
     const recordId = run.attempt_of ?? run.id;
     // Before the completion file: its readers print the notice. A question is no report: the dispatch stays open until the answered attempt ends.
-    if (!result.consult) try {
-      result.notice = (status === "cancelled"
-        ? await record("cancel", { id: recordId, cwd: run.project, session: run.dispatch_session }, result.ended)
-        : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status, error: outcomeError }, result.ended)) || null;
-    } catch (e) { hookError("worker_run record", e); }
+    if (!result.consult)
+      try {
+        result.notice = (status === "cancelled" ? await record("cancel", { id: recordId, cwd: run.project, session: run.dispatch_session }, result.ended) : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status, error: outcomeError }, result.ended)) || null;
+      } catch (e) {
+        hookError("worker_run record", e);
+      }
     writeJson(completion(dir), result);
     return result;
-  } finally { release(lock); }
+  } finally {
+    release(lock);
+  }
 }
 
 async function supervise(dir: string): Promise<void> {
@@ -316,17 +346,21 @@ async function supervise(dir: string): Promise<void> {
   let started: ReturnType<typeof spawnWorker> | undefined;
   try {
     const self = selfStart(); // outside the lock: needs no exclusion
-    locked(runLock(dir), () => {
-      if (fs.existsSync(completion(dir))) return;
-      run.supervisor_pid = process.pid;
-      run.supervisor_started = self;
-      if (!fs.existsSync(stopFile(dir))) {
-        started = spawnWorker(dir, run);
-        run.child_pid = started.child.pid ?? null;
-        run.child_started = run.child_pid ? processStart(run.child_pid) : null;
-      }
-      writeJson(manifest(dir), run);
-    }, RUN_LOCK_WAIT_MS);
+    locked(
+      runLock(dir),
+      () => {
+        if (fs.existsSync(completion(dir))) return;
+        run.supervisor_pid = process.pid;
+        run.supervisor_started = self;
+        if (!fs.existsSync(stopFile(dir))) {
+          started = spawnWorker(dir, run);
+          run.child_pid = started.child.pid ?? null;
+          run.child_started = run.child_pid ? processStart(run.child_pid) : null;
+        }
+        writeJson(manifest(dir), run);
+      },
+      RUN_LOCK_WAIT_MS,
+    );
     if (started) termination = await started.done;
   } catch (e) {
     if (started?.child.pid) {
@@ -340,7 +374,9 @@ async function supervise(dir: string): Promise<void> {
 
 async function waitForSupervisor(dir: string, child: ChildProcess): Promise<void> {
   let failure: string | null = null;
-  child.on("error", (err) => { failure = err.message; });
+  child.on("error", (err) => {
+    failure = err.message;
+  });
   const deadline = Date.now() + START_MS;
   for (;;) {
     if (readJson<Run>(manifest(dir))?.supervisor_pid || fs.existsSync(completion(dir))) return;
@@ -352,9 +388,17 @@ async function waitForSupervisor(dir: string, child: ChildProcess): Promise<void
 
 async function start(root: string, entry: string, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
-    args, allowPositionals: true, options: {
-      harness: { type: "string" }, account: { type: "string" }, model: { type: "string" }, effort: { type: "string" },
-      isolation: { type: "string" }, from: { type: "string" }, network: { type: "boolean" }, project: { type: "string" },
+    args,
+    allowPositionals: true,
+    options: {
+      harness: { type: "string" },
+      account: { type: "string" },
+      model: { type: "string" },
+      effort: { type: "string" },
+      isolation: { type: "string" },
+      from: { type: "string" },
+      network: { type: "boolean" },
+      project: { type: "string" },
     },
   });
   const { harness, model, effort, isolation } = values;
@@ -378,10 +422,26 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const launcherStarted = selfStart();
   const { id, dir } = claim(project, task);
   const run: Run = {
-    id, project, harness: validHarness, model, effort, role, task, worktree: null, branch: null, base: null,
-    network: values.network ?? false, launcher_pid: process.pid, launcher_started: launcherStarted,
-    supervisor_pid: null, supervisor_started: null, child_pid: null, child_started: null,
-    started: new Date().toISOString(), dispatch_session: ownSession(), executable,
+    id,
+    project,
+    harness: validHarness,
+    model,
+    effort,
+    role,
+    task,
+    worktree: null,
+    branch: null,
+    base: null,
+    network: values.network ?? false,
+    launcher_pid: process.pid,
+    launcher_started: launcherStarted,
+    supervisor_pid: null,
+    supervisor_started: null,
+    child_pid: null,
+    child_started: null,
+    started: new Date().toISOString(),
+    dispatch_session: ownSession(),
+    executable,
     ...(account ? { account } : {}),
   };
   let dispatched = false;
@@ -394,16 +454,19 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
       run.base = base!;
       run.member_bases = members;
     }
-    const text = [
-      ...(spec.injectsWorkerNote ? [await workerNote(root, cwdOf(run), validHarness, brief)] : []),
-      ...(spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : []),
-      brief,
-    ].filter(Boolean).join("\n\n");
+    const text = [...(spec.injectsWorkerNote ? [await workerNote(root, cwdOf(run), validHarness, brief)] : []), ...(spec.injectsWorktreeNote && useWorktree ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n");
     fs.writeFileSync(path.join(dir, "brief.md"), text);
     for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
     const notice = await record("dispatch", {
-      id, provider: validHarness, model, effort, brief, cwd: project, session: run.dispatch_session,
-      worktree: run.worktree ?? undefined, ...(account ? { acct: account.acct } : {}),
+      id,
+      provider: validHarness,
+      model,
+      effort,
+      brief,
+      cwd: project,
+      session: run.dispatch_session,
+      worktree: run.worktree ?? undefined,
+      ...(account ? { acct: account.acct } : {}),
     });
     dispatched = true;
     if (notice) console.error(notice);
@@ -419,7 +482,9 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
     } else {
       try {
         if (run.worktree) discard(run.worktree);
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     }
     throw e;
   }
@@ -490,10 +555,14 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
     let session: string | null = null;
     for (let i = chain.length - 1; i >= 0; i--) {
       const s = readJson<Result>(completion(chain[i]!.dir))?.session;
-      if (s) { session = s; break; }
+      if (s) {
+        session = s;
+        break;
+      }
     }
     if (!session) throw new UsageError(`run ${latest.id} has no session id`);
-    let base: string | null = null, memberBases: Record<string, string> = {};
+    let base: string | null = null,
+      memberBases: Record<string, string> = {};
     if (firstRun.worktree) {
       if (!fs.existsSync(firstRun.worktree) || !fs.statSync(firstRun.worktree).isDirectory()) {
         throw new UsageError(`worktree is gone: ${firstRun.worktree}`);
@@ -510,12 +579,29 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
     const launcherStarted = selfStart();
     const { id, dir } = claimAttempt(chainId, latest.num + 1);
     const run: Run = {
-      id, attempt_of: chainId, project: firstRun.project, harness: firstRun.harness, model: firstRun.model,
-      effort: firstRun.effort, role: firstRun.role, task: firstRun.task, worktree: firstRun.worktree,
-      branch: firstRun.branch, base, member_bases: memberBases, network: firstRun.network, launcher_pid: process.pid, launcher_started: launcherStarted,
-      supervisor_pid: null, supervisor_started: null, child_pid: null, child_started: null, started: new Date().toISOString(),
+      id,
+      attempt_of: chainId,
+      project: firstRun.project,
+      harness: firstRun.harness,
+      model: firstRun.model,
+      effort: firstRun.effort,
+      role: firstRun.role,
+      task: firstRun.task,
+      worktree: firstRun.worktree,
+      branch: firstRun.branch,
+      base,
+      member_bases: memberBases,
+      network: firstRun.network,
+      launcher_pid: process.pid,
+      launcher_started: launcherStarted,
+      supervisor_pid: null,
+      supervisor_started: null,
+      child_pid: null,
+      child_started: null,
+      started: new Date().toISOString(),
       dispatch_session: ownSession() ?? firstRun.dispatch_session ?? null,
-      executable, resume_session: session,
+      executable,
+      resume_session: session,
       ...(firstRun.account ? { account: firstRun.account } : {}),
     };
     let launched = false;
@@ -537,7 +623,9 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
       else fs.rmSync(dir, { recursive: true, force: true });
       throw e;
     }
-  } finally { release(lock); }
+  } finally {
+    release(lock);
+  }
 }
 
 /** The worker's question (rule Worker, Consult): its CONSULT: line to the end of the report. */
@@ -552,7 +640,10 @@ function printResult(result: Result): number {
   if (result.commit_error) console.log(`commit_error: ${result.commit_error}`);
   for (const cmd of result.escalations ?? []) console.log(`escalation: ${cmd}`);
   for (const line of result.denials ?? []) console.log(`denial: ${line}`);
-  const status = (readText(result.report) ?? "").split(/\r?\n/).reverse().find((line) => line.startsWith("Status:"));
+  const status = (readText(result.report) ?? "")
+    .split(/\r?\n/)
+    .reverse()
+    .find((line) => line.startsWith("Status:"));
   if (status) console.log(status);
   if (result.consult) console.log(result.consult);
   return result.status === "completed" ? 0 : 1;
@@ -579,23 +670,33 @@ async function stop(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { reason: { type: "string" } } });
   if (positionals.length !== 1) throw new UsageError(USAGE);
   const { dir } = findRun(positionals[0]!);
-  const result = locked(runLock(dir), () => {
-    const existing = readJson<Result>(completion(dir));
-    if (existing) return existing;
-    const run = readJson<Run>(manifest(dir))!;
-    const file = stopFile(dir);
-    const previous = readJson<Stop>(file);
-    const stop = previous ?? { reason: values.reason ?? null };
-    if (!previous) writeJson(file, stop);
-    const childError = killRecordedChild(run);
-    if (childError && childError !== stop.child_error) writeJson(file, { ...stop, child_error: childError });
-    return null;
-  }, RUN_LOCK_WAIT_MS);
-  if (result) { printResult(result); return 0; }
+  const result = locked(
+    runLock(dir),
+    () => {
+      const existing = readJson<Result>(completion(dir));
+      if (existing) return existing;
+      const run = readJson<Run>(manifest(dir))!;
+      const file = stopFile(dir);
+      const previous = readJson<Stop>(file);
+      const stop = previous ?? { reason: values.reason ?? null };
+      if (!previous) writeJson(file, stop);
+      const childError = killRecordedChild(run);
+      if (childError && childError !== stop.child_error) writeJson(file, { ...stop, child_error: childError });
+      return null;
+    },
+    RUN_LOCK_WAIT_MS,
+  );
+  if (result) {
+    printResult(result);
+    return 0;
+  }
   const deadline = Date.now() + STOP_MS;
   for (;;) {
     const ended = readJson<Result>(completion(dir));
-    if (ended) { printResult(ended); return 0; }
+    if (ended) {
+      printResult(ended);
+      return 0;
+    }
     if (Date.now() >= deadline) {
       printResult(await finalize(dir, readJson<Run>(manifest(dir))!, { exit: null, error: null }));
       return 0;
@@ -637,19 +738,37 @@ export async function main(argv: string[]): Promise<void> {
   const [command, ...args] = argv;
   try {
     switch (command) {
-      case "start": process.exitCode = await start(PLUGIN_ROOT, process.argv[1]!, args); break;
-      case "answer": process.exitCode = await resume("answer", PLUGIN_ROOT, process.argv[1]!, args); break;
-      case "continue": process.exitCode = await resume("continue", PLUGIN_ROOT, process.argv[1]!, args); break;
-      case "wait": process.exitCode = await wait(args); break;
-      case "stop": process.exitCode = await stop(args); break;
-      case "list": process.exitCode = list(args); break;
-      case "harnesses": process.exitCode = harnesses(PLUGIN_ROOT, args); break;
+      case "start":
+        process.exitCode = await start(PLUGIN_ROOT, process.argv[1]!, args);
+        break;
+      case "answer":
+        process.exitCode = await resume("answer", PLUGIN_ROOT, process.argv[1]!, args);
+        break;
+      case "continue":
+        process.exitCode = await resume("continue", PLUGIN_ROOT, process.argv[1]!, args);
+        break;
+      case "wait":
+        process.exitCode = await wait(args);
+        break;
+      case "stop":
+        process.exitCode = await stop(args);
+        break;
+      case "list":
+        process.exitCode = list(args);
+        break;
+      case "harnesses":
+        process.exitCode = harnesses(PLUGIN_ROOT, args);
+        break;
       case "supervise":
         if (args.length !== 1) throw new UsageError(USAGE);
         await supervise(args[0]!);
         break;
-      case "--help": case "-h": console.log(USAGE); break;
-      default: throw new UsageError(USAGE);
+      case "--help":
+      case "-h":
+        console.log(USAGE);
+        break;
+      default:
+        throw new UsageError(USAGE);
     }
   } catch (e) {
     if (command === "supervise") hookError("worker_run supervise", e);

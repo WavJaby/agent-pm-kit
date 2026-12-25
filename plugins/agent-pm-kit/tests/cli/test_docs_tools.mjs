@@ -13,7 +13,11 @@ const MARKER = "<!-- index:begin -->\n<!-- index:end -->\n";
 const doc = (front, body = "# x\n") => `---\n${front}\n---\n\n${body}`;
 const crlf = (text) => text.replaceAll("\n", "\r\n");
 const jsonl = (rows) => rows.map((row) => `${JSON.stringify(row)}\n`).join("");
-const parse = (text) => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const parse = (text) =>
+  text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
 const endings = (text) => {
   const [lfs, pairs] = [text.split("\n").length, text.split("\r\n").length];
   return !text.includes("\r") ? "lf" : pairs === lfs && !text.includes("\r\r") ? "crlf" : "mixed";
@@ -25,8 +29,14 @@ const front = (r, entries, ...args) => {
   r.put("front.json", JSON.stringify(Object.fromEntries(Object.entries(entries).map(([rel, fields]) => [`.agent/${rel}`, fields]))));
   return r.run("docs_frontmatter", "proj", r.at("front.json"), ...args);
 };
-const refused = (c, ...needles) => { assert.notEqual(c.rc, 0, c.all); has(c.all, ...needles); };
-const passed = (c) => { assert.equal(c.rc, 0, c.all); return c.all; };
+const refused = (c, ...needles) => {
+  assert.notEqual(c.rc, 0, c.all);
+  has(c.all, ...needles);
+};
+const passed = (c) => {
+  assert.equal(c.rc, 0, c.all);
+  return c.all;
+};
 
 const RUNS = "# uv run bench.py --arms a,b\narm,host,ms\na,h1,12.5\nb,h1,9.1\nb,h2,8.7\n";
 
@@ -34,8 +44,7 @@ const PLAN = `${PRIVATE}/plan/p.md`;
 const LINES = Array.from({ length: 20 }, (_, i) => `line ${i} of a.c\n`).join(""); // rename detection needs content to match
 /** proj with committed code and a plan citing it, its code_at = that commit. */
 const cited = async (r, citations) => {
-  await r.repo("proj", { ".gitignore": `/${PRIVATE}/\n`, "pyproject.toml": '[project]\nname = "links"\n', "src/a.c": LINES, "src/gone.c": "int gone;\n", "src/gone.h": "#pragma once\n",
-    "src/m.py": "def f():\n    return 1\n\n\nclass K:\n    def g(self):\n        pass\n" }, { commit: true });
+  await r.repo("proj", { ".gitignore": `/${PRIVATE}/\n`, "pyproject.toml": '[project]\nname = "links"\n', "src/a.c": LINES, "src/gone.c": "int gone;\n", "src/gone.h": "#pragma once\n", "src/m.py": "def f():\n    return 1\n\n\nclass K:\n    def g(self):\n        pass\n" }, { commit: true });
   const first = (await r.git("proj", "rev-parse", "HEAD")).trim();
   r.put(`proj/${PLAN}`, doc(`kind: plan\none_line: Cites code\nstatus: live\ncode_at: ${first}`, `Uses ${citations}.\n`));
   return first;
@@ -49,8 +58,7 @@ const affirm = (r, ...args) => r.run("docs_links", "proj", "affirm", PLAN, ...ar
 
 cases("docs tools", {
   "docs_data: tables regenerate between their markers from csv and jsonl, a second run changes nothing; drift reports only the hand-written table": async (r) => {
-    const x = "# P\n\n## S1 Runs\n\n<!-- data:begin evidence/runs.csv cols=host,ms where=arm=b -->\n| stale | hand |\n<!-- data:end -->\n\n"
-      + "## S2 Events\n\n<!-- data:begin evidence/ev.jsonl -->\n<!-- data:end -->\n\n## S3 Hand\n\n| arm | ms | n |\n| --- | --- | --- |\n| a | 12.5 ms | 3 |\n| b | 9.1 ms | 3 |\n";
+    const x = "# P\n\n## S1 Runs\n\n<!-- data:begin evidence/runs.csv cols=host,ms where=arm=b -->\n| stale | hand |\n<!-- data:end -->\n\n" + "## S2 Events\n\n<!-- data:begin evidence/ev.jsonl -->\n<!-- data:end -->\n\n## S3 Hand\n\n| arm | ms | n |\n| --- | --- | --- |\n| a | 12.5 ms | 3 |\n| b | 9.1 ms | 3 |\n";
     await corpus(r, { "plan/p/x.md": x, "plan/p/evidence/runs.csv": RUNS, "plan/p/evidence/ev.jsonl": '{"k": "x", "n": 1}\n{"k": "y", "n": 2, "extra": [1]}\n', "plan/p/evidence/ev.cmd": "uv run ev.py\n" });
     has(await r.ok("docs_data", "proj"), "plan/p/x.md: regenerate");
     assert.equal(r.read(`${A}/plan/p/x.md`), x);
@@ -85,13 +93,19 @@ cases("docs tools", {
   },
 
   "docs_data: cells: a quoted csv field with a comma, a quote, a line end; a short, a blank and a CRLF row; json values keep their number, nesting and key order": async (r) => {
-    await corpus(r, { "plan/p/x.md": "<!-- data:begin c.csv -->\n<!-- data:end -->\n<!-- data:begin j.jsonl -->\n<!-- data:end -->\n<!-- data:begin c.csv cols=note,name where=name=short -->\n<!-- data:end -->\n",
-      "plan/p/c.csv": '# make c\r\nname,note\r\n"a, b","say ""hi"""\r\n\r\nshort\r\n"two\nlines",x|y\r\n', "plan/p/j.cmd": "make j\n",
-      "plan/p/j.jsonl": '{"8": 12.0, "b": [1, 2.50, {"é": null}], "1": 1e16}\n\n{"b": "é|\u2028x", "1": 1e-5, "c": NaN, "d": 123456789012345678901, "e": -0.0}\n' });
+    await corpus(r, {
+      "plan/p/x.md": "<!-- data:begin c.csv -->\n<!-- data:end -->\n<!-- data:begin j.jsonl -->\n<!-- data:end -->\n<!-- data:begin c.csv cols=note,name where=name=short -->\n<!-- data:end -->\n",
+      "plan/p/c.csv": '# make c\r\nname,note\r\n"a, b","say ""hi"""\r\n\r\nshort\r\n"two\nlines",x|y\r\n',
+      "plan/p/j.cmd": "make j\n",
+      "plan/p/j.jsonl": '{"8": 12.0, "b": [1, 2.50, {"é": null}], "1": 1e16}\n\n{"b": "é|\u2028x", "1": 1e-5, "c": NaN, "d": 123456789012345678901, "e": -0.0}\n',
+    });
     await r.ok("docs_data", "proj", "--write");
-    assert.equal(r.read(`${A}/plan/p/x.md`), '<!-- data:begin c.csv -->\n| name | note |\n| --- | --- |\n| a, b | say "hi" |\n| short |  |\n| two lines | x\\|y |\n<!-- data:end -->\n'
-      + '<!-- data:begin j.jsonl -->\n| 8 | b | 1 | c | d | e |\n| --- | --- | --- | --- | --- | --- |\n| 12.0 | [1, 2.5, {"\\u00e9": null}] | 1e+16 |  |  |  |\n|  | é\\|\u2028x | 1e-05 | NaN | 123456789012345678901 | -0.0 |\n<!-- data:end -->\n'
-      + "<!-- data:begin c.csv cols=note,name where=name=short -->\n| note | name |\n| --- | --- |\n|  | short |\n<!-- data:end -->\n");
+    assert.equal(
+      r.read(`${A}/plan/p/x.md`),
+      '<!-- data:begin c.csv -->\n| name | note |\n| --- | --- |\n| a, b | say "hi" |\n| short |  |\n| two lines | x\\|y |\n<!-- data:end -->\n' +
+        '<!-- data:begin j.jsonl -->\n| 8 | b | 1 | c | d | e |\n| --- | --- | --- | --- | --- | --- |\n| 12.0 | [1, 2.5, {"\\u00e9": null}] | 1e+16 |  |  |  |\n|  | é\\|\u2028x | 1e-05 | NaN | 123456789012345678901 | -0.0 |\n<!-- data:end -->\n' +
+        "<!-- data:begin c.csv cols=note,name where=name=short -->\n| note | name |\n| --- | --- |\n|  | short |\n<!-- data:end -->\n",
+    );
   },
 
   "docs_data, docs_links affirm: the project's own docs are read-only: left out by default, refused by name": async (r) => {
@@ -104,8 +118,12 @@ cases("docs tools", {
   },
 
   "docs_data: the graph: a data file is cited from the marker's section and by a prose link, STALE once it is newer than the document": async (r) => {
-    await corpus(r, { "plan/p/x.md": "# P\n\n## S1 Runs\n\n<!-- data:begin evidence/runs.csv -->\n<!-- data:end -->\n\n## S2 Events\n\nSee [raw](evidence/ev.jsonl).\n\n<!-- data:begin evidence/ev.jsonl -->\n<!-- data:end -->\n",
-      "plan/p/evidence/runs.csv": RUNS, "plan/p/evidence/ev.jsonl": '{"k": 1}\n', "plan/p/evidence/ev.cmd": "uv run ev.py\n" });
+    await corpus(r, {
+      "plan/p/x.md": "# P\n\n## S1 Runs\n\n<!-- data:begin evidence/runs.csv -->\n<!-- data:end -->\n\n## S2 Events\n\nSee [raw](evidence/ev.jsonl).\n\n<!-- data:begin evidence/ev.jsonl -->\n<!-- data:end -->\n",
+      "plan/p/evidence/runs.csv": RUNS,
+      "plan/p/evidence/ev.jsonl": '{"k": 1}\n',
+      "plan/p/evidence/ev.cmd": "uv run ev.py\n",
+    });
     const [data, at] = [r.at(`${A}/plan/p/evidence/runs.csv`), fs.statSync(r.at(`${A}/plan/p/x.md`)).mtimeMs / 1000];
     const edges = async (shift) => {
       fs.utimesSync(data, at + shift, at + shift);
@@ -115,7 +133,10 @@ cases("docs tools", {
     const older = await edges(-100);
     assert.deepEqual(cites(older), [{ from: ".agent/plan/p/x.md#S1", type: "cites", state: "OK" }]);
     assert.equal(older.filter((e) => e.to.endsWith("ev.jsonl")).length, 2);
-    assert.deepEqual(cites(await edges(100)).map((e) => e.state), ["STALE"]);
+    assert.deepEqual(
+      cites(await edges(100)).map((e) => e.state),
+      ["STALE"],
+    );
   },
 
   "docs_readme: the public index never names docs/.agent, the private one names its own tree, neither a .git directory": async (r) => {
@@ -162,8 +183,7 @@ cases("docs tools", {
     const old = doc("kind: plan\none_line: old layout");
     await corpus(r, { ".project-docs": "migration: incremental\n", "report/README.md": doc("one_line: r", MARKER), "report/R10.md": doc("one_line: ten"), "report/R2.md": doc("one_line: two"), "report/bare.md": "# bare\n", "report/R3.md": old });
     await r.ok("docs_readme", "proj", "--write");
-    has(r.read(`${A}/report/README.md`), "| [`R2.md`](R2.md) | unscheduled-finding | two |\n| [`R3.md`](R3.md) legacy | unscheduled-finding | old layout |\n| [`R10.md`](R10.md) | unscheduled-finding | ten |\n"
-      + "| [`bare.md`](bare.md) legacy | unscheduled-finding | **no frontmatter** |\n<!-- index:end -->");
+    has(r.read(`${A}/report/README.md`), "| [`R2.md`](R2.md) | unscheduled-finding | two |\n| [`R3.md`](R3.md) legacy | unscheduled-finding | old layout |\n| [`R10.md`](R10.md) | unscheduled-finding | ten |\n" + "| [`bare.md`](bare.md) legacy | unscheduled-finding | **no frontmatter** |\n<!-- index:end -->");
   },
 
   "docs_frontmatter: fields merge, null deletes, a bad entry is refused alone; line endings stay": async (r) => {
@@ -322,18 +342,19 @@ cases("docs tools", {
   "docs_move: a directory one level deeper: links out of it, into it and absolute paths follow; internal links, dotfile names and a sibling tree stay": async (r) => {
     const root = r.at("proj");
     const native = (tree) => [tree, "docs", ".agent", ...["plan", "topic", "README.md"]].join(path.sep);
-    await corpus(r, {
-      "STATUS.md": `Plan: [topic](plan/topic/README.md), evidence \`docs/.agent/plan/topic/evidence/e.md\`.\nAbsolute: ${native(root)}, other tree ${root}2/docs/.agent/plan/topic/README.md.\n`,
-      "plan/topic/README.md": "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n"
-        + "Back to [status](../../STATUS.md). Raw [data](../../../../private/x.json). Self `docs/.agent/plan/topic/README.md`.\n",
-      "plan/topic/evidence/e.md": "Up [readme](../README.md).\n",
-    }, { "private/x.json": "{}" });
+    await corpus(
+      r,
+      {
+        "STATUS.md": `Plan: [topic](plan/topic/README.md), evidence \`docs/.agent/plan/topic/evidence/e.md\`.\nAbsolute: ${native(root)}, other tree ${root}2/docs/.agent/plan/topic/README.md.\n`,
+        "plan/topic/README.md": "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n" + "Back to [status](../../STATUS.md). Raw [data](../../../../private/x.json). Self `docs/.agent/plan/topic/README.md`.\n",
+        "plan/topic/evidence/e.md": "Up [readme](../README.md).\n",
+      },
+      { "private/x.json": "{}" },
+    );
     await r.ok("docs_move", "proj", "--write", ".agent/plan/topic:.agent/archive/old/topic");
-    assert.equal(r.read(`${A}/archive/old/topic/README.md`), "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n"
-      + "Back to [status](../../../STATUS.md). Raw [data](../../../../../private/x.json). Self `docs/.agent/archive/old/topic/README.md`.\n");
+    assert.equal(r.read(`${A}/archive/old/topic/README.md`), "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n" + "Back to [status](../../../STATUS.md). Raw [data](../../../../../private/x.json). Self `docs/.agent/archive/old/topic/README.md`.\n");
     assert.equal(r.read(`${A}/archive/old/topic/evidence/e.md`), "Up [readme](../README.md).\n");
-    assert.equal(r.read(`${A}/STATUS.md`), "Plan: [topic](archive/old/topic/README.md), evidence `docs/.agent/archive/old/topic/evidence/e.md`.\n"
-      + `Absolute: ${[root, "docs", ".agent", "archive", "old", "topic", "README.md"].join(path.sep)}, other tree ${root}2/docs/.agent/plan/topic/README.md.\n`);
+    assert.equal(r.read(`${A}/STATUS.md`), "Plan: [topic](archive/old/topic/README.md), evidence `docs/.agent/archive/old/topic/evidence/e.md`.\n" + `Absolute: ${[root, "docs", ".agent", "archive", "old", "topic", "README.md"].join(path.sep)}, other tree ${root}2/docs/.agent/plan/topic/README.md.\n`);
     assert.ok(!r.exists(`${A}/plan/topic`));
   },
 
@@ -345,8 +366,7 @@ cases("docs tools", {
       { t: "commit", node: ".agent/plan/xy.md#S1", sha: "1".repeat(40) }, // prefix twin of plan/x
     ];
     const a = doc("kind: plan\none_line: A", "## S1 one\n");
-    await corpus(r, { "plan/x/a.md": a, "plan/x/b.md": "Sibling [a](a.md#S1).\n", "report/R1.md": "## R1 r\n", "report/R2.md": "## R2 r\n", "archive/report/R2.md": "## R2 old\n",
-      "README.md": "[r1](report/R1.md), [plan](plan/x/a.md#S1)\n", ".ledger.jsonl": jsonl(rows) });
+    await corpus(r, { "plan/x/a.md": a, "plan/x/b.md": "Sibling [a](a.md#S1).\n", "report/R1.md": "## R1 r\n", "report/R2.md": "## R2 r\n", "archive/report/R2.md": "## R2 old\n", "README.md": "[r1](report/R1.md), [plan](plan/x/a.md#S1)\n", ".ledger.jsonl": jsonl(rows) });
     has(await r.ok("docs_move", "proj", "--archive", ".agent/plan/x"), "docs/.agent/plan/x -> docs/.agent/archive/plan/x", "3 node field(s)");
     assert.ok(r.exists(`${A}/plan/x/a.md`));
     assert.equal(r.read(LEDGER), jsonl(rows));
@@ -354,12 +374,15 @@ cases("docs tools", {
     assert.equal(r.read(`${A}/archive/plan/x/a.md`), a); // kind kept
     assert.ok(r.exists(`${A}/archive/plan/x/b.md`) && r.exists(`${A}/archive/report/R1.md`));
     assert.equal(r.read(`${A}/README.md`), "[r1](archive/report/R1.md), [plan](archive/plan/x/a.md#S1)\n");
-    assert.deepEqual(parse(r.read(LEDGER)), [
-      { ...rows[0], at: ".agent/archive/plan/x/a.md#S1" }, { ...rows[1], node: "docs/.agent/archive/plan/x/a.md#S1" },
-      { ...rows[2], nodes: ["archive/plan/x/b.md", "archive/report/R1.md#R1", "src/y.py"] }, rows[3]]);
+    assert.deepEqual(parse(r.read(LEDGER)), [{ ...rows[0], at: ".agent/archive/plan/x/a.md#S1" }, { ...rows[1], node: "docs/.agent/archive/plan/x/a.md#S1" }, { ...rows[2], nodes: ["archive/plan/x/b.md", "archive/report/R1.md#R1", "src/y.py"] }, rows[3]]);
     assert.ok(!r.exists(`${A}/archive/README.md`) && !r.exists(`${A}/archive/plan/README.md`));
     lacks((await r.run("docs_drift", "proj", "--only", "orphan", "--only", "uncovered")).out, "archive/");
-    for (const [arg, why] of [[".agent/archive/plan/x", "already under"], [".agent/report/R2.md", "already exists"], ["reference/pub.md", "is not under"]]) refused(await r.run("docs_move", "proj", "--archive", "--write", arg), why);
+    for (const [arg, why] of [
+      [".agent/archive/plan/x", "already under"],
+      [".agent/report/R2.md", "already exists"],
+      ["reference/pub.md", "is not under"],
+    ])
+      refused(await r.run("docs_move", "proj", "--archive", "--write", arg), why);
     assert.equal(r.read(`${A}/report/R2.md`), "## R2 r\n");
   },
 
@@ -367,8 +390,7 @@ cases("docs tools", {
     const rules = ["CLAUDE.md", ".agents/AGENTS.md", ".agents/rules/inbox.md"];
     const text = "Inbox `docs/.agent/report/R27.md`, plans `docs/.agent/plan/t/m2.md`.\n";
     const script = '"""Imports `docs/.agent/report/R27.md` from the old layout, on purpose."""\n';
-    await corpus(r, { "report/R27.md": doc("one_line: r27", "## R27 x\n"), "plan/t/m2.md": doc("kind: plan\none_line: m2") },
-      { ...Object.fromEntries([...rules, ".claude/CLAUDE.md"].map((f) => [f, text])), ".agents/skills/importer/importer.py": script });
+    await corpus(r, { "report/R27.md": doc("one_line: r27", "## R27 x\n"), "plan/t/m2.md": doc("kind: plan\none_line: m2") }, { ...Object.fromEntries([...rules, ".claude/CLAUDE.md"].map((f) => [f, text])), ".agents/skills/importer/importer.py": script });
     const archived = await r.ok("docs_move", "proj", "--archive", "--write", ".agent/report/R27.md");
     has(archived, ".agents/skills/importer/importer.py: 1 reference(s), not rewritten", ...rules.map((f) => `${f}: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/`));
     lacks(archived, ".claude/CLAUDE.md");
@@ -392,10 +414,19 @@ cases("docs tools", {
   },
 
   "docs_move: a failed rename undoes the whole move; a rename whose old name several files share is refused until its bare mentions were read; the last document out leaves an empty listing": async (r) => {
-    const files = { "plan/t/README.md": doc("kind: index\none_line: t", MARKER), "plan/t/a.md": doc("kind: plan\none_line: a"), "plan/u/a.md": doc("kind: plan\none_line: other a"), "plan/top.md": "See [a](t/a.md), [b](w/b.md), `a.md`.\n", "plan/w/b.md": "# b\n",
-      ".ledger.jsonl": jsonl([{ t: "commit", node: ".agent/plan/t/a.md#S1" }]), ".project-docs": "./docs/.agent/plan/t/ me # mine\nmigration-drain: off\n" };
+    const files = {
+      "plan/t/README.md": doc("kind: index\none_line: t", MARKER),
+      "plan/t/a.md": doc("kind: plan\none_line: a"),
+      "plan/u/a.md": doc("kind: plan\none_line: other a"),
+      "plan/top.md": "See [a](t/a.md), [b](w/b.md), `a.md`.\n",
+      "plan/w/b.md": "# b\n",
+      ".ledger.jsonl": jsonl([{ t: "commit", node: ".agent/plan/t/a.md#S1" }]),
+      ".project-docs": "./docs/.agent/plan/t/ me # mine\nmigration-drain: off\n",
+    };
     await corpus(r, files);
-    const same = () => { for (const [rel, text] of Object.entries(files)) assert.equal(r.read(`${A}/${rel}`), text, rel); };
+    const same = () => {
+      for (const [rel, text] of Object.entries(files)) assert.equal(r.read(`${A}/${rel}`), text, rel);
+    };
     // The second pair moves a directory into itself, which every system refuses once the first is done.
     refused(await r.run("docs_move", "proj", "--write", ".agent/plan/t/a.md:.agent/plan/new/deep/a.md", ".agent/plan/w:.agent/plan/w/in/w"), "moving docs/.agent/plan/w -> docs/.agent/plan/w/in/w failed", "nothing changed");
     same();
@@ -423,13 +454,25 @@ cases("docs tools", {
     const { at, exec, git, run } = r;
     const [one, gone, studied] = ["trap_2508.21433", "gone_2603.3", "studied_2601.1"]; // the first two hold source/ only: in the member their directory does not exist
     await r.repo("proj", { ".gitignore": `/${PRIVATE}/\n` }, { commit: true });
-    await r.repo(A, { [`papers/${one}/source/main.tex`]: "\\section{Sparse}\n", [`papers/${gone}/source/a.tex`]: "\\section{Moved}\n", [`papers/${studied}/README.md`]: "study\n", [`papers/${studied}/source/main.tex`]: "\\section{Studied}\n",
-      "plan/a.md": `See [the paper](../papers/${gone}/), [its source](../papers/${gone}/source/a.tex), [studied](../papers/${studied}/README.md).\n` }, { commit: true });
+    await r.repo(
+      A,
+      {
+        [`papers/${one}/source/main.tex`]: "\\section{Sparse}\n",
+        [`papers/${gone}/source/a.tex`]: "\\section{Moved}\n",
+        [`papers/${studied}/README.md`]: "study\n",
+        [`papers/${studied}/source/main.tex`]: "\\section{Studied}\n",
+        "plan/a.md": `See [the paper](../papers/${gone}/), [its source](../papers/${gone}/source/a.tex), [studied](../papers/${studied}/README.md).\n`,
+      },
+      { commit: true },
+    );
     const made = await exec(process.execPath, [path.join(PLUGIN, "tools", "worktree_set.mjs"), "create", "s1", "--project", at("proj")]);
     const set = passed(made) && made.out.trim().split("\n").at(-1);
     const wt = path.relative(at("."), set);
     const member = `${wt}/${PRIVATE}`;
-    assert.deepEqual([`${studied}/README.md`, `${studied}/source`, one, gone].map((p) => r.exists(`${member}/papers/${p}`)), [true, false, false, false]);
+    assert.deepEqual(
+      [`${studied}/README.md`, `${studied}/source`, one, gone].map((p) => r.exists(`${member}/papers/${p}`)),
+      [true, false, false, false],
+    );
     const said = (c, base) => ({ rc: c.rc, all: c.all.replaceAll(base, "<root>").replaceAll(base.replaceAll("\\", "/"), "<root>") });
     for (const args of [["docs_drift"], ["docs_links", "check"], ["docs_graph", "around", ".agent/plan/a.md"]]) {
       const [name, ...rest] = args;
@@ -444,9 +487,11 @@ cases("docs tools", {
   },
 
   "docs_split: a split into a directory: one file per section, links follow the depth, the set README keeps frontmatter and preamble and lists the files, inbound references follow": async (r) => {
-    await corpus(r, { "plan/other.md": doc("kind: plan\none_line: o"),
+    await corpus(r, {
+      "plan/other.md": doc("kind: plan\none_line: o"),
       "plan/s/big.md": crlf(doc("kind: plan\none_line: big plan", "Preamble [o](../other.md).\n\n## S1 **First** part: the cut\n\nSee [o](../other.md).\n\n## S2 second\n\nText.\n")),
-      "report/R5.md": doc("one_line: m", "See `.agent/plan/s/big.md` S2 and [big](../plan/s/big.md).\n") });
+      "report/R5.md": doc("one_line: m", "See `.agent/plan/s/big.md` S2 and [big](../plan/s/big.md).\n"),
+    });
     await r.ok("docs_split", "proj", "--write", ".agent/plan/s/big.md", ".agent/plan/s/design");
     assert.ok(!r.exists(`${A}/plan/s/big.md`));
     const [s1, readme] = ["S1.md", "README.md"].map((f) => r.read(`${A}/plan/s/design/${f}`));
@@ -485,8 +530,11 @@ cases("docs tools", {
     has(await r.ok("docs_split", "proj", ".agent/plan/w/big.md", ".agent/plan/w/set"), "docs/.agent/.ledger.jsonl: 4 node field(s)");
     assert.equal(r.read(LEDGER), jsonl(rows));
     await r.ok("docs_split", "proj", "--write", ".agent/plan/w/big.md", ".agent/plan/w/set");
-    assert.deepEqual(parse(r.read(LEDGER)), [{ ...rows[0], node: "plan/w/set/S1.md#S1" }, { ...rows[1], nodes: [".agent/plan/w/set/S2.md#S2", "plan/w/set/README.md", "plan/other.md"] },
-      { ...rows[2], at: "docs/.agent/plan/w/set/S1.md#S1" }]);
+    assert.deepEqual(parse(r.read(LEDGER)), [
+      { ...rows[0], node: "plan/w/set/S1.md#S1" },
+      { ...rows[1], nodes: [".agent/plan/w/set/S2.md#S2", "plan/w/set/README.md", "plan/other.md"] },
+      { ...rows[2], at: "docs/.agent/plan/w/set/S1.md#S1" },
+    ]);
   },
 
   "docs_renumber gives the heading a new id, --prefix puts it before the old text; line endings stay": async (r) => {
@@ -521,8 +569,16 @@ cases("docs tools", {
     const old = [dispatch("dx-one", "plan/missing.md#Q9"), dispatch("dx-two", "plan/missing.md#Q8"), dispatch("ab-cd"), dispatch("xb-cd"), dispatch("run-go", "plan/missing.md#Q7")];
     await corpus(r, { ".project-docs": "", ".ledger.jsonl": jsonl([{ t: "optin", ts: "2026-01-01T00:00:00.000Z", session: null }, ...old]) }); // opted in without init
     const rec = (value) => r.feed("docs_state", "proj", value, "rec");
-    const open = async () => (await r.run("docs_state", "proj", "show")).out.split("\n").map((l) => l.match(/^! .*\bdispatch (\S+) /)?.[1]).filter(Boolean).sort();
-    const resolved = () => parse(r.read(LEDGER)).filter((row) => row.t === "resolve").map((row) => row.id);
+    const open = async () =>
+      (await r.run("docs_state", "proj", "show")).out
+        .split("\n")
+        .map((l) => l.match(/^! .*\bdispatch (\S+) /)?.[1])
+        .filter(Boolean)
+        .sort();
+    const resolved = () =>
+      parse(r.read(LEDGER))
+        .filter((row) => row.t === "resolve")
+        .map((row) => row.id);
     const line = (c, text) => assert.ok(passed(c) && c.out.split("\n").includes(text), c.all);
     const nothingWritten = async (value, ...needles) => {
       const before = r.read(LEDGER);

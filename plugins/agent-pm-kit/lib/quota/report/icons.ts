@@ -10,7 +10,11 @@ import type { Platform } from "../lib.ts";
 export const MARKS = ["claude", "openai", "gemini", "antigravity"] as const;
 export type Mark = (typeof MARKS)[number];
 const GLYPH: Readonly<Record<Mark, string>> = { claude: "C", openai: "O", gemini: "G", antigravity: "A" };
-const BRANDS: readonly (readonly [Mark, RegExp])[] = [["claude", /claude|opus|fable|haiku|sonnet/i], ["openai", /gpt|codex|openai/i], ["gemini", /gemini/i]]; // as in page/page.js; a name may match several (a shared group)
+const BRANDS: readonly (readonly [Mark, RegExp])[] = [
+  ["claude", /claude|opus|fable|haiku|sonnet/i],
+  ["openai", /gpt|codex|openai/i],
+  ["gemini", /gemini/i],
+]; // as in page/page.js; a name may match several (a shared group)
 export const PLATFORM_MARK: Readonly<Record<Platform, Mark>> = { claude: "claude", codex: "openai", antigravity: "antigravity" };
 
 /** Marks of a model or group name, none for an unknown brand. */
@@ -39,11 +43,14 @@ function decoded(text: string): string {
 
 /** Root element of a well-formed document without a DOCTYPE; throws Malformed on anything else. A prefix must be declared; names keep it. */
 function parseXml(source: string): Element {
-  const text = source.replace(/^\uFEFF/, ""), top: Element = { tag: "", attrs: new Map(), children: [] }, open: { el: Element; prefixes: Set<string> }[] = [{ el: top, prefixes: new Set(["xml"]) }];
-  for (TOKEN.lastIndex = 0; TOKEN.lastIndex < text.length;) {
+  const text = source.replace(/^\uFEFF/, ""),
+    top: Element = { tag: "", attrs: new Map(), children: [] },
+    open: { el: Element; prefixes: Set<string> }[] = [{ el: top, prefixes: new Set(["xml"]) }];
+  for (TOKEN.lastIndex = 0; TOKEN.lastIndex < text.length; ) {
     const m = TOKEN.exec(text);
     if (!m) throw new Malformed("token");
-    const [all, closed, tag, rawAttrs, selfClosed] = m, { el, prefixes } = open.at(-1)!;
+    const [all, closed, tag, rawAttrs, selfClosed] = m,
+      { el, prefixes } = open.at(-1)!;
     if (closed !== undefined) {
       if (open.length < 2 || el.tag !== closed) throw new Malformed(closed);
       open.pop();
@@ -73,11 +80,15 @@ function parseXml(source: string): Element {
 const NUMBERS = "[-+0-9.eE%\\s,]*";
 const SHAPES = new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "g"]); // anything else goes with its subtree
 /** Attribute -> its allowed values: geometry only. No letter beyond the path commands and no "(" outside a transform, so no url(), script or reference. */
-const SHAPE_ATTRS: Readonly<Record<string, RegExp>> = Object.fromEntries(Object.entries({
-  ...Object.fromEntries(["cx", "cy", "r", "rx", "ry", "x", "y", "width", "height", "x1", "y1", "x2", "y2", "points", "opacity", "fill-opacity"].map((k) => [k, NUMBERS])),
-  d: "[MmLlHhVvCcSsQqTtAaZz0-9.eE,+\\-\\s]*", "fill-rule": "(?:nonzero|evenodd)", "clip-rule": "(?:nonzero|evenodd)",
-  transform: `(?:\\s*(?:matrix|translate|scale|rotate|skewX|skewY)\\s*\\(${NUMBERS}\\)\\s*,?)*\\s*`,
-}).map(([k, v]) => [k, new RegExp(`^${v}$`)]));
+const SHAPE_ATTRS: Readonly<Record<string, RegExp>> = Object.fromEntries(
+  Object.entries({
+    ...Object.fromEntries(["cx", "cy", "r", "rx", "ry", "x", "y", "width", "height", "x1", "y1", "x2", "y2", "points", "opacity", "fill-opacity"].map((k) => [k, NUMBERS])),
+    d: "[MmLlHhVvCcSsQqTtAaZz0-9.eE,+\\-\\s]*",
+    "fill-rule": "(?:nonzero|evenodd)",
+    "clip-rule": "(?:nonzero|evenodd)",
+    transform: `(?:\\s*(?:matrix|translate|scale|rotate|skewX|skewY)\\s*\\(${NUMBERS}\\)\\s*,?)*\\s*`,
+  }).map(([k, v]) => [k, new RegExp(`^${v}$`)]),
+);
 export const MARK_MAX = 64 << 10; // characters; a mark is a few KB
 const LENGTH = /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
 /** The only attributes a raster <image> keeps beside its href. */
@@ -85,7 +96,8 @@ const IMAGE_ATTRS: Readonly<Record<string, RegExp>> = { x: LENGTH, y: LENGTH, wi
 const IMAGE_HREF = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)$/; // svg+xml, gif, http, relative and javascript: do not match
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const MAGIC: Readonly<Record<string, (b: Buffer) => boolean>> = {
-  png: (b) => b.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1")), jpeg: (b) => b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])),
+  png: (b) => b.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1")),
+  jpeg: (b) => b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])),
   webp: (b) => b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP",
 };
 
@@ -94,9 +106,12 @@ export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => HT
 
 /** <image> rebuilt from its parsed values, or "". Refused: an attribute beyond geometry and one href; an href that is no base64 png, jpeg or webp data URL; bytes whose magic is not the declared kind. Wrapped base64 is accepted. */
 function rasterImage({ attrs }: Element, xlink: (name: string) => boolean): string {
-  const isHref = (k: string): boolean => k === "href" || xlink(k), names = [...attrs.keys()].filter((k) => k !== "xmlns" && !k.startsWith("xmlns:")), hrefs = names.filter(isHref);
+  const isHref = (k: string): boolean => k === "href" || xlink(k),
+    names = [...attrs.keys()].filter((k) => k !== "xmlns" && !k.startsWith("xmlns:")),
+    hrefs = names.filter(isHref);
   if (hrefs.length !== 1 || names.some((k) => !isHref(k) && !Object.hasOwn(IMAGE_ATTRS, k))) return "";
-  const m = IMAGE_HREF.exec(attrs.get(hrefs[0]!)!), data = m?.[2]!.replace(/\s+/g, "") ?? "";
+  const m = IMAGE_HREF.exec(attrs.get(hrefs[0]!)!),
+    data = m?.[2]!.replace(/\s+/g, "") ?? "";
   if (!m || !BASE64.test(data)) return "";
   const bytes = Buffer.from(data, "base64");
   if (!MAGIC[m[1]!]!(bytes)) return "";
@@ -113,23 +128,38 @@ function rasterImage({ attrs }: Element, xlink: (name: string) => boolean): stri
 const XLINK = "http://www.w3.org/1999/xlink";
 const localName = (tag: string): string => tag.slice(tag.indexOf(":") + 1);
 function shapesIn(el: Element, xlinks: ReadonlySet<string>): string {
-  return el.children.map((c) => {
-    const tag = localName(c.tag), bound = new Set(xlinks);
-    for (const [k, v] of c.attrs) if (k.startsWith("xmlns:")) { if (v === XLINK) bound.add(k.slice(6)); else bound.delete(k.slice(6)); }
-    if (tag === "image") return rasterImage(c, (k) => k.endsWith(":href") && bound.has(k.split(":")[0]!));
-    if (!SHAPES.has(tag)) return "";
-    const attrs = [...c.attrs].filter(([k, v]) => Object.hasOwn(SHAPE_ATTRS, k) && SHAPE_ATTRS[k]!.test(v)).map(([k, v]) => ` ${k}="${escapeHtml(v)}"`).join("");
-    if (tag !== "g") return `<${tag}${attrs}/>`;
-    const inner = shapesIn(c, bound);
-    return inner && `<g${attrs}>${inner}</g>`;
-  }).join("");
+  return el.children
+    .map((c) => {
+      const tag = localName(c.tag),
+        bound = new Set(xlinks);
+      for (const [k, v] of c.attrs)
+        if (k.startsWith("xmlns:")) {
+          if (v === XLINK) bound.add(k.slice(6));
+          else bound.delete(k.slice(6));
+        }
+      if (tag === "image") return rasterImage(c, (k) => k.endsWith(":href") && bound.has(k.split(":")[0]!));
+      if (!SHAPES.has(tag)) return "";
+      const attrs = [...c.attrs]
+        .filter(([k, v]) => Object.hasOwn(SHAPE_ATTRS, k) && SHAPE_ATTRS[k]!.test(v))
+        .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)
+        .join("");
+      if (tag !== "g") return `<${tag}${attrs}/>`;
+      const inner = shapesIn(c, bound);
+      return inner && `<g${attrs}>${inner}</g>`;
+    })
+    .join("");
 }
 
 /** SVG text -> <symbol id="ic-NAME">: its shapes in currentColor and its raster images. null: too large, a DOCTYPE or entity, not well-formed, no svg root, no usable viewBox, nothing drawable left. */
 export function markSymbol(name: Mark, text: string): string | null {
   if ([...text].length > MARK_MAX || /<!\s*(DOCTYPE|ENTITY)/i.test(text)) return null;
   let root: Element;
-  try { root = parseXml(text); } catch (e) { if (e instanceof Malformed) return null; throw e; }
+  try {
+    root = parseXml(text);
+  } catch (e) {
+    if (e instanceof Malformed) return null;
+    throw e;
+  }
   if (localName(root.tag) !== "svg") return null;
   const box = (root.attrs.get("viewBox") ?? "").replaceAll(",", " ").trim().split(/\s+/);
   if (box.length !== 4 || !box.every((v) => LENGTH.test(v)) || Number(box[2]) <= 0 || Number(box[3]) <= 0) return null;
@@ -138,13 +168,18 @@ export function markSymbol(name: Mark, text: string): string | null {
   return `<symbol id="ic-${name}" viewBox="${box.map((v) => Number(Number(v).toPrecision(6))).join(" ")}"><g fill="currentColor">${body}</g></symbol>`;
 }
 
-const letterSymbol = (name: Mark): string => `<symbol id="ic-${name}" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="8" y="12" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="700" fill="currentColor">${GLYPH[name]}</text></symbol>`;
+const letterSymbol = (name: Mark): string =>
+  `<symbol id="ic-${name}" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="8" y="12" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="700" fill="currentColor">${GLYPH[name]}</text></symbol>`;
 
 export const iconsDir = (): string => path.join(stateRoot(), "icons");
 
 /** Usable symbol of <dir>/<name>.svg, or null. */
 export function userMark(name: Mark, dir = iconsDir()): string | null {
-  try { return markSymbol(name, new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(path.join(dir, `${name}.svg`)))); } catch { return null; }
+  try {
+    return markSymbol(name, new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(path.join(dir, `${name}.svg`))));
+  } catch {
+    return null;
+  }
 }
 
 /** The page's symbols, inlined: each mark from the icons dir when usable, else its letter. */
@@ -168,7 +203,10 @@ async function download(url: string): Promise<Uint8Array> {
   if (!r.ok) throw new Error(`HTTP ${r.status} ${r.statusText}`);
   const parts: Uint8Array[] = [];
   let size = 0;
-  for await (const part of r.body!) { parts.push(part); if ((size += part.length) > 4 * MARK_MAX) break; } // more bytes than a usable mark can have
+  for await (const part of r.body!) {
+    parts.push(part);
+    if ((size += part.length) > 4 * MARK_MAX) break;
+  } // more bytes than a usable mark can have
   return Buffer.concat(parts);
 }
 
@@ -179,11 +217,22 @@ export async function fetchIcons(dir = iconsDir(), get: (url: string) => Promise
   fs.mkdirSync(dir, { recursive: true });
   for (const mark of MARKS) {
     const slug = SLUG[mark];
-    if (!slug) { lines.push(`missing ${mark}: no Simple Icons slug, letter mark kept`); continue; }
+    if (!slug) {
+      lines.push(`missing ${mark}: no Simple Icons slug, letter mark kept`);
+      continue;
+    }
     const url = iconUrl(slug);
     let text: string;
-    try { text = new TextDecoder("utf-8", { fatal: true }).decode(await get(url)); } catch (e) { lines.push(`missing ${mark}: ${url}: ${(e as Error).message}, letter mark kept`); continue; } // the other marks still come
-    if (markSymbol(mark, text) === null) { lines.push(`missing ${mark}: ${url}: not a usable SVG, letter mark kept`); continue; }
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(await get(url));
+    } catch (e) {
+      lines.push(`missing ${mark}: ${url}: ${(e as Error).message}, letter mark kept`);
+      continue;
+    } // the other marks still come
+    if (markSymbol(mark, text) === null) {
+      lines.push(`missing ${mark}: ${url}: not a usable SVG, letter mark kept`);
+      continue;
+    }
     const file = path.join(dir, `${mark}.svg`);
     fs.writeFileSync(file, text);
     saved++;

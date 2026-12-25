@@ -15,7 +15,8 @@ export class AgyError extends Error {}
 
 /** stdout of one run, no retry. argsOf gets the file for agy's own log, <state>/cache/antigravity/<logName>. agy's stderr is never shown: it may hold account data. */
 export async function runAgy(argsOf: (log: string) => string[], logName: string, boundS = AGY_TIMEOUT_S): Promise<string> {
-  const agy = agyPath(), dir = path.join(stateRoot(), "cache", "antigravity");
+  const agy = agyPath(),
+    dir = path.join(stateRoot(), "cache", "antigravity");
   if (!agy) throw new AgyError("agy not found (tools.json, PATH, installer directory)");
   const argv = cmdArgv(agy, argsOf(path.join(dir, logName)));
   if (!argv) throw new AgyError("agy not runnable (a quote or % in a path)");

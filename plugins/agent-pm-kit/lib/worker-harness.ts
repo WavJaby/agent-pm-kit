@@ -66,16 +66,23 @@ export function stderrCause(s: string): string | null {
 }
 
 function readText(file: string): string | null {
-  try { return fs.readFileSync(file, "utf8"); }
-  catch (e) { if (errorCode(e) === "ENOENT") return null; throw e; }
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (errorCode(e) === "ENOENT") return null;
+    throw e;
+  }
 }
 
 function resolveBin(envVar: string, name: string, { toolsJson = false } = {}): [string, ...string[]] {
   // Tests inject argv because Windows cannot execute a .cmd shim without a shell.
   if (process.env[envVar] !== undefined) {
     let argv: unknown;
-    try { argv = JSON.parse(process.env[envVar]!); }
-    catch { throw new UsageError(`${envVar} must be a JSON argv array`); }
+    try {
+      argv = JSON.parse(process.env[envVar]!);
+    } catch {
+      throw new UsageError(`${envVar} must be a JSON argv array`);
+    }
     if (!Array.isArray(argv) || argv.length === 0 || !argv.every((s) => typeof s === "string") || !argv[0]) {
       throw new UsageError(`${envVar} must be a JSON argv array`);
     }
@@ -89,16 +96,28 @@ function resolveBin(envVar: string, name: string, { toolsJson = false } = {}): [
 
 function codexCommonArgs(dir: string, run: HarnessRun): string[] {
   return [
-    ...run.executable.slice(1), "exec", "--json", "-o", path.join(dir, "report.md"), "-m", run.model,
-    "-c", `model_reasoning_effort=${run.effort}`, "-c", `sandbox_workspace_write.network_access=${run.network}`,
+    ...run.executable.slice(1),
+    "exec",
+    "--json",
+    "-o",
+    path.join(dir, "report.md"),
+    "-m",
+    run.model,
+    "-c",
+    `model_reasoning_effort=${run.effort}`,
+    "-c",
+    `sandbox_workspace_write.network_access=${run.network}`,
     "--approve-for-me", // implies the workspace-write sandbox; codex refuses it beside -s
   ];
 }
 
 function findRollout(dir: string, session: string): string | null {
   let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
-  catch { return null; }
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
   const suffix = `-${session}.jsonl`;
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -119,7 +138,9 @@ function extractPartCmd(part: string): string {
   try {
     const parsed = JSON.parse(part) as Record<string, unknown>;
     if (parsed && typeof parsed.cmd === "string") return parsed.cmd;
-  } catch { /* JS call or non-JSON input */ }
+  } catch {
+    /* JS call or non-JSON input */
+  }
   const m = CMD_RE.exec(part);
   if (m) {
     if (m[1] !== undefined) return m[1].replace(/\\(["\\])/g, "$1");
@@ -139,7 +160,11 @@ async function readCodexEscalations(session: string | null, started: string): Pr
   const lines = createInterface({ input: fs.createReadStream(rollout), crlfDelay: Infinity });
   for await (const line of lines) {
     let row: Record<string, unknown>;
-    try { row = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    try {
+      row = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
     if (typeof row?.timestamp === "string") {
       const rowMs = Date.parse(row.timestamp);
       if (Number.isFinite(rowMs) && Number.isFinite(startedMs) && rowMs < startedMs) continue;
@@ -164,14 +189,21 @@ async function readCodexEscalations(session: string | null, started: string): Pr
 }
 
 async function readCodexOutcome(dir: string, run: HarnessRun): Promise<HarnessOutcome> {
-  let session: string | null = null, turnCompleted = false, turnFailed = false;
-  let turnError: string | null = null, lastError: string | null = null;
+  let session: string | null = null,
+    turnCompleted = false,
+    turnFailed = false;
+  let turnError: string | null = null,
+    lastError: string | null = null;
   const file = path.join(dir, "events.jsonl");
   if (fs.existsSync(file)) {
     const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
     for await (const line of lines) {
       let event: Record<string, unknown>;
-      try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      try {
+        event = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
       if (event?.type === "thread.started" && typeof event.thread_id === "string") session = event.thread_id;
       if (event?.type === "turn.completed") turnCompleted = true;
       if (event?.type === "turn.failed") {
@@ -187,22 +219,18 @@ async function readCodexOutcome(dir: string, run: HarnessRun): Promise<HarnessOu
   const error = turnError ?? lastError ?? stderrCause(stderr);
   const escalations = await readCodexEscalations(session ?? run.resume_session ?? null, run.started);
   return {
-    session, completed, error, reportText: null, escalations, denials: [],
+    session,
+    completed,
+    error,
+    reportText: null,
+    escalations,
+    denials: [],
     missingCompletionError: "missing turn.completed",
   };
 }
 
 function agyBaseArgs(run: HarnessRun): string[] {
-  return [
-    ...run.executable.slice(1),
-    "--input-format", "text",
-    "--output-format", "stream-json",
-    "--model", run.model,
-    "--effort", run.effort,
-    "--sandbox",
-    "--mode", "auto",
-    "--settings", '{"toolPermission":"proceed-in-sandbox"}',
-  ];
+  return [...run.executable.slice(1), "--input-format", "text", "--output-format", "stream-json", "--model", run.model, "--effort", run.effort, "--sandbox", "--mode", "auto", "--settings", '{"toolPermission":"proceed-in-sandbox"}'];
 }
 
 /** Commands agy ran outside its sandbox (delegates to the Antigravity transcript reader). null = no transcript. */
@@ -220,7 +248,11 @@ async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutc
     const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
     for await (const line of lines) {
       let event: Record<string, unknown>;
-      try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      try {
+        event = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
       if (event?.event === "init" && typeof event.conversation_id === "string") session = event.conversation_id;
       if (event?.event === "result" && event.result && typeof event.result === "object") {
         const res = event.result as Record<string, unknown>;
@@ -235,7 +267,10 @@ async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutc
     }
   }
   const stderr = readText(path.join(dir, "stderr.log")) ?? "";
-  const denials = stderr.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.includes("auto-denied"));
+  const denials = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.includes("auto-denied"));
   const hasResponse = response !== null && response.trim().length > 0;
   const completed = resultStatus === "SUCCESS" && hasResponse;
   let error: string | null = null;
@@ -247,7 +282,11 @@ async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutc
     error = denials[0] ?? stderrCause(stderr);
   }
   return {
-    session, completed, error, reportText: response, denials,
+    session,
+    completed,
+    error,
+    reportText: response,
+    denials,
     escalations: await readAgyEscalations(session ?? run.resume_session ?? null, run.started),
     missingCompletionError: "missing result event",
   };
@@ -292,16 +331,7 @@ function claudeEnv(run: HarnessRun): NodeJS.ProcessEnv {
 }
 
 function claudeBaseArgs(run: HarnessRun): string[] {
-  return [
-    ...run.executable.slice(1),
-    "-p",
-    "--model", run.model,
-    "--effort", run.effort,
-    "--permission-mode", "auto",
-    "--permission-prompts", "none",
-    "--output-format", "stream-json",
-    "--verbose",
-  ];
+  return [...run.executable.slice(1), "-p", "--model", run.model, "--effort", run.effort, "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "stream-json", "--verbose"];
 }
 
 function formatClaudeDenial(entry: unknown): string | null {
@@ -335,7 +365,11 @@ async function readClaudeOutcome(dir: string, _run: HarnessRun): Promise<Harness
     const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
     for await (const line of lines) {
       let event: Record<string, unknown>;
-      try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      try {
+        event = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
       if (event?.type === "system" && event?.subtype === "init" && typeof event.session_id === "string") {
         initSession = event.session_id;
       }
@@ -345,9 +379,7 @@ async function readClaudeOutcome(dir: string, _run: HarnessRun): Promise<Harness
         subtype = typeof event.subtype === "string" ? event.subtype : null;
         isError = event.is_error === true;
         resultText = typeof event.result === "string" ? event.result : null;
-        denials = Array.isArray(event.permission_denials)
-          ? event.permission_denials.map(formatClaudeDenial).filter((s): s is string => s !== null)
-          : [];
+        denials = Array.isArray(event.permission_denials) ? event.permission_denials.map(formatClaudeDenial).filter((s): s is string => s !== null) : [];
       }
     }
   }

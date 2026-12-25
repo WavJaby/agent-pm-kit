@@ -54,8 +54,16 @@ Default: mutating
 type Window = { used_percentage: number | null; resets_at: number | null; written_at?: number };
 /** usage-now.json. */
 export type Reading = {
-  five_hour: Window | null; seven_day: Window | null; scoped?: Record<string, number | null>; scoped_weekly?: { index: number | null; used_pct_of_weekly: number | null; allowance_pct_of_weekly: number | null }[];
-  written_at: number; session_id: string | null; source: string; banked?: number[]; banked_at?: number; bank_tried_at?: number;
+  five_hour: Window | null;
+  seven_day: Window | null;
+  scoped?: Record<string, number | null>;
+  scoped_weekly?: { index: number | null; used_pct_of_weekly: number | null; allowance_pct_of_weekly: number | null }[];
+  written_at: number;
+  session_id: string | null;
+  source: string;
+  banked?: number[];
+  banked_at?: number;
+  bank_tried_at?: number;
 };
 export type Dir = { dir: string; cfg: string; acct: string | null; isDefault: boolean };
 export type Options = { force: boolean; maxAge: number; timeout: number; log: string; logEvery: number; bankUrl?: string };
@@ -77,12 +85,16 @@ export function reading(reply: any, now: number): Reading {
   const rl = reply?.response?.response?.rate_limits;
   if (!isObj(rl) || !("five_hour" in rl || "seven_day" in rl)) throw new Error("unexpected reply: no rate_limits windows");
   const list = (v: unknown): any[] => (Array.isArray(v) ? v.filter(isObj) : []);
-  try { // model_scoped and weekly_scoped_shares have no shared key: kept as two lists, paired by order
+  try {
+    // model_scoped and weekly_scoped_shares have no shared key: kept as two lists, paired by order
     return {
-      five_hour: window(rl.five_hour), seven_day: window(rl.seven_day),
+      five_hour: window(rl.five_hour),
+      seven_day: window(rl.seven_day),
       scoped: Object.fromEntries(list(rl.model_scoped).map((m) => [m.display_name, m.utilization ?? null])),
       scoped_weekly: list(rl.weekly_scoped_shares).map((s) => ({ index: s.limit_index ?? null, used_pct_of_weekly: s.used_percent_of_weekly ?? null, allowance_pct_of_weekly: s.allowance_percent_of_weekly ?? null })),
-      written_at: now, session_id: null, source: "get_usage",
+      written_at: now,
+      session_id: null,
+      source: "get_usage",
     };
   } catch (e) {
     throw new Error(`unexpected reply: ${reason(e)}`);
@@ -91,7 +103,9 @@ export function reading(reply: any, now: number): Reading {
 
 /** One bounded run of the claude CLI; throws when it is not installed or did not start. */
 async function runCli(args: string[], opts: Parameters<typeof runToFiles>[1]): Promise<BoundedResult> {
-  const { exe, shim } = findExecutable("claude", { toolsJson: true }), file = exe ?? shim, argv = file && cmdArgv(file, args);
+  const { exe, shim } = findExecutable("claude", { toolsJson: true }),
+    file = exe ?? shim,
+    argv = file && cmdArgv(file, args);
   if (!argv) throw new Error("claude not found on PATH");
   const r = await runToFiles(argv, { ...opts, windowsVerbatimArguments: argv[0] !== file }); // cmdArgv put cmd.exe before a .cmd shim
   if (r.error) throw new Error(r.error);
@@ -102,17 +116,25 @@ async function runCli(args: string[], opts: Parameters<typeof runToFiles>[1]): P
 async function poll(cand: Dir, timeout: number): Promise<Reading> {
   const { CLAUDE_CONFIG_DIR: _own, ...env }: NodeJS.ProcessEnv = process.env; // default dir: unset, a set value would move the state file into the dir
   if (!cand.isDefault) env.CLAUDE_CONFIG_DIR = cand.dir;
-  const r = await runCli(CLI_ARGS, { timeoutMs: timeout * 1000, input: REQUEST, env, cwd: os.tmpdir() }).catch((e: unknown) => { throw new Error(`poll failed: ${reason(e)}`); });
+  const r = await runCli(CLI_ARGS, { timeoutMs: timeout * 1000, input: REQUEST, env, cwd: os.tmpdir() }).catch((e: unknown) => {
+    throw new Error(`poll failed: ${reason(e)}`);
+  });
   const line = r.stdout.split("\n").find((l) => l.includes('"control_response"')); // output before a hang or the kill still counts
   if (line === undefined) throw new Error("poll failed: get_usage gave no response");
-  try { return reading(parseJson(line), nowS()); } catch (e) { throw new Error(`poll failed: ${reason(e)}`); }
+  try {
+    return reading(parseJson(line), nowS());
+  } catch (e) {
+    throw new Error(`poll failed: ${reason(e)}`);
+  }
 }
 
 /** cedar_ember grant -> session | weekly | fable | full: Claude Code's grouping, gives_back_weekly first, then type, then what it clears. */
 function grantKind(g: Record<string, any>): string {
   if (g.gives_back_weekly) return "fable";
   if (["session", "weekly", "full"].includes(g.type)) return g.type;
-  const clears: string[] = g.clears ?? [], session = clears.includes("five_hour"), other = clears.some((c) => c !== "five_hour");
+  const clears: string[] = g.clears ?? [],
+    session = clears.includes("five_hour"),
+    other = clears.some((c) => c !== "five_hour");
   return session && !other ? "session" : other && !session ? "weekly" : "full";
 }
 
@@ -127,7 +149,8 @@ export function bankedClaude(body: any, now: number): number[] {
   const out: number[] = [];
   for (const g of Array.isArray(ce.grants) ? ce.grants : []) {
     if (!isObj(g) || g.paused || !BANK_KINDS.has(grantKind(g)) || !g.ends_at) continue;
-    const end = epochOf(g.ends_at), left = Number(g.resets_left);
+    const end = epochOf(g.ends_at),
+      left = Number(g.resets_left);
     if (!Number.isInteger(left)) throw new Error("unexpected bank reply");
     if (end > now) for (let i = 0; i < left; i++) out.push(end);
   }
@@ -136,23 +159,30 @@ export function bankedClaude(body: any, now: number): number[] {
 
 let version: Promise<string> | undefined;
 /** `claude --version`'s number, once per process: the bank read's user agent, as the CLI sends it. */
-const cliVersion = (): Promise<string> => (version ??= (async () => {
-  const r = await runCli(["--version"], { timeoutMs: BANK_TIMEOUT_S * 1000 }), v = r.status === 0 ? r.stdout.trim().split(/\s+/)[0] : "";
-  if (!v) throw new Error("claude --version gave no number");
-  return v;
-})());
+const cliVersion = (): Promise<string> =>
+  (version ??= (async () => {
+    const r = await runCli(["--version"], { timeoutMs: BANK_TIMEOUT_S * 1000 }),
+      v = r.status === 0 ? r.stdout.trim().split(/\s+/)[0] : "";
+    if (!v) throw new Error("claude --version gave no number");
+    return v;
+  })());
 
 /** Config dir -> its banked resets; throws on any failure, with a reason that holds no token (no credentials file, HTTP error, network, shape). */
 export async function bank(cand: Pick<Dir, "dir">, now: number, url = BANK_URL): Promise<number[]> {
-  const stored = readJson(path.join(cand.dir, ".credentials.json")).claudeAiOauth?.accessToken, token = typeof stored === "string" ? stored.trim() : "";
+  const stored = readJson(path.join(cand.dir, ".credentials.json")).claudeAiOauth?.accessToken,
+    token = typeof stored === "string" ? stored.trim() : "";
   if (!token) throw new Error("no OAuth token in .credentials.json");
   let body: unknown;
   try {
     const agent = `claude-cli/${await cliVersion()} (external, cli)`;
     // redirect error: the bearer goes to this URL and nowhere else
     const r = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20", "User-Agent": agent }, redirect: "error", signal: AbortSignal.timeout(BANK_TIMEOUT_S * 1000) });
-    if (!r.ok) { await r.body?.cancel(); body = r.status; } else body = await r.json();
-  } catch (e) { // message dropped: never risk echoing a header
+    if (!r.ok) {
+      await r.body?.cancel();
+      body = r.status;
+    } else body = await r.json();
+  } catch (e) {
+    // message dropped: never risk echoing a header
     throw new Error(`bank read failed (${(e as Error)?.name ?? "error"})`);
   }
   if (typeof body === "number") throw new Error(`bank read: http ${body}`);
@@ -169,15 +199,23 @@ function lastRow(log: string, acct: string, since: number): Sample | null {
 }
 
 function logRow(rd: Reading, acct: string | null, log: string, every: number, now: number): void {
-  const w = rd.seven_day, f = rd.five_hour;
+  const w = rd.seven_day,
+    f = rd.five_hour;
   if (!acct || !w?.resets_at) return;
   fs.mkdirSync(path.dirname(path.resolve(log)), { recursive: true });
-  locked(`${log}.lock`, () => { // read, decide, append: two runs at once would both log the reading
+  locked(`${log}.lock`, () => {
+    // read, decide, append: two runs at once would both log the reading
     const last = lastRow(log, acct, now - every);
     if (last && now - last.t < every && last.reset === w.resets_at) return;
     const row: Sample = { t: now, used7: w.used_percentage ?? null, reset: w.resets_at, used5: f?.used_percentage ?? null, reset5: f?.resets_at ?? null, acct };
-    if (rd.scoped && Object.keys(rd.scoped).length) { row.scoped = rd.scoped; row.scoped_w = (rd.scoped_weekly ?? []).map((s) => s.used_pct_of_weekly); }
-    if (rd.banked) { row.banked = rd.banked; row.banked_at = rd.banked_at!; }
+    if (rd.scoped && Object.keys(rd.scoped).length) {
+      row.scoped = rd.scoped;
+      row.scoped_w = (rd.scoped_weekly ?? []).map((s) => s.used_pct_of_weekly);
+    }
+    if (rd.banked) {
+      row.banked = rd.banked;
+      row.banked_at = rd.banked_at!;
+    }
     appendRows(log, [row]);
   });
 }
@@ -190,7 +228,8 @@ export function fresh(cached: any, key: "five_hour" | "seven_day", maxAge: numbe
 
 /** One account: cached or polled reading, logged. Throws when the poll failed. */
 export async function refresh(cand: Dir, o: Options): Promise<{ rd: Reading; polled: boolean }> {
-  const file = path.join(cand.dir, "usage-now.json"), now = nowS();
+  const file = path.join(cand.dir, "usage-now.json"),
+    now = nowS();
   let rd: Reading = readJson(file);
   const polled = o.force || !(fresh(rd, "five_hour", o.maxAge, now) && fresh(rd, "seven_day", o.maxAge, now));
   if (polled) {
@@ -201,7 +240,7 @@ export async function refresh(cand: Dir, o: Options): Promise<{ rd: Reading; pol
       try {
         rd.banked = await bank(cand, now, o.bankUrl);
         rd.banked_at = now;
-      } catch { } // last good banks kept; the reading stands
+      } catch {} // last good banks kept; the reading stands
     }
     // the statusLine reads, merges and replaces this file under the same lock: without it here its write could put the old bank keys back
     locked(`${file}.lock`, () => writeFileAtomic(file, `${JSON.stringify(rd, null, 2)}\n`));
@@ -214,13 +253,19 @@ type Polls = Record<string, { ok?: number; fail?: number }>; // {config dir: las
 
 /** Every account, polled in parallel: the caller's time limit covers one timeout, not one per dir. */
 export async function refreshAll(o: Options): Promise<{ out: Record<string, object>; rc: number }> {
-  const file = path.join(stateRoot(), "cache", "usage-refresh", "polls.json"), polls: Polls = readJson(file), now = nowS(), cands = candidates(), out: Record<string, object> = {};
+  const file = path.join(stateRoot(), "cache", "usage-refresh", "polls.json"),
+    polls: Polls = readJson(file),
+    now = nowS(),
+    cands = candidates(),
+    out: Record<string, object> = {};
   const failedAt = (dir: string): number => polls[dir]?.fail ?? 0;
   const results = await Promise.all(cands.map(async (c) => (now - failedAt(c.dir) < BACKOFF_S ? null : refresh(c, o).catch((e: unknown) => ({ error: reason(e) })))));
   const pol = policies();
   let rc = 0;
   for (const [i, c] of cands.entries()) {
-    const st = (polls[c.dir] ??= {}), r = results[i]!, key = c.acct && !(c.acct in out) ? c.acct : c.cfg; // two dirs on one login: both listed
+    const st = (polls[c.dir] ??= {}),
+      r = results[i]!,
+      key = c.acct && !(c.acct in out) ? c.acct : c.cfg; // two dirs on one login: both listed
     if (r === null) out[key] = { cfg: c.cfg, error: "poll failed", retry_at: Math.trunc(st.fail! + BACKOFF_S) };
     else if ("error" in r) {
       if (c.acct || st.ok) rc = 1;
@@ -237,14 +282,18 @@ export async function refreshAll(o: Options): Promise<{ out: Record<string, obje
   return { out, rc };
 }
 
-const text = { type: "string" } as const, flag = { type: "boolean" } as const;
+const text = { type: "string" } as const,
+  flag = { type: "boolean" } as const;
 
 /** CLI body: argv after the script -> exit code. */
 export async function run(argv: readonly string[]): Promise<number> {
   let o: Options, all: boolean;
   try {
     const v = parseArgs({ args: [...argv], options: { "max-age": text, timeout: text, force: flag, "log-every": text, "all-accounts": flag, log: text, help: { ...flag, short: "h" } } }).values;
-    if (v.help) { process.stdout.write(HELP); return 0; }
+    if (v.help) {
+      process.stdout.write(HELP);
+      return 0;
+    }
     const seconds = (name: "max-age" | "timeout" | "log-every", preset: number): number => {
       const n = v[name] === undefined ? preset : Number(v[name]);
       if (!(n >= 0)) throw new Error(`--${name} ${v[name]}: want seconds`);

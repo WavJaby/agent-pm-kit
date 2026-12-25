@@ -15,9 +15,7 @@ export const sandboxed = false;
 // read holds Bash/PowerShell: literal reads (shellFiles); PowerShell parses Get-Content only
 export const tools: Readonly<Record<ToolKind, readonly string[]>> = toolNames.claude;
 
-const TOOL_KIND = new Map<string, ToolKind>(
-  (Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])),
-);
+const TOOL_KIND = new Map<string, ToolKind>((Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])));
 
 export interface ClaudeHookInput {
   readonly hook_event_name?: string;
@@ -68,13 +66,14 @@ export function readEvent(stdin: string): HookEvent {
     source: p.source ?? null,
     prompt: p.prompt == null && p.prompt_id == null ? null : { text: p.prompt ?? "", id: p.prompt_id ?? null },
     tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null, paths: toolPaths(p.tool_name, p.tool_input, p.cwd ?? null) } : null,
-    subagent: p.agent_id == null && p.agent_type == null && p.agent_transcript_path == null
-      ? null
-      : {
-          id: p.agent_id ?? null,
-          type: typeof p.agent_type === "string" ? p.agent_type : null,
-          ...(typeof p.agent_transcript_path === "string" && p.agent_transcript_path ? { transcriptRef: p.agent_transcript_path } : {}),
-        },
+    subagent:
+      p.agent_id == null && p.agent_type == null && p.agent_transcript_path == null
+        ? null
+        : {
+            id: p.agent_id ?? null,
+            type: typeof p.agent_type === "string" ? p.agent_type : null,
+            ...(typeof p.agent_transcript_path === "string" && p.agent_transcript_path ? { transcriptRef: p.agent_transcript_path } : {}),
+          },
     stopActive: Boolean(p.stop_hook_active),
     lastAssistantText: p.last_assistant_message ?? null,
     transcript: p.transcript_path == null ? null : claudeTranscript(p.transcript_path),
@@ -84,11 +83,16 @@ export function readEvent(stdin: string): HookEvent {
 
 export function render(output: HookOutput): string {
   switch (output.kind) {
-    case "text": return output.text;
-    case "context": return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
-    case "block": return JSON.stringify({ decision: "block", reason: output.reason });
-    case "deny": return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
-    case "notice": return JSON.stringify({ systemMessage: output.message });
+    case "text":
+      return output.text;
+    case "context":
+      return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
+    case "block":
+      return JSON.stringify({ decision: "block", reason: output.reason });
+    case "deny":
+      return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
+    case "notice":
+      return JSON.stringify({ systemMessage: output.message });
   }
 }
 

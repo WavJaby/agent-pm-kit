@@ -61,8 +61,7 @@ const GATE_TOOL = join(TOOLS, "git_hooks.mjs");
 
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
 // `module-size` / `module-data` block too (layout v3 Q3): a module doc larger than its code, or holding data, is new drift.
-const DRIFT_CHECKS: readonly CheckName[] = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
-                      "stale-date", "generated-stale", "data-table", "module-size", "module-data"];
+const DRIFT_CHECKS: readonly CheckName[] = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id", "stale-date", "generated-stale", "data-table", "module-size", "module-data"];
 
 // Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as project.ts requireRoot.
 
@@ -121,18 +120,17 @@ function gateStatus(root: string): GateStatus | null {
   let text: string | null = null;
   try {
     text = readFileSync(join(dir, "pre-commit"), "latin1");
-  } catch { /* no hook */ }
+  } catch {
+    /* no hook */
+  }
   return classify(text, existsSync(join(dir, GATE_CHAINED)));
 }
 
 function gateCheck(root: string): Outcome | undefined {
   const s = gateStatus(root);
   if (s === null || s === "ok") return undefined;
-  const why = s === "missing" ? "no pre-commit hook is installed"
-    : s === "stale" ? "the project-docs gate in pre-commit is out of date"
-    : "the pre-commit hook has no project-docs gate, so the gate may not run";
-  return say(`project-docs: ${why}. An unextracted \`@@\` note may get `
-           + `committed. Install it: \`${nodeRun(GATE_TOOL, "--init")}\``);
+  const why = s === "missing" ? "no pre-commit hook is installed" : s === "stale" ? "the project-docs gate in pre-commit is out of date" : "the pre-commit hook has no project-docs gate, so the gate may not run";
+  return say(`project-docs: ${why}. An unextracted \`@@\` note may get ` + `committed. Install it: \`${nodeRun(GATE_TOOL, "--init")}\``);
 }
 
 const keptParts = (parts: string[]): boolean => !parts.some((p) => PRUNED.has(p) || (p.startsWith(".") && !DOT_DIRS_KEPT.has(p)));
@@ -232,16 +230,32 @@ function editRows(root: string, editTools: ReadonlySet<string>, keep: (line: str
 // Code-root files (P-c): never swept. A walk of a code root is a UNC walk (841 files ~11 s, A§1), and the only code-root markers this session can have
 // written sit in its own Edit/Write targets, which the outcome log names.
 function sessionEdits(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
-  return new Set<string>(editRows(root, new Set(platformTools(platform).edit), (l) => l.includes(sid as string)).filter((r) => r.session === sid).map((r) => r.file));
+  return new Set<string>(
+    editRows(root, new Set(platformTools(platform).edit), (l) => l.includes(sid as string))
+      .filter((r) => r.session === sid)
+      .map((r) => r.file),
+  );
 }
 
 // Root-relative paths this session wrote (Edit/Write targets under root; a worktree session's corpus edits land in its own docs/.agent member).
 function ownFiles(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
   const base = `${canonPath(root)}/`;
-  return new Set([...(sid ? sessionEdits(root, sid, platform) : [])].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
+  return new Set(
+    [...(sid ? sessionEdits(root, sid, platform) : [])]
+      .filter((f) => typeof f === "string")
+      .map(canonPath)
+      .filter((f) => f.startsWith(base))
+      .map((f) => f.slice(base.length)),
+  );
 }
 
-const liveAt = (transcript: string, now: number): boolean => { try { return now - statSync(transcript).mtimeMs < ACTIVE_SECS * 1000; } catch { return false; } };
+const liveAt = (transcript: string, now: number): boolean => {
+  try {
+    return now - statSync(transcript).mtimeMs < ACTIVE_SECS * 1000;
+  } catch {
+    return false;
+  }
+};
 
 // Root-relative paths (`docs/.agent/plan/x.md`, `src/m.py`) whose latest logged writer is another live session: their drift findings and one_line
 // reminders are that session's, delivered at its own Stop. Filtered by all platforms' edit tools (not by event name: Antigravity logs edits at PostToolUse,
@@ -254,7 +268,9 @@ export function heldFiles(root: string, sid: string | null | undefined): Set<str
     const f = typeof row.file === "string" ? canonPath(row.file) : "";
     if (f.startsWith(base)) latest.set(f.slice(base.length), row);
   }
-  const now = Date.now(), live = new Map<string, boolean>(), held = new Set<string>();
+  const now = Date.now(),
+    live = new Map<string, boolean>(),
+    held = new Set<string>();
   for (const [rel, row] of latest) {
     if (!row.session || row.session === sid || !row.transcript) continue;
     if (!live.has(row.transcript)) live.set(row.transcript, liveAt(row.transcript, now));
@@ -290,7 +306,13 @@ function worktreeMarked(root: string, cwd: string | null | undefined): { dir: st
     const probe = indexKey(root, join(dir, "_.py"));
     if (typeof probe !== "object" || probe.checkout !== canonPath(dir) || probe.checkout === canonPath(root)) return none;
     if (probe.key.startsWith(CODE_KEY) && probe.checkout.startsWith("//")) return none;
-    return { dir, keys: markedFiles(dir).map((rel) => indexKey(root, join(dir, rel))).filter((k) => typeof k === "object").map((k) => k.key) };
+    return {
+      dir,
+      keys: markedFiles(dir)
+        .map((rel) => indexKey(root, join(dir, rel)))
+        .filter((k) => typeof k === "object")
+        .map((k) => k.key),
+    };
   } catch (e) {
     hookError("notes-stop.worktree", e); // an unreadable worktree costs its own sweep, not the stale check
     return none;
@@ -303,7 +325,10 @@ function noteStats(root: string): NoteStat[] {
   const { notes } = docsPaths(root);
   const rels: string[] = [];
   walkFiles(notes, notes, rels);
-  return rels.filter((r) => r.endsWith(".note")).sort().map((r) => ({ rel: r, ...statSync(join(notes, r)) }));
+  return rels
+    .filter((r) => r.endsWith(".note"))
+    .sort()
+    .map((r) => ({ rel: r, ...statSync(join(notes, r)) }));
 }
 
 function indexOutdated(root: string): boolean {
@@ -357,8 +382,12 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
   if (mode === "prompt" && !pm) return undefined;
   let held: Set<string> | undefined, own: Set<string> | undefined;
   const ctx: StopContext = {
-    prefix: statePrefix, deadline: Date.now() + CHECKS_TIMEOUT_MS, prompt: mode === "prompt", worker: !pm,
-    held: () => (held ??= heldFiles(root, ev.sessionId)), own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
+    prefix: statePrefix,
+    deadline: Date.now() + CHECKS_TIMEOUT_MS,
+    prompt: mode === "prompt",
+    worker: !pm,
+    held: () => (held ??= heldFiles(root, ev.sessionId)),
+    own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
   };
   if (mode === "prompt") {
     const parts = [await driftCheck(root, ev, ctx), await oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
@@ -372,7 +401,7 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
   // A worker's notes notice does not skip its drift check (a standing notice, e.g. a missing gate, would skip it at every Stop): a block wins and carries the notice.
   const drift = await driftCheck(root, ev, ctx);
   if (drift?.kind === "block") return notesMessage ? { kind: "block", reason: `${drift.reason}\n\n${notesMessage.message}` } : drift;
-  const base = notesMessage && drift ? say(`${notesMessage.message}\n\n${drift.message}`) : notesMessage ?? drift;
+  const base = notesMessage && drift ? say(`${notesMessage.message}\n\n${drift.message}`) : (notesMessage ?? drift);
   // The one_line reminder outranks a notice (one object per invocation): its snapshot advances only when it is delivered, so a block above
   // just defers it; a notice it displaces is appended, never dropped (the drift warn is one-shot).
   const nudge = await oneLineCheck(root, ctx);
@@ -422,28 +451,40 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId, ev.platform)])];
   if (!marked.length) return gateCheck(root);
   const shown = marked.slice(0, 3).join(", ");
-  const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.`
-    : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
-  return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes `
-           + `(${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). `
-           + `They are still readable in the source. Run \`${nodeRun(NOTES_TOOL, "extract --write")}\` at a `
-           + "stopping point -- before a commit or a compact." + worktree);
+  const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.` : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
+  return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes ` + `(${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). ` + `They are still readable in the source. Run \`${nodeRun(NOTES_TOOL, "extract --write")}\` at a ` + "stopping point -- before a commit or a compact." + worktree);
 }
 
 // What a `stale` run reads, as a signature: note and source file sets, the code root, the annotated files. A failed run repeats until one of them changes.
 function staleInputs(root: string): string {
   const dp = docsPaths(root);
-  const sig = (p: string) => { try { const s = statSync(p); return `${s.size}:${s.mtimeMs}`; } catch { return "-"; } };
-  const read = (p: string) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
+  const sig = (p: string) => {
+    try {
+      const s = statSync(p);
+      return `${s.size}:${s.mtimeMs}`;
+    } catch {
+      return "-";
+    }
+  };
+  const read = (p: string) => {
+    try {
+      return readFileSync(p, "utf8");
+    } catch {
+      return "";
+    }
+  };
   const hashes = read(dp.notesHashes);
   let annotated: string[] = [];
-  try { annotated = Object.keys(JSON.parse(hashes).files ?? {}); } catch { /* absent or malformed: the text itself is in the signature */ }
+  try {
+    annotated = Object.keys(JSON.parse(hashes).files ?? {});
+  } catch {
+    /* absent or malformed: the text itself is in the signature */
+  }
   const code = keyPath(root, CODE_KEY);
   const walked = code !== null && canonPath(code) !== canonPath(root) && !canonPath(code).startsWith("//") && existsSync(code) ? codeFiles(code) : [];
-  return createHash("sha1").update(JSON.stringify([
-    noteStats(root).map((s) => `${s.rel}:${s.size}:${s.mtimeMs}`), hashes, sig(dp.notesIndex), read(join(dp.docs, DOCS_TABLE.CODE_ROOT)), code !== null && existsSync(code),
-    codeFiles(root), walked, annotated.map((key) => sig(keyPath(root, key) ?? "")),
-  ])).digest("hex");
+  return createHash("sha1")
+    .update(JSON.stringify([noteStats(root).map((s) => `${s.rel}:${s.size}:${s.mtimeMs}`), hashes, sig(dp.notesIndex), read(join(dp.docs, DOCS_TABLE.CODE_ROOT)), code !== null && existsSync(code), codeFiles(root), walked, annotated.map((key) => sig(keyPath(root, key) ?? ""))]))
+    .digest("hex");
 }
 
 // One bound for all checks of one invocation, below the hook's own 130 s (lib/hook-handlers.ts): past that the dispatcher ends the handler and nothing is reported.
@@ -497,9 +538,12 @@ function docsFingerprint(root: string): string | null {
 function instructionFiles(root: string): string[] {
   const rules = join(root, ".agents", "rules");
   let names: string[] = [];
-  try { names = readdirSync(rules).filter((n) => n.endsWith(".md")); } catch { /* no private rules */ }
-  return [join(root, "CLAUDE.md"), join(root, "AGENTS.md"), join(root, ".agents", "AGENTS.md"), ...names.map((n) => join(rules, n))]
-    .filter((p) => statSync(p, { throwIfNoEntry: false })?.isFile());
+  try {
+    names = readdirSync(rules).filter((n) => n.endsWith(".md"));
+  } catch {
+    /* no private rules */
+  }
+  return [join(root, "CLAUDE.md"), join(root, "AGENTS.md"), join(root, ".agents", "AGENTS.md"), ...names.map((n) => join(rules, n))].filter((p) => statSync(p, { throwIfNoEntry: false })?.isFile());
 }
 
 // DOCS_TABLE.PAPER_SOURCE as a match on the `source` directory itself, docs-relative posix.
@@ -544,7 +588,8 @@ export const driftKey = (f: string): string => {
 
 export function freshFindings(findings: string[], baseline: string[]): string[] {
   const count = (list: string[]) => list.reduce((m, f) => m.set(driftKey(f), (m.get(driftKey(f)) || 0) + 1), new Map<string, number>());
-  const was = count(baseline), now = count(findings);
+  const was = count(baseline),
+    now = count(findings);
   return findings.filter((f) => now.get(driftKey(f))! > (was.get(driftKey(f)) || 0));
 }
 
@@ -594,10 +639,16 @@ async function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
     return names.some((n) => held.has(n)) || (own !== undefined && !names.some((n) => own.has(n)));
   };
   const old: string[] = state.baseline || [];
-  const heldNow = findings.filter(isHeld), heldOld = old.filter(isHeld);
+  const heldNow = findings.filter(isHeld),
+    heldOld = old.filter(isHeld);
   const holding = freshFindings(heldNow, heldOld).length > 0 || freshFindings(heldOld, heldNow).length > 0;
   const open = findings.filter((f) => !isHeld(f));
-  const fresh = seeding ? [] : freshFindings(open, old.filter((f) => !isHeld(f)));
+  const fresh = seeding
+    ? []
+    : freshFindings(
+        open,
+        old.filter((f) => !isHeld(f)),
+      );
 
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
   // once instead of on every document edit. Nothing is stored that cannot be recomputed --
@@ -608,11 +659,12 @@ async function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   // ...state: keeps the one_line snapshot (oneLineCheck)
   writeFileSync(statePath, JSON.stringify({ ...state, fingerprint: holding ? state.fingerprint : fingerprint, checks, baseline: [...open, ...heldOld] }));
   const me = ownerOf(ev.cwd ?? root);
-  const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
+  const theirs = fresh.filter((f) => {
+    const o = areaOwner(areas, findingPath(f));
+    return o && o !== me;
+  });
   const mine = fresh.filter((f) => !theirs.includes(f));
-  const warned = theirs.length
-    ? (ctx.prompt ? tell : say)(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${DOCS_TABLE.OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`)
-    : undefined;
+  const warned = theirs.length ? (ctx.prompt ? tell : say)(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${DOCS_TABLE.OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`) : undefined;
   if (!mine.length) return warned;
   const report = mine.join("\n");
   const n = mine.length;
@@ -654,7 +706,7 @@ export function mdShape(text: string): { one: string | null; parts: string[] } {
     const h = fence ? null : SECTION_HEAD.exec(ln);
     if (h) parts.push(`${h[1]} ${h[2]}`);
   }
-  return { one: end > 0 ? ONE_LINE_FM.exec(t.slice(0, end))?.[1] ?? null : null, parts };
+  return { one: end > 0 ? (ONE_LINE_FM.exec(t.slice(0, end))?.[1] ?? null) : null, parts };
 }
 
 // -> {one: module docstring first line | null (no docstring), parts: top-level def/class names}. Line-based: a module docstring is the
@@ -686,7 +738,10 @@ async function headText(root: string, rel: string): Promise<string> {
 }
 
 const named = (xs: string[]): string => xs.slice(0, SHOWN).join(", ") + (xs.length > SHOWN ? `, +${xs.length - SHOWN}` : "");
-const sigOf = (abs: string): string => { const s = statSync(abs); return `${s.size}:${s.mtimeMs}`; };
+const sigOf = (abs: string): string => {
+  const s = statSync(abs);
+  return `${s.size}:${s.mtimeMs}`;
+};
 
 async function oneLineCheck(root: string, ctx: StopContext): Promise<Outcome | undefined> {
   const dp = docsPaths(root, ctx.prefix);
@@ -727,7 +782,9 @@ async function oneLineCheck(root: string, ctx: StopContext): Promise<Outcome | u
     }
   }
   const same = (a: OneLineSnapshot, b: OneLineSnapshot): boolean => a.one === b.one && a.parts.join("\n") === b.parts.join("\n");
-  const vanished = Object.entries(old).filter(([rel]) => rel.endsWith(".md") && !(rel in now)).map(([, v]) => v);
+  const vanished = Object.entries(old)
+    .filter(([rel]) => rel.endsWith(".md") && !(rel in now))
+    .map(([, v]) => v);
   for (const rel of created) if (!vanished.some((v) => same(v, now[rel]!))) hits.push(`${rel}: created`);
 
   const changedPy = new Set((await Promise.all([gitList(root, ["diff", "--name-only", "HEAD"]), gitList(root, ["ls-files", "--others", "--exclude-standard"])])).flat());
@@ -755,9 +812,9 @@ async function oneLineCheck(root: string, ctx: StopContext): Promise<Outcome | u
 
   if (seeding || JSON.stringify(now) !== JSON.stringify(old)) writeFileSync(dp.driftState, JSON.stringify({ ...state, oneLine: now, oneLineSkip: DOCS_TABLE.PAPER_SOURCE }));
   if (seeding || !hits.length) return undefined;
-  return tell("project-docs: this turn changed what these files hold. Does each one's `one_line` (for code: the module docstring's first line) "
-    + "still state its whole content? Rewrite it, or split at a seam (skill project-docs). A reminder, nothing blocks; asked once per change.\n"
-    + hits.map((h) => `- ${h}`).join("\n"));
+  return tell(
+    "project-docs: this turn changed what these files hold. Does each one's `one_line` (for code: the module docstring's first line) " + "still state its whole content? Rewrite it, or split at a seam (skill project-docs). A reminder, nothing blocks; asked once per change.\n" + hits.map((h) => `- ${h}`).join("\n"),
+  );
 }
 
 // docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus keyed settings (lib/paths.ts KEYED_LINE): `owner: <name> [<checkout>]` lines (one per checkout's PM, ownerOf)
@@ -765,14 +822,23 @@ async function oneLineCheck(root: string, ctx: StopContext): Promise<Outcome | u
 // nothing owned -> every finding is this session's. Longest prefix wins; `plan/` owns plan/x.md, `plan/x.md` owns that file alone.
 const OWNER_LINE = /^owner:\s*(\S+)(?:\s+(.+?))?\s*$/i; // name, checkout (absolute or relative to the project root; none = the project root's checkout)
 export function parseAreas(text: string): Area[] {
-  return optInLines(text).filter((l) => !KEYED_LINE.test(l))
-    .map((l) => l.split(/\s+/)).filter((p) => p.length >= 2).map((p) => { const [area, owner] = p as [string, string]; return { area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner }; })
+  return optInLines(text)
+    .filter((l) => !KEYED_LINE.test(l))
+    .map((l) => l.split(/\s+/))
+    .filter((p) => p.length >= 2)
+    .map((p) => {
+      const [area, owner] = p as [string, string];
+      return { area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner };
+    })
     .sort((a, b) => b.area.length - a.area.length);
 }
-export const areaOwner = (areas: Area[], rel: string | undefined): string | undefined =>
-  rel === undefined ? undefined : areas.find((a) => rel === a.area || rel.startsWith(a.area.endsWith("/") ? a.area : `${a.area}/`))?.owner;
+export const areaOwner = (areas: Area[], rel: string | undefined): string | undefined => (rel === undefined ? undefined : areas.find((a) => rel === a.area || rel.startsWith(a.area.endsWith("/") ? a.area : `${a.area}/`))?.owner);
 // Finding line "<path>: ..." -> docs-relative path; docs_drift prints some relative to the repo root (docs/x), some to docs/.
-const findingPath = (f: string): string | undefined => f.trim().match(/^([^\s:`]+\.\w+):/)?.[1]?.replace(/^docs\//, "");
+const findingPath = (f: string): string | undefined =>
+  f
+    .trim()
+    .match(/^([^\s:`]+\.\w+):/)?.[1]
+    ?.replace(/^docs\//, "");
 // This session's owner name: the first `owner:` line of the project's (shared) .project-docs whose checkout is the checkout at cwd. Per checkout -> per PM:
 // each PM works in its own checkout, and the line names its checkout against the main checkout (projectStateRoot), also from a worktree's own corpus.
 // Needs no env var (T3 threads cannot set one) and no session id the agent never sees. No matching line -> no identity: every owned area counts as another's (warn), unowned areas still block.
@@ -793,7 +859,13 @@ export function ownerOf(cwd: string | null | undefined): string | undefined {
   }
 }
 // Canonical real path (true case on Windows), the path itself when it does not exist.
-const real = (p: string): string => { try { return canonPath(realpathSync.native(p)); } catch { return canonPath(p); } };
+const real = (p: string): string => {
+  try {
+    return canonPath(realpathSync.native(p));
+  } catch {
+    return canonPath(p);
+  }
+};
 
 // One state file for both halves (notes + drift) = one block channel. `docs/.agent/hidden-note` when the project has a notes tree, `docs/.agent/` when it only has a corpus.
 function stampPath(root: string, prefix: string): string {
@@ -834,9 +906,7 @@ export async function main(call: HookCall): Promise<string> {
     if (!outcome) return "";
     // Header on model-facing text only. A notice goes to the user's screen.
     const noted = (text: string): string => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
-    return renderHookOutput(call.platform, outcome.kind === "block" ? { kind: "block", reason: noted(outcome.reason) }
-      : outcome.kind === "notice" ? outcome
-      : { kind: "context", event: mode === "prompt" ? "UserPromptSubmit" : "Stop", text: noted(outcome.message) });
+    return renderHookOutput(call.platform, outcome.kind === "block" ? { kind: "block", reason: noted(outcome.reason) } : outcome.kind === "notice" ? outcome : { kind: "context", event: mode === "prompt" ? "UserPromptSubmit" : "Stop", text: noted(outcome.message) });
   } catch (e) {
     hookError("notes-stop", e); // a broken hook must never trap the turn
     return "";

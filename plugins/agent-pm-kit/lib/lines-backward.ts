@@ -13,9 +13,11 @@ export function* linesBackward(file: string): Generator<BackLine, void> {
   const fd = fs.openSync(file, "r");
   try {
     const size = fs.fstatSync(fd).size;
-    let rest: Buffer[] = [], ended = false; // rest: pieces of the line whose start is not read yet
-    for (let pos = size; pos > 0;) {
-      const n = Math.min(pos, BLOCK_BYTES), buf = Buffer.alloc(n);
+    let rest: Buffer[] = [],
+      ended = false; // rest: pieces of the line whose start is not read yet
+    for (let pos = size; pos > 0; ) {
+      const n = Math.min(pos, BLOCK_BYTES),
+        buf = Buffer.alloc(n);
       pos -= n;
       fs.readSync(fd, buf, 0, n, pos);
       let end = n;
@@ -26,7 +28,9 @@ export function* linesBackward(file: string): Generator<BackLine, void> {
       }
       rest.unshift(buf.subarray(0, end));
     }
-    const line = Buffer.concat(rest).toString("utf8").replace(/^\uFEFF/, "");
+    const line = Buffer.concat(rest)
+      .toString("utf8")
+      .replace(/^\uFEFF/, "");
     if (line) yield { line, ended, fromEnd: size };
   } finally {
     fs.closeSync(fd);
@@ -35,5 +39,8 @@ export function* linesBackward(file: string): Generator<BackLine, void> {
 
 /** The lines of the file's last TAIL_BYTES, newest first. */
 export function* tail(file: string): Generator<string, void> {
-  for (const { line, fromEnd } of linesBackward(file)) { yield line; if (fromEnd > TAIL_BYTES) return; }
+  for (const { line, fromEnd } of linesBackward(file)) {
+    yield line;
+    if (fromEnd > TAIL_BYTES) return;
+  }
 }

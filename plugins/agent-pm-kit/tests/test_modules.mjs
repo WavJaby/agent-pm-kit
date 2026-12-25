@@ -18,17 +18,23 @@ function withState(rec, fn) {
 }
 
 function removeDirLink(link) {
-  try { fs.unlinkSync(link); } catch { fs.rmdirSync(link); }
+  try {
+    fs.unlinkSync(link);
+  } catch {
+    fs.rmdirSync(link);
+  }
 }
 
-test("moduleOn: import with the module chosen -> on; another module -> off", () => withState({ choice: "import", rules: ["roles", "tidy"], modules: ["tidy"] }, (d) => {
-  assert.equal(moduleOn("tidy", d), true);
-  assert.equal(moduleOn("language", d), false);
-}));
+test("moduleOn: import with the module chosen -> on; another module -> off", () =>
+  withState({ choice: "import", rules: ["roles", "tidy"], modules: ["tidy"] }, (d) => {
+    assert.equal(moduleOn("tidy", d), true);
+    assert.equal(moduleOn("language", d), false);
+  }));
 
-test("moduleOn: rules declined (skip) -> every module off, even one the recorded set holds for the other platforms", () => withState({ choice: "skip", rules: "declined", modules: ["tidy"] }, (d) => {
-  assert.equal(moduleOn("tidy", d), false);
-}));
+test("moduleOn: rules declined (skip) -> every module off, even one the recorded set holds for the other platforms", () =>
+  withState({ choice: "skip", rules: "declined", modules: ["tidy"] }, (d) => {
+    assert.equal(moduleOn("tidy", d), false);
+  }));
 
 test("moduleOn: an empty recorded set or a malformed one -> off", () => {
   withState({ choice: "import", rules: ["roles"], modules: [] }, (d) => assert.equal(moduleOn("tidy", d), false));
@@ -58,35 +64,52 @@ const member = (label, extra = {}) => ({ group: "code-search", question: "Which?
 const GROUPED = { tidy: { question: "Tidy?", example: "t", binds: "pm", settings_keys: [] }, "code-search-auto": member("Auto", { default: true }), "code-search-builtin": member("Built-in") };
 const ALL_OFFERED = ["tidy", "code-search-auto", "code-search-builtin"];
 
-test("moduleOn groups: no record -> the default member on, the other member off, non-group on", () => withRoot(GROUPED, (root) => withState(undefined, (d) => {
-  assert.equal(moduleOn("code-search-auto", d, root), true);
-  assert.equal(moduleOn("code-search-builtin", d, root), false);
-  assert.equal(moduleOn("tidy", d, root), true);
-})));
+test("moduleOn groups: no record -> the default member on, the other member off, non-group on", () =>
+  withRoot(GROUPED, (root) =>
+    withState(undefined, (d) => {
+      assert.equal(moduleOn("code-search-auto", d, root), true);
+      assert.equal(moduleOn("code-search-builtin", d, root), false);
+      assert.equal(moduleOn("tidy", d, root), true);
+    }),
+  ));
 
-test("moduleOn groups: a record that offered no member of the group -> the default on (the setup never asked the group)",() => withRoot(GROUPED, (root) => withState({ choice: "import", modules: ["tidy"], offered: ["tidy"] }, (d) => {
-  assert.equal(moduleOn("code-search-auto", d, root), true);
-  assert.equal(moduleOn("code-search-builtin", d, root), false);
-})));
+test("moduleOn groups: a record that offered no member of the group -> the default on (the setup never asked the group)", () =>
+  withRoot(GROUPED, (root) =>
+    withState({ choice: "import", modules: ["tidy"], offered: ["tidy"] }, (d) => {
+      assert.equal(moduleOn("code-search-auto", d, root), true);
+      assert.equal(moduleOn("code-search-builtin", d, root), false);
+    }),
+  ));
 
-test("moduleOn groups: offered the group and chose none -> no member on", () => withRoot(GROUPED, (root) => withState({ choice: "import", modules: ["tidy"], offered: ALL_OFFERED }, (d) => {
-  assert.equal(moduleOn("code-search-auto", d, root), false);
-  assert.equal(moduleOn("code-search-builtin", d, root), false);
-})));
+test("moduleOn groups: offered the group and chose none -> no member on", () =>
+  withRoot(GROUPED, (root) =>
+    withState({ choice: "import", modules: ["tidy"], offered: ALL_OFFERED }, (d) => {
+      assert.equal(moduleOn("code-search-auto", d, root), false);
+      assert.equal(moduleOn("code-search-builtin", d, root), false);
+    }),
+  ));
 
-test("moduleOn groups: the chosen member on, the other off; declined rules -> every member off", () => withRoot(GROUPED, (root) => {
-  withState({ choice: "import", modules: ["code-search-builtin"], offered: ALL_OFFERED }, (d) => {
-    assert.equal(moduleOn("code-search-builtin", d, root), true);
-    assert.equal(moduleOn("code-search-auto", d, root), false);
-  });
-  withState({ choice: "skip", rules: "declined", modules: [], offered: ALL_OFFERED }, (d) => assert.equal(moduleOn("code-search-auto", d, root), false));
-}));
+test("moduleOn groups: the chosen member on, the other off; declined rules -> every member off", () =>
+  withRoot(GROUPED, (root) => {
+    withState({ choice: "import", modules: ["code-search-builtin"], offered: ALL_OFFERED }, (d) => {
+      assert.equal(moduleOn("code-search-builtin", d, root), true);
+      assert.equal(moduleOn("code-search-auto", d, root), false);
+    });
+    withState({ choice: "skip", rules: "declined", modules: [], offered: ALL_OFFERED }, (d) => assert.equal(moduleOn("code-search-auto", d, root), false));
+  }));
 
-test("moduleOn groups: offered through one member and not chosen -> no member on; a malformed modules list -> only the default member of the group nobody offered", () => withRoot(GROUPED, (root) => {
-  const on = (rec) => { let out; withState(rec, (d) => { out = ALL_OFFERED.filter((n) => moduleOn(n, d, root)); }); return out; };
-  assert.deepEqual(on({ choice: "import", modules: ["tidy"], offered: ["tidy", "code-search-builtin"] }), ["tidy"]);
-  assert.deepEqual(on({ choice: "import", modules: "tidy" }), ["code-search-auto"]);
-}));
+test("moduleOn groups: offered through one member and not chosen -> no member on; a malformed modules list -> only the default member of the group nobody offered", () =>
+  withRoot(GROUPED, (root) => {
+    const on = (rec) => {
+      let out;
+      withState(rec, (d) => {
+        out = ALL_OFFERED.filter((n) => moduleOn(n, d, root));
+      });
+      return out;
+    };
+    assert.deepEqual(on({ choice: "import", modules: ["tidy"], offered: ["tidy", "code-search-builtin"] }), ["tidy"]);
+    assert.deepEqual(on({ choice: "import", modules: "tidy" }), ["code-search-auto"]);
+  }));
 
 test("claudeImported: only a link to shared/ reaches the split rules; actual link target wins over the record", () => {
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "apk-cfg-"));
@@ -125,7 +148,8 @@ test("claudeImported: only a link to shared/ reaches the split rules; actual lin
     removeDirLink(path.join(cfg, "rules", "agent-pm-kit"));
     withState(undefined, (d) => assert.equal(claudeImported(d), false));
   } finally {
-    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
     fs.rmSync(cfg, { recursive: true, force: true });
   }
 });

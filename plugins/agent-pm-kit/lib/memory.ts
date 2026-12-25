@@ -7,8 +7,20 @@ import { candidates } from "./account-core.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { codexHomes, nodeRun, pluginTools, projectKey } from "./paths.ts";
 
-const readText = (f: string): string => { try { return fs.readFileSync(f, "utf8").replace(/^﻿/, ""); } catch { return ""; } };
-const readJson = (f: string): any => { try { return JSON.parse(readText(f)); } catch { return null; } };
+const readText = (f: string): string => {
+  try {
+    return fs.readFileSync(f, "utf8").replace(/^﻿/, "");
+  } catch {
+    return "";
+  }
+};
+const readJson = (f: string): any => {
+  try {
+    return JSON.parse(readText(f));
+  } catch {
+    return null;
+  }
+};
 
 // Project layers Claude Code reads at the checkout it runs in: a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337).
 const PROJECT_SETTINGS = ["settings.json", "settings.local.json"];
@@ -22,7 +34,12 @@ export function claudeMemory(root: string, env: NodeJS.ProcessEnv = process.env)
   return candidates().map(({ dir }) => {
     const store = memoryStore(dir, root);
     let files: string[] = [];
-    try { files = fs.readdirSync(store).filter((f) => fs.statSync(path.join(store, f)).isFile()).sort(); } catch { }
+    try {
+      files = fs
+        .readdirSync(store)
+        .filter((f) => fs.statSync(path.join(store, f)).isFile())
+        .sort();
+    } catch {}
     const layers = [path.join(dir, "settings.json"), ...PROJECT_SETTINGS.map((f) => path.join(root, ".claude", f))];
     return { dir, on: !envOff && !layers.some((f) => readJson(f)?.autoMemoryEnabled === false), files };
   });
@@ -36,9 +53,15 @@ export function tomlFlat(toml: string): Record<string, string> {
   const out: Record<string, string> = {};
   let table = "";
   for (const raw of toml.split(/\r?\n/)) {
-    const line = raw.replace(/\s+#[^'"]*$/, "").replace(/^#.*/, "").trim();
+    const line = raw
+      .replace(/\s+#[^'"]*$/, "")
+      .replace(/^#.*/, "")
+      .trim();
     const t = line.match(/^\[([^\[\]]+)\]$/);
-    if (t) { table = t[1]!.trim(); continue; }
+    if (t) {
+      table = t[1]!.trim();
+      continue;
+    }
     const kv = line.match(/^([\w-]+)\s*=\s*(.+)$/);
     if (kv) out[`${table}.${kv[1]!}`] = kv[2]!.trim();
   }
@@ -68,12 +91,9 @@ export function memoryNotice(state: string, root: string | null | undefined, plu
     const cur = readJson(file) ?? {};
     writeFileAtomic(file, JSON.stringify({ ...cur, projects: { ...cur.projects, [root]: true } }, null, 2) + "\n");
   };
-  const parts = [
-    on.length && `Claude Code auto-memory is on (global) in: ${on.join(", ")}.`,
-    stored.length && `Claude memory files of this project: ${stored.join(", ")}.`,
-    codex.length && `Codex memories are on in: ${codex.join(", ")}.`,
-  ].filter(Boolean);
-  const text = `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} ` +
+  const parts = [on.length && `Claude Code auto-memory is on (global) in: ${on.join(", ")}.`, stored.length && `Claude memory files of this project: ${stored.join(", ")}.`, codex.length && `Codex memories are on in: ${codex.join(", ")}.`].filter(Boolean);
+  const text =
+    `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} ` +
     `Tell the Manager once, in this turn's closing message: the setup step "Project memory" (\`/agent-pm-kit:setup\`; status: \`${nodeRun(pluginTools(pluginRoot).setupMjs, `memory status --project "${root}"`)}\`) turns it off per platform and archives the store into docs/.agent, on their yes. Do not act yourself.`;
   return { text, mark };
 }

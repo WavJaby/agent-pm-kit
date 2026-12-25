@@ -14,9 +14,7 @@ export function main(call: HookCall): string {
     if (lang && replyIsRead(call.platform)) {
       const ev = callEvent(call);
       if (role(ev) === PM) {
-        const note = ev.event === "UserPromptSubmit"
-          ? `Closing message of this turn: ${lang}.`
-          : `Write the closing message of every turn in ${lang}.${moduleOn("language") ? " Briefs and messages to workers stay English." : ""} Text between tool calls is not checked.`;
+        const note = ev.event === "UserPromptSubmit" ? `Closing message of this turn: ${lang}.` : `Write the closing message of every turn in ${lang}.${moduleOn("language") ? " Briefs and messages to workers stay English." : ""} Text between tool calls is not checked.`;
         return contextOutput(ev, sticky("language-note", PM, note));
       }
     }

@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches-ignore: ["main", "0.1.x"]  # not the two release lines: each moves only to a commit whose ci already passed on a ci/<name> branch
+    branches-ignore: ["main", "0.1.x"] # not the two release lines: each moves only to a commit whose ci already passed on a ci/<name> branch
     # not tags: a `v*` tag push runs this through release.yml (`workflow_call`), which publishes only when it passes
   pull_request:
   workflow_call:
@@ -19,19 +19,19 @@ jobs:
           node-version: "22.18"
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
-      - run: node tools/bench_refresh.ts check  # routing priors: schema, licence, forbidden sources; no download on a runner
+      - run: node tools/bench_refresh.ts check # routing priors: schema, licence, forbidden sources; no download on a runner
       - run: node tools/lint_public.ts
   node-test:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, node: "22.18"}
-          - {os: ubuntu-latest, node: "26"}
-          - {os: windows-latest, node: "22.18"}
-          - {os: windows-latest, node: "26"}
-          - {os: macos-latest, node: "22.18"}
-          - {os: macos-latest, node: "26"}
+          - { os: ubuntu-latest, node: "22.18" }
+          - { os: ubuntu-latest, node: "26" }
+          - { os: windows-latest, node: "22.18" }
+          - { os: windows-latest, node: "26" }
+          - { os: macos-latest, node: "22.18" }
+          - { os: macos-latest, node: "26" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -53,7 +53,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build:test
       - run: node plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.mjs --check
-  test-linux:  # once, not per cell: the browser tests of the quota report
+  test-linux: # once, not per cell: the browser tests of the quota report
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -63,13 +63,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"
-      - run: HOME="$(mktemp -d)" node "$SCRIPTS/quota_report_check.mjs" --selftest  # one browser test per chart kind, English and zh-TW pages, pages broken on purpose
+      - run: HOME="$(mktemp -d)" node "$SCRIPTS/quota_report_check.mjs" --selftest # one browser test per chart kind, English and zh-TW pages, pages broken on purpose
   version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # tags: version_check compares the plugin with the nearest one
+          fetch-depth: 0 # tags: version_check compares the plugin with the nearest one
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"

@@ -28,7 +28,22 @@ const PATTERNS: Record<string, RegExp> = {
   "token": new RegExp(`${EDGE}(?:sk-ant-|ghp_|github_pat_|xox[bp]-)[${W}\\-]{10,}`, "gu"),
 };
 // synthetic values of the tests, exact
-const ALLOWED = new Set(["7bc0261905eb", "aaaa00000001", "aaaa00000006", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "0e69b4ff-1111-4222-8333-444455556666", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"]);
+const ALLOWED = new Set([
+  "7bc0261905eb",
+  "aaaa00000001",
+  "aaaa00000006",
+  "bbbb00000002",
+  "cccc00000003",
+  "dddd00000004",
+  "eeee00000005",
+  "0e69b4ff-1111-4222-8333-444455556666",
+  "11111111-1111-4111-8111-111111111111",
+  "22222222-2222-4222-8222-222222222222",
+  "33333333-3333-4333-8333-333333333333",
+  "44444444-4444-4444-8444-444444444444",
+  "55555555-5555-4555-8555-555555555555",
+  "66666666-6666-4666-8666-666666666666",
+]);
 
 type Patterns = [kind: string, pattern: RegExp][];
 type Found = { kind: string; match: string };
@@ -65,7 +80,7 @@ function matcher(patterns: Patterns): Find {
   const seen = new Map<string, Found[]>();
   return (line) => {
     let found = seen.get(line);
-    if (!found) seen.set(line, found = patterns.flatMap(([kind, pattern]) => (line.match(pattern) ?? []).filter((match) => !ALLOWED.has(match)).map((match) => ({ kind, match }))));
+    if (!found) seen.set(line, (found = patterns.flatMap(([kind, pattern]) => (line.match(pattern) ?? []).filter((match) => !ALLOWED.has(match)).map((match) => ({ kind, match })))));
     return found;
   };
 }
@@ -89,17 +104,20 @@ function leaks(file: string, text: string | null, ids: ReadonlySet<string>): Hit
 }
 
 /** Every hit of one file, as printed; at = its name, after the commit in a history scan. */
-const report = (at: string, file: string, text: string | null, find: Find, ids: ReadonlySet<string>): string[] =>
-  [...(text === null ? [] : scan(file, text, find)), ...leaks(file, text, ids)].map((h) => `${at}:${h.line}: ${h.kind}: ${h.match}`);
+const report = (at: string, file: string, text: string | null, find: Find, ids: ReadonlySet<string>): string[] => [...(text === null ? [] : scan(file, text, find)), ...leaks(file, text, ids)].map((h) => `${at}:${h.line}: ${h.kind}: ${h.match}`);
 
 function worktree(root: string, find: Find): Result {
   const texts = new Map<string, string | null>(); // null = a directory git lists as one entry (gitlink, or a nested repo it would add as one)
   for (const name of fields(git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]))) {
-    const file = name.replace(/\/+$/, ""), stat = fs.statSync(path.join(root, file), { throwIfNoEntry: false }); // no stat: deleted, not yet staged
+    const file = name.replace(/\/+$/, ""),
+      stat = fs.statSync(path.join(root, file), { throwIfNoEntry: false }); // no stat: deleted, not yet staged
     if (stat?.isDirectory()) texts.set(file, null);
     else if (stat?.isFile()) texts.set(file, fs.readFileSync(path.join(root, file), "utf8"));
   }
-  const ids = privateIds(root, [...texts].flatMap(([file, text]) => (text !== null && isPublicDoc(file) ? [text] : [])));
+  const ids = privateIds(
+    root,
+    [...texts].flatMap(([file, text]) => (text !== null && isPublicDoc(file) ? [text] : [])),
+  );
   const files = [...texts.values()].filter((t) => t !== null).length;
   return { hits: [...texts].flatMap(([file, text]) => report(file, file, text, find, ids)), scanned: files, summary: `${files} files` };
 }
@@ -108,30 +126,40 @@ function worktree(root: string, find: Find): Result {
 function blobs(root: string, shas: readonly string[]): Map<string, string> {
   const out = git(root, ["cat-file", "--batch"], shas.map((s) => `${s}\n`).join(""));
   let at = 0;
-  return new Map(shas.map((sha) => {
-    const start = out.indexOf("\n", at) + 1; // header: <sha> blob <size>
-    const end = start + Number(out.toString("latin1", at, start).split(" ")[2]);
-    at = end + 1;
-    return [sha, out.toString("utf8", start, end)];
-  }));
+  return new Map(
+    shas.map((sha) => {
+      const start = out.indexOf("\n", at) + 1; // header: <sha> blob <size>
+      const end = start + Number(out.toString("latin1", at, start).split(" ")[2]);
+      at = end + 1;
+      return [sha, out.toString("utf8", start, end)];
+    }),
+  );
 }
 
 /** Every (path, blob) of every commit up to rev; each hit is reported once, at the oldest commit holding that blob at that path. */
 function history(root: string, rev: string, find: Find): Result {
   const commits = git(root, ["rev-list", "--reverse", rev, "--"]).toString(); // oldest first
   const first = new Map<string, { commit: string; file: string; sha: string | null }>(); // sha null = gitlink: its content is another repo; its path alone may be the leak
-  let commit = "", entry: string[] | null = null;
+  let commit = "",
+    entry: string[] | null = null;
   // What each commit changes against its first parent is enough: an unchanged entry was seen at that parent, one a merge brings in at the branch it came from.
   for (const field of fields(git(root, ["diff-tree", "--stdin", "--root", "-r", "-z", "--no-renames", "--ignore-submodules=none", "--diff-merges=first-parent"], commits))) {
     if (entry) {
-      const [, mode, , sha] = entry, link = mode === "160000", key = link ? field : `${field}\0${sha}`;
+      const [, mode, , sha] = entry,
+        link = mode === "160000",
+        key = link ? field : `${field}\0${sha}`;
       if (mode !== "000000" && !first.has(key)) first.set(key, { commit, file: field, sha: link ? null : sha! }); // 000000: deleted
       entry = null;
-    } else if (field.startsWith(":")) entry = field.split(" "); // :<old mode> <mode> <old sha> <sha> <status>, then the path
+    } else if (field.startsWith(":"))
+      entry = field.split(" "); // :<old mode> <mode> <old sha> <sha> <status>, then the path
     else commit = field;
   }
-  const found = [...first.values()], text = blobs(root, [...new Set(found.flatMap(({ sha }) => sha ?? []))]);
-  const ids = privateIds(root, found.flatMap(({ file, sha }) => (sha !== null && isPublicDoc(file) ? [text.get(sha)!] : [])));
+  const found = [...first.values()],
+    text = blobs(root, [...new Set(found.flatMap(({ sha }) => sha ?? []))]);
+  const ids = privateIds(
+    root,
+    found.flatMap(({ file, sha }) => (sha !== null && isPublicDoc(file) ? [text.get(sha)!] : [])),
+  );
   const hits = found.flatMap(({ commit: c, file, sha }) => report(`${c.slice(0, 7)} ${file}`, file, sha === null ? null : text.get(sha)!, find, ids));
   const count = commits.split("\n").length - 1;
   return { hits, scanned: count, summary: `${count} commits, ${text.size} blobs` };
@@ -160,7 +188,8 @@ export function main(argv: readonly string[], root = ROOT, print: (line: string)
     print(HELP.trimEnd());
     return 0;
   }
-  const words = denied(values.denylist ?? path.join(root, DENYLIST)), find = matcher([...Object.entries(PATTERNS), ...(words ?? [])]);
+  const words = denied(values.denylist ?? path.join(root, DENYLIST)),
+    find = matcher([...Object.entries(PATTERNS), ...(words ?? [])]);
   const { hits, scanned, summary } = values.history === undefined ? worktree(root, find) : history(root, values.history, find);
   for (const hit of hits) print(hit);
   const failed = hits.length > 0;

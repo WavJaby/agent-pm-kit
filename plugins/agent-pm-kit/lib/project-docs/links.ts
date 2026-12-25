@@ -51,9 +51,15 @@ const CLOSED_STATUS = ["done", "superseded"]; // first word of `status:`; supers
 const isFile = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
 const textOf = (file: string): string => fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 /** A scalar field; "" when absent or written as a list. */
-const scalar = (text: string, name: string): string => { const v = frontmatter(text)[name]; return typeof v === "string" ? v : ""; };
+const scalar = (text: string, name: string): string => {
+  const v = frontmatter(text)[name];
+  return typeof v === "string" ? v : "";
+};
 /** Docs-relative; null for a file outside docs/. */
-const inDocs = (root: string, file: string): string | null => { const rel = relPosix(file, path.join(root, "docs")); return rel.startsWith("../") || path.isAbsolute(rel) ? null : rel; };
+const inDocs = (root: string, file: string): string | null => {
+  const rel = relPosix(file, path.join(root, "docs"));
+  return rel.startsWith("../") || path.isAbsolute(rel) ? null : rel;
+};
 /** The name of a doc in rows: docs-relative, an instruction file root-relative. */
 const label = (root: string, file: string): string => inDocs(root, file) ?? relPosix(file, root);
 
@@ -103,7 +109,8 @@ async function removed(code: string, names: readonly string[]): Promise<Map<stri
   const asked = new Set(names.filter((n) => !found.has(n)));
   if (!asked.size) return found;
   const log = await git(code, ["log", "--relative", "--no-renames", "--diff-filter=D", "--name-status", "--format=%x01%h %as", "--stdin"], `HEAD\n--\n${[...asked].sort().join("\n")}\n`); // stdin: no argv length cap
-  let sha = "", date = "";
+  let sha = "",
+    date = "";
   for (const line of lines(log)) {
     if (line.startsWith("\x01")) [sha, date] = line.slice(1).split(" ") as [string, string];
     else if (line.startsWith("D\t")) for (const n of withDirs(line.slice(2))) if (asked.has(n) && !found.has(n)) found.set(n, { sha, date }); // newest first
@@ -112,7 +119,8 @@ async function removed(code: string, names: readonly string[]): Promise<Map<stri
   for (const line of lines(shas.length ? await git(code, ["show", "--relative", "-M", "--name-status", "--format=%x01%h", ...shas]) : null)) {
     if (line.startsWith("\x01")) sha = line.slice(1);
     else if (line.startsWith("R")) {
-      const [, old, now] = line.split("\t"), fate = found.get(old!);
+      const [, old, now] = line.split("\t"),
+        fate = found.get(old!);
       if (fate?.sha === sha) fate.new = now!;
     }
   }
@@ -123,11 +131,13 @@ const GROUP = /<[^<>]*>|\([^()]*\)|\[[^[\]]*\]/g; // generic arguments, paramete
 
 /** What a symbol key's member name sits in: the part before its last dot outside brackets (`K.run(int,String...)` -> `K`, `Foo<u32>.new` -> `Foo<u32>`); "" at top level. */
 function owner(key: string): string {
-  let depth = 0, cut = 0;
+  let depth = 0,
+    cut = 0;
   for (let i = 0; i < key.length; i++) {
     const c = key[i]!;
     if ("(<[".includes(c)) depth++;
-    else if (c === ")" || c === "]" || (c === ">" && key[i - 1] !== "-")) depth--; // `->` closes nothing
+    else if (c === ")" || c === "]" || (c === ">" && key[i - 1] !== "-"))
+      depth--; // `->` closes nothing
     else if (c === "." && depth === 0) cut = i;
   }
   return key.slice(0, cut);
@@ -135,12 +145,15 @@ function owner(key: string): string {
 
 /** Characters a and b share: their longest common run, then the same on each side of it (Ratcliff / Obershelp). */
 function shared(a: string, b: string): number {
-  let size = 0, atA = 0, atB = 0, above: number[] = [];
+  let size = 0,
+    atA = 0,
+    atB = 0,
+    above: number[] = [];
   for (let i = 0; i < a.length; i++) {
     const row: number[] = [];
     for (let j = 0; j < b.length; j++) {
       if (a[i] !== b[j]) continue;
-      const run = row[j] = (above[j - 1] ?? 0) + 1;
+      const run = (row[j] = (above[j - 1] ?? 0) + 1);
       if (run > size) [size, atA, atB] = [run, i - run + 1, j - run + 1];
     }
     above = row;
@@ -148,24 +161,32 @@ function shared(a: string, b: string): number {
   return size && size + shared(a.slice(0, atA), b.slice(0, atB)) + shared(a.slice(atA + size), b.slice(atB + size));
 }
 
-const CLOSE = 0.6, CLOSEST = 3; // difflib.get_close_matches' own defaults, which the graph's did-you-mean uses too
+const CLOSE = 0.6,
+  CLOSEST = 3; // difflib.get_close_matches' own defaults, which the graph's did-you-mean uses too
 /** The names most like word, best first. */
 export function closest(word: string, names: Iterable<string>): string[] {
   const like = (n: string, common: number): number => (2 * common) / (n.length + word.length || 1);
-  return [...names].filter((n) => like(n, Math.min(n.length, word.length)) >= CLOSE).map((n) => ({ n, score: like(n, shared(n, word)) })).filter(({ score }) => score >= CLOSE)
-    .sort((x, y) => y.score - x.score || (x.n < y.n ? 1 : -1)).slice(0, CLOSEST).map(({ n }) => n);
+  return [...names]
+    .filter((n) => like(n, Math.min(n.length, word.length)) >= CLOSE)
+    .map((n) => ({ n, score: like(n, shared(n, word)) }))
+    .filter(({ score }) => score >= CLOSE)
+    .sort((x, y) => y.score - x.score || (x.n < y.n ? 1 : -1))
+    .slice(0, CLOSEST)
+    .map(({ n }) => n);
 }
 
 /** The symbols of cited files, each file parsed once: what citation states and the graph's intake share. */
 export class Symbols {
   readonly #code: string;
   readonly #tables = new Map<string, Promise<Map<string, Sym> | string | null>>();
-  constructor(code: string) { this.#code = code; }
+  constructor(code: string) {
+    this.#code = code;
+  }
 
   /** Qualified name -> symbol, the module left out; a string: why its symbols cannot resolve; null: no language owns it, or no file. */
   table(file: string): Promise<Map<string, Sym> | string | null> {
     let table = this.#tables.get(file);
-    if (!table) this.#tables.set(file, table = this.#read(path.join(this.#code, file)));
+    if (!table) this.#tables.set(file, (table = this.#read(path.join(this.#code, file))));
     return table;
   }
   async #read(file: string): Promise<Map<string, Sym> | string | null> {
@@ -189,7 +210,8 @@ export class Symbols {
   }
   /** 1-based inclusive lines of a symbol; null: not found, or not checkable. */
   async span(file: string, symbol: string): Promise<[number, number] | null> {
-    const known = await this.table(file), sym = known instanceof Map ? known.get(symbol) : undefined;
+    const known = await this.table(file),
+      sym = known instanceof Map ? known.get(symbol) : undefined;
     return sym ? [sym.line, sym.end] : null;
   }
   /** The top-level and class-member symbols of a file by line; [] when not checkable. */
@@ -198,7 +220,7 @@ export class Symbols {
     if (!(known instanceof Map)) return [];
     const shown = (key: string): boolean => {
       let parent = owner(key);
-      for (let bare = ""; parent && !known.has(parent) && (bare = parent.replace(GROUP, "")) !== parent;) parent = bare; // `Foo<u32>`, `Foo<Display>`: the type itself is keyed bare
+      for (let bare = ""; parent && !known.has(parent) && (bare = parent.replace(GROUP, "")) !== parent; ) parent = bare; // `Foo<u32>`, `Foo<Display>`: the type itself is keyed bare
       return !parent || known.get(parent)?.kind === "class";
     };
     return [...known].filter(([key]) => shown(key)).sort(([, a], [, b]) => a.line - b.line);
@@ -211,13 +233,26 @@ export class Symbols {
 export async function resolve(root: string, code: string, docs: ReadonlyMap<string, Cited>, { since = null, symbols = new Symbols(code) }: { since?: string | null; symbols?: Symbols } = {}): Promise<Row[]> {
   const external = externalRoots(root).map(({ dir }) => dir);
   const all = [...docs].flatMap(([doc, { citations, codeAt }]) => citations.map((c) => ({ doc, c, base: codeAt ?? since })));
-  const paths = new Set(all.map(({ c }) => c.path)), present = new Set([...paths].filter((p) => fs.existsSync(path.join(code, p))));
+  const paths = new Set(all.map(({ c }) => c.path)),
+    present = new Set([...paths].filter((p) => fs.existsSync(path.join(code, p))));
   for (const p of paths) if (!present.has(p) && external.some((dir) => fs.existsSync(path.join(dir, p)))) paths.delete(p); // a declared external root holds it: not this code root's to judge
-  const gone = await removed(code, [...paths].filter((p) => !present.has(p)));
+  const gone = await removed(
+    code,
+    [...paths].filter((p) => !present.has(p)),
+  );
   const inRange = since === null ? null : await changedSince(code, since, [...paths]);
   if (since !== null && inRange === null) throw new Refusal(`--since ${since}: not a commit in ${code}`);
   const changed = new Map<string, Set<string> | null>();
-  for (const base of new Set(all.map((x) => x.base))) if (base !== null) changed.set(base, await changedSince(code, base, all.filter((x) => x.base === base && present.has(x.c.path)).map((x) => x.c.path)));
+  for (const base of new Set(all.map((x) => x.base)))
+    if (base !== null)
+      changed.set(
+        base,
+        await changedSince(
+          code,
+          base,
+          all.filter((x) => x.base === base && present.has(x.c.path)).map((x) => x.c.path),
+        ),
+      );
 
   const judge = async (c: Citation, base: string | null): Promise<Pick<Row, "state" | "detail"> | null> => {
     if (c.refused) return { state: "LINE", detail: { reason: `line citation refused; cite ${c.path}#<Symbol>` } };
@@ -242,8 +277,7 @@ export async function resolve(root: string, code: string, docs: ReadonlyMap<stri
   return rows;
 }
 
-const why = ({ state, detail: d }: Row): string =>
-  state === "GONE" ? `deleted in ${d.sha}${d.date ? ` (${d.date})` : ""}` : state === "MOVED" ? `renamed to \`${d.new}\` in ${d.sha} (${d.date})` : state === "CHANGED" ? `changed since ${d.since!.slice(0, 12)}` : d.reason ?? "";
+const why = ({ state, detail: d }: Row): string => (state === "GONE" ? `deleted in ${d.sha}${d.date ? ` (${d.date})` : ""}` : state === "MOVED" ? `renamed to \`${d.new}\` in ${d.sha} (${d.date})` : state === "CHANGED" ? `changed since ${d.since!.slice(0, 12)}` : (d.reason ?? ""));
 
 /** Prints the rows that are not OK (all: every row) and the counts; -> the exit code. */
 function report(rows: readonly Row[], docs: number, all = false): number {
@@ -257,7 +291,9 @@ function report(rows: readonly Row[], docs: number, all = false): number {
 // --- affirm ---
 
 function setCodeAt(file: string, sha: string): void {
-  const { text, newline } = readDoc(file), block = FRONTMATTER.exec(text), field = `code_at: ${sha}`;
+  const { text, newline } = readDoc(file),
+    block = FRONTMATTER.exec(text),
+    field = `code_at: ${sha}`;
   const front = !block ? field : /^code_at:/m.test(block[1]!) ? block[1]!.replace(/^code_at:.*$/m, field) : `${block[1]}\n${field}`;
   writeDoc(file, `---\n${front}\n---\n${text.slice(block?.[0].length ?? 0)}`, newline);
 }
@@ -267,7 +303,7 @@ async function affirm(root: string, code: string, file: string, rev: string): Pr
   if (inDocs(root, file) !== null && isOwn(doc, ownRoots(root))) throw new Refusal(`affirm: ${doc}: the project's own docs (an own-docs root in .external-roots) are read-only`);
   const sha = (await git(code, ["rev-parse", "--verify", `${rev}^{commit}`]))?.trim();
   if (!sha) throw new Refusal(`affirm: ${rev} is not a commit in ${code}`);
-  if (await git(code, ["merge-base", "--is-ancestor", sha, "HEAD"]) === null) throw new Refusal(`affirm: ${rev} is not in HEAD's history -- a doc is never ahead of the code it describes`);
+  if ((await git(code, ["merge-base", "--is-ancestor", sha, "HEAD"])) === null) throw new Refusal(`affirm: ${rev} is not in HEAD's history -- a doc is never ahead of the code it describes`);
   const citations = load(root, [file]).get(doc)!.citations;
   const there = [...new Set(citations.map((c) => c.path))].filter((p) => fs.existsSync(path.join(code, p)));
   const dirty = there.length ? await git(code, ["status", "--porcelain", "--", ...there]) : null;
@@ -284,20 +320,31 @@ async function affirm(root: string, code: string, file: string, rev: string): Pr
 
 const TAKES: Record<string, readonly string[]> = { check: ["since", "json", "all"], affirm: ["at"] };
 
-export const main = (argv: readonly string[]): Promise<number> => runCli(HELP, {
-  "code-root": { type: "string" }, since: { type: "string" }, json: { type: "boolean" }, all: { type: "boolean" }, at: { type: "string" },
-}, argv, async ({ values, positionals: [command = "", ...names] }) => {
-  const takes = TAKES[command];
-  if (!takes) throw new UsageError(`a command is required: ${Object.keys(TAKES).join(" or ")}`);
-  const foreign = Object.keys(values).find((v) => v !== "code-root" && !takes.includes(v));
-  if (foreign !== undefined) throw new UsageError(`${command} takes no --${foreign}`);
-  if (command === "affirm" && names.length !== 1) throw new UsageError("affirm takes one DOC");
-  const root = requireRoot(), code = codeRoot(root, values["code-root"] as string | undefined);
-  if (!fs.statSync(code, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`code root ${code} is not a directory`);
-  if (command === "affirm") return affirm(root, code, namedDoc(root, names[0]!), (values.at as string | undefined) ?? "HEAD");
-  const docs = load(root, names.length ? names.map((n) => namedDoc(root, n)) : defaultDocs(root));
-  const rows = await resolve(root, code, docs, { since: (values.since as string | undefined) ?? null });
-  if (!values.json) return report(rows, docs.size, values.all === true);
-  say(JSON.stringify({ docs: docs.size, citations: rows }, null, 1));
-  return rows.some((r) => r.state !== "OK") ? 1 : 0;
-});
+export const main = (argv: readonly string[]): Promise<number> =>
+  runCli(
+    HELP,
+    {
+      "code-root": { type: "string" },
+      since: { type: "string" },
+      json: { type: "boolean" },
+      all: { type: "boolean" },
+      at: { type: "string" },
+    },
+    argv,
+    async ({ values, positionals: [command = "", ...names] }) => {
+      const takes = TAKES[command];
+      if (!takes) throw new UsageError(`a command is required: ${Object.keys(TAKES).join(" or ")}`);
+      const foreign = Object.keys(values).find((v) => v !== "code-root" && !takes.includes(v));
+      if (foreign !== undefined) throw new UsageError(`${command} takes no --${foreign}`);
+      if (command === "affirm" && names.length !== 1) throw new UsageError("affirm takes one DOC");
+      const root = requireRoot(),
+        code = codeRoot(root, values["code-root"] as string | undefined);
+      if (!fs.statSync(code, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`code root ${code} is not a directory`);
+      if (command === "affirm") return affirm(root, code, namedDoc(root, names[0]!), (values.at as string | undefined) ?? "HEAD");
+      const docs = load(root, names.length ? names.map((n) => namedDoc(root, n)) : defaultDocs(root));
+      const rows = await resolve(root, code, docs, { since: (values.since as string | undefined) ?? null });
+      if (!values.json) return report(rows, docs.size, values.all === true);
+      say(JSON.stringify({ docs: docs.size, citations: rows }, null, 1));
+      return rows.some((r) => r.state !== "OK") ? 1 : 0;
+    },
+  );

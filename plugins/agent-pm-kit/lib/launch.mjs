@@ -30,21 +30,27 @@ if (!TABLE[name]) {
   process.exit(2);
 }
 let root = "";
-try { root = fs.readFileSync(path.join(here, "root"), "utf8").trim(); } catch { }
+try {
+  root = fs.readFileSync(path.join(here, "root"), "utf8").trim();
+} catch {}
 const [runner, rel] = TABLE[name];
 const target = root && path.join(root, rel);
 // One check covers pointer missing, pointer stale (old root deleted) and an entry this version does not ship.
 if (!target || !fs.existsSync(target)) {
-  if (name === "statusline") { // the status line must still show something: the model name from its stdin
+  if (name === "statusline") {
+    // the status line must still show something: the model name from its stdin
     let model = "";
-    try { model = JSON.parse(fs.readFileSync(0, "utf8")).model?.display_name ?? ""; } catch { }
+    try {
+      model = JSON.parse(fs.readFileSync(0, "utf8")).model?.display_name ?? "";
+    } catch {}
     process.stdout.write(model + "\n");
     process.exit(0);
   }
   process.stderr.write(`agent-pm-kit: plugin root unknown or moved (${root || "no pointer"}); start a Claude session to refresh it\n`);
   process.exit(1);
 }
-if (runner === "node") { // in this process: a hook event costs one node start
+if (runner === "node") {
+  // in this process: a hook event costs one node start
   process.argv = [process.execPath, target, ...args];
   await import(pathToFileURL(target).href);
 } else {

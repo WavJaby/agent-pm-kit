@@ -9,14 +9,14 @@ import { antigravitySession, brainTranscript, cliBrain } from "./antigravity-tra
 import type { ContextReader, ContextReading } from "./types.ts";
 
 /** T3 instances, then the CLI home. */
-const transcripts = async (): Promise<string[]> =>
-  [...t3AntigravityInstances().map((i) => path.join(i.dir, "antigravity-acp", "brain")), cliBrain(home())].flatMap((b) => names(b).map((id) => brainTranscript(b, id))).filter(isFile);
+const transcripts = async (): Promise<string[]> => [...t3AntigravityInstances().map((i) => path.join(i.dir, "antigravity-acp", "brain")), cliBrain(home())].flatMap((b) => names(b).map((id) => brainTranscript(b, id))).filter(isFile);
 
 /** Input + cache read of the last PLANNER_RESPONSE that carries token counts. */
 function measure(file: string): ContextReading | null {
   for (const line of tail(file)) {
     if (!line.includes('"PLANNER_RESPONSE"')) continue;
-    const o = parseJson(line), counts = o?.type === "PLANNER_RESPONSE" ? [o.input_tokens, o.cache_read_tokens].filter((n) => typeof n === "number") : [];
+    const o = parseJson(line),
+      counts = o?.type === "PLANNER_RESPONSE" ? [o.input_tokens, o.cache_read_tokens].filter((n) => typeof n === "number") : [];
     if (counts.length) return { session: antigravitySession(file), model: typeof o.model === "string" ? o.model : null, at: typeof o.created_at === "string" ? o.created_at : null, tokens: Math.trunc(counts.reduce((s, n) => s + n, 0)), window: null };
   }
   return null;

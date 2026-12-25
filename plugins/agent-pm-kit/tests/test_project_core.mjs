@@ -22,30 +22,84 @@ if (process.platform === "win32") {
 }
 
 const at = (...rel) => path.join(HOME, ...rel);
-const put = (rel, data = "") => { fs.mkdirSync(path.dirname(at(rel)), { recursive: true }); fs.writeFileSync(at(rel), data); };
+const put = (rel, data = "") => {
+  fs.mkdirSync(path.dirname(at(rel)), { recursive: true });
+  fs.writeFileSync(at(rel), data);
+};
 const git = (cwd, ...args) => {
   const r = spawnSync("git", args, { cwd: at(cwd), encoding: "utf8" });
   assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout;
 };
-const repo = (dir) => { fs.mkdirSync(at(dir), { recursive: true }); git(dir, "init", "-q", "-b", "main"); git(dir, "config", "core.autocrlf", "false"); };
-const save = (dir) => { git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "x"); };
+const repo = (dir) => {
+  fs.mkdirSync(at(dir), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "core.autocrlf", "false");
+};
+const save = (dir) => {
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "x");
+};
 
 // ---- fixture: app = code repo + corpus repo; wt, own = its linked worktrees; solo = no git
 const FRONT = "---\none_line: What: it does\nkind: plan\n# note\nrelations:\n  - {type: uses, to: a.md, bad}\n  - type: needs\n    to: b.md\n  - odd one\nlast: x\nno colon\n---\nbody\n";
-const LEDGER = ['{"t": "optin", "ts": "2026-01-01T00:00:00.000Z"}', '{"t":"dispatch","id":"a","task":"one","nodes":["plan/a.md#V8b,",7,".agent/plan/a.md x.md"]}', "torn {", "[1]", "null", "",
-  '{"t":"dispatch","id":"b","n":1.0}', '{"t":"report","id":"b"}', '{"t":"dispatch","id":"a","task":"two"}', '{"t":"state","node":"docs/.agent/plan/a.md#R1","at":"plan/b.md","說":"明"}', ""].join("\n");
+const LEDGER = [
+  '{"t": "optin", "ts": "2026-01-01T00:00:00.000Z"}',
+  '{"t":"dispatch","id":"a","task":"one","nodes":["plan/a.md#V8b,",7,".agent/plan/a.md x.md"]}',
+  "torn {",
+  "[1]",
+  "null",
+  "",
+  '{"t":"dispatch","id":"b","n":1.0}',
+  '{"t":"report","id":"b"}',
+  '{"t":"dispatch","id":"a","task":"two"}',
+  '{"t":"state","node":"docs/.agent/plan/a.md#R1","at":"plan/b.md","說":"明"}',
+  "",
+].join("\n");
 repo("app");
 for (const [rel, data] of Object.entries({
-  ".gitignore": ".agents/\nprivate/\ndocs/.agent/\n", ".gitattributes": "gen.c linguist-generated\nvendor/kept.c -linguist-vendored\n",
-  "CLAUDE.md": "", ".agents/AGENTS.md": "", ".agents/rules/b.md": "", ".agents/rules/a.md": "", ".agents/rules/x.txt": "", ".agents/tool.py": "", ".agents/.venv/no.py": "",
-  "private/no.py": "", "src/a.py": "x = '😀é'\r\n", "src/a_two.py": "", "src/__init__.py": "", "src-b/z.py": "", "src/deep/c.c": "int x;\n", "gen.c": "", "vendor/kept.c": "k", "vendor/lib.c": "", "made.c": "// @generated\n",
-  "tests/t.py": "", "SKILL.md": "abc", "bin.dat": "a\0b", "latin.txt": Buffer.from([0xe9]), "skip/s.c": "", ".hidden/no.py": "", "docs/no.py": "",
-  "docs/README.md": "", "docs/site/own.md": "", "docs/memory/m.md": "", "docs/plan/.keep/e": "",
-  "docs/.agent/.project-docs": "docs me\nmodule-exclude: skip/  # why\nModule-Stem-Min: 5\nmodule-stem-min: 12\n", "docs/.agent/.external-roots": "# c\ndocs/site\n../other#1\ndocs/.agent/plan\n",
-  "docs/.agent/plan/a.md": FRONT, "docs/.agent/plan/a-b.md": "", "docs/.agent/papers/p1/README.md": "", "docs/.agent/papers/p1/source/x/README.md": "t", "docs/.agent/papers/p[2]/source/m.tex": "t",
-  "docs/.agent/.ledger.jsonl": LEDGER, "docs/.agent/crlf.md": "a\r\nb\r\nc\n", "docs/.agent/mostly-lf.md": "a\r\nb\nc\nd\n",
-})) put(`app/${rel}`, data);
+  ".gitignore": ".agents/\nprivate/\ndocs/.agent/\n",
+  ".gitattributes": "gen.c linguist-generated\nvendor/kept.c -linguist-vendored\n",
+  "CLAUDE.md": "",
+  ".agents/AGENTS.md": "",
+  ".agents/rules/b.md": "",
+  ".agents/rules/a.md": "",
+  ".agents/rules/x.txt": "",
+  ".agents/tool.py": "",
+  ".agents/.venv/no.py": "",
+  "private/no.py": "",
+  "src/a.py": "x = '😀é'\r\n",
+  "src/a_two.py": "",
+  "src/__init__.py": "",
+  "src-b/z.py": "",
+  "src/deep/c.c": "int x;\n",
+  "gen.c": "",
+  "vendor/kept.c": "k",
+  "vendor/lib.c": "",
+  "made.c": "// @generated\n",
+  "tests/t.py": "",
+  "SKILL.md": "abc",
+  "bin.dat": "a\0b",
+  "latin.txt": Buffer.from([0xe9]),
+  "skip/s.c": "",
+  ".hidden/no.py": "",
+  "docs/no.py": "",
+  "docs/README.md": "",
+  "docs/site/own.md": "",
+  "docs/memory/m.md": "",
+  "docs/plan/.keep/e": "",
+  "docs/.agent/.project-docs": "docs me\nmodule-exclude: skip/  # why\nModule-Stem-Min: 5\nmodule-stem-min: 12\n",
+  "docs/.agent/.external-roots": "# c\ndocs/site\n../other#1\ndocs/.agent/plan\n",
+  "docs/.agent/plan/a.md": FRONT,
+  "docs/.agent/plan/a-b.md": "",
+  "docs/.agent/papers/p1/README.md": "",
+  "docs/.agent/papers/p1/source/x/README.md": "t",
+  "docs/.agent/papers/p[2]/source/m.tex": "t",
+  "docs/.agent/.ledger.jsonl": LEDGER,
+  "docs/.agent/crlf.md": "a\r\nb\r\nc\n",
+  "docs/.agent/mostly-lf.md": "a\r\nb\nc\nd\n",
+}))
+  put(`app/${rel}`, data);
 save("app");
 repo("app/docs/.agent");
 save("app/docs/.agent");
@@ -61,26 +115,51 @@ put("solo/docs/.agent/.project-docs", "layout: off\n");
 put("solo/docs/.agent/.code-root", "# where\n../app\n");
 put("bare/x");
 
-const app = at("app"), docs = at("app", "docs"), corpus = at("app", "docs", ".agent");
+const app = at("app"),
+  docs = at("app", "docs"),
+  corpus = at("app", "docs", ".agent");
 const names = (files, base) => files.map((f) => p.relPosix(f, base));
-const refused = async (fn) => { try { await fn(); return "none"; } catch (e) { assert.ok(e instanceof p.Refusal, e.stack); return "refused"; } };
-const CITES = "See [a](src/a.py#K.run(int)) and [n](src/a.py#12-20), ![i](img/a.png) [u](https://x/y) [m](plan/a.md) [d](near/d.txt)\n```\n`no/fence.py` [x](no/x.py)\n```\n`src/kb.c/.h` `./src/a.py:12` `src/a.py#Type<T>.名` `src/a.py#<name>` `../up/a.py` `a.py`\n[a](src/a.py#K.run(int)) `[z](no/span.py)` `src/a.py#12`\n";
+const refused = async (fn) => {
+  try {
+    await fn();
+    return "none";
+  } catch (e) {
+    assert.ok(e instanceof p.Refusal, e.stack);
+    return "refused";
+  }
+};
+const CITES =
+  "See [a](src/a.py#K.run(int)) and [n](src/a.py#12-20), ![i](img/a.png) [u](https://x/y) [m](plan/a.md) [d](near/d.txt)\n```\n`no/fence.py` [x](no/x.py)\n```\n`src/kb.c/.h` `./src/a.py:12` `src/a.py#Type<T>.名` `src/a.py#<name>` `../up/a.py` `a.py`\n[a](src/a.py#K.run(int)) `[z](no/span.py)` `src/a.py#12`\n";
 const PUBLIC = "見.agent/plan/x.md .agent/plan/a.md [l](../.agent/report/R1.md)\nR12 xR12 R12-a 見R12 R13\n";
 const after1 = (file, anchor) => (file === "docs/.agent/plan/a.md" ? (anchor === "V8b" ? "docs/.agent/plan/a/V8b.md" : "docs/new/a.md") : file);
 const CASES = [
   // layout
   ["instruction files", () => names(p.instructionFiles(app), app), ["CLAUDE.md", ".agents/AGENTS.md", ".agents/rules/a.md", ".agents/rules/b.md"]],
   ["isInstructionFile", () => ["AGENTS.md", ".agents/rules/a.md", ".agents/rules/d/a.md", ".claude/CLAUDE.md", "docs/a.md"].map(p.isInstructionFile), [true, true, false, false, false]],
-  ...[[".agent/report/R1.md", "unscheduled-finding"], [".agent/archive/report/R1.md", "unscheduled-finding"], [".agent/archive/legacy/report/R1.md", null], [".agent/reference/a/b.md", "reference"], [".agent/reference/a/evidence/b.md", null],
-    [".agent/papers/p/README.md", "paper-study"], [".agent/papers/p/notes.md", null], [".agent/plan/README.md", "index"], [".agent/README.md", "index"], [".agent/plan/x/README.md", null], ["README.md", null], ["reference/a.md", null]]
-    .map(([rel, kind]) => [`kind of ${rel}`, () => p.locationKind(rel, p.INDEX_BEGIN + p.INDEX_END), kind]),
+  ...[
+    [".agent/report/R1.md", "unscheduled-finding"],
+    [".agent/archive/report/R1.md", "unscheduled-finding"],
+    [".agent/archive/legacy/report/R1.md", null],
+    [".agent/reference/a/b.md", "reference"],
+    [".agent/reference/a/evidence/b.md", null],
+    [".agent/papers/p/README.md", "paper-study"],
+    [".agent/papers/p/notes.md", null],
+    [".agent/plan/README.md", "index"],
+    [".agent/README.md", "index"],
+    [".agent/plan/x/README.md", null],
+    ["README.md", null],
+    ["reference/a.md", null],
+  ].map(([rel, kind]) => [`kind of ${rel}`, () => p.locationKind(rel, p.INDEX_BEGIN + p.INDEX_END), kind]),
   ["docKind: location, written, none", () => [p.docKind(".agent/report/a.md", "", "plan"), p.docKind("a.md", "", "plan"), p.docKind("a.md", "", "")], ["unscheduled-finding", "plan", null]],
   ["archived, private, unmanaged", () => [p.isArchived(".agent/archive"), p.isArchived(".agent/archived/x"), p.isPrivate(".agent"), p.isPrivate(".agents/x"), p.isUnmanaged("reports/x"), p.isUnmanaged(".agent/hidden-note/a"), p.isUnmanaged("reports2")], [true, false, true, false, true, true, false]],
   ["external roots as written", () => p.externalRoots(app, ["x"]).map((r) => r.entry), ["docs/site", "../other#1", "docs/.agent/plan", "x"]],
   ["own roots; dispatch-only owns all", () => [p.ownRoots(app), p.ownRoots(at("solo"))], [["site"], [""]]],
   ["isOwn", () => [p.isOwn("site/a.md", ["site"]), p.isOwn("site2/a.md", ["site"]), p.isOwn("a.md", [""]), p.isOwn(".agent/a.md", [""])], [true, false, true, false]],
-  ["corpus: no e-print, no own docs, path order", () => names(p.corpusDocs(app), docs),
-    [".agent/crlf.md", ".agent/mostly-lf.md", ".agent/papers/p1/README.md", ".agent/plan/a-b.md", ".agent/plan/a.md", "memory/m.md", "README.md"].sort((a, b) => (process.platform === "win32" ? 0 : a.startsWith("R") ? (b.startsWith("m") ? -1 : 1) : b.startsWith("R") && a.startsWith("m") ? 1 : 0))],
+  [
+    "corpus: no e-print, no own docs, path order",
+    () => names(p.corpusDocs(app), docs),
+    [".agent/crlf.md", ".agent/mostly-lf.md", ".agent/papers/p1/README.md", ".agent/plan/a-b.md", ".agent/plan/a.md", "memory/m.md", "README.md"].sort((a, b) => (process.platform === "win32" ? 0 : a.startsWith("R") ? (b.startsWith("m") ? -1 : 1) : b.startsWith("R") && a.startsWith("m") ? 1 : 0)),
+  ],
   ["walked directories", () => names(p.walkTree(at("app/docs/.agent/papers")).dirs, corpus), ["papers/p1", "papers/p1/source", "papers/p1/source/x", "papers/p[2]", "papers/p[2]/source"]],
   ["misplaced private entries", () => p.misplacedPrivate(app), ["memory", "plan"]],
   // worktrees and code root
@@ -92,23 +171,66 @@ const CASES = [
   ["left-out paper sources", () => p.materialize(at("own"), [".agent"], { write: false }), ["p1", "p[2]"]],
   ["full checkout: nothing left out", () => p.materialize(app, [".agent"]), []],
   // git
-  ["to_host", () => [["\\\\wsl$\\D\\r", "/srv/x"], ["//wsl.localhost/D/r", "/srv/x"], ["\\\\wsl$\\D\\r", "//host/s"], ["C:\\r", "/srv/x"], ["\\\\wsl$\\D\\r", "rel/x"]].map(([r, f]) => p.toHost(r, f)),
-    ["\\\\wsl$\\D\\srv\\x", "//wsl.localhost/D/srv/x", "//host/s", "/srv/x", "rel/x"]],
+  [
+    "to_host",
+    () =>
+      [
+        ["\\\\wsl$\\D\\r", "/srv/x"],
+        ["//wsl.localhost/D/r", "/srv/x"],
+        ["\\\\wsl$\\D\\r", "//host/s"],
+        ["C:\\r", "/srv/x"],
+        ["\\\\wsl$\\D\\r", "rel/x"],
+      ].map(([r, f]) => p.toHost(r, f)),
+    ["\\\\wsl$\\D\\srv\\x", "//wsl.localhost/D/srv/x", "//host/s", "/srv/x", "rel/x"],
+  ],
   ["host runner", async () => Object.values(await p.gitRunner(app)), ["host", null]],
   ["host argv", () => p.gitArgv("/r", ["status"]), ["git", "-C", "/r", "-c", "safe.directory=/r", "--no-optional-locks", "status"]],
   ["git: input, failure", async () => [await p.git(app, ["cat-file", "--batch-check=%(objecttype)"], "HEAD\n"), await p.git(app, ["rev-parse", "-q", "--verify", "nope"]), await p.git(at("bare"), ["status"])], ["commit\n", null, null]],
   ["git records", () => p.gitRecords(app, ["ls-files", "-z", "src"]), ["src/__init__.py", "src/a.py", "src/a_two.py", "src/deep/c.c"]],
   // module mirror
-  ["project files: ignored out, .agents in, by path", async () => names(await p.codeFiles(app, [".py", ".c"]), app).filter((f) => !f.endsWith("__init__.py")),
-    [".agents/tool.py", "gen.c", "made.c", "skip/s.c", "src/a.py", "src/a_two.py", "src/deep/c.c", "src-b/z.py", "tests/t.py", "vendor/kept.c", "vendor/lib.c"]],
+  ["project files: ignored out, .agents in, by path", async () => names(await p.codeFiles(app, [".py", ".c"]), app).filter((f) => !f.endsWith("__init__.py")), [".agents/tool.py", "gen.c", "made.c", "skip/s.c", "src/a.py", "src/a_two.py", "src/deep/c.c", "src-b/z.py", "tests/t.py", "vendor/kept.c", "vendor/lib.c"]],
   ["project files outside git", async () => names(await p.projectFiles(at("solo")), at("solo")), ["pkg/m.py", "pyproject.toml"]],
-  ["module code: size in code points, why not counted", async () => (await p.moduleCode(app, app)).filter((f) => !/^\.|__init__/.test(f.rel)).map((f) => [f.rel, f.chars, f.excluded]).sort(),
-    [["CLAUDE.md", 0, null], ["SKILL.md", 3, null], ["gen.c", 0, "generated"], ["made.c", 14, "generated"], ["skip/s.c", 0, "setting skip/"], ["src-b/z.py", 0, null], ["src/a.py", 9, null], ["src/a_two.py", 0, null], ["src/deep/c.c", 7, null], ["tests/t.py", 0, "test"], ["vendor/kept.c", 1, null], ["vendor/lib.c", 0, "vendored"]]],
-  ["module size", async () => { const files = await p.moduleCode(app, app); return [{ dir: "src", stem: null }, { dir: "src", stem: "a" }, { dir: "", stem: "SKILL" }].map((m) => p.moduleChars(m, files)); }, [16, 9, 0]],
+  [
+    "module code: size in code points, why not counted",
+    async () =>
+      (await p.moduleCode(app, app))
+        .filter((f) => !/^\.|__init__/.test(f.rel))
+        .map((f) => [f.rel, f.chars, f.excluded])
+        .sort(),
+    [
+      ["CLAUDE.md", 0, null],
+      ["SKILL.md", 3, null],
+      ["gen.c", 0, "generated"],
+      ["made.c", 14, "generated"],
+      ["skip/s.c", 0, "setting skip/"],
+      ["src-b/z.py", 0, null],
+      ["src/a.py", 9, null],
+      ["src/a_two.py", 0, null],
+      ["src/deep/c.c", 7, null],
+      ["tests/t.py", 0, "test"],
+      ["vendor/kept.c", 1, null],
+      ["vendor/lib.c", 0, "vendored"],
+    ],
+  ],
+  [
+    "module size",
+    async () => {
+      const files = await p.moduleCode(app, app);
+      return [
+        { dir: "src", stem: null },
+        { dir: "src", stem: "a" },
+        { dir: "", stem: "SKILL" },
+      ].map((m) => p.moduleChars(m, files));
+    },
+    [16, 9, 0],
+  ],
   ["module-exclude globs", () => ["a/*.py", "a?b.py", "[!x]*.py", "[ab]/x.py", "a[.py"].map((g) => p.moduleExclusion("a/b.py", "", {}, [g])), ["setting a/*.py", "setting a?b.py", "setting [!x]*.py", null, null]],
   ["stem floor", () => p.moduleStemMin(app), 12],
-  ["doc -> module, label, doc", () => ["reference/README.md", "reference/a/b.md", "reference/r.md", "reference/a/evidence/b.md", "plan/a.md"].map((r) => p.moduleOfDoc(`.agent/${r}`)).map((m) => m && [m.dir, m.stem, p.moduleLabel(m), p.moduleDoc(m)]),
-    [["", null, "./", ".agent/reference/README.md"], ["a", "b", "a/b*", ".agent/reference/a/b.md"], ["", "r", "r*", ".agent/reference/r.md"], null, null]],
+  [
+    "doc -> module, label, doc",
+    () => ["reference/README.md", "reference/a/b.md", "reference/r.md", "reference/a/evidence/b.md", "plan/a.md"].map((r) => p.moduleOfDoc(`.agent/${r}`)).map((m) => m && [m.dir, m.stem, p.moduleLabel(m), p.moduleDoc(m)]),
+    [["", null, "./", ".agent/reference/README.md"], ["a", "b", "a/b*", ".agent/reference/a/b.md"], ["", "r", "r*", ".agent/reference/r.md"], null, null],
+  ],
   ["stems", () => [p.fileStem("a.test.mjs"), p.fileStem(".x"), p.groupStem("A.MD"), p.inStemGroup("route_model.py", "route"), p.inStemGroup("router.py", "route"), p.inStemGroup(".x", "")], ["a", "", "", true, false, false]],
   // ledger
   ["ledger rows: torn and non-object lines skipped", () => p.readLedger(path.join(corpus, ".ledger.jsonl")).map((r) => r.t), ["optin", "dispatch", "dispatch", "report", "dispatch", "state"]],
@@ -118,24 +240,71 @@ const CASES = [
   ["section ids", () => [...p.sectionIds("# R0\n## **R1** x\n### `O3-medium`\n#### R9\n## O4 - batch\n## R18b\n## R2x3\n")].sort(), ["O3-medium", "O4", "R1", "R18b"]],
   ["heading groups", () => ({ ...p.SECTION_HEAD.exec("### ~~**R1** x").groups }), { lead: "### ~~**", hashes: "###", id: "R1" }],
   ["request ids", () => ["(req:41)", "xreq:4", "req:4a", "`req:7`,req:8"].map((s) => [...s.matchAll(p.REQ_ID)].map((m) => m[1])), [["41"], [], [], ["7", "8"]]],
-  ["state grammar", () => ["queued", "queued now", "held", "held X", "dropped 2026-01-01 why", "dropped why", "done"].map(p.stateProblem),
-    [null, "`queued` takes no argument", "`held` argument must match `\\S.*`", null, null, "`dropped` argument must match `\\d{4}-\\d{2}-\\d{2} \\S.*`", "unknown state `done`; known: queued, held, ask, manager, dropped"]],
-  ["links and mentions", () => { const s = "[a](x/y.md#z) [b](c.txt) `d.md` `e f.md`"; return [[...s.matchAll(p.MD_HREF)].map((m) => m[1]), [...s.matchAll(p.MD_MENTION)].map((m) => m[1])]; }, [["x/y.md"], ["d.md"]]],
-  ["resolveRef: beside, docs/, root, above the root", () => { const known = new Set(["docs/a/b.md", "docs/c.md", "d.md", "/e.md"]); return ["b.md", "./x/../b.md", "c.md", "d.md", "../../../d.md", "/e.md", "no.md"].map((n) => p.resolveRef("docs/a", n, (t) => known.has(t))).map((h) => h && [h.form, h.target]); }, [["rel", "docs/a/b.md"], ["rel", "docs/a/b.md"], ["docs", "docs/c.md"], ["root", "d.md"], null, ["rel", "/e.md"], null]],
+  [
+    "state grammar",
+    () => ["queued", "queued now", "held", "held X", "dropped 2026-01-01 why", "dropped why", "done"].map(p.stateProblem),
+    [null, "`queued` takes no argument", "`held` argument must match `\\S.*`", null, null, "`dropped` argument must match `\\d{4}-\\d{2}-\\d{2} \\S.*`", "unknown state `done`; known: queued, held, ask, manager, dropped"],
+  ],
+  [
+    "links and mentions",
+    () => {
+      const s = "[a](x/y.md#z) [b](c.txt) `d.md` `e f.md`";
+      return [[...s.matchAll(p.MD_HREF)].map((m) => m[1]), [...s.matchAll(p.MD_MENTION)].map((m) => m[1])];
+    },
+    [["x/y.md"], ["d.md"]],
+  ],
+  [
+    "resolveRef: beside, docs/, root, above the root",
+    () => {
+      const known = new Set(["docs/a/b.md", "docs/c.md", "d.md", "/e.md"]);
+      return ["b.md", "./x/../b.md", "c.md", "d.md", "../../../d.md", "/e.md", "no.md"].map((n) => p.resolveRef("docs/a", n, (t) => known.has(t))).map((h) => h && [h.form, h.target]);
+    },
+    [["rel", "docs/a/b.md"], ["rel", "docs/a/b.md"], ["docs", "docs/c.md"], ["root", "d.md"], null, ["rel", "/e.md"], null],
+  ],
   ["resolveDoc", () => ["b.md", "../c.md", "docs/c.md", "a", "x.md"].map((n) => p.resolveDoc("a/z.md", n, new Set(["a/b.md", "c.md", "a"]))), ["a/b.md", "c.md", "c.md", "a", null]],
-  ["frontmatter", () => [p.frontmatter(FRONT), p.frontmatter(FRONT.replaceAll("\n", "\r\n")).last, p.frontmatter("no\n---\na: b\n---\n")],
-    [{ one_line: "What: it does", kind: "plan", relations: [{ type: "uses", to: "a.md" }, { type: "needs", to: "b.md" }, "odd one"], last: "x" }, "x", {}]],
-  ["public -> private references", () => [p.privateRefs(PUBLIC, "g/a.md", new Set(["R12"])).map((r) => [r.line, r.target]), p.privateRefs(PUBLIC, ".agent/a.md")],
-    [[[1, ".agent/plan/a.md"], [1, ".agent/report/R1.md"], [2, "R12"]], []]],
+  ["frontmatter", () => [p.frontmatter(FRONT), p.frontmatter(FRONT.replaceAll("\n", "\r\n")).last, p.frontmatter("no\n---\na: b\n---\n")], [{ one_line: "What: it does", kind: "plan", relations: [{ type: "uses", to: "a.md" }, { type: "needs", to: "b.md" }, "odd one"], last: "x" }, "x", {}]],
+  [
+    "public -> private references",
+    () => [p.privateRefs(PUBLIC, "g/a.md", new Set(["R12"])).map((r) => [r.line, r.target]), p.privateRefs(PUBLIC, ".agent/a.md")],
+    [
+      [
+        [1, ".agent/plan/a.md"],
+        [1, ".agent/report/R1.md"],
+        [2, "R12"],
+      ],
+      [],
+    ],
+  ],
   ["prose keeps offsets", () => [p.prose("a `b` c\n```\nx\n```\nd"), p.prose("a `b`\n~~~\nx\n~~~\n", { spans: false })], ["a     c\n   \n \n   \nd", "a `b`\n   \n \n   \n"]],
-  ["code citations", () => p.codeCitations(CITES, (t) => t.startsWith("near/")).map((c) => [c.path, c.symbol, c.form, c.line, c.refused]),
-    [["src/a.py", "K.run(int)", "link", 1, false], ["src/a.py", "12-20", "link", 1, true], ["no/fence.py", null, "mention", 3, false], ["src/kb.c", null, "mention", 5, false], ["src/kb.h", null, "mention", 5, false], ["src/a.py", null, "mention", 5, false], ["src/a.py", "Type<T>.名", "mention", 5, false]]],
+  [
+    "code citations",
+    () => p.codeCitations(CITES, (t) => t.startsWith("near/")).map((c) => [c.path, c.symbol, c.form, c.line, c.refused]),
+    [
+      ["src/a.py", "K.run(int)", "link", 1, false],
+      ["src/a.py", "12-20", "link", 1, true],
+      ["no/fence.py", null, "mention", 3, false],
+      ["src/kb.c", null, "mention", 5, false],
+      ["src/kb.h", null, "mention", 5, false],
+      ["src/a.py", null, "mention", 5, false],
+      ["src/a.py", "Type<T>.名", "mention", 5, false],
+    ],
+  ],
   // documents
-  ["line ends of a document: the majority", () => ["crlf.md", "mostly-lf.md"].map((f) => Object.values(p.readDoc(path.join(corpus, f)))), [["a\nb\nc\n", "\r\n"], ["a\nb\nc\nd\n", "\n"]]],
+  [
+    "line ends of a document: the majority",
+    () => ["crlf.md", "mostly-lf.md"].map((f) => Object.values(p.readDoc(path.join(corpus, f)))),
+    [
+      ["a\nb\nc\n", "\r\n"],
+      ["a\nb\nc\nd\n", "\n"],
+    ],
+  ],
 ];
 
 describe("project.ts", () => {
-  for (const [name, answer, want] of CASES) test(name, async () => { assert.deepEqual(await answer(), want); });
+  for (const [name, answer, want] of CASES)
+    test(name, async () => {
+      assert.deepEqual(await answer(), want);
+    });
 });
 
 // ---- writers
@@ -202,7 +371,10 @@ test("a shell that dies after the probe: this and later calls start one process 
   ctx.mock.method(process.stderr, "write", (s) => said.push(s));
   const got = [await t.run(share(app), ["rev-parse", "--show-prefix"]), await t.run(share(app), ["rev-parse", "--show-prefix"])];
   ctx.mock.restoreAll();
-  assert.deepEqual(got.map((r) => r.stdout.toString()), ["\n", "\n"]);
+  assert.deepEqual(
+    got.map((r) => r.stdout.toString()),
+    ["\n", "\n"],
+  );
   assert.equal(said.length, 1);
   assert.match(said[0], /^git shell in wsl:Distro stopped/);
 });
@@ -212,12 +384,20 @@ describe("git transport", () => {
     const shell = new p.Coprocess(["sh"], LONG_MS);
     const odd = "a'b\n\n$(x) `y` \\ é\n";
     const cases = [
-      [["head", "-c", "70000", "/dev/zero"], undefined, 0, "\0".repeat(70000), ""], [["printf", "%s", ""], undefined, 0, "", ""], [["sh", "-c", "echo e >&2; exit 1"], undefined, 1, "", "e\n"],
-      [["cat"], odd, 0, odd, ""], [["printf", "%s", odd], undefined, 0, odd, ""], [["exit", "128"], undefined, 128, "", ""], [["cd", "/"], undefined, 0, "", ""],
+      [["head", "-c", "70000", "/dev/zero"], undefined, 0, "\0".repeat(70000), ""],
+      [["printf", "%s", ""], undefined, 0, "", ""],
+      [["sh", "-c", "echo e >&2; exit 1"], undefined, 1, "", "e\n"],
+      [["cat"], odd, 0, odd, ""],
+      [["printf", "%s", odd], undefined, 0, odd, ""],
+      [["exit", "128"], undefined, 128, "", ""],
+      [["cd", "/"], undefined, 0, "", ""],
       ...Array.from({ length: 3 }, (_, i) => [["printf", "%s", String(i)], undefined, 0, String(i), ""]),
     ];
     const got = await Promise.all(cases.map(([argv, input]) => shell.run(argv, input)));
-    assert.deepEqual(got.map((r) => [r.rc, r.stdout.toString(), r.stderr.toString()]), cases.map(([, , ...want]) => want));
+    assert.deepEqual(
+      got.map((r) => [r.rc, r.stdout.toString(), r.stderr.toString()]),
+      cases.map(([, , ...want]) => want),
+    );
     assert.equal(await shell.close(), 0);
   });
 

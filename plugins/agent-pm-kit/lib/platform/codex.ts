@@ -17,9 +17,7 @@ export const sandboxed = true;
 // dispatch-native is empty (S2 K2 decision 3). read = Bash: its literal reads reach the notes hook as read paths (touchedPaths); without it hook-run drops the Claude Read group.
 export const tools: Readonly<Record<ToolKind, readonly string[]>> = toolNames.codex;
 
-const TOOL_KIND = new Map<string, ToolKind>(
-  (Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])),
-);
+const TOOL_KIND = new Map<string, ToolKind>((Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])));
 
 // Keys observed across C0 probe rows (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop).
 // PreCompact was not reached in C0 (payload fields unverified). permission_mode, tool_target_is_remote stay unexposed on HookEvent (S2 T2); turn_id reaches it as prompt.id.
@@ -119,11 +117,16 @@ export function readEvent(stdin: string): HookEvent {
 // SessionStart, UserPromptSubmit, PostToolUse additionalContext and Stop decision:block verified in C0 P3; systemMessage (notice) not tested in C0. PreToolUse deny: codex-rs/hooks/src/engine/output_parser.rs reads permissionDecision deny + a non-empty reason; allow / ask without updatedInput are refused there.
 export function render(output: HookOutput): string {
   switch (output.kind) {
-    case "text": return output.text;
-    case "context": return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
-    case "block": return JSON.stringify({ decision: "block", reason: output.reason });
-    case "deny": return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
-    case "notice": return JSON.stringify({ systemMessage: output.message });
+    case "text":
+      return output.text;
+    case "context":
+      return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
+    case "block":
+      return JSON.stringify({ decision: "block", reason: output.reason });
+    case "deny":
+      return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
+    case "notice":
+      return JSON.stringify({ systemMessage: output.message });
   }
 }
 
@@ -175,10 +178,12 @@ export function ruleFiles(cwd: string, env: NodeJS.ProcessEnv = process.env): { 
   const userOverride = path.resolve(cfg, "AGENTS.override.md");
   const project: string[] = [];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-    project.unshift(...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => {
-      const resolved = path.resolve(f);
-      return resolved !== user && resolved !== userOverride && fs.statSync(f, { throwIfNoEntry: false })?.isFile();
-    }));
+    project.unshift(
+      ...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => {
+        const resolved = path.resolve(f);
+        return resolved !== user && resolved !== userOverride && fs.statSync(f, { throwIfNoEntry: false })?.isFile();
+      }),
+    );
     if (path.dirname(d) === d) return { user, project };
   }
 }
@@ -189,10 +194,7 @@ export function transcriptAt(ref: string): Transcript {
 
 // Whole messages of openai/codex codex-rs/protocol/src/error.rs: `UsageNotIncluded` (backend error `usage_not_included`), and `UnexpectedStatusError` with HTTP 402.
 // Not here, each also covers a limit that resets: "Quota exceeded. ..." (`organization_usage_limit_exceeded` too), "Your workspace is out of credits. ..." (a full window with no credits left), "You’ve hit your usage limit. Upgrade to Plus ..." (the free plan's window).
-const BILLING_ERRORS = [
-  /^To use Codex with your ChatGPT plan, upgrade to Plus: https:\/\/chatgpt\.com\/explore\/plus\.?$/,
-  /^unexpected status 402 Payment Required: /,
-];
+const BILLING_ERRORS = [/^To use Codex with your ChatGPT plan, upgrade to Plus: https:\/\/chatgpt\.com\/explore\/plus\.?$/, /^unexpected status 402 Payment Required: /];
 
 export const billingError = (error: string): boolean => BILLING_ERRORS.some((re) => re.test(error));
 

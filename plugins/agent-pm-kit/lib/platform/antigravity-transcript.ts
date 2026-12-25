@@ -59,7 +59,11 @@ export function cliTranscriptPath(session: string, homeDir: string = home()): st
 
 function decodeArg(value: unknown): unknown {
   if (typeof value !== "string") return value;
-  try { return JSON.parse(value); } catch { return value; }
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
 }
 
 /** Commands `agy` ran with `BypassSandbox: true` at or after `started` (ISO string; `created_at` has whole seconds). null = no transcript. */
@@ -71,7 +75,11 @@ export async function escalationsSince(file: string, started: string): Promise<s
   const lines = createInterface({ input: createReadStream(clean), crlfDelay: Infinity });
   for await (const line of lines) {
     let row: TranscriptRecord;
-    try { row = JSON.parse(line) as TranscriptRecord; } catch { continue; }
+    try {
+      row = JSON.parse(line) as TranscriptRecord;
+    } catch {
+      continue;
+    }
     if (Date.parse(String(row?.created_at)) / 1000 < startedS || !Array.isArray(row?.tool_calls)) continue;
     for (const call of row.tool_calls as Array<{ name?: string; args?: Record<string, unknown> }>) {
       if (call?.name !== "run_command" || decodeArg(call.args?.BypassSandbox) !== true) continue;
@@ -86,7 +94,11 @@ export function firstPrompt(file: string | null | undefined): string | undefined
   if (!file) return undefined;
   const clean = stripWinLongPrefix(file);
   let fd: number;
-  try { fd = openSync(clean, "r"); } catch { return undefined; } // startup: transcript may not exist yet
+  try {
+    fd = openSync(clean, "r");
+  } catch {
+    return undefined;
+  } // startup: transcript may not exist yet
   try {
     const buf = Buffer.alloc(CHUNK_BYTES);
     const dec = new StringDecoder("utf8");
@@ -99,7 +111,11 @@ export function firstPrompt(file: string | null | undefined): string | undefined
       for (const l of lines) {
         if (!l.includes('"USER_INPUT"')) continue;
         let o: TranscriptRecord;
-        try { o = JSON.parse(l) as TranscriptRecord; } catch { continue; }
+        try {
+          o = JSON.parse(l) as TranscriptRecord;
+        } catch {
+          continue;
+        }
         if (o?.type === "USER_INPUT" && typeof o.content === "string") {
           const text = stripT3Wrapper(o.content);
           if (text) return text;
@@ -107,13 +123,19 @@ export function firstPrompt(file: string | null | undefined): string | undefined
       }
       if (!n) return undefined;
     }
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function readLinesOrNull(file: string): string[] | null {
   const clean = stripWinLongPrefix(file);
-  try { return readFileSync(clean, "utf8").split("\n"); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
+  try {
+    return readFileSync(clean, "utf8").split("\n");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
 }
 
 /** Last non-empty `PLANNER_RESPONSE.content` in an Antigravity transcript, or undefined. */
@@ -124,7 +146,11 @@ export function lastAssistantText(file: string): string | undefined {
     const line = lines[i]!;
     if (!line.includes('"PLANNER_RESPONSE"')) continue;
     let o: TranscriptRecord;
-    try { o = JSON.parse(line) as TranscriptRecord; } catch { continue; }
+    try {
+      o = JSON.parse(line) as TranscriptRecord;
+    } catch {
+      continue;
+    }
     if (o?.type === "PLANNER_RESPONSE" && typeof o.content === "string") {
       const t = o.content.trim();
       if (t) return t;
@@ -145,7 +171,11 @@ function* userInputs(file: string): Generator<{ o: TranscriptRecord; inner: stri
   for (const line of lines) {
     if (!line.includes('"USER_INPUT"')) continue;
     let o: TranscriptRecord;
-    try { o = JSON.parse(line) as TranscriptRecord; } catch { continue; }
+    try {
+      o = JSON.parse(line) as TranscriptRecord;
+    } catch {
+      continue;
+    }
     if (o?.type === "USER_INPUT" && typeof o.content === "string") yield { o, inner: unwrapT3(o.content) };
   }
 }
@@ -212,7 +242,11 @@ export function toolUseTime(file: string, useId: string | null | undefined): num
   for (const line of lines) {
     if (!line.includes(useId) || !line.includes('"PLANNER_RESPONSE"')) continue;
     let o: TranscriptRecord;
-    try { o = JSON.parse(line) as TranscriptRecord; } catch { continue; }
+    try {
+      o = JSON.parse(line) as TranscriptRecord;
+    } catch {
+      continue;
+    }
     if (o?.type !== "PLANNER_RESPONSE" || !Array.isArray(o.tool_calls)) continue;
     if ((o.tool_calls as Array<{ id?: unknown; call_id?: unknown }>).some((c) => c?.id === useId || c?.call_id === useId)) {
       return Date.parse(String(o.created_at)) || null;

@@ -18,7 +18,12 @@ export const BINDS_DIR: Record<string, Audience> = { all: "shared", pm: "pm", wo
 export function coreRules(root: string): [string, string][] {
   const files: [string, string][] = AUDIENCES.flatMap((a) => {
     const dir = path.join(root, "rules", a);
-    return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".md")).map((f): [string, string] => [`${a}/${f.slice(0, -3)}`, path.join(dir, f)]) : [];
+    return fs.existsSync(dir)
+      ? fs
+          .readdirSync(dir)
+          .filter((f) => f.endsWith(".md"))
+          .map((f): [string, string] => [`${a}/${f.slice(0, -3)}`, path.join(dir, f)])
+      : [];
   });
   return files.sort(([a], [b]) => (a < b ? -1 : 1));
 }
@@ -43,12 +48,21 @@ export function rulesSha(root: string, modules: string[] = [], modDir: string = 
 export function codexInputsSha(state: string, home: string): string {
   const dir = path.join(state, "rules", "shared");
   let names: string[] = [];
-  try { names = fs.readdirSync(dir).filter((f) => f.endsWith(".md") && !f.startsWith(".")).sort(); } catch { }
+  try {
+    names = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".md") && !f.startsWith("."))
+      .sort();
+  } catch {}
   const h = crypto.createHash("sha256");
   const inputs: [string, string][] = [["AGENTS.md", path.join(home, "AGENTS.md")], ...names.map((n): [string, string] => [`shared/${n}`, path.join(dir, n)]), ["personal/INDEX.md", path.join(state, "personal", "index", "INDEX.md")]];
   for (const [name, file] of inputs) {
     let data: Buffer;
-    try { data = fs.readFileSync(file); } catch { continue; }
+    try {
+      data = fs.readFileSync(file);
+    } catch {
+      continue;
+    }
     h.update(Buffer.from(name + "\0"));
     h.update(data);
     h.update(Buffer.from("\0"));
@@ -66,7 +80,13 @@ export function codexStale(state: string, rec: any): { sync: string[]; blocked: 
   for (const [home, h] of Object.entries<any>(codex.homes ?? {})) {
     if (h?.inputs_sha === codexInputsSha(state, home)) continue;
     let head = "";
-    try { head = fs.readFileSync(path.join(home, "AGENTS.override.md"), "utf8").replace(/^\uFEFF/, "").split("\n", 1)[0]!.trimEnd(); } catch { }
+    try {
+      head = fs
+        .readFileSync(path.join(home, "AGENTS.override.md"), "utf8")
+        .replace(/^\uFEFF/, "")
+        .split("\n", 1)[0]!
+        .trimEnd();
+    } catch {}
     out[head === OVR_HEAD ? "sync" : "blocked"].push(home);
   }
   return out;
@@ -85,7 +105,13 @@ export function setUnchanged(root: string, rec: any, listed: ModuleManifest = ma
 export function staleCopies(root: string, state: string, rec: any): string[] {
   if (!Array.isArray(rec?.installed)) return [];
   const keep = new Set<string>(Array.isArray(rec.keep) ? rec.keep : []);
-  const read = (f: string): Buffer | null => { try { return fs.readFileSync(f); } catch { return null; } };
+  const read = (f: string): Buffer | null => {
+    try {
+      return fs.readFileSync(f);
+    } catch {
+      return null;
+    }
+  };
   return rec.installed.filter((n: string) => {
     if (keep.has(n)) return false;
     const src = read(path.join(root, "rules", `${n}.md`)) ?? read(path.join(root, "rules", "modules", `${n.split("/").at(-1)}.md`));
@@ -103,10 +129,22 @@ export function audienceRules(root: string, state: string, audience: Audience, o
   const listed = manifestOf(root);
   const dir = path.join(state, "rules", audience);
   let names: string[] = [];
-  try { names = fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort(); } catch { }
+  try {
+    names = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".md"))
+      .sort();
+  } catch {}
   if (names.length) return names.filter((f) => !Object.hasOwn(listed, f.slice(0, -3)) || on(f.slice(0, -3))).map((f) => part(path.join(dir, f)));
-  const core = coreRules(root).filter(([n]) => n.startsWith(`${audience}/`)).map(([, f]) => part(f));
-  return [...core, ...Object.keys(listed).filter((n) => BINDS_DIR[listed[n]!.binds as string] === audience && on(n)).map((n) => part(path.join(root, "rules", "modules", `${n}.md`)))];
+  const core = coreRules(root)
+    .filter(([n]) => n.startsWith(`${audience}/`))
+    .map(([, f]) => part(f));
+  return [
+    ...core,
+    ...Object.keys(listed)
+      .filter((n) => BINDS_DIR[listed[n]!.binds as string] === audience && on(n))
+      .map((n) => part(path.join(root, "rules", "modules", `${n}.md`))),
+  ];
 }
 
 /** Rules a worker still needs at its start, [{file, text}]. reached = its platform's global rules hold what setup installed: then worker/ only, else worker/ + shared/. */

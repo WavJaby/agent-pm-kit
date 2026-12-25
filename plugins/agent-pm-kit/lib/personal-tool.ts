@@ -48,18 +48,27 @@ const quote = (v: string | undefined): string => (v === undefined ? "None" : `'$
 /** YAML quoted scalar -> its text (Claude auto-memory writes `description: "..."`); plain -> as is. */
 function unquote(v: string): string {
   if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
-    try { return JSON.parse(v) as string; } catch { return v.slice(1, -1); } // the double-quoted escapes used here (\" \\ \n) = JSON's
+    try {
+      return JSON.parse(v) as string;
+    } catch {
+      return v.slice(1, -1);
+    } // the double-quoted escapes used here (\" \\ \n) = JSON's
   }
   return v.length >= 2 && v.startsWith("'") && v.endsWith("'") ? v.slice(1, -1).replaceAll("''", "'") : v;
 }
 
 /** Flat `key: value` lines, the first of a key counts; an indented `type:` under `metadata:` (Claude auto-memory) counts as type. No frontmatter -> no keys, all body. */
 function frontmatter(raw: string): { fm: Map<string, string>; body: string } {
-  const text = raw.replace(/\r\n?/g, "\n"), m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text), fm = new Map<string, string>();
+  const text = raw.replace(/\r\n?/g, "\n"),
+    m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text),
+    fm = new Map<string, string>();
   if (!m) return { fm, body: text };
-  const add = (k: string, v: string): void => { if (!fm.has(k)) fm.set(k, v); };
+  const add = (k: string, v: string): void => {
+    if (!fm.has(k)) fm.set(k, v);
+  };
   for (const line of m[1]!.split("\n")) {
-    const indented = /^\s/.test(line), kv = /^([^:]*):(.*)$/s.exec(line.trim());
+    const indented = /^\s/.test(line),
+      kv = /^([^:]*):(.*)$/s.exec(line.trim());
     if (kv && (!indented || kv[1] === "type")) add(kv[1]!.trim(), unquote(kv[2]!.trim()));
     else if (!kv) add(CONTINUATION, line);
   }
@@ -68,7 +77,9 @@ function frontmatter(raw: string): { fm: Map<string, string>; body: string } {
 
 /** What is wrong with text as entries/<stem>.md; [] = valid. */
 function problemsOf(stem: string, text: string): string[] {
-  const { fm, body } = frontmatter(text), type = fm.get("type"), stray = [...fm.keys()].filter((k) => !KEYS.includes(k)).sort(byText);
+  const { fm, body } = frontmatter(text),
+    type = fm.get("type"),
+    stray = [...fm.keys()].filter((k) => !KEYS.includes(k)).sort(byText);
   return [
     !SLUG.test(stem) && `file name ${quote(stem)} is no slug (a-z, 0-9, -)`,
     fm.get("name") !== stem && `name ${quote(fm.get("name"))} != file name ${quote(stem)}`,
@@ -83,11 +94,24 @@ function problemsOf(stem: string, text: string): string[] {
 // ---- the store
 
 function load(): { rows: Row[]; problems: Problem[] } {
-  const dir = entriesDir(), rows: Row[] = [], problems: Problem[] = [];
-  for (const n of present(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort(byText) : []) {
-    const file = path.join(dir, n), slug = n.slice(0, -3);
+  const dir = entriesDir(),
+    rows: Row[] = [],
+    problems: Problem[] = [];
+  for (const n of present(dir)
+    ? fs
+        .readdirSync(dir)
+        .filter((f) => f.endsWith(".md"))
+        .sort(byText)
+    : []) {
+    const file = path.join(dir, n),
+      slug = n.slice(0, -3);
     let text: string;
-    try { text = readText(file); } catch (e) { problems.push({ file, problem: `unreadable: ${message(e)}` }); continue; }
+    try {
+      text = readText(file);
+    } catch (e) {
+      problems.push({ file, problem: `unreadable: ${message(e)}` });
+      continue;
+    }
     const bad = problemsOf(slug, text);
     problems.push(...bad.map((problem) => ({ file, problem })));
     if (bad.length) continue;
@@ -123,7 +147,9 @@ type Report = { ok: boolean; out: Json };
 /** Everything is checked before the first write: a refusal leaves the index and the overrides as they were. */
 function sync(subject = "sync"): Report {
   return withRecordLock(() => {
-    const { rows, problems } = load(), b = bound(rows), out = { problems, bound: b, written: [] as string[] };
+    const { rows, problems } = load(),
+      b = bound(rows),
+      out = { problems, bound: b, written: [] as string[] };
     if (problems.length || b.over) return { ok: false, out };
     if (writeIfChanged(personalIndex(), indexText(rows))) out.written.push(personalIndex());
     out.written.push(...syncPlatform(codex, sharedDelivered(recordedModules()))); // Codex has no import syntax: its override carries a copy of the index
@@ -133,9 +159,12 @@ function sync(subject = "sync"): Report {
 
 function importEntry(src: string, type: string, slugArg: string | undefined): Report {
   if (!isFile(src)) throw new Refusal(`${src}: no such file`);
-  const { fm, body } = frontmatter(readText(src)), slug = slugArg || fm.get("name") || path.parse(src).name, dst = path.join(entriesDir(), `${slug}.md`);
+  const { fm, body } = frontmatter(readText(src)),
+    slug = slugArg || fm.get("name") || path.parse(src).name,
+    dst = path.join(entriesDir(), `${slug}.md`);
   if (present(dst)) return { ok: false, out: { error: `${dst} exists: never overwritten; update it by hand, then sync` } };
-  const text = `---\nname: ${slug}\ndescription: ${fm.get("description") ?? ""}\ntype: ${type}\n---\n\n${body.trim()}\n`, problems = problemsOf(slug, text); // slug, not the file's stem: one with a path in it is no slug
+  const text = `---\nname: ${slug}\ndescription: ${fm.get("description") ?? ""}\ntype: ${type}\n---\n\n${body.trim()}\n`,
+    problems = problemsOf(slug, text); // slug, not the file's stem: one with a path in it is no slug
   if (problems.length) return { ok: false, out: { error: `invalid entry ${slug}, not written`, problems } };
   writeIfChanged(dst, text);
   const { ok, out } = sync(`import ${slug}`);
@@ -159,9 +188,19 @@ function check(): Report {
 
 function run(argv: string[]): number {
   let parsed;
-  try { parsed = parseArgs({ args: argv, options: { type: { type: "string" }, slug: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true }); } catch (e) { throw new UsageError(message(e)); }
-  const { values: v, positionals: [cmd, file, ...more] } = parsed;
-  if (v.help || cmd === undefined) { process.stdout.write(HELP); return v.help ? 0 : 2; }
+  try {
+    parsed = parseArgs({ args: argv, options: { type: { type: "string" }, slug: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
+  } catch (e) {
+    throw new UsageError(message(e));
+  }
+  const {
+    values: v,
+    positionals: [cmd, file, ...more],
+  } = parsed;
+  if (v.help || cmd === undefined) {
+    process.stdout.write(HELP);
+    return v.help ? 0 : 2;
+  }
   let done: Report;
   if (cmd === "import") {
     if (file === undefined || more.length) throw new UsageError("import takes one FILE");
@@ -171,10 +210,18 @@ function run(argv: string[]): number {
   } else {
     if (file !== undefined || v.type !== undefined || v.slug !== undefined) throw new UsageError(`${cmd} takes no arguments`);
     switch (cmd) {
-      case "check": done = check(); break;
-      case "bound": done = { ok: true, out: bound(load().rows) }; break;
-      case "sync": refuseOldLayout(); done = sync(); break;
-      default: throw new UsageError(`unknown command ${cmd}`);
+      case "check":
+        done = check();
+        break;
+      case "bound":
+        done = { ok: true, out: bound(load().rows) };
+        break;
+      case "sync":
+        refuseOldLayout();
+        done = sync();
+        break;
+      default:
+        throw new UsageError(`unknown command ${cmd}`);
     }
   }
   process.stdout.write(`${JSON.stringify(done.out, null, 1)}\n`);
@@ -183,8 +230,13 @@ function run(argv: string[]): number {
 
 /** CLI: argv after the script name -> exit code (1 = refused or a problem, 2 = usage). */
 export function main(argv: string[]): number {
-  try { return run(argv); } catch (e) {
-    if (e instanceof UsageError) { process.stderr.write(`usage: personal.mjs {check,sync,bound,import}\npersonal.mjs: error: ${e.message}\n`); return 2; }
+  try {
+    return run(argv);
+  } catch (e) {
+    if (e instanceof UsageError) {
+      process.stderr.write(`usage: personal.mjs {check,sync,bound,import}\npersonal.mjs: error: ${e.message}\n`);
+      return 2;
+    }
     if (!(e instanceof Refusal)) throw e;
     process.stderr.write(`personal.mjs: ${e.message}\n`);
     return 1;

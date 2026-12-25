@@ -25,7 +25,8 @@ export const acctKey = (stateFile: string): string | null => keyOf(readJson(stat
 /** Subscription tier the CLI recorded: oauthAccount.organizationType claude_<base> + organizationRateLimitTier ..._<n>x -> "max 5x", "pro"; null when absent or not a claude_* type.
  * Seen in CLI state files: claude_max + default_claude_max_5x, claude_pro + default_claude_ai. */
 export function tierOf(oa: any): string | null {
-  const type = oa?.organizationType, rate = oa?.organizationRateLimitTier;
+  const type = oa?.organizationType,
+    rate = oa?.organizationRateLimitTier;
   if (typeof type !== "string" || !/^claude_[a-z]+$/.test(type)) return null;
   const base = type.slice("claude_".length);
   const mult = typeof rate === "string" && rate.includes(base) ? rate.match(/_(\d+x)$/) : null;
@@ -53,14 +54,23 @@ export const current = (env = process.env) => describe(env.CLAUDE_CONFIG_DIR || 
 // while other tools' data dirs on the same prefix (~/.claude-mem) never do. settings.json / projects/ are no evidence: absent in a fresh dir, and claude-mem keeps its own settings.json (+ .env) in ~/.claude-mem.
 // Dirs listed in accounts.json are explicit and skip this test.
 const isConfigDir = (dir: string): boolean => {
-  try { return fs.statSync(path.join(dir, ".claude.json")).isFile(); } catch { return false; }
+  try {
+    return fs.statSync(path.join(dir, ".claude.json")).isFile();
+  } catch {
+    return false;
+  }
 };
 
 /** ~/.claude, each ~/.claude-* dir holding a .claude.json, dirs listed in accounts.json ("dirs"); one entry per real directory, the default first. */
 export function candidates(): ReturnType<typeof describe>[] {
   const h = home();
   const listed = readJson(accountsFile())?.dirs;
-  const extra = fs.readdirSync(h).filter((n) => n.startsWith(PREFIX)).sort().map((n) => path.join(h, n)).filter(isConfigDir);
+  const extra = fs
+    .readdirSync(h)
+    .filter((n) => n.startsWith(PREFIX))
+    .sort()
+    .map((n) => path.join(h, n))
+    .filter(isConfigDir);
   const seen = new Set();
   const out = [];
   for (const dir of [null, ...extra, ...(Array.isArray(listed) ? listed : [])]) {

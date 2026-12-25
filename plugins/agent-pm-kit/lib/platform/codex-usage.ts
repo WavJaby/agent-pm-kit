@@ -18,10 +18,22 @@ type Rates = readonly [input: number, output: number, cacheRead: number];
 // $/MTok per model: standard, and above CODEX_TIER_TOKENS.
 // Source: T3 local catalog %USERPROFILE%\.t3\userdata\usage-model-rates.json, bare openai keys, document fetched 2026-11-23T22:04Z. Not an official price list: confirm against the Codex pricing page before a $ figure is quoted.
 export const CODEX_PRICE: Readonly<Record<string, readonly [standard: Rates, above: Rates]>> = {
-  "gpt-6.1-sol": [[2, 10, 0.1], [4, 15, 0.2]],
-  "gpt-6.2-sol": [[2, 10, 0.1], [4, 15, 0.2]],
-  "gpt-6.1-terra": [[1, 5, 0.05], [2, 7.5, 0.1]],
-  "gpt-6-luna": [[0.1, 0.5, 0.01], [0.2, 0.75, 0.02]],
+  "gpt-6.1-sol": [
+    [2, 10, 0.1],
+    [4, 15, 0.2],
+  ],
+  "gpt-6.2-sol": [
+    [2, 10, 0.1],
+    [4, 15, 0.2],
+  ],
+  "gpt-6.1-terra": [
+    [1, 5, 0.05],
+    [2, 7.5, 0.1],
+  ],
+  "gpt-6-luna": [
+    [0.1, 0.5, 0.01],
+    [0.2, 0.75, 0.02],
+  ],
 };
 // Free models: $0 under the sign-in named here, so no CODEX_PRICE entry (a zero there would read as a price).
 // Source: OpenAI Help Center 11369540 "Auto-review" (read 2026-11-24): with a ChatGPT sign-in, checks are free and do not count toward plan usage limits; announced 2026-10-06. The developer docs still say "can add to Codex usage": not the rule used.
@@ -29,7 +41,10 @@ export const CODEX_PRICE: Readonly<Record<string, readonly [standard: Rates, abo
 export const CODEX_FREE: Readonly<Record<string, { since: number; auth: string }>> = { "codex-auto-review": { since: new Date(2026, 9, 6).getTime() / 1000, auth: "chatgpt" } }; // since: local midnight; auth: auth_mode in auth.json
 
 /** One response of model at epoch t costs $0: a CODEX_FREE model on or after its date, under the sign-in it names (auth: lower-case auth_mode or null). */
-export const isFree = (model: string | null, t: number, auth: string | null): boolean => { const f = CODEX_FREE[model ?? ""]; return f !== undefined && t >= f.since && auth === f.auth; };
+export const isFree = (model: string | null, t: number, auth: string | null): boolean => {
+  const f = CODEX_FREE[model ?? ""];
+  return f !== undefined && t >= f.since && auth === f.auth;
+};
 
 const CONTEXT_PREFIXES = ["# AGENTS.md instructions", "<"]; // user-role items the client injects before the prompt (AGENTS.md, <environment_context> and other tags)
 const FIRST_CHARS = 4000; // first-prompt characters kept: the brief's header lines stand at its top; bounds the store entry
@@ -44,14 +59,26 @@ export const rolloutParser: Parser<Rollout> = {
   name: "rollout",
   empty: () => ({ meta: { id: "", child: false, parent: null, thread_source: "", project: "", cwd: "", first: "", sender: "" }, started: false, models: {}, usage: [] }),
   line(line, into) {
-    const { meta } = into, wantFirst = !meta.first && line.includes('"role":"user"');
+    const { meta } = into,
+      wantFirst = !meta.first && line.includes('"role":"user"');
     if (!(wantFirst || line.includes('"turn_context"') || line.includes('"token_usage_record"') || (!into.started && line.includes('"session_meta"')))) return; // most of a rollout matters nowhere
-    const d = parseJson(line), pl = isObj(d?.payload) ? d.payload : {};
+    const d = parseJson(line),
+      pl = isObj(d?.payload) ? d.payload : {};
     if (d?.type === "session_meta") {
       if (into.started) return; // the first one names the session
       into.started = true;
       const cwd = String(pl.cwd ?? "");
-      Object.assign(meta, { id: pl.id ?? "", child: isObj(pl.source) && "subagent" in pl.source, parent: pl.parent_thread_id ?? null, thread_source: pl.thread_source ?? "", project: cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1), cwd });
+      Object.assign(meta, {
+        id: pl.id ?? "",
+        child: isObj(pl.source) && "subagent" in pl.source,
+        parent: pl.parent_thread_id ?? null,
+        thread_source: pl.thread_source ?? "",
+        project: cwd
+          .replace(/[\\/]+$/, "")
+          .split(/[\\/]/)
+          .at(-1),
+        cwd,
+      });
     } else if (d?.type === "response_item" && pl.type === "message" && pl.role === "user") {
       if (meta.first) return;
       const said: string = (Array.isArray(pl.content) ? pl.content : []).find((x: any) => typeof x?.text === "string" && x.text && !CONTEXT_PREFIXES.some((p) => x.text.startsWith(p)))?.text ?? "";
@@ -61,7 +88,9 @@ export const rolloutParser: Parser<Rollout> = {
     } else if (d?.type === "turn_context") {
       into.models[pl.turn_id] = pl.model ?? null;
     } else if (d?.type === "token_usage_record" && isObj(pl.usage)) {
-      const t = epoch(d.timestamp), u = pl.usage, cached = u.cached_input_tokens ?? 0;
+      const t = epoch(d.timestamp),
+        u = pl.usage,
+        cached = u.cached_input_tokens ?? 0;
       if (t !== null) into.usage.push([pl.response_id ?? null, t, String(pl.turn_id), [(u.input_tokens ?? 0) - cached, u.output_tokens ?? 0, cached, 0, 0]]);
     }
   },
@@ -78,13 +107,15 @@ export function codexCost(model: string | null, [input, output, cached]: Tokens)
 export type RolloutSpend = { id: string | null; t: number; model: string | null; tokens: Tokens; usd: number | null };
 /** Responses in file order; model null = no turn_context for its turn; usd null = unpriced. */
 export const rolloutSpend = ({ usage, models }: Rollout): RolloutSpend[] =>
-  usage.map(([id, t, turn, tokens]) => { const model = models[turn] ?? null; return { id, t, model, tokens, usd: codexCost(model, tokens) }; });
+  usage.map(([id, t, turn, tokens]) => {
+    const model = models[turn] ?? null;
+    return { id, t, model, tokens, usd: codexCost(model, tokens) };
+  });
 
 const ROLLOUT_DIRS = ["sessions", "archived_sessions"];
 
 /** Plain rollout files under root, sorted by path; [] when missing. */
-export const rollouts = async (root: string): Promise<Source[]> =>
-  (await Promise.all(ROLLOUT_DIRS.map((d) => filesUnder(path.join(root, d), (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"))))).flat().sort((a, b) => (a.file < b.file ? -1 : 1));
+export const rollouts = async (root: string): Promise<Source[]> => (await Promise.all(ROLLOUT_DIRS.map((d) => filesUnder(path.join(root, d), (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"))))).flat().sort((a, b) => (a.file < b.file ? -1 : 1));
 
 export type Windows = Partial<Record<QuotaKey, [used: number | null, reset: number | null]>>;
 
@@ -104,7 +135,8 @@ const tokenCount = (d: any): Record<string, any> | null => (d?.type === "event_m
 
 /** Parsed rollout line -> its codex quota reading; null for any other event or limit id. */
 export function readingOf(d: any): Reading | null {
-  const limits = tokenCount(d)?.rate_limits, t = epoch(d?.timestamp);
+  const limits = tokenCount(d)?.rate_limits,
+    t = epoch(d?.timestamp);
   if (!isObj(limits) || limits.limit_id !== CODEX_LIMIT_ID || t === null) return null;
   const windows = readingWindows(limits);
   return Object.keys(windows).length ? { t, windows } : null;
@@ -131,11 +163,15 @@ const MODEL_SCAN_BYTES = 16 << 20; // contextOf's reach back for the turn_contex
 /** Newest context reading of one rollout, null before the first token_count with info. tokens = last_token_usage.input_tokens: the prompt of the last request, cached included.
  *  model = the newest turn_context's; null when none sits in the last MODEL_SCAN_BYTES. */
 export function contextOf(file: string): { t: number; tokens: number; window: number | null; model: string | null } | null {
-  let found: { t: number; tokens: number; window: number | null } | null = null, model: string | null = null;
+  let found: { t: number; tokens: number; window: number | null } | null = null,
+    model: string | null = null;
   for (const { line, fromEnd } of linesBackward(file)) {
     if (found && (model !== null || fromEnd > MODEL_SCAN_BYTES)) break;
     if (!found && line.includes('"token_count"')) {
-      const d = parseJson(line), info = tokenCount(d)?.info, tokens = info?.last_token_usage?.input_tokens, t = epoch(d?.timestamp);
+      const d = parseJson(line),
+        info = tokenCount(d)?.info,
+        tokens = info?.last_token_usage?.input_tokens,
+        t = epoch(d?.timestamp);
       if (Number.isInteger(tokens) && t !== null) found = { t, tokens, window: info.model_context_window ?? null };
     }
     if (model === null && line.includes('"turn_context"')) {

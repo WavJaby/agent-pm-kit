@@ -7,26 +7,82 @@ import { defaults } from "../lib/config.ts";
 import { Random } from "../lib/quota/numeric.ts";
 import * as p from "../lib/routing/pick.ts";
 
-const NOW = 1_800_000_000, H = 3600, REL = 1e-9;
+const NOW = 1_800_000_000,
+  H = 3600,
+  REL = 1e-9;
 const DEFAULTS = Object.fromEntries(Object.entries(defaults("delegation-orchestrator")).map(([k, v]) => [k, v.value]));
-const cfgOf = (o = {}) => ({ ...DEFAULTS, "route.bar": 0.82, "route.climb_n": 5, "route.ladder": "mechanical test research review / bounded / unknown", "route.fallback": { ...DEFAULTS["route.fallback"], mechanical: "opus low", bounded: "opus medium" }, "route.trust": { opus: "max", sonnet: "max", haiku: "max", fable: "max", "gpt-6-luna": "max", "gemini-4-neon": "high" }, ...o });
+const cfgOf = (o = {}) => ({
+  ...DEFAULTS,
+  "route.bar": 0.82,
+  "route.climb_n": 5,
+  "route.ladder": "mechanical test research review / bounded / unknown",
+  "route.fallback": { ...DEFAULTS["route.fallback"], mechanical: "opus low", bounded: "opus medium" },
+  "route.trust": { opus: "max", sonnet: "max", haiku: "max", fable: "max", "gpt-6-luna": "max", "gemini-4-neon": "high" },
+  ...o,
+});
 const HARNESS = { o: "claude-code", g: "codex", n: "antigravity" };
 /** "opus low" -> its cell; the harness by the model's vendor. */
-const cell = (text) => { const [m, e] = text.split(" "); return [m, e, m.startsWith("gpt") ? HARNESS.g : m.startsWith("gemini") ? HARNESS.n : HARNESS.o]; };
+const cell = (text) => {
+  const [m, e] = text.split(" ");
+  return [m, e, m.startsWith("gpt") ? HARNESS.g : m.startsWith("gemini") ? HARNESS.n : HARNESS.o];
+};
 const tab = (values) => new Map(Object.entries(values).map(([k, v]) => [cell(k).join(" "), { cell: cell(k), v }]));
 /** One source s1 for every kind; z = its logits, usd = $ per task, scores = raw values by source. */
-const bench = (z, usd, scores = {}) => ({ kind_proxy: Object.fromEntries(["mechanical", "bounded", "design"].map((k) => [k, { sources: [{ id: "s1", weight: 1 }], fallback: [] }])), tabs: new Map([["s1", tab(z)]]), scores: new Map(Object.entries(scores).map(([k, v]) => [k, tab(v)])), costs: new Map(Object.entries(usd).map(([k, v]) => [k, { usd: v, basis: "task" }])) });
-const Z = { "opus low": 1, "opus medium": 1, "haiku high": 1, "gpt-6-luna low": 0, "gpt-6-luna high": 1, "gemini-4-neon low": 1 }, USD = { "opus low": 4, "opus medium": 6, "haiku high": 0.2, "gpt-6-luna low": 0.5, "gpt-6-luna high": 1, "gemini-4-neon low": 0.5 };
-const w = (w5, w7) => ({ w5, w7 }), FITS = { plans: { max5x: { opus: w(2, 0.2), haiku: w(2, 0.2), sonnet: w(2, 0.2), fable: w(2, 0.2) }, pro: { "gpt-6-luna": w(5, 0.5) }, "Gemini Models": { "gemini-4-neon": w(3, 0.8) } }, tasks: [], ratio: 2 };
-const account = (o = {}) => { const { used7 = 20, left_h = 84, used5 = 10, ...a } = o; return { acct: "a1", budget: "a1", harness: "claude-code", platform: "claude", plan: "max5x", policy: "pace", name: "a1", t3_provider: null, week: { used: used7, meter: null, err: null, left_s: left_h * H, reset: NOW + left_h * H, provider: NOW + left_h * H, fable: null }, five: { used: used5, meter: null, err: null, reset: NOW + H }, bank: null, r7_24h: null, age_min: 1, stale: false, k: null, k_n: 0, r5: null, now7: null, target7: null, clamp7: null, cap7: null, at_reset7: null, full_at7: null, surplus: false, bind5: false, ...a }; };
+const bench = (z, usd, scores = {}) => ({
+  kind_proxy: Object.fromEntries(["mechanical", "bounded", "design"].map((k) => [k, { sources: [{ id: "s1", weight: 1 }], fallback: [] }])),
+  tabs: new Map([["s1", tab(z)]]),
+  scores: new Map(Object.entries(scores).map(([k, v]) => [k, tab(v)])),
+  costs: new Map(Object.entries(usd).map(([k, v]) => [k, { usd: v, basis: "task" }])),
+});
+const Z = { "opus low": 1, "opus medium": 1, "haiku high": 1, "gpt-6-luna low": 0, "gpt-6-luna high": 1, "gemini-4-neon low": 1 },
+  USD = { "opus low": 4, "opus medium": 6, "haiku high": 0.2, "gpt-6-luna low": 0.5, "gpt-6-luna high": 1, "gemini-4-neon low": 0.5 };
+const w = (w5, w7) => ({ w5, w7 }),
+  FITS = { plans: { max5x: { opus: w(2, 0.2), haiku: w(2, 0.2), sonnet: w(2, 0.2), fable: w(2, 0.2) }, pro: { "gpt-6-luna": w(5, 0.5) }, "Gemini Models": { "gemini-4-neon": w(3, 0.8) } }, tasks: [], ratio: 2 };
+const account = (o = {}) => {
+  const { used7 = 20, left_h = 84, used5 = 10, ...a } = o;
+  return {
+    acct: "a1",
+    budget: "a1",
+    harness: "claude-code",
+    platform: "claude",
+    plan: "max5x",
+    policy: "pace",
+    name: "a1",
+    t3_provider: null,
+    week: { used: used7, meter: null, err: null, left_s: left_h * H, reset: NOW + left_h * H, provider: NOW + left_h * H, fable: null },
+    five: { used: used5, meter: null, err: null, reset: NOW + H },
+    bank: null,
+    r7_24h: null,
+    age_min: 1,
+    stale: false,
+    k: null,
+    k_n: 0,
+    r5: null,
+    now7: null,
+    target7: null,
+    clamp7: null,
+    cap7: null,
+    at_reset7: null,
+    full_at7: null,
+    surplus: false,
+    bind5: false,
+    ...a,
+  };
+};
 const own = (text, kind, pass, fail = 0) => ({ cell: cell(text), kind, pass, fail });
-const run = (o = {}) => { const { accounts = [account()], running = new Map(), providers = null, spread = 1.5, ...i } = o, input = { kind: "mechanical", cfg: cfgOf(), bench: bench(Z, USD), fits: FITS, ...i }, table = p.buildTable(input); return { table, got: p.pick({ ...input, table, spread, accounts, running, providers }) }; };
+const run = (o = {}) => {
+  const { accounts = [account()], running = new Map(), providers = null, spread = 1.5, ...i } = o,
+    input = { kind: "mechanical", cfg: cfgOf(), bench: bench(Z, USD), fits: FITS, ...i },
+    table = p.buildTable(input);
+  return { table, got: p.pick({ ...input, table, spread, accounts, running, providers }) };
+};
 const states = (table, model) => Object.fromEntries(table.rows.filter((r) => r.cell[0] === model).map((r) => [r.effort, r.state]));
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
 test("table: P, $ and % of a row", () => {
   const { table } = run({ own: [own("opus low", "mechanical", 4, 1), own("opus low", "bounded", 9)], done: [{ task: "t", kind: "mechanical", model: "opus", effort: "low" }], fits: { ...FITS, tasks: [{ task: "t", kind: "mechanical", usd: { opus: 27 } }] } });
-  const low = table.by_cell.get("opus low claude-code"), luna = table.by_cell.get("gpt-6-luna low codex");
+  const low = table.by_cell.get("opus low claude-code"),
+    luna = table.by_cell.get("gpt-6-luna low codex");
   near(low.P, (3 * 0.9 + 4) / 8); // the fallback cell itself: p0 = 0.9
   near(luna.P, 1 / (1 + Math.exp(1) / 9)); // one logit below it
   near(low.usd, 8 ** 0.75 * 27 ** 0.25); // benchmark 4 x ratio 2, as three own tasks
@@ -42,11 +98,18 @@ test("states: the lowest passing effort opens, a failed one hands over upwards, 
   const bounded = (n) => states(run({ kind: "bounded", own: [own("opus low", "test", n)] }).table, "opus").low;
   assert.deepEqual([bounded(4), bounded(5)], ["not open: climb not met", "open"]);
   assert.equal(states(run({ kind: "design", cfg: cfgOf({ "route.fallback": { design: "opus low" } }) }).table, "opus").low, "not open: kind has no rung");
-  assert.deepEqual(Object.keys(states(run().table, "gemini-4-neon")), ["high", "low", "medium"].sort((a, b) => ["low", "medium", "high"].indexOf(a) - ["low", "medium", "high"].indexOf(b))); // up to its cap
-  const offer = { opus: ["claude-opus-5-5"], mythos: ["claude-mythos-5-2"], luna: ["gpt-7-luna"] }, { table } = run({ offer, cfg: cfgOf({ "route.trust": { opus: "off", "gpt-6-luna": "max" } }) });
+  assert.deepEqual(
+    Object.keys(states(run().table, "gemini-4-neon")),
+    ["high", "low", "medium"].sort((a, b) => ["low", "medium", "high"].indexOf(a) - ["low", "medium", "high"].indexOf(b)),
+  ); // up to its cap
+  const offer = { opus: ["claude-opus-5-5"], mythos: ["claude-mythos-5-2"], luna: ["gpt-7-luna"] },
+    { table } = run({ offer, cfg: cfgOf({ "route.trust": { opus: "off", "gpt-6-luna": "max" } }) });
   assert.deepEqual([states(table, "opus").low, states(table, "claude-mythos-5-2").low, states(table, "gpt-6-luna")], ["not open: off", "not trusted", {}]);
   const trial = (t) => states(run({ trials: { haiku: t } }).table, "haiku").high;
-  assert.deepEqual([trial({ state: "ended" }), trial({ parts: ["review", "mechanical:low"] }), trial({ parts: ["mechanical:high"], closed_parts: ["mechanical:high"] }), trial({ parts: ["mechanical"] })], ["not open: trial ended", "not open: trial on review, mechanical:low only", "not open: trial part mechanical:high closed", "not open: not evaluated"]);
+  assert.deepEqual(
+    [trial({ state: "ended" }), trial({ parts: ["review", "mechanical:low"] }), trial({ parts: ["mechanical:high"], closed_parts: ["mechanical:high"] }), trial({ parts: ["mechanical"] })],
+    ["not open: trial ended", "not open: trial on review, mechanical:low only", "not open: trial part mechanical:high closed", "not open: not evaluated"],
+  );
 });
 
 test("pick: most room, free policies first, the fallback without an open cell", () => {
@@ -54,8 +117,18 @@ test("pick: most room, free policies first, the fallback without an open cell", 
   assert.deepEqual([got.pick.cell, got.fallback_used], [cell("haiku high"), false]); // 0.4 $ against 8 $
   near(got.pick.room, (80 - 0.4 * 0.2) / 50);
   const accounts = [account(), account({ acct: "a2", used7: 60, policy: "burn" }), account({ acct: "a3", policy: "stop" }), account({ acct: "a4", used5: 99.9 })];
-  assert.deepEqual(run({ accounts }).got.accounts.map((r) => [r.acct, r.closed]), [["a2", ""], ["a1", ""], ["a3", "stop"], ["a4", "5h"]]);
-  const none = cfgOf({ "route.bar": 0.99 }), fell = run({ cfg: none }).got, codex = run({ cfg: none, accounts: [account({ harness: "codex", platform: "codex", plan: "pro" })] }).got;
+  assert.deepEqual(
+    run({ accounts }).got.accounts.map((r) => [r.acct, r.closed]),
+    [
+      ["a2", ""],
+      ["a1", ""],
+      ["a3", "stop"],
+      ["a4", "5h"],
+    ],
+  );
+  const none = cfgOf({ "route.bar": 0.99 }),
+    fell = run({ cfg: none }).got,
+    codex = run({ cfg: none, accounts: [account({ harness: "codex", platform: "codex", plan: "pro" })] }).got;
   assert.deepEqual([fell.pick.cell, fell.pick.replaces, fell.fallback_used, fell.accounts[0].closed], [cell("opus low"), null, true, "no open cell"]);
   assert.deepEqual([codex.pick.cell, codex.pick.replaces], [cell("gpt-6-luna max"), "opus low claude-code"]);
   assert.equal(run({ accounts: [account({ policy: "stop" })] }).got.pick, null);
@@ -66,7 +139,11 @@ test("pick: quota left over takes the fastest timed cell; without readings the c
   const { pick, surplus } = run({ walls, accounts: [account({ surplus: true })] }).got;
   assert.deepEqual([pick.cell, surplus.basis, surplus.cheapest_cell], [cell("opus low"), "wall", cell("haiku high")]);
   near(pick.wall_min, 30 ** 0.25 * 5 ** 0.75);
-  const left = (o, w = walls) => { const { got } = run({ walls: w, accounts: [account({ surplus: true, ...o })] }); return [got.pick.cell.join(" "), got.surplus?.basis]; }, cheap = "haiku high claude-code";
+  const left = (o, w = walls) => {
+      const { got } = run({ walls: w, accounts: [account({ surplus: true, ...o })] });
+      return [got.pick.cell.join(" "), got.surplus?.basis];
+    },
+    cheap = "haiku high claude-code";
   assert.deepEqual(left({ used5: 80 }), [cheap, "prior"]); // opus low would end at 80 + 8 x 2 x 1.5 = 104 % of the 5 h window
   assert.deepEqual(left({ bind5: true }), [cheap, undefined]);
   assert.deepEqual(left({}, { prior: 30, own: new Map() }), [cheap, "prior"]); // equal times: the cheapest
@@ -75,20 +152,39 @@ test("pick: quota left over takes the fastest timed cell; without readings the c
 });
 
 test("TRY: a cheaper cell that a shared source scores no lower", () => {
-  const scores = { "epoch-eci": { "opus low": 150, "haiku low": 150.04, "gpt-6-luna low": 149 } }, i = { cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, bench: bench(Z, { ...USD, "haiku low": 1 }, scores) };
+  const scores = { "epoch-eci": { "opus low": 150, "haiku low": 150.04, "gpt-6-luna low": 149 } },
+    i = { cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, bench: bench(Z, { ...USD, "haiku low": 1 }, scores) };
   assert.equal(run(i).got.try.line, "TRY haiku low claude-code instead of opus low claude-code: eci 150 vs 150, 0.40 vs 1.60 %7d, own results 0 vs 0 (not trusted: ask the manager)");
   assert.equal(run({ ...i, bench: bench(Z, { ...USD, "haiku low": 3.3 }, scores) }).got.try, null); // 82 % of the cost
   assert.match(run({ ...i, bench: bench(Z, USD, scores) }).got.try.line, /eci 150 vs 150, cost unknown,/); // unpriced: strictly higher
 });
 
 test("TRY: equal savings, the higher score first", () => {
-  const scores = { "epoch-eci": { "opus low": 150, "haiku low": 151, "gpt-6-luna low": 152 } }, plans = { max5x: { ...FITS.plans.max5x, "gpt-6-luna": w(2, 0.2) } };
+  const scores = { "epoch-eci": { "opus low": 150, "haiku low": 151, "gpt-6-luna low": 152 } },
+    plans = { max5x: { ...FITS.plans.max5x, "gpt-6-luna": w(2, 0.2) } };
   assert.deepEqual(run({ cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, fits: { ...FITS, plans }, bench: bench(Z, { "opus low": 4, "haiku low": 1, "gpt-6-luna low": 1 }, scores) }).got.try.cell, cell("gpt-6-luna low"));
 });
 
 test("prior: the weights are shared among the sources that have the model", () => {
-  const sources = [{ id: "a", weight: 0.5 }, { id: "b", weight: 0.5 }], b = { ...bench({}, {}), kind_proxy: { bounded: { sources, fallback: [] } }, tabs: new Map([["a", tab({ "opus max": 0.4, "haiku max": -0.4 })], ["b", tab({ "opus max": 0 })]]) };
-  assert.deepEqual([p.prior(b, "bounded", cell("opus max")), p.prior(b, "bounded", cell("haiku max"))], [{ z: 0.2, from: "a+b" }, { z: -0.4, from: "a" }]);
+  const sources = [
+      { id: "a", weight: 0.5 },
+      { id: "b", weight: 0.5 },
+    ],
+    b = {
+      ...bench({}, {}),
+      kind_proxy: { bounded: { sources, fallback: [] } },
+      tabs: new Map([
+        ["a", tab({ "opus max": 0.4, "haiku max": -0.4 })],
+        ["b", tab({ "opus max": 0 })],
+      ]),
+    };
+  assert.deepEqual(
+    [p.prior(b, "bounded", cell("opus max")), p.prior(b, "bounded", cell("haiku max"))],
+    [
+      { z: 0.2, from: "a+b" },
+      { z: -0.4, from: "a" },
+    ],
+  );
 });
 
 test("config text that names no cell or ladder is refused", () => {
@@ -99,36 +195,119 @@ test("config text that names no cell or ladder is refused", () => {
 
 // ---- random cases
 
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"], MODELS = ["opus", "sonnet", "haiku", "fable", "gpt-6-luna", "gpt-6.2-sol", "gemini-4-neon"], KIND_LIST = ["mechanical", "bounded", "unknown", "design", "review"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"],
+  MODELS = ["opus", "sonnet", "haiku", "fable", "gpt-6-luna", "gpt-6.2-sol", "gemini-4-neon"],
+  KIND_LIST = ["mechanical", "bounded", "unknown", "design", "review"];
 /** One random case, as plain data. The fixture belongs to this generator with seed 5: another draw here needs new decisions. */
 function randomCase(r) {
-  const u = (a, b) => a + ((b - a) * r.randrange(2 ** 31)) / 2 ** 31, chance = (n) => r.randrange(n) === 0, one = (v) => v[r.randrange(v.length)], some = (v, n) => v.filter(() => !chance(n)), cells = MODELS.flatMap((m) => EFFORTS.map((e) => cell(`${m} ${e}`)));
-  const table = (lo, hi) => some(cells, 2).map(([m, e, h]) => [[m, e, chance(3) ? "any" : h], u(lo, hi)]), list = (ids) => ids.map((id) => ({ id, weight: 1 / ids.length })), used = () => (chance(12) ? 100 : u(0, 60));
-  const proxy = Object.fromEntries(some(KIND_LIST, 5).map((k) => [k, { sources: list(chance(3) ? ["epoch-eci", "arena-search"] : ["epoch-eci"]), fallback: list(["benchlm-terminal-bench-4-1"]) }])), tabs = { "epoch-eci": table(-1, 1), "arena-search": table(-1, 1), "benchlm-terminal-bench-4-1": table(-1, 1) };
+  const u = (a, b) => a + ((b - a) * r.randrange(2 ** 31)) / 2 ** 31,
+    chance = (n) => r.randrange(n) === 0,
+    one = (v) => v[r.randrange(v.length)],
+    some = (v, n) => v.filter(() => !chance(n)),
+    cells = MODELS.flatMap((m) => EFFORTS.map((e) => cell(`${m} ${e}`)));
+  const table = (lo, hi) => some(cells, 2).map(([m, e, h]) => [[m, e, chance(3) ? "any" : h], u(lo, hi)]),
+    list = (ids) => ids.map((id) => ({ id, weight: 1 / ids.length })),
+    used = () => (chance(12) ? 100 : u(0, 60));
+  const proxy = Object.fromEntries(some(KIND_LIST, 5).map((k) => [k, { sources: list(chance(3) ? ["epoch-eci", "arena-search"] : ["epoch-eci"]), fallback: list(["benchlm-terminal-bench-4-1"]) }])),
+    tabs = { "epoch-eci": table(-1, 1), "arena-search": table(-1, 1), "benchlm-terminal-bench-4-1": table(-1, 1) };
   if (chance(6)) tabs["epoch-eci"] = [];
-  const own = some(cells, 1.2 + r.randrange(3)).filter(() => chance(4)).flatMap((c) => some(KIND_LIST, 2).map((kind) => { const n = 1 + r.randrange(6), pass = r.randrange(n + 1) * (chance(3) ? 6 / 7 : 1); return { cell: c, kind, pass, fail: n - pass }; }));
-  const accounts = [["a1", "claude-code", "max5x"], ["a2", "claude-code", "max5x"], ["a3", "claude-code", "none"], ["cx", "codex", "pro"], ["Gemini Models", "antigravity", "Gemini Models"]].filter(() => !chance(3) && !chance(4));
+  const own = some(cells, 1.2 + r.randrange(3))
+    .filter(() => chance(4))
+    .flatMap((c) =>
+      some(KIND_LIST, 2).map((kind) => {
+        const n = 1 + r.randrange(6),
+          pass = r.randrange(n + 1) * (chance(3) ? 6 / 7 : 1);
+        return { cell: c, kind, pass, fail: n - pass };
+      }),
+    );
+  const accounts = [
+    ["a1", "claude-code", "max5x"],
+    ["a2", "claude-code", "max5x"],
+    ["a3", "claude-code", "none"],
+    ["cx", "codex", "pro"],
+    ["Gemini Models", "antigravity", "Gemini Models"],
+  ].filter(() => !chance(3) && !chance(4));
   const done = Array.from({ length: 6 }, (_, i) => ({ task: `t${i}`, kind: one(KIND_LIST), model: one(MODELS), effort: one(EFFORTS) }));
   return {
-    kind: one(KIND_LIST), proxy, tabs, scores: { "epoch-eci": table(140, 170), "arena-search": table(900, 12_000), "other-board": table(0, 0.001) }, own, done, trials: Object.fromEntries(some(MODELS, 2).filter(() => chance(3)).map((m) => [m, one([{ state: "ended" }, { state: "running" }, { state: "running", parts: ["bounded", "review:low"], closed_parts: ["review:low"] }, { skip_try: true }])])),
-    cfg: cfgOf({ "route.bar": one([0.5, 0.5, 0.82, 0.95]), "route.climb_n": r.randrange(6), "route.ladder": one(["mechanical test research review / bounded / unknown", "review / mechanical bounded"]), "route.trust": Object.fromEntries(some(MODELS, 5).map((m) => [m, chance(8) ? "off" : one(EFFORTS)])), "route.fallback": Object.fromEntries(KIND_LIST.map((k) => [k, `${one(MODELS)} ${one(EFFORTS)}`])) }),
-    costs: chance(8) ? [] : some(cells, 2).map(([m, e]) => [[m, e], [chance(5) ? 1 : u(0.1, 20), one(["task", "arena"])]]), offer: chance(3) ? null : { opus: ["claude-opus-5-5"], luna: [chance(2) ? "gpt-6-luna" : "gpt-7-luna"], mythos: ["claude-mythos-5-2"] },
-    fits: { plans: chance(8) ? {} : { max5x: Object.fromEntries(MODELS.slice(0, 4).map((m) => [m, { w5: u(0.1, 1.5), w7: chance(6) ? null : u(0.02, 0.5), ...(chance(2) && { w7_band: [0.01, 0.6] }) }])), pro: { "gpt-6-luna": w(2, 0.3), "gpt-6.2-sol": w(1, 0.2) }, "Gemini Models": { "gemini-4-neon": w(3, 0.8) } }, tasks: done.map((d) => ({ task: d.task, kind: d.kind, usd: { [d.model]: chance(6) ? 0 : u(0.2, 20) } })), ratio: chance(6) ? null : u(0.5, 3) },
-    wall: chance(4) ? null : 20, walls: some(cells, 2).map((c) => [c, one(KIND_LIST), Array.from({ length: 1 + r.randrange(4) }, () => u(0, 4))]), providers: chance(4) ? ["codex", "antigravity"] : null,
-    accounts: accounts.map(([acct, harness, plan]) => ({ acct, budget: acct, name: acct, t3_provider: null, harness, plan, policy: one(["pace", "pace", "pace", "burn", "unlimited", "stop"]), used7: used(), used5: used(), reset7: NOW + u(1, 160) * H, reset5: NOW + H, scoped7: chance(2) ? null : used(), stale: chance(9), age_min: 12, cap7: chance(2) ? null : u(1, 60), surplus: !chance(3), bind5: chance(4), pace_added7: chance(2) ? null : 3 })).map((a) => ({ ...a, surplus: a.surplus && a.policy === "pace" && !a.stale })), // as buildAccounts sets it
+    kind: one(KIND_LIST),
+    proxy,
+    tabs,
+    scores: { "epoch-eci": table(140, 170), "arena-search": table(900, 12_000), "other-board": table(0, 0.001) },
+    own,
+    done,
+    trials: Object.fromEntries(
+      some(MODELS, 2)
+        .filter(() => chance(3))
+        .map((m) => [m, one([{ state: "ended" }, { state: "running" }, { state: "running", parts: ["bounded", "review:low"], closed_parts: ["review:low"] }, { skip_try: true }])]),
+    ),
+    cfg: cfgOf({
+      "route.bar": one([0.5, 0.5, 0.82, 0.95]),
+      "route.climb_n": r.randrange(6),
+      "route.ladder": one(["mechanical test research review / bounded / unknown", "review / mechanical bounded"]),
+      "route.trust": Object.fromEntries(some(MODELS, 5).map((m) => [m, chance(8) ? "off" : one(EFFORTS)])),
+      "route.fallback": Object.fromEntries(KIND_LIST.map((k) => [k, `${one(MODELS)} ${one(EFFORTS)}`])),
+    }),
+    costs: chance(8)
+      ? []
+      : some(cells, 2).map(([m, e]) => [
+          [m, e],
+          [chance(5) ? 1 : u(0.1, 20), one(["task", "arena"])],
+        ]),
+    offer: chance(3) ? null : { opus: ["claude-opus-5-5"], luna: [chance(2) ? "gpt-6-luna" : "gpt-7-luna"], mythos: ["claude-mythos-5-2"] },
+    fits: {
+      plans: chance(8) ? {} : { max5x: Object.fromEntries(MODELS.slice(0, 4).map((m) => [m, { w5: u(0.1, 1.5), w7: chance(6) ? null : u(0.02, 0.5), ...(chance(2) && { w7_band: [0.01, 0.6] }) }])), pro: { "gpt-6-luna": w(2, 0.3), "gpt-6.2-sol": w(1, 0.2) }, "Gemini Models": { "gemini-4-neon": w(3, 0.8) } },
+      tasks: done.map((d) => ({ task: d.task, kind: d.kind, usd: { [d.model]: chance(6) ? 0 : u(0.2, 20) } })),
+      ratio: chance(6) ? null : u(0.5, 3),
+    },
+    wall: chance(4) ? null : 20,
+    walls: some(cells, 2).map((c) => [c, one(KIND_LIST), Array.from({ length: 1 + r.randrange(4) }, () => u(0, 4))]),
+    providers: chance(4) ? ["codex", "antigravity"] : null,
+    accounts: accounts
+      .map(([acct, harness, plan]) => ({
+        acct,
+        budget: acct,
+        name: acct,
+        t3_provider: null,
+        harness,
+        plan,
+        policy: one(["pace", "pace", "pace", "burn", "unlimited", "stop"]),
+        used7: used(),
+        used5: used(),
+        reset7: NOW + u(1, 160) * H,
+        reset5: NOW + H,
+        scoped7: chance(2) ? null : used(),
+        stale: chance(9),
+        age_min: 12,
+        cap7: chance(2) ? null : u(1, 60),
+        surplus: !chance(3),
+        bind5: chance(4),
+        pace_added7: chance(2) ? null : 3,
+      }))
+      .map((a) => ({ ...a, surplus: a.surplus && a.policy === "pace" && !a.stale })), // as buildAccounts sets it
     running: Object.fromEntries(accounts.filter(() => chance(2)).map(([a]) => [a, [u(0, 5), u(0, 15), u(0, 3)]])),
   };
 }
-const toMap = (rows) => new Map(rows.map(([c, v]) => [c.join(" "), { cell: c, v }])), maps = (o) => new Map(Object.entries(o).map(([k, v]) => [k, toMap(v)]));
+const toMap = (rows) => new Map(rows.map(([c, v]) => [c.join(" "), { cell: c, v }])),
+  maps = (o) => new Map(Object.entries(o).map(([k, v]) => [k, toMap(v)]));
 function mine(c) {
-  const input = { ...c, bench: { kind_proxy: c.proxy, tabs: maps(c.tabs), scores: maps(c.scores), costs: new Map(c.costs.map(([k, [usd, basis]]) => [k.join(" "), { usd, basis }])) }, walls: { prior: c.wall, own: new Map(c.walls.map(([k, kind, v]) => [p.wallKey(k, kind), v])) } }, table = p.buildTable(input);
+  const input = { ...c, bench: { kind_proxy: c.proxy, tabs: maps(c.tabs), scores: maps(c.scores), costs: new Map(c.costs.map(([k, [usd, basis]]) => [k.join(" "), { usd, basis }])) }, walls: { prior: c.wall, own: new Map(c.walls.map(([k, kind, v]) => [p.wallKey(k, kind), v])) } },
+    table = p.buildTable(input);
   const accounts = c.accounts.map((a) => account({ ...a, left_h: (a.reset7 - NOW) / H, platform: "claude" })).map((a, i) => ({ ...a, week: { ...a.week, fable: c.accounts[i].scoped7 } }));
   return [table.rows, [...table.by_cell.values()].filter((r) => !r.visible), p.pick({ ...input, table, spread: 1.5, accounts, running: new Map(Object.entries(c.running).map(([k, [run7, run5, fable]]) => [k, { run7, run5, fable }])) })];
 }
-const at = (c) => c && c.join(" "), num = (v) => v ?? null;
+const at = (c) => c && c.join(" "),
+  num = (v) => v ?? null;
 /** A result in the fixture's shape; the first 20 cases also hold their table. */
-const summary = ([rows, hidden, r], i) => ({ pick: r.pick && [at(r.pick.cell), r.pick.acct], replaces: Boolean(r.pick?.replaces), fallback_used: r.fallback_used, quota_unknown: r.quota_unknown, surplus: r.surplus && r.surplus.basis, try: r.try && [at(r.try.cell), num(r.try.saving)],
-  accounts: r.accounts.map((a) => [at(a.cell), a.acct, num(a.room), num(a.usd), num(a.c7), num(a.closed)]), ...(i < 20 && { rows: [...rows, ...hidden].map((x) => [at(x.cell), num(x.P), num(x.usd), x.state]) }) });
+const summary = ([rows, hidden, r], i) => ({
+  pick: r.pick && [at(r.pick.cell), r.pick.acct],
+  replaces: Boolean(r.pick?.replaces),
+  fallback_used: r.fallback_used,
+  quota_unknown: r.quota_unknown,
+  surplus: r.surplus && r.surplus.basis,
+  try: r.try && [at(r.try.cell), num(r.try.saving)],
+  accounts: r.accounts.map((a) => [at(a.cell), a.acct, num(a.room), num(a.usd), num(a.c7), num(a.closed)]),
+  ...(i < 20 && { rows: [...rows, ...hidden].map((x) => [at(x.cell), num(x.P), num(x.usd), x.state]) }),
+});
 function same(got, want, where) {
   if (typeof got === "number" && typeof want === "number") return assert.ok(Math.abs(got - want) <= REL * Math.max(1, Math.abs(want)), `${where}: ${got} vs ${want}`);
   if (got === null || want === null || typeof got !== "object") return assert.equal(got, want, where);
@@ -136,9 +315,25 @@ function same(got, want, where) {
   for (const k of Object.keys(got)) same(got[k], want[k], `${where}.${k}`);
 }
 test("150 random cases: pick, fallback, TRY, account lines and tables", () => {
-  const r = new Random(5), results = Array.from({ length: 150 }, () => mine(randomCase(r))), want = JSON.parse(fs.readFileSync(new URL("fixtures/pick.json", import.meta.url), "utf8")), count = (f) => want.filter(f).length;
+  const r = new Random(5),
+    results = Array.from({ length: 150 }, () => mine(randomCase(r))),
+    want = JSON.parse(fs.readFileSync(new URL("fixtures/pick.json", import.meta.url), "utf8")),
+    count = (f) => want.filter(f).length;
   assert.equal(want.length, results.length);
   results.forEach((got, i) => same(summary(got, i), want[i], `case ${i}`));
-  const reached = { pick: count((x) => x.pick && !x.fallback_used), fallback: count((x) => x.fallback_used && !x.quota_unknown), replaced: count((x) => x.replaces), none: count((x) => !x.pick), dark: count((x) => x.quota_unknown), surplus: count((x) => x.surplus), tried: count((x) => x.try), fable: count((x) => x.accounts.some(([c]) => c?.startsWith("fable"))) };
-  assert.deepEqual(Object.entries(reached).filter(([, n]) => n < 5), [], JSON.stringify(reached));
+  const reached = {
+    pick: count((x) => x.pick && !x.fallback_used),
+    fallback: count((x) => x.fallback_used && !x.quota_unknown),
+    replaced: count((x) => x.replaces),
+    none: count((x) => !x.pick),
+    dark: count((x) => x.quota_unknown),
+    surplus: count((x) => x.surplus),
+    tried: count((x) => x.try),
+    fable: count((x) => x.accounts.some(([c]) => c?.startsWith("fable"))),
+  };
+  assert.deepEqual(
+    Object.entries(reached).filter(([, n]) => n < 5),
+    [],
+    JSON.stringify(reached),
+  );
 });

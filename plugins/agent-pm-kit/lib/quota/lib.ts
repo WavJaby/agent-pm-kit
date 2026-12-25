@@ -40,15 +40,35 @@ const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFin
 const clamp = (v: number): number => Math.max(0, Math.min(100, v));
 /** First index of ascending v whose value is >= x. */
 export function lowerBound(v: readonly number[], x: number): number {
-  let lo = 0, hi = v.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (v[m]! < x) lo = m + 1; else hi = m; }
+  let lo = 0,
+    hi = v.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (v[m]! < x) lo = m + 1;
+    else hi = m;
+  }
   return lo;
 }
 
 // ---- usage log
 
 /** One token/$ sample (claude, codex), or the windows of one antigravity group at one time (loadMeters). meter5/meter7: live estimates a caller adds. */
-export type Sample = { t: number; platform?: string; acct?: string | null; used5?: number | null; reset5?: number | null; used7: number | null; reset?: number | null; scoped?: Record<string, number | null> | null; fable7?: number | null; meter5?: number | null; meter7?: number | null; banked?: number[]; banked_at?: number; [field: string]: unknown };
+export type Sample = {
+  t: number;
+  platform?: string;
+  acct?: string | null;
+  used5?: number | null;
+  reset5?: number | null;
+  used7: number | null;
+  reset?: number | null;
+  scoped?: Record<string, number | null> | null;
+  fable7?: number | null;
+  meter5?: number | null;
+  meter7?: number | null;
+  banked?: number[];
+  banked_at?: number;
+  [field: string]: unknown;
+};
 /** One antigravity (group, window) reading. */
 export type WindowRow = { t: number; platform: string; group: string; window: string; used_pct: number | null; reset_t: number | null };
 
@@ -90,13 +110,22 @@ export function* logRows(log: string = usageLog()): Generator<Sample | WindowRow
 export type LogByPlatform = ReadonlyMap<string, (Sample | WindowRow)[]>;
 export function logByPlatform(log: string = usageLog()): LogByPlatform {
   const out = new Map<string, (Sample | WindowRow)[]>();
-  for (const r of logRows(log)) { const p = rowPlatform(r), mine = out.get(p); if (mine) mine.push(r); else out.set(p, [r]); }
+  for (const r of logRows(log)) {
+    const p = rowPlatform(r),
+      mine = out.get(p);
+    if (mine) mine.push(r);
+    else out.set(p, [r]);
+  }
   return out;
 }
 
 /** Rows of one platform with t >= since, sorted by t (rows of one time in file order). */
 function rowsSince(platform: Platform, since: number, log: string | LogByPlatform): (Sample | WindowRow)[] {
-  if (typeof log !== "string") return (log.get(platform) ?? []).filter((r) => r.t >= since).reverse().sort((a, b) => a.t - b.t);
+  if (typeof log !== "string")
+    return (log.get(platform) ?? [])
+      .filter((r) => r.t >= since)
+      .reverse()
+      .sort((a, b) => a.t - b.t);
   const out: (Sample | WindowRow)[] = [];
   let old = 0;
   for (const r of logRows(log)) {
@@ -108,12 +137,19 @@ function rowsSince(platform: Platform, since: number, log: string | LogByPlatfor
 }
 
 /** Fable's used % of seven_day = scoped.Fable x FABLE_ALLOWANCE_PCT / 100 (1 step = 0.5 %); null when the row lacks the field. */
-const fable7 = (r: Sample): number | null => { const u = r.scoped?.[SCOPED_FABLE]; return u == null ? null : (u * FABLE_ALLOWANCE_PCT) / 100; };
+const fable7 = (r: Sample): number | null => {
+  const u = r.scoped?.[SCOPED_FABLE];
+  return u == null ? null : (u * FABLE_ALLOWANCE_PCT) / 100;
+};
 
 /** Samples of claude or codex; every row gets acct (rows logged before the sampler recorded it take the first logged one: they belong to the original account) and fable7. */
 export function loadSamples(since = 0, platform: Platform = DEFAULT_PLATFORM, log: string | LogByPlatform = usageLog()): Sample[] {
-  const rows = rowsSince(platform, since, log) as Sample[], first = rows.find((r) => r.acct)?.acct ?? null;
-  for (const r of rows) { r.acct = r.acct || first; r.fable7 = fable7(r); }
+  const rows = rowsSince(platform, since, log) as Sample[],
+    first = rows.find((r) => r.acct)?.acct ?? null;
+  for (const r of rows) {
+    r.acct = r.acct || first;
+    r.fable7 = fable7(r);
+  }
   return rows;
 }
 
@@ -126,7 +162,8 @@ export function loadMeters(since = 0, platform: Platform = DEFAULT_PLATFORM, log
   for (const r of loadWindows(since, log)) {
     const quota = Object.hasOwn(WINDOW_QUOTAS, r.window) ? WINDOW_QUOTAS[r.window] : undefined;
     if (!quota) throw new Error(`antigravity: window ${JSON.stringify(r.window)} has no quota key`);
-    const key = `${r.t} ${r.group}`, row: Sample = out.get(key) ?? { t: r.t, platform, acct: r.group, used5: null, reset5: null, used7: null, reset: null };
+    const key = `${r.t} ${r.group}`,
+      row: Sample = out.get(key) ?? { t: r.t, platform, acct: r.group, used5: null, reset5: null, used7: null, reset: null };
     row[QUOTAS[quota].used] = r.used_pct ?? null;
     row[QUOTAS[quota].reset] = r.reset_t ?? null;
     out.set(key, row);
@@ -138,7 +175,8 @@ export function loadMeters(since = 0, platform: Platform = DEFAULT_PLATFORM, log
 export type Latest = { used: number | null; reset: number; row: Sample | WindowRow };
 /** Newest 7 d reading with a reset per budget key; platform null = any. Stops at the last key found: the whole log is read only for a key it does not hold. */
 export function latest7d(accts: Iterable<string>, platform: Platform | null = DEFAULT_PLATFORM, log: string = usageLog()): Record<string, Latest> {
-  const want = new Set(accts), out: Record<string, Latest> = {};
+  const want = new Set(accts),
+    out: Record<string, Latest> = {};
   if (!want.size) return out;
   for (const r of logRows(log)) {
     if (platform !== null && rowPlatform(r) !== platform) continue;
@@ -157,7 +195,8 @@ export function latest7d(accts: Iterable<string>, platform: Platform | null = DE
 export function appendRows(file: string, rows: readonly object[]): void {
   const fd = fs.openSync(file, "a+");
   try {
-    const { size } = fs.fstatSync(fd), last = Buffer.alloc(1);
+    const { size } = fs.fstatSync(fd),
+      last = Buffer.alloc(1);
     const torn = size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10;
     fs.writeSync(fd, Buffer.from((torn ? "\n" : "") + rows.map((r) => `${JSON.stringify(r)}\n`).join("")));
   } finally {
@@ -193,13 +232,14 @@ export const REFILL_NOISE_PCT = 1;
 
 /** Quota refilled between consecutive readings a -> b of one account with the reset time unmoved (a redeemed Claude bank). Live rows compare meter5 / meter7: estimates step back at a crossing. */
 export function refilled(a: Sample, b: Sample, quota: QuotaKey): boolean {
-  const { used, reset, meter } = QUOTAS[quota], u0 = a[meter] ?? a[used], u1 = b[meter] ?? b[used];
+  const { used, reset, meter } = QUOTAS[quota],
+    u0 = a[meter] ?? a[used],
+    u1 = b[meter] ?? b[used];
   return u0 != null && u1 != null && sameWindow(a[reset], b[reset]) && u1 < u0 - REFILL_NOISE_PCT;
 }
 
 /** Reading r continues the span of prev, the reading just before it: one account, one window, no refill between. Within a span used % only rises, so every rate, rise or interval stays inside one. */
-export const sameSpan = (r: Sample, prev: Sample, quota: QuotaKey): boolean =>
-  (r.acct ?? null) === (prev.acct ?? null) && sameWindow(r[QUOTAS[quota].reset], prev[QUOTAS[quota].reset]) && !refilled(prev, r, quota);
+export const sameSpan = (r: Sample, prev: Sample, quota: QuotaKey): boolean => (r.acct ?? null) === (prev.acct ?? null) && sameWindow(r[QUOTAS[quota].reset], prev[QUOTAS[quota].reset]) && !refilled(prev, r, quota);
 
 /** One account's readings, oldest first -> the trailing ones in the newest reading's window, from its last refill on. */
 export function lastSpan(rows: readonly Sample[], quota: QuotaKey): Sample[] {
@@ -219,7 +259,9 @@ export const POLICIES = ["pace", "burn", "unlimited", "stop"] as const; // unlis
 /** {} when missing or unreadable: every account is then of unknown plan. */
 export function policies(): Policies {
   let v: any;
-  try { v = parseJson(fs.readFileSync(accountsFile(), "utf8").replace(/^\uFEFF/, ""))?.accounts; } catch { }
+  try {
+    v = parseJson(fs.readFileSync(accountsFile(), "utf8").replace(/^\uFEFF/, ""))?.accounts;
+  } catch {}
   return isObj(v) ? v : {};
 }
 
@@ -232,7 +274,10 @@ export type BankPlan = { reset_at: number; n: number; expires: number; now: bool
 /** Redeems seen in one account's rows, oldest first: Claude: a 7 d refill; Codex: the 7 d reset moves before the old one passed (a redeem restarts the window). */
 function banksSpent(rows: readonly Sample[], platform: string): number {
   const seen = rows.filter((r) => r.used7 != null && r.reset != null);
-  return seen.slice(1).filter((b, i) => { const a = seen[i]!; return platform === "codex" ? !sameWindow(a.reset, b.reset) && b.t < a.reset! - RESET_JITTER_S : refilled(a, b, "7d"); }).length;
+  return seen.slice(1).filter((b, i) => {
+    const a = seen[i]!;
+    return platform === "codex" ? !sameWindow(a.reset, b.reset) && b.t < a.reset! - RESET_JITTER_S : refilled(a, b, "7d");
+  }).length;
 }
 
 /** From the newest reading of rows (one account's, oldest first; banked = bank expiries, banked_at = their read time). null when no bank counts.
@@ -243,13 +288,22 @@ function banksSpent(rows: readonly Sample[], platform: string): number {
 export function bankPlan(rows: readonly Sample[], now: number, k: number | null = null): BankPlan | null {
   const r = rows.findLast((x) => x.used7 != null);
   if (!r?.banked?.length || r.reset == null || r.reset <= now) return null;
-  const R = r.reset, L = Math.max(0, 100 - r.used7!), platform = rowPlatform(r);
-  const spent = banksSpent(rows.filter((x) => (x.acct ?? null) === (r.acct ?? null) && x.t >= (r.banked_at || r.t)), platform);
-  const E = r.banked.filter((e) => e > now).sort((a, b) => a - b).slice(spent);
+  const R = r.reset,
+    L = Math.max(0, 100 - r.used7!),
+    platform = rowPlatform(r);
+  const spent = banksSpent(
+    rows.filter((x) => (x.acct ?? null) === (r.acct ?? null) && x.t >= (r.banked_at || r.t)),
+    platform,
+  );
+  const E = r.banked
+    .filter((e) => e > now)
+    .sort((a, b) => a - b)
+    .slice(spent);
   if (!E.length) return null;
   const plan = (reset_at: number, n: number): BankPlan => ({ reset_at, n, expires: E[0]!, now: L === 0, spent });
   if (platform === "codex") return E[0]! < R ? plan(E[0]!, 1) : null;
-  const h = (t: number): number => (t - now) / 3600, m = k ? (100 * k) / 5 : null;
+  const h = (t: number): number => (t - now) / 3600,
+    m = k ? (100 * k) / 5 : null;
   const keep = E.findIndex((e, c) => !(e <= R || (m !== null && Math.min(100, Math.max(0, m * h(R) - L - 100 * c)) > Math.min(100, m * (h(e) - h(R)))))); // the first one not worth using now: later expiries gain more by keeping
   const n = keep < 0 ? E.length : keep;
   if (!n) return null;
@@ -278,7 +332,9 @@ export const windowBound = (e: unknown): boolean => isObj(e) && (e.policy_end ==
 
 function dropOverride(entries: Policies, acct: string): void {
   const e = entries[acct]!;
-  delete e.policy; delete e.policy_until; delete e.policy_end;
+  delete e.policy;
+  delete e.policy_until;
+  delete e.policy_end;
 }
 
 /** The one writer of the 7 d window-reset end. entries = accounts.json "accounts", changed in place -> true when changed. Per budget with a reading:
@@ -288,10 +344,19 @@ export function endAtWindowReset(entries: Policies, latest: Record<string, Pick<
   for (const [acct, e] of Object.entries(entries)) {
     const r = latest[acct]?.reset;
     if (r == null || !windowBound(e)) continue;
-    if ((e.policy_end === "7d_reset" || e.policy_end === "even") && windowResetSince(e.policy_until, r)) { dropOverride(entries, acct); changed = true; }
+    if ((e.policy_end === "7d_reset" || e.policy_end === "even") && windowResetSince(e.policy_until, r)) {
+      dropOverride(entries, acct);
+      changed = true;
+    }
     if ("reset_at" in e) {
-      if (e.reset_ref == null) { e.reset_ref = r; changed = true; }
-      else if (windowResetSince(e.reset_ref, r)) { delete e.reset_at; delete e.reset_ref; changed = true; }
+      if (e.reset_ref == null) {
+        e.reset_ref = r;
+        changed = true;
+      } else if (windowResetSince(e.reset_ref, r)) {
+        delete e.reset_at;
+        delete e.reset_ref;
+        changed = true;
+      }
     }
     if (!Object.keys(e).length) delete entries[acct];
   }
@@ -320,8 +385,7 @@ export function endAtEvenRate(entries: Policies, latest: Record<string, Pick<Lat
 const canonPlan = (v: unknown): string | null => (typeof v === "string" ? v.replace(/[\s_-]+/g, "").toLowerCase() || null : null);
 
 /** The plan an account's own CLI reports: Codex in its newest reading (the sampler records it), Claude in the tier of its config dir; null = none. */
-export const detectedPlan = (acct: string): string | null =>
-  canonPlan(acct === CODEX_ACCT ? (latest7d([acct], "codex")[acct]?.row as Sample | undefined)?.plan : candidates().find((c) => c.acct === acct && c.tier)?.tier);
+export const detectedPlan = (acct: string): string | null => canonPlan(acct === CODEX_ACCT ? (latest7d([acct], "codex")[acct]?.row as Sample | undefined)?.plan : candidates().find((c) => c.acct === acct && c.tier)?.tier);
 
 /** The one plan resolver: accounts.json "plan" when set, else the detected one; null = neither, so the account is never pooled. */
 export const planOf = (pol: Policies, acct: string | null): string | null => (acct === null ? null : (canonPlan(pol[acct]?.plan) ?? detectedPlan(acct)));
@@ -334,12 +398,15 @@ export function planKey(pol: Policies, acct: string | null): string {
 
 /** Rows or records by planKey, keys in order of first appearance. Anything pooled across accounts takes one value of this. */
 export function byPlan<T extends { acct?: string | null }>(items: Iterable<T>, pol: Policies): Map<string, T[]> {
-  const keys = new Map<string | null, string>(), out = new Map<string, T[]>();
+  const keys = new Map<string | null, string>(),
+    out = new Map<string, T[]>();
   for (const x of items) {
-    const acct = x.acct ?? null, key = keys.get(acct) ?? planKey(pol, acct);
+    const acct = x.acct ?? null,
+      key = keys.get(acct) ?? planKey(pol, acct);
     keys.set(acct, key);
     const group = out.get(key);
-    if (group) group.push(x); else out.set(key, [x]);
+    if (group) group.push(x);
+    else out.set(key, [x]);
   }
   return out;
 }
@@ -377,20 +444,32 @@ export const isWorkerSession = (s: Pick<Session, "scope">): boolean => s.scope =
 
 /** A worker's first prompt -> its Task:, Phase: and Kind: lines behind the T3 sender line; no Task: line = untaskable, all null. Kind is raw, not checked against the kind list. No older-pattern fallback: do not add one back. */
 export function workerTags(first: string | null): Tags {
-  const text = stripSenderHeader(first ?? "").trimStart(), task = TASK_LINE.exec(text)?.[1];
+  const text = stripSenderHeader(first ?? "").trimStart(),
+    task = TASK_LINE.exec(text)?.[1];
   return task ? { task, phase: PHASE_LINE.exec(text)?.[1] ?? null, task_kind: KIND_LINE.exec(text)?.[1] ?? null } : { ...NO_TASK };
 }
 
 /** A first prompt minus the T3 sender line and role preamble -> the task text delegate_task was given. */
-export const briefCore = (first: string | null): string => stripSenderHeader(first ?? "").trimStart().replace(T3_ROLE_PREAMBLE, "").trim();
+export const briefCore = (first: string | null): string =>
+  stripSenderHeader(first ?? "")
+    .trimStart()
+    .replace(T3_ROLE_PREAMBLE, "")
+    .trim();
 
 /** T3 worker session. thread = its session-acct thread: a recorded fact, decides alone; undefined = no row carries one -> the first prompt is a brief behind its sender line. */
 export const isWorker = (thread: string | undefined, first: string | null): boolean => (thread !== undefined ? thread.startsWith(T3_DELEGATED_PREFIX) : isBrief(stripSenderHeader(first ?? "")));
 
 function* jsonl(file: string): Generator<Record<string, any>, void> {
   let text: string;
-  try { text = fs.readFileSync(file, "utf8"); } catch { return; }
-  for (const l of text.replace(/^\uFEFF/, "").split("\n")) { const r = parseJson(l); if (isObj(r)) yield r; }
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return;
+  }
+  for (const l of text.replace(/^\uFEFF/, "").split("\n")) {
+    const r = parseJson(l);
+    if (isObj(r)) yield r;
+  }
 }
 
 const sessionAcct = (): string => path.join(stateRoot(), "session-acct.jsonl");
@@ -405,7 +484,8 @@ export function sessionThreads(log: string = sessionAcct()): Map<string, string>
 export type Resolve = (session: string, t: number) => string | null;
 /** Account of a session at a time: its session-acct row (latest with row t <= t, else its first row); no row -> the config dir whose history.jsonl names the session, else the default (acct of ~/.claude, else the oldest Claude acct in the usage log). */
 export function accountMap(): { resolve: Resolve; fallback: string | null } {
-  const rows = new Map<string, [t: number, acct: string][]>(), byDir = new Map<string, string>();
+  const rows = new Map<string, [t: number, acct: string][]>(),
+    byDir = new Map<string, string>();
   for (const r of jsonl(sessionAcct())) {
     if (!r.session_id || !r.acct) continue;
     const mine = rows.get(r.session_id) ?? [];
@@ -414,7 +494,11 @@ export function accountMap(): { resolve: Resolve; fallback: string | null } {
     if (!byDir.has(r.cfg)) byDir.set(r.cfg, r.acct);
   }
   for (const v of rows.values()) v.sort((a, b) => a[0] - b[0]);
-  const oldest = (): string | null => { let acct: string | null = null; for (const r of logRows()) if (!isWindow(r) && rowPlatform(r) === DEFAULT_PLATFORM && r.acct) acct = r.acct; return acct; };
+  const oldest = (): string | null => {
+    let acct: string | null = null;
+    for (const r of logRows()) if (!isWindow(r) && rowPlatform(r) === DEFAULT_PLATFORM && r.acct) acct = r.acct;
+    return acct;
+  };
   const fallback = byDir.get(".claude") ?? oldest();
   let history: Map<string, string> | null = null; // read at the first session without a row
   const named = (session: string): string | null => {
@@ -427,7 +511,13 @@ export function accountMap(): { resolve: Resolve; fallback: string | null } {
     }
     return history.get(session) ?? fallback;
   };
-  return { fallback, resolve: (session, t) => { const v = rows.get(session); return v ? (v.findLast(([at]) => at <= t) ?? v[0]!)[1] : named(session); } };
+  return {
+    fallback,
+    resolve: (session, t) => {
+      const v = rows.get(session);
+      return v ? (v.findLast(([at]) => at <= t) ?? v[0]!)[1] : named(session);
+    },
+  };
 }
 
 // ---- usage records
@@ -435,42 +525,66 @@ export function accountMap(): { resolve: Resolve; fallback: string | null } {
 export type Root = { machine: string; dir: string };
 /** The projects dir of every config dir (one per real path: a dir shared by junction is read once), then every imported host. first: config dir searched before the discovered ones; on a tie it is the one listed. */
 export function usageRoots(first?: string): Root[] {
-  const seen = new Set<string>(), out: Root[] = [], remote = path.join(stateRoot(), "quota-remote");
+  const seen = new Set<string>(),
+    out: Root[] = [],
+    remote = path.join(stateRoot(), "quota-remote");
   for (const cfg of [...(first ? [first] : []), ...candidates().map((c) => c.dir)]) {
     const dir = path.join(cfg, "projects");
     let real = path.resolve(dir);
-    try { real = fs.realpathSync.native(dir); } catch { } // missing: listed, holds nothing
+    try {
+      real = fs.realpathSync.native(dir);
+    } catch {} // missing: listed, holds nothing
     if (!seen.has(real)) out.push({ machine: LOCAL, dir });
     seen.add(real);
   }
   let hosts: string[] = [];
-  try { hosts = fs.readdirSync(remote).sort().filter((h) => fs.statSync(path.join(remote, h)).isDirectory()); } catch { }
+  try {
+    hosts = fs
+      .readdirSync(remote)
+      .sort()
+      .filter((h) => fs.statSync(path.join(remote, h)).isDirectory());
+  } catch {}
   return [...out, ...hosts.map((h) => ({ machine: h, dir: path.join(remote, h) }))];
 }
 
 /** Claude usage since a time. A sub-agent file takes its parent session's account. Opens only sources written since then; repeats (resumed transcripts repeat messages) are dropped by (message id, requestId) in path order over all roots, so the result does not depend on the store.
  *  delegated: the session-acct thread, a recorded fact; without a row an exact delegate_task brief seen in another transcript. No prompt-shape rule: an owner prompt that looks like a brief is misread (do not add it back). */
 export async function claudeUsage(since = 0, { roots = usageRoots(), resolve = accountMap().resolve, threads = sessionThreads() }: { roots?: Root[]; resolve?: Resolve; threads?: Map<string, string> } = {}): Promise<Usage> {
-  const recs: UsageRecord[] = [], sessions = new Map<string, Session>(), seen = new Set<string>(), uses = new Map<string, string>(), results = new Map<string, string>();
+  const recs: UsageRecord[] = [],
+    sessions = new Map<string, Session>(),
+    seen = new Set<string>(),
+    uses = new Map<string, string>(),
+    results = new Map<string, string>();
   const listed = await Promise.all(roots.map(({ dir }) => filesUnder(dir, (name) => name.endsWith(".jsonl"))));
-  for (const [i, { machine, dir }] of roots.entries()) for await (const [file, e] of parses(listed[i]!.filter((s) => s.mtime >= since), transcriptParser)) {
-    const rel = path.relative(dir, file).split(path.sep), child = rel.includes("subagents"), id = path.basename(file, ".jsonl"), parent = child ? (rel[1] ?? null) : null;
-    const s: Session = { project: machine === LOCAL ? rel[0]! : `remote:${machine}/${rel[0]}`, machine, child, parent, title: e.custom_title ?? e.summary, prompt: e.prompt, first: e.first, delegated: false, scope: "main", id, acct: null, ...NO_TASK };
-    for (const [k, v] of Object.entries(e.uses)) uses.set(k, v);
-    for (const [k, v] of Object.entries(e.results)) results.set(k, v);
-    for (const [msg, request, t, fam, tokens] of e.recs) {
-      const key = `${msg} ${request}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (t < since) continue;
-      s.acct = resolve(parent ?? id, t);
-      recs.push({ t, fam, path: file, tokens, usd: cost(fam, tokens), acct: s.acct });
+  for (const [i, { machine, dir }] of roots.entries())
+    for await (const [file, e] of parses(
+      listed[i]!.filter((s) => s.mtime >= since),
+      transcriptParser,
+    )) {
+      const rel = path.relative(dir, file).split(path.sep),
+        child = rel.includes("subagents"),
+        id = path.basename(file, ".jsonl"),
+        parent = child ? (rel[1] ?? null) : null;
+      const s: Session = { project: machine === LOCAL ? rel[0]! : `remote:${machine}/${rel[0]}`, machine, child, parent, title: e.custom_title ?? e.summary, prompt: e.prompt, first: e.first, delegated: false, scope: "main", id, acct: null, ...NO_TASK };
+      for (const [k, v] of Object.entries(e.uses)) uses.set(k, v);
+      for (const [k, v] of Object.entries(e.results)) results.set(k, v);
+      for (const [msg, request, t, fam, tokens] of e.recs) {
+        const key = `${msg} ${request}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (t < since) continue;
+        s.acct = resolve(parent ?? id, t);
+        recs.push({ t, fam, path: file, tokens, usd: cost(fam, tokens), acct: s.acct });
+      }
+      sessions.set(file, s);
     }
-    sessions.set(file, s);
-  }
   const briefs = new Set([...uses].filter(([k]) => results.get(k)?.startsWith(T3_DELEGATED_PREFIX)).map(([, task]) => task));
   for (const s of sessions.values()) {
-    if (s.machine === LOCAL && PROBE_PROJECT.test(s.project)) { s.child = false; s.scope = "probe"; continue; }
+    if (s.machine === LOCAL && PROBE_PROJECT.test(s.project)) {
+      s.child = false;
+      s.scope = "probe";
+      continue;
+    }
     if (s.child) s.scope = "subagent";
     else {
       const thread = s.machine === LOCAL ? threads.get(s.id) : undefined;
@@ -490,7 +604,12 @@ const session = (id: string, first: string, title: string, project: string, scop
 
 /** auth_mode of the Codex sign-in, lower-case (chatgpt, apikey, ...); null when unreadable. Only this field is read: the file holds tokens. */
 export function codexAuthMode(root: string = codexHome()): string | null {
-  try { const v = JSON.parse(fs.readFileSync(path.join(root, "auth.json"), "utf8")).auth_mode; return typeof v === "string" ? v.toLowerCase() : null; } catch { return null; }
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(root, "auth.json"), "utf8")).auth_mode;
+    return typeof v === "string" ? v.toLowerCase() : null;
+  } catch {
+    return null;
+  }
 }
 
 export const NO_TURN = "(no turn_context)"; // key of a response whose turn has no model
@@ -504,15 +623,22 @@ function rolloutScope({ meta }: Rollout): Scope {
 
 /** Codex usage since a time: every response, usd null = unpriced model, 0 = free under the sign-in. Repeats are dropped by response id in path order. Guardian and probe sessions keep their records (totals stay whole) and are no workers. */
 export async function codexUsage(since = 0, { root = codexHome(), auth = codexAuthMode(root) }: { root?: string; auth?: string | null } = {}): Promise<Usage> {
-  const recs: UsageRecord[] = [], sessions = new Map<string, Session>(), seen = new Set<string>();
-  for await (const [file, e] of parses((await rollouts(root)).filter((s) => s.mtime >= since), rolloutParser)) {
+  const recs: UsageRecord[] = [],
+    sessions = new Map<string, Session>(),
+    seen = new Set<string>();
+  for await (const [file, e] of parses(
+    (await rollouts(root)).filter((s) => s.mtime >= since),
+    rolloutParser,
+  )) {
     for (const { id, t, model, tokens, usd } of rolloutSpend(e)) {
       if (id !== null && seen.has(id)) continue;
       if (id !== null) seen.add(id);
       if (t < since) continue;
       recs.push({ t, fam: model ?? NO_TURN, path: file, tokens, usd: isFree(model, t, auth) ? 0 : usd, acct: CODEX_ACCT });
       if (sessions.has(file)) continue;
-      const m = e.meta, scope = rolloutScope(e), review = scope === "guardian";
+      const m = e.meta,
+        scope = rolloutScope(e),
+        review = scope === "guardian";
       sessions.set(file, session(m.id || path.basename(file), review ? "" : m.first, review ? m.thread_source : "", m.project, scope, m.parent));
     }
   }
@@ -528,11 +654,17 @@ export const T3_PRICE: Readonly<Record<string, Readonly<Tokens>>> = {
 
 /** Antigravity usage since a time: T3's complete turns, acct = quota group; prices: injected by tests, so no check depends on the shipped table. */
 export function t3Usage(since = 0, { db = path.join(home(), ".t3", "userdata", "statev2.sqlite"), prices = T3_PRICE }: { db?: string; prices?: typeof T3_PRICE } = {}): Usage {
-  const { turns, threads, unread } = loadTurns(db, "antigravity"), out: Usage = { recs: [], sessions: new Map(), left: {}, unread };
+  const { turns, threads, unread } = loadTurns(db, "antigravity"),
+    out: Usage = { recs: [], sessions: new Map(), left: {}, unread };
   for (const x of turns) {
     if (x.t < since) continue;
-    if (!x.tokens) { out.left[x.status] = (out.left[x.status] ?? 0) + 1; continue; }
-    const fam = x.model ?? NO_TURN, price = prices[fam], th = threads.get(x.thread)!;
+    if (!x.tokens) {
+      out.left[x.status] = (out.left[x.status] ?? 0) + 1;
+      continue;
+    }
+    const fam = x.model ?? NO_TURN,
+      price = prices[fam],
+      th = threads.get(x.thread)!;
     out.recs.push({ t: x.t, fam, path: x.thread, tokens: x.tokens, usd: price ? x.tokens.reduce((s, n, i) => s + n * price[i]!, 0) / 1e6 : null, acct: quotaGroup(fam) });
     out.sessions.set(x.thread, session(x.thread.split("%3A").at(-1)!, th.first, th.title, "T3", x.thread.startsWith(T3_DELEGATED_PREFIX) ? "delegated" : "main", null));
   }
@@ -550,12 +682,15 @@ export type Buckets = Map<string | null, Map<number, Record<string, number>>>;
 /** Sums per account and minute of what add gives for each record. */
 export function bucket(recs: Iterable<UsageRecord>, add: (r: UsageRecord) => Iterable<readonly [key: string, value: number]>): Buckets {
   const out: Buckets = new Map();
-  for (const r of recs) for (const [key, value] of add(r)) {
-    const mine = out.get(r.acct) ?? new Map<number, Record<string, number>>(), minute = Math.floor(r.t / 60), at = mine.get(minute) ?? {};
-    at[key] = (at[key] ?? 0) + value;
-    mine.set(minute, at);
-    out.set(r.acct, mine);
-  }
+  for (const r of recs)
+    for (const [key, value] of add(r)) {
+      const mine = out.get(r.acct) ?? new Map<number, Record<string, number>>(),
+        minute = Math.floor(r.t / 60),
+        at = mine.get(minute) ?? {};
+      at[key] = (at[key] ?? 0) + value;
+      mine.set(minute, at);
+      out.set(r.acct, mine);
+    }
   return out;
 }
 
@@ -566,7 +701,8 @@ export const tokenBuckets = (recs: Iterable<UsageRecord>, fam = "opus"): Buckets
 
 /** unpriced: {model or NO_TURN: responses left out}. localOnly: this machine's transcripts only. unread: as in Usage. */
 export async function loadSpend(since = 0, platform: Platform = DEFAULT_PLATFORM, { localOnly = false }: { localOnly?: boolean } = {}): Promise<{ spend: Buckets; unpriced: Record<string, number>; unread: string | null }> {
-  const { recs, sessions, unread } = await loadUsage(since, platform), unpriced: Record<string, number> = {};
+  const { recs, sessions, unread } = await loadUsage(since, platform),
+    unpriced: Record<string, number> = {};
   for (const r of recs) if (r.usd === null) unpriced[r.fam] = (unpriced[r.fam] ?? 0) + 1;
   return { spend: spendBuckets(localOnly ? recs.filter((r) => sessions.get(r.path)!.machine === LOCAL) : recs), unpriced, unread };
 }
@@ -578,7 +714,9 @@ export const fitLeftOut = (r: UsageRecord, rule: FreeRule = "exclude"): boolean 
 
 /** Intervals -> kept and left out (holds a response fitLeftOut names: its quota rise has no usable $). Same minute arithmetic as intervals: minutes floor(t0 / 60) .. floor(t1 / 60) - 1. */
 export function splitPriced(ivs: readonly Interval[], recs: Iterable<UsageRecord>, rule: FreeRule = "exclude"): { kept: Interval[]; left: Interval[] } {
-  const minutes = [...new Set([...recs].filter((r) => fitLeftOut(r, rule)).map((r) => Math.floor(r.t / 60)))].sort((a, b) => a - b), kept: Interval[] = [], left: Interval[] = [];
+  const minutes = [...new Set([...recs].filter((r) => fitLeftOut(r, rule)).map((r) => Math.floor(r.t / 60)))].sort((a, b) => a - b),
+    kept: Interval[] = [],
+    left: Interval[] = [];
   for (const iv of ivs) (minutes[lowerBound(minutes, Math.floor(iv[0] / 60))]! < Math.floor(iv[1] / 60) ? left : kept).push(iv); // past the end: undefined < n is false
   return { kept, left };
 }
@@ -597,27 +735,32 @@ const spendIn = (spend: Map<number, Record<string, number>>, m0: number, m1: num
 
 /** Hours [HH:00, HH+1:00) fully inside one span (UTC offsets of whole hours assumed: true for the zones in use). */
 function clockHours(rows: readonly Sample[], spend: Map<number, Record<string, number>>, quota: QuotaKey): Series {
-  const { used } = QUOTAS[quota], spans: Sample[][] = [], out: Series = { ivs: [], skipped: [] };
+  const { used } = QUOTAS[quota],
+    spans: Sample[][] = [],
+    out: Series = { ivs: [], skipped: [] };
   for (const r of rows) {
     if (r[used] == null) continue;
     const span = spans.at(-1);
-    if (span && sameSpan(r, span.at(-1)!, quota)) span.push(r); else spans.push([r]);
+    if (span && sameSpan(r, span.at(-1)!, quota)) span.push(r);
+    else spans.push([r]);
   }
   spans.forEach((span, k) => {
-    const ts = span.map((r) => r.t), first = ts[0]!, last = ts.at(-1)!;
-    const near = (b: number): Sample => { // nearest sample; a tie goes to the earlier one
+    const ts = span.map((r) => r.t),
+      first = ts[0]!,
+      last = ts.at(-1)!;
+    const near = (b: number): Sample => {
+      // nearest sample; a tie goes to the earlier one
       const i = lowerBound(ts, b);
       return span[lowerBound(ts, i === ts.length || (i > 0 && b - ts[i - 1]! <= ts[i]! - b) ? ts[i - 1]! : ts[i]!)]!;
     };
     for (let h = Math.floor(first / 3600) * 3600; h < last; h += 3600) {
-      const a = near(h), b = near(h + 3600);
+      const a = near(h),
+        b = near(h + 3600);
       if (Math.abs(a.t - h) <= ALIGN_TOL_S && Math.abs(b.t - h - 3600) <= ALIGN_TOL_S) {
         out.ivs.push([h, h + 3600, spendIn(spend, h / 60, h / 60 + 60), b[used]! - a[used]!]);
         continue;
       }
-      const why = h < first - ALIGN_TOL_S ? "partial clock hour: window starts mid-hour (reset)"
-        : h + 3600 > last + ALIGN_TOL_S ? (k === spans.length - 1 ? "open: current clock hour" : "partial clock hour: cut by quota reset")
-        : `sample gap > ${ALIGN_TOL_S} s at an hour boundary`;
+      const why = h < first - ALIGN_TOL_S ? "partial clock hour: window starts mid-hour (reset)" : h + 3600 > last + ALIGN_TOL_S ? (k === spans.length - 1 ? "open: current clock hour" : "partial clock hour: cut by quota reset") : `sample gap > ${ALIGN_TOL_S} s at an hour boundary`;
       out.skipped.push({ t0: Math.max(h, first), t1: Math.min(h + 3600, last), why });
     }
   });
@@ -626,9 +769,13 @@ function clockHours(rows: readonly Sample[], spend: Map<number, Record<string, n
 
 /** Stretches of at least `window` s inside one span, each from the sample that ended the last. */
 function stretches(rows: readonly Sample[], spend: Map<number, Record<string, number>>, quota: QuotaKey, window: number): Series {
-  const { used } = QUOTAS[quota], out: Series = { ivs: [], skipped: [] };
-  let start: Sample | null = null, prev: Sample | null = null;
-  const cutShort = (why: string): void => { if (start && prev !== start) out.skipped.push({ t0: start.t, t1: prev!.t, why }); };
+  const { used } = QUOTAS[quota],
+    out: Series = { ivs: [], skipped: [] };
+  let start: Sample | null = null,
+    prev: Sample | null = null;
+  const cutShort = (why: string): void => {
+    if (start && prev !== start) out.skipped.push({ t0: start.t, t1: prev!.t, why });
+  };
   for (const r of rows) {
     if (r[used] == null) continue;
     if (!start || !sameWindow(r[QUOTAS[quota].reset], start[QUOTAS[quota].reset]) || !sameSpan(r, prev!, quota)) {
@@ -648,10 +795,18 @@ function stretches(rows: readonly Sample[], spend: Map<number, Record<string, nu
 /** Each account's samples as one series (the log interleaves accounts), paired with its own spend. clock: clock hours instead of sample-anchored stretches of `window` s (fits keep the default, so their numbers do not move).
  *  skipped: stretches that gave no interval, and why. */
 export function intervalsByAcct(rows: Iterable<Sample>, spend: Buckets, { quota = "5h", window = 1800, clock = false }: IntervalOptions = {}): { by: Map<string | null, Interval[]>; skipped: Skipped[] } {
-  const series = new Map<string | null, Sample[]>(), by = new Map<string | null, Interval[]>(), skipped: Skipped[] = [];
-  for (const r of rows) { const acct = r.acct ?? null, mine = series.get(acct); if (mine) mine.push(r); else series.set(acct, [r]); }
+  const series = new Map<string | null, Sample[]>(),
+    by = new Map<string | null, Interval[]>(),
+    skipped: Skipped[] = [];
+  for (const r of rows) {
+    const acct = r.acct ?? null,
+      mine = series.get(acct);
+    if (mine) mine.push(r);
+    else series.set(acct, [r]);
+  }
   for (const [acct, rs] of series) {
-    const mine = spend.get(acct) ?? new Map<number, Record<string, number>>(), s = clock ? clockHours(rs, mine, quota) : stretches(rs, mine, quota, window);
+    const mine = spend.get(acct) ?? new Map<number, Record<string, number>>(),
+      s = clock ? clockHours(rs, mine, quota) : stretches(rs, mine, quota, window);
     by.set(acct, s.ivs);
     skipped.push(...s.skipped.map((x) => ({ ...x, acct })));
   }
@@ -677,7 +832,9 @@ export function stamp(t: number): string {
 /** CLI time argument: epoch seconds, or an ISO date or datetime in local time; none -> 0. */
 export function parseSince(s: string | null | undefined): number {
   if (!s) return 0;
-  const n = Number(s), iso = s.trim().replace(" ", "T"), t = Number.isNaN(n) ? Date.parse(/^\d{4}-\d\d-\d\d$/.test(iso) ? `${iso}T00:00` : iso) / 1000 : n; // Date.parse alone reads a bare date as UTC
+  const n = Number(s),
+    iso = s.trim().replace(" ", "T"),
+    t = Number.isNaN(n) ? Date.parse(/^\d{4}-\d\d-\d\d$/.test(iso) ? `${iso}T00:00` : iso) / 1000 : n; // Date.parse alone reads a bare date as UTC
   if (Number.isNaN(t)) throw new Error(`not a time: ${s} (epoch seconds, or an ISO date or datetime)`);
   return t;
 }

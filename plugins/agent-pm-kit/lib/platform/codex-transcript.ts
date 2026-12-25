@@ -37,7 +37,11 @@ export function rolloutFirstPrompt(path: string | null | undefined): string | un
   if (!path) return undefined;
   const clean = stripWinLongPrefix(path);
   let fd: number;
-  try { fd = openSync(clean, "r"); } catch { return undefined; } // startup: rollout may not exist yet
+  try {
+    fd = openSync(clean, "r");
+  } catch {
+    return undefined;
+  } // startup: rollout may not exist yet
   try {
     const buf = Buffer.alloc(CHUNK_BYTES);
     const dec = new StringDecoder("utf8");
@@ -50,7 +54,11 @@ export function rolloutFirstPrompt(path: string | null | undefined): string | un
       for (const l of lines) {
         if (!l.includes('"UserMessage"')) continue;
         let o: RolloutRecord;
-        try { o = JSON.parse(l); } catch { continue; }
+        try {
+          o = JSON.parse(l);
+        } catch {
+          continue;
+        }
         if (o?.type === "event_msg" && o?.payload?.type === "item_completed" && o?.payload?.item?.type === "UserMessage") {
           const text = stripSenderHeader(itemText(o.payload.item.content)).trim();
           if (text) return text;
@@ -58,20 +66,31 @@ export function rolloutFirstPrompt(path: string | null | undefined): string | un
       }
       if (!n) return undefined;
     }
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Last assistant text in a Codex rollout (`event_msg/task_complete.last_agent_message` or `event_msg/item_completed` `AgentMessage`), or undefined. */
 export function lastAssistantText(path: string): string | undefined {
   const clean = stripWinLongPrefix(path);
   let text: string;
-  try { text = readFileSync(clean, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw e; }
+  try {
+    text = readFileSync(clean, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
   const lines = text.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
     if (!line.includes('"task_complete"') && !line.includes('"AgentMessage"')) continue;
     let o: RolloutRecord;
-    try { o = JSON.parse(line); } catch { continue; }
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
     if (o?.type === "event_msg" && o?.payload?.type === "task_complete" && typeof o.payload.last_agent_message === "string") {
       const t = o.payload.last_agent_message.trim();
       if (t) return t;
@@ -86,15 +105,30 @@ export function lastAssistantText(path: string): string | undefined {
 
 function tailLines(path: string): string[] {
   let size: number;
-  try { size = statSync(path).size; } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+  try {
+    size = statSync(path).size;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
   const len = Math.min(size, TAIL_BYTES);
   const buf = Buffer.alloc(len);
   const fd = openSync(path, "r");
-  try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+  try {
+    readSync(fd, buf, 0, len, size - len);
+  } finally {
+    closeSync(fd);
+  }
   return buf.toString("utf8").split("\n");
 }
 
-const parseLine = (line: string): RolloutRecord | null => { try { return JSON.parse(line) as RolloutRecord; } catch { return null; } };
+const parseLine = (line: string): RolloutRecord | null => {
+  try {
+    return JSON.parse(line) as RolloutRecord;
+  } catch {
+    return null;
+  }
+};
 
 /** A compaction record: `compacted`, or an `item_completed` `ContextCompaction`. */
 export const isCompaction = (o: RolloutRecord | null): boolean => o?.type === "compacted" || (o?.type === "event_msg" && o?.payload?.type === "item_completed" && o?.payload?.item?.type === "ContextCompaction");
@@ -117,7 +151,12 @@ export function compactState(path: string, _thread: string): CompactState {
 /** Each UserMessage item of a rollout with its record and text: the input records of a Codex session. Whole-file read, as claude-transcript's inputRecords. */
 function* userMessages(path: string): Generator<{ o: RolloutRecord; item: RolloutRecord; text: string }> {
   let lines: string[];
-  try { lines = readFileSync(path, "utf8").split("\n"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; }
+  try {
+    lines = readFileSync(path, "utf8").split("\n");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw e;
+  }
   for (const l of lines) {
     if (!l.includes('"UserMessage"')) continue;
     const o = parseLine(l);
@@ -164,7 +203,11 @@ export const completions = (path: string): Completion[] => distinctCompletions([
 export function toolUseTime(path: string, useId: string | null | undefined): number | null {
   if (!useId) return null;
   let lines: string[];
-  try { lines = readFileSync(path, "utf8").split("\n"); } catch { return null; }
+  try {
+    lines = readFileSync(path, "utf8").split("\n");
+  } catch {
+    return null;
+  }
   for (const l of lines) {
     if (!l.includes(useId)) continue;
     const o = parseLine(l);

@@ -27,7 +27,7 @@ const MILLISECONDS_PER_SECOND = 1000;
 const SECONDS_DIGITS = 1;
 const FULL_REPORT_LINES = new WeakMap<Row, readonly string[]>();
 
-class UsageError extends Error { }
+class UsageError extends Error {}
 
 function errorLine(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -37,7 +37,11 @@ function errorLine(error: unknown): string {
 function limitedDetail(detail: unknown): unknown {
   if (detail === undefined) return null;
   let serialized: string;
-  try { serialized = JSON.stringify(detail) ?? "null"; } catch { serialized = String(detail); }
+  try {
+    serialized = JSON.stringify(detail) ?? "null";
+  } catch {
+    serialized = String(detail);
+  }
   if (serialized.length <= DETAIL_MAX) return detail;
   return serialized.slice(0, DETAIL_MAX - CUT_MARKER.length) + CUT_MARKER;
 }
@@ -51,7 +55,13 @@ function secondsLabel(value: number): string {
 }
 
 function lastNonEmpty(text: string): string {
-  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
+  return (
+    text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .at(-1) ?? ""
+  );
 }
 
 function rowFor(check: Check, status: Status, reason: string | null, detail: unknown, elapsed: number, fix?: Fix, reportLines?: readonly string[]): Row {
@@ -64,7 +74,7 @@ function rowFor(check: Check, status: Status, reason: string | null, detail: unk
     seconds: seconds(elapsed),
     cost: check.cost,
     symptoms: check.symptoms,
-    fix: status === "warn" || status === "fail" ? fix ?? check.fix : null,
+    fix: status === "warn" || status === "fail" ? (fix ?? check.fix) : null,
   };
   if (reportLines) FULL_REPORT_LINES.set(row, reportLines);
   return row;
@@ -136,13 +146,20 @@ function countsFor(rows: Row[]): Record<Status, number> {
 }
 
 function stamp(date: Date): string {
-  return date.toISOString().replace(/[-:]/g, "").replace(/\.(\d+)Z$/, "$1Z");
+  return date
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.(\d+)Z$/, "$1Z");
 }
 
 async function recordHistory(result: Result, state: string): Promise<void> {
   const dir = path.join(state, "doctor");
   await fs.promises.mkdir(dir, { recursive: true });
-  const jsonFiles = async () => (await fs.promises.readdir(dir, { withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => entry.name).sort();
+  const jsonFiles = async () =>
+    (await fs.promises.readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+      .map((entry) => entry.name)
+      .sort();
   const before = await jsonFiles();
   if (before.length) {
     const latest = JSON.parse(await fs.promises.readFile(path.join(dir, before.at(-1)!), "utf8")) as Result;
@@ -156,17 +173,23 @@ async function recordHistory(result: Result, state: string): Promise<void> {
   writeFileAtomic(file, `${JSON.stringify(result, null, 1)}\n`);
   const after = await jsonFiles();
   for (const old of after.slice(0, Math.max(0, after.length - 10))) {
-    try { await fs.promises.rm(path.join(dir, old)); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    try {
+      await fs.promises.rm(path.join(dir, old));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
 }
 
 function objectValue(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 function cell(value: unknown, redact: (text: string) => string): string {
-  return redact(String(value ?? "")).slice(0, VERDICT_MAX).replace(/\|/g, "/").replace(/[\r\n]+/g, " ");
+  return redact(String(value ?? ""))
+    .slice(0, VERDICT_MAX)
+    .replace(/\|/g, "/")
+    .replace(/[\r\n]+/g, " ");
 }
 
 export function markdownReport(result: Result): string {
@@ -299,7 +322,9 @@ async function runDoctor(args: string[]): Promise<void> {
   const root = PLUGIN_ROOT;
   const fakes = [...new Set((values["fake-selftest"] as string[] | undefined) ?? [])];
   const checks = checksForRoot(root, fakes);
-  try { validateRegistry(checks); } catch (error) {
+  try {
+    validateRegistry(checks);
+  } catch (error) {
     process.stderr.write(`doctor: registry: ${errorLine(error)}\n`);
     process.exitCode = 1;
     return;
@@ -350,8 +375,11 @@ async function runDoctor(args: string[]): Promise<void> {
     counts: countsFor(checksRun),
     checks: checksRun,
   };
-  try { await recordHistory(result, ctx.state); }
-  catch (error) { process.stderr.write(`doctor: history not written: ${errorLine(error)}\n`); }
+  try {
+    await recordHistory(result, ctx.state);
+  } catch (error) {
+    process.stderr.write(`doctor: history not written: ${errorLine(error)}\n`);
+  }
   if (typeof values.md === "string") await writeMarkdown(values.md, result);
   process.stdout.write(`${JSON.stringify(result, null, 1)}\n`);
   process.exitCode = result.counts.fail ? 1 : 0;
@@ -369,12 +397,15 @@ export async function main(argv: string[]): Promise<void> {
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EPIPE") process.exitCode = 1;
     else {
-      try { process.stderr.write(`doctor: stdout: ${errorLine(error)}\n`); } catch { }
+      try {
+        process.stderr.write(`doctor: stdout: ${errorLine(error)}\n`);
+      } catch {}
       process.exitCode = 1;
     }
   });
-  try { validateRegistry(CHECKS); }
-  catch (error) {
+  try {
+    validateRegistry(CHECKS);
+  } catch (error) {
     process.stderr.write(`doctor: registry: ${errorLine(error)}\n`);
     process.exitCode = 1;
     return;

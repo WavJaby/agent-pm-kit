@@ -27,7 +27,13 @@ const hookFile = (home: string): string => path.join(home, "hooks.json");
 function headStatus(file: string, head: string): Status {
   const data = readBytes(file);
   if (data === null) return "absent";
-  return data.toString("utf8").replace(/^\uFEFF/, "").split("\n", 1)[0]!.replace(/\r+$/, "") === head ? "ours" : "conflict";
+  return data
+    .toString("utf8")
+    .replace(/^\uFEFF/, "")
+    .split("\n", 1)[0]!
+    .replace(/\r+$/, "") === head
+    ? "ours"
+    : "conflict";
 }
 
 // ---- AGENTS.override.md
@@ -43,7 +49,9 @@ function deliver(delivered: readonly string[], rec: Json | null): { written: str
   return { written: writeSet(homes.map((h) => [overrideFile(h), overrideText(h, delivered)] as const)), entry: { homes: { ...rec?.homes, ...Object.fromEntries(inputs) } } };
 }
 const check = (): { conflicts: Json[] } => ({
-  conflicts: codexHomes().map(overrideFile).filter((f) => headStatus(f, OVR_HEAD) === "conflict")
+  conflicts: codexHomes()
+    .map(overrideFile)
+    .filter((f) => headStatus(f, OVR_HEAD) === "conflict")
     .map((f) => ({ path: f, status: "conflict", detail: "AGENTS.override.md not written by setup: never replaced; merge it into AGENTS.md or move it aside, then rerun" })),
 });
 function compare(): Json {
@@ -51,9 +59,9 @@ function compare(): Json {
   return {
     present: true,
     homes: codexHomes().map((dir) => {
-      const agents = agentsFile(dir), mine = rec?.homes?.[canon(dir)];
-      return { dir, agents_md: isFile(agents) ? agents : null, override: headStatus(overrideFile(dir), OVR_HEAD), deny_rules: headStatus(denyFile(dir), DENY_HEAD),
-        inputs_changed: mine ? mine.inputs_sha !== codexInputsSha(stateRoot(), dir) : null, older_pm_kit: olderText([agents]) };
+      const agents = agentsFile(dir),
+        mine = rec?.homes?.[canon(dir)];
+      return { dir, agents_md: isFile(agents) ? agents : null, override: headStatus(overrideFile(dir), OVR_HEAD), deny_rules: headStatus(denyFile(dir), DENY_HEAD), inputs_changed: mine ? mine.inputs_sha !== codexInputsSha(stateRoot(), dir) : null, older_pm_kit: olderText([agents]) };
     }),
     recorded: rec ? { choice: rec.choice ?? null, rules: rec.rules ?? null } : null,
   };
@@ -64,32 +72,44 @@ function compare(): Json {
 /** Token lists of the `Bash(<command> *)` entries; Codex matches a token prefix, as Claude's `<command> *` does. */
 function deniedCommands(): string[][] {
   const { permissions } = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "settings", "snippets.json"), "utf8")) as { permissions: { deny: string[] } };
-  return permissions.deny.flatMap((d) => { const m = /^Bash\((.+?)(?: \*)?\)$/.exec(d); return m ? [m[1]!.split(/\s+/).filter(Boolean)] : []; });
+  return permissions.deny.flatMap((d) => {
+    const m = /^Bash\((.+?)(?: \*)?\)$/.exec(d);
+    return m ? [m[1]!.split(/\s+/).filter(Boolean)] : [];
+  });
 }
-const prefixRule = (tokens: string[]): string =>
-  `prefix_rule(\n    pattern = ${dumps(tokens)},\n    decision = "forbidden",\n    justification = ${dumps(`${NAME}: never skip git hooks or signing`)},\n    match = [${dumps([...tokens, "x"])}],\n)`;
+const prefixRule = (tokens: string[]): string => `prefix_rule(\n    pattern = ${dumps(tokens)},\n    decision = "forbidden",\n    justification = ${dumps(`${NAME}: never skip git hooks or signing`)},\n    match = [${dumps([...tokens, "x"])}],\n)`;
 /** What Codex itself decides on a denied command under the written file. */
 function policyDecision(rules: string, command: string[]): string {
-  const { exe, shim } = findExecutable("codex"), file = exe ?? shim;
+  const { exe, shim } = findExecutable("codex"),
+    file = exe ?? shim;
   if (!file) return "codex not found";
   const argv = cmdArgv(file, ["execpolicy", "check", "--rules", rules, "--", ...command, "x"]);
   if (!argv) return "path not safe for cmd.exe";
   const r = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8", windowsHide: true, timeout: 60_000, windowsVerbatimArguments: argv[0] !== file });
-  try { return JSON.parse(r.stdout).decision || "no decision"; } catch { return `rc ${r.status}: ${(r.error?.message || r.stderr || r.stdout || "").trim().slice(-200)}`; }
+  try {
+    return JSON.parse(r.stdout).decision || "no decision";
+  } catch {
+    return `rc ${r.status}: ${(r.error?.message || r.stderr || r.stdout || "").trim().slice(-200)}`;
+  }
 }
 /** Writes the deny rules into every home. -> {written, execpolicy: Codex's own decision} or the conflicts. */
 function writeDenyRules(): Json {
-  const homes = codexHomes(), files = homes.map(denyFile), conflicts = files.filter((f) => headStatus(f, DENY_HEAD) === "conflict").map((f) => ({ path: f, status: "conflict" }));
+  const homes = codexHomes(),
+    files = homes.map(denyFile),
+    conflicts = files.filter((f) => headStatus(f, DENY_HEAD) === "conflict").map((f) => ({ path: f, status: "conflict" }));
   if (!homes.length) return { present: false };
   if (conflicts.length) return { conflicts };
-  const denied = deniedCommands(), text = `${[DENY_HEAD, ...denied.map(prefixRule)].join("\n\n")}\n`, written = writeSet(files.map((f) => [f, text] as const));
+  const denied = deniedCommands(),
+    text = `${[DENY_HEAD, ...denied.map(prefixRule)].join("\n\n")}\n`,
+    written = writeSet(files.map((f) => [f, text] as const));
   updatePlatform("codex-deny", () => ({ homes: homes.map(canon) }));
   return { written, execpolicy: policyDecision(files[0]!, denied[0]!) };
 }
 
 // ---- config.toml [sandbox_workspace_write] writable_roots: workspace-write lets Codex write only under the workspace, temp and these, so the store needs a grant (the person's yes)
 
-const TABLE = "sandbox_workspace_write", KEY = "writable_roots";
+const TABLE = "sandbox_workspace_write",
+  KEY = "writable_roots";
 const GRANTS = "codex-store-root"; // platforms.<key>: {config file: {created_key, added: [names]}}; no "added" = ["personal"], the only root there once was
 const ROOTS: Readonly<Record<string, () => string>> = { personal: personalStore };
 const RETIRED: Readonly<Record<string, () => string>> = { "state-notes": stateNotesDir }; // granted by an earlier setup: taken back at the next chance
@@ -104,17 +124,24 @@ function writableRoots(want: Readonly<Record<string, boolean>>): { written: stri
   updatePlatform(GRANTS, (now) => {
     const rec: Record<string, Grant> = { ...now };
     for (const file of codexHomes().map(configFile)) {
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readBytes(file) ?? Buffer.alloc(0)), roots = stringList(text, TABLE, KEY), mine = rec[canon(file)], had = mine ? mine.added ?? ["personal"] : [];
-      const listed = (roots ?? []).map(canon), add = ROOT_NAMES.filter((n) => want[n] === true && !listed.includes(canon(dirOf(n))));
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readBytes(file) ?? Buffer.alloc(0)),
+        roots = stringList(text, TABLE, KEY),
+        mine = rec[canon(file)],
+        had = mine ? (mine.added ?? ["personal"]) : [];
+      const listed = (roots ?? []).map(canon),
+        add = ROOT_NAMES.filter((n) => want[n] === true && !listed.includes(canon(dirOf(n))));
       const drop = [...ROOT_NAMES.filter((n) => want[n] === false), ...Object.keys(RETIRED)].filter((n) => had.includes(n));
       if (!add.length && !drop.length) continue;
       if (roots === null) {
         out.conflicts.push({ path: file, detail: `[${TABLE}] ${KEY} is not a one-line list: ${[...add.map((n) => `add ${dirOf(n)}`), ...drop.map((n) => `remove ${dirOf(n)}`)].join(", ")} by hand` });
         continue;
       }
-      const gone = drop.map((n) => canon(dirOf(n))), next = [...roots.filter((r) => !gone.includes(canon(r))), ...add.map(dirOf)], created_key = mine?.created_key ?? !roots.length;
+      const gone = drop.map((n) => canon(dirOf(n))),
+        next = [...roots.filter((r) => !gone.includes(canon(r))), ...add.map(dirOf)],
+        created_key = mine?.created_key ?? !roots.length;
       const added = ROOT_NAMES.filter((n) => add.includes(n) || (had.includes(n) && !drop.includes(n)));
-      if (added.length) rec[canon(file)] = { created_key, added }; else delete rec[canon(file)];
+      if (added.length) rec[canon(file)] = { created_key, added };
+      else delete rec[canon(file)];
       if (writeIfChanged(file, next.length || !created_key ? setKey(text, TABLE, KEY, `[${next.map((r) => JSON.stringify(r)).join(", ")}]`) : deleteKey(text, TABLE, KEY))) out.written.push(file);
     }
     return rec;
@@ -127,35 +154,63 @@ function writableRoots(want: Readonly<Record<string, boolean>>): { written: stri
 const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"];
 // Tokens (UTF-8 bytes / 4) of additionalContext past which Codex hands the model a cut preview; unset = 2,500. The entries' own caps together: rules 9,000 + project rules 9,000 ASCII characters, project state 10,000 of 3 bytes, 2,000 other -> 12,500, reached only with every cap full.
 // Not 0 (never cut): a runaway note belongs in a file. Set only on the events that carry context: Codex warns about it on the others.
-const CONTEXT_LIMIT = 12_000, CONTEXT_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"];
+const CONTEXT_LIMIT = 12_000,
+  CONTEXT_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"];
 const TRUST_STEP = `trust the ${NAME} hooks once per Codex home: Codex CLI \`/hooks\`, or the Codex app's Settings > Hooks`;
 const group = (event: string): Json => ({ hooks: [{ ...hookHandler("codex", event), ...(CONTEXT_EVENTS.includes(event) ? { additionalContextLimit: CONTEXT_LIMIT } : {}) }] });
 
 function editHooks(doc: Json, was: Json | undefined, remove: boolean): HookEdit {
-  const events: Json = Object.hasOwn(doc, "hooks") ? doc.hooks : (doc.hooks = {}), row = { added: [] as string[], replaced: [] as string[], removed: [] as string[], same: [] as string[] };
+  const events: Json = Object.hasOwn(doc, "hooks") ? doc.hooks : (doc.hooks = {}),
+    row = { added: [] as string[], replaced: [] as string[], removed: [] as string[], same: [] as string[] };
   if (!isDict(events) || EVENTS.some((e) => Object.hasOwn(events, e) && !Array.isArray(events[e]))) return { conflict: "hooks is not an object of event lists" };
   for (const e of EVENTS) {
-    const groups: unknown[] = events[e] ?? [], mine = group(e), old = was?.[e] === undefined ? -1 : groups.findIndex((g) => equal(g, was[e]));
+    const groups: unknown[] = events[e] ?? [],
+      mine = group(e),
+      old = was?.[e] === undefined ? -1 : groups.findIndex((g) => equal(g, was[e]));
     if (remove) {
-      if (old >= 0) { groups.splice(old, 1); row.removed.push(e); }
+      if (old >= 0) {
+        groups.splice(old, 1);
+        row.removed.push(e);
+      }
       if (!groups.length) delete events[e];
       continue;
     }
     if (groups.some((g) => equal(g, mine))) row.same.push(e);
-    else if (old >= 0) { groups[old] = mine; row.replaced.push(e); }
-    else { groups.push(mine); row.added.push(e); }
+    else if (old >= 0) {
+      groups[old] = mine;
+      row.replaced.push(e);
+    } else {
+      groups.push(mine);
+      row.added.push(e);
+    }
     events[e] = groups;
   }
   return { row, mine: remove ? undefined : Object.fromEntries(EVENTS.map((e) => [e, group(e)])), changed: row.added.length + row.replaced.length + row.removed.length > 0 };
 }
 
 export const setup: PlatformSetup = {
-  name: "codex", present: () => codexHomes().length > 0, userFiles: () => codexHomes().map(agentsFile),
-  targets: () => codexHomes().flatMap((h) => [overrideFile(h), denyFile(h), configFile(h)]), compare, check, deliver,
-  owned: () => codexHomes().flatMap((h) => [{ path: overrideFile(h), status: headStatus(overrideFile(h), OVR_HEAD) }, { path: denyFile(h), status: headStatus(denyFile(h), DENY_HEAD) }]),
-  hookHomes: codexHomes, hookFile, editHooks, hooksNext: TRUST_STEP,
-  settings: writeDenyRules, rootNames: ROOT_NAMES,
-  grant: (want) => { const r = writableRoots(want); return Object.keys(want).length || r.written.length || r.conflicts.length ? { writable_roots: r } : {}; },
+  name: "codex",
+  present: () => codexHomes().length > 0,
+  userFiles: () => codexHomes().map(agentsFile),
+  targets: () => codexHomes().flatMap((h) => [overrideFile(h), denyFile(h), configFile(h)]),
+  compare,
+  check,
+  deliver,
+  owned: () =>
+    codexHomes().flatMap((h) => [
+      { path: overrideFile(h), status: headStatus(overrideFile(h), OVR_HEAD) },
+      { path: denyFile(h), status: headStatus(denyFile(h), DENY_HEAD) },
+    ]),
+  hookHomes: codexHomes,
+  hookFile,
+  editHooks,
+  hooksNext: TRUST_STEP,
+  settings: writeDenyRules,
+  rootNames: ROOT_NAMES,
+  grant: (want) => {
+    const r = writableRoots(want);
+    return Object.keys(want).length || r.written.length || r.conflicts.length ? { writable_roots: r } : {};
+  },
   undo: () => {
     updatePlatform("codex-deny", () => null);
     return { writable_roots: writableRoots(Object.fromEntries(ROOT_NAMES.map((n) => [n, false]))) };

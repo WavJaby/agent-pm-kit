@@ -22,20 +22,36 @@ const lf = (s) => s.replaceAll("\r\n", "\n");
 export async function withRepos(fn) {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repos-")));
   const env = {
-    ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
-    GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_AUTHOR_NAME: "fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+    GIT_COMMITTER_NAME: "fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
   };
   for (const k of DROPPED) delete env[k];
   const at = (rel) => path.join(home, rel);
   /** Any program -> { rc, out, err, all }, line ends LF; stdin holds input, closed without one. */
-  const exec = (cmd, args, { cwd = ".", extraEnv = {}, input } = {}) => new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd: at(cwd), env: { ...env, ...extraEnv }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], windowsHide: true });
-    child.stdin?.on("error", () => {}).end(input); // a tool that exits unread closes the pipe: its rc is the verdict
-    const text = ["", ""];
-    [child.stdout, child.stderr].forEach((s, i) => s.setEncoding("utf8").on("data", (b) => { text[i] += b; }));
-    child.on("error", reject);
-    child.on("close", (rc) => { const [out, err] = text.map(lf); resolve({ rc, out, err, all: out + err }); });
-  });
+  const exec = (cmd, args, { cwd = ".", extraEnv = {}, input } = {}) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(cmd, args, { cwd: at(cwd), env: { ...env, ...extraEnv }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], windowsHide: true });
+      child.stdin?.on("error", () => {}).end(input); // a tool that exits unread closes the pipe: its rc is the verdict
+      const text = ["", ""];
+      [child.stdout, child.stderr].forEach((s, i) =>
+        s.setEncoding("utf8").on("data", (b) => {
+          text[i] += b;
+        }),
+      );
+      child.on("error", reject);
+      child.on("close", (rc) => {
+        const [out, err] = text.map(lf);
+        resolve({ rc, out, err, all: out + err });
+      });
+    });
   const put = (rel, data) => {
     fs.mkdirSync(path.dirname(at(rel)), { recursive: true });
     fs.writeFileSync(at(rel), data);
@@ -49,15 +65,30 @@ export async function withRepos(fn) {
     return r.out;
   };
   /** tool("notes", "proj", "extract", "--write") */
-  const run = (name, cwd, ...args) => { const [cmd, ...pre] = tool(name); return exec(cmd, [...pre, ...args], { cwd }); };
+  const run = (name, cwd, ...args) => {
+    const [cmd, ...pre] = tool(name);
+    return exec(cmd, [...pre, ...args], { cwd });
+  };
   /** As run, value as JSON on stdin. */
-  const feed = (name, cwd, value, ...args) => { const [cmd, ...pre] = tool(name); return exec(cmd, [...pre, ...args], { cwd, input: JSON.stringify(value) }); };
+  const feed = (name, cwd, value, ...args) => {
+    const [cmd, ...pre] = tool(name);
+    return exec(cmd, [...pre, ...args], { cwd, input: JSON.stringify(value) });
+  };
   /** As run -> r + gits: argv of every git process the tool started itself, as git recorded it (GIT_TRACE2_EVENT, one file per process; a git started by git has a `/` in its sid). */
   const traced = async (name, cwd, ...args) => {
     const dir = fs.mkdtempSync(at("trace-"));
     const [cmd, ...pre] = tool(name);
     const r = await exec(cmd, [...pre, ...args], { cwd, extraEnv: { GIT_TRACE2_EVENT: dir } });
-    const starts = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8").split("\n").find((l) => l.includes('"event":"start"'))).filter(Boolean).map((l) => JSON.parse(l));
+    const starts = fs
+      .readdirSync(dir)
+      .map((f) =>
+        fs
+          .readFileSync(path.join(dir, f), "utf8")
+          .split("\n")
+          .find((l) => l.includes('"event":"start"')),
+      )
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
     return { ...r, gits: starts.filter((e) => !e.sid.includes("/")).map((e) => e.argv) };
   };
   /** As run, exit 0 required -> stdout. */
@@ -74,7 +105,10 @@ export async function withRepos(fn) {
     if (commit) await save(dir, "base");
     return dir;
   };
-  const save = async (dir, message) => { await git(dir, "add", "-A"); await git(dir, "commit", "-q", "-m", message); };
+  const save = async (dir, message) => {
+    await git(dir, "add", "-A");
+    await git(dir, "commit", "-q", "-m", message);
+  };
   /** git with both dates fixed. */
   const gitAt = async (when, cwd, ...args) => {
     const r = await exec("git", args, { cwd, extraEnv: { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
@@ -87,7 +121,11 @@ export async function withRepos(fn) {
     fs.mkdirSync(at(`${dir}/${PRIVATE}`), { recursive: true });
     fs.appendFileSync(at(`${dir}/${PRIVATE}/.ledger.jsonl`), rows.map((x) => `${JSON.stringify(x)}\n`).join(""));
   };
-  const ledger = (dir) => read(`${dir}/${PRIVATE}/.ledger.jsonl`).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const ledger = (dir) =>
+    read(`${dir}/${PRIVATE}/.ledger.jsonl`)
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
   /** A local Claude transcript of session s with one typed manager message, key `<s>.00000001`. */
   const say = (s) => put(`.claude/projects/t/${s}.jsonl`, `${JSON.stringify({ type: "user", uuid: "u", promptId: "00000001-0000", promptSource: "sdk", timestamp: "2026-12-02T00:00:00.000Z", message: { role: "user", content: "x" } })}\n`);
   /** What a session start leaves in the home: the launcher the commit gate calls. */
@@ -103,8 +141,12 @@ export async function withRepos(fn) {
 }
 
 /** Every needle is (has) or is not (lacks) in text; the failure prints both. */
-export const has = (text, ...needles) => { for (const n of needles) assert.ok(text.includes(n), `missing: ${n}\n--- in\n${text}`); };
-export const lacks = (text, ...needles) => { for (const n of needles) assert.ok(!text.includes(n), `unexpected: ${n}\n--- in\n${text}`); };
+export const has = (text, ...needles) => {
+  for (const n of needles) assert.ok(text.includes(n), `missing: ${n}\n--- in\n${text}`);
+};
+export const lacks = (text, ...needles) => {
+  for (const n of needles) assert.ok(!text.includes(n), `unexpected: ${n}\n--- in\n${text}`);
+};
 
 /** Independent cases, half the cpus at a time: name -> fn(repos). options: see withRepos. */
 export function cases(suite, table, options) {
