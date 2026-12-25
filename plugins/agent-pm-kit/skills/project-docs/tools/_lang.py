@@ -1,6 +1,6 @@
-"""The language boundary of the hidden-notes tool: what a backend owes the core, and nothing else.
+"""The language boundary of the docs tools: what a backend owes the core, and nothing else.
 
-notes.py's core knows *symbols* -- a qualified name, where it sits in its file, what documentation it carries -- and never a parser.
+The core (docs_links) knows *symbols* -- a qualified name, where it sits in its file, what documentation it carries -- and never a parser.
 Everything that depends on how a language spells a definition or a doc comment lives in one `Backend` per language (registered in `_LANGUAGES`), and the core reaches it only through the methods below.
 This is what lets a note on a Java method and a note on a Python function share one index, one marker grammar, one stale/lost/stranded report and one set of commands.
 
@@ -119,7 +119,7 @@ def indent_of(line: str) -> str:
 
 
 # One row per language: (module, class, suffixes), in registration order -- the order `default_package` is consulted in.
-# Listing suffixes imports no grammar: the core still sees a missing parser's files, and refuses them (notes.py `_backend`) rather than read the tree without that language.
+# Listing suffixes imports no grammar: the core still sees a missing parser's files, and refuses them rather than read the tree without that language.
 _LANGUAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("_lang_python", "PythonBackend", (".py",)),
     ("_lang_java", "JavaBackend", (".java",)),
