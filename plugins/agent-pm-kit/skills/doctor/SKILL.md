@@ -1,6 +1,6 @@
 ---
 name: doctor
-description: Checks this agent-pm-kit install (prerequisites, plugin manifest, hook errors, old 0.1.x layouts, rules per platform, config links, scheduled jobs, personal store, worker harnesses, routing, quota sampler, other plugins). Each check passes, warns, fails or is not tested, with a proposed fix; a fix runs only on your yes. Run when something looks wrong or to file an install report. Run only when the user invokes /agent-pm-kit:doctor.
+description: Checks this agent-pm-kit install (prerequisites, plugin manifest, hook errors, rules per platform, config links, scheduled jobs, personal store, worker harnesses, routing, quota sampler, other plugins). Each check passes, warns, fails or is not tested, with a proposed fix; a fix runs only on your yes. Run when something looks wrong or to file an install report. Run only when the user invokes /agent-pm-kit:doctor.
 disable-model-invocation: true
 ---
 
@@ -10,7 +10,7 @@ Invoked with no words: ask whether the user wants a full check (Sweep) or has so
 
 Talk to the user in the reply language the language hook names; none named: the language the user writes in.
 
-**Every fix follows [the setup skill's update protocol](../setup/references/update-protocol.md)**: the user's content is reported with a proposed action; only the user's choice is written.
+**Every fix follows [the setup skill's update protocol](../setup/references/update-protocol.md)**: the user's content is reported with a proposed action; only the user's choice is written. `0.2` has no code for `0.1.x` layouts (flat `~/.agent-pm-kit/rules/*.md`, `<!-- agent-pm-kit:begin -->` in `CLAUDE.md`, `setup.json` without `modules` or with flat rule names, private dirs or `HANDOFF.md` in public `docs/`, `docs/.agent/data/ledger.jsonl`, `scripts/.agent/`); if you spot one, follow the `0.1.x` clone and `migrate.py` steps in [the setup skill](../setup/SKILL.md#2-backup-then-01x-layouts).
 
 Tool, called `D` below:
 

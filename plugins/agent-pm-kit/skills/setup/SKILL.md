@@ -22,11 +22,11 @@ It acts on this session's config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`); `-
 
 Run `D --check prereq` (`D` = `node "${CLAUDE_PLUGIN_ROOT}/skills/doctor/scripts/doctor.mjs"`). `node` not found, or the line `agent-pm-kit: Node 22 or newer is required`: tell the user to install Node 22+ (https://nodejs.org) and stop. Row `fail`: name each missing tool with the page its `fix.action` gives, then stop.
 
-## 2. Backup, then old layouts
+## 2. Backup, then 0.1.x layouts
 
 Run `T backup` (copies `CLAUDE.md` and `settings.json` into `~/.agent-pm-kit/backup/<time>/`, prints the dir). Tell the user the dir and the command `T restore <dir>`: it puts back those two files only, byte-identical (a file that did not exist is removed again). The rules and personal links, `~/.agent-pm-kit/rules/` and `setup.json` stay: a full undo is `T remove` first, then `restore`. In a config-links group, a restored file reaches every dir of the group at the next link check.
 
-Then run `node "${CLAUDE_PLUGIN_ROOT}/tools/migrate.mjs" check`, before any compare. Exit 0 and no output: say nothing. Exit 1: this host or project holds a 0.1.x layout this version has no code for; the output names each one (id, scope, what it is) and ends with the one command that converts them on the last 0.1.x release. Show it to the user and run the command only on a yes, then run the check again. While a `global` one is left, setup writes nothing (`apply`, `sync` and `remove` refuse with the same text): stop here after a no.
+`0.2` has no code for `0.1.x` layouts (signs: flat `~/.agent-pm-kit/rules/*.md`, `<!-- agent-pm-kit:begin -->` in `CLAUDE.md`, `setup.json` without `modules` or with flat rule names, private dirs or `HANDOFF.md` in public `docs/`, `docs/.agent/data/ledger.jsonl`, `scripts/.agent/`). Before writing, if any sign is present, clone `https://github.com/WavJaby/agent-pm-kit.git` (`--depth 1 --branch 0.1.x`) to a temp dir, run `uv run --no-project --quiet "<clone>/plugins/agent-pm-kit/tools/migrate.py" list [--project DIR]`, judge which ids matter, `plan` them and ask the user; decline `0.1.22_req_citations` and `0.1.33_req_record_retire` before any project `apply` (they close unfinished requests a plan merely cites, and `apply ID` runs every earlier non-declined pending migration), `apply` the approved ids, then delete the temp clone (`rm -rf` / PowerShell `Remove-Item -Recurse -Force`).
 
 ## 2b. Reply language
 
