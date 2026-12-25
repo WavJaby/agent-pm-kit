@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // What one dispatched worker cost, by stage, from its transcript; and per ledger dispatch the PM's share around it. The dispatch hook stores workerCost on the `report` row and shows costBlock; the CLI recomputes both. Grammar and rules: HELP.
-// Python twin dispatch_cost.py stays until quota_report.py is ported; tests/test_dispatch_cost.mjs holds the stage figures equal.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";

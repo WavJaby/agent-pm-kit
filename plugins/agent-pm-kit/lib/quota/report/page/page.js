@@ -1,7 +1,7 @@
 (function(){
 const D=JSON.parse(document.getElementById('qdata').textContent),G=D.geom,R=D.rules,T=D.T;
 const SRC=b=>b.dataset.pool==='*all'?D.all:D.pools[b.dataset.pool];  // a slot's pool block (line, fc, ranges, hourly, icons, stacks); "*all" = the All tab's stacks
-const ics=(S,a)=>((S.icons||{})[a]||[]).map(n=>`<svg class="ic" aria-hidden="true"><use href="#ic-${n}"></use></svg>`).join('');  // platform marks of one account or group (quota_report.icon)
+const ics=(S,a)=>((S.icons||{})[a]||[]).map(n=>`<svg class="ic" aria-hidden="true"><use href="#ic-${n}"></use></svg>`).join('');  // platform marks of one account or group (icon() of icons.ts)
 const ZONE={local:undefined,utc:'UTC',pt:'America/Los_Angeles'},FC={},st={};
 const H=new URLSearchParams(location.hash.slice(1));let tz=R.TZ_DEFAULT;
 if(H.get('theme'))document.documentElement.dataset.theme=H.get('theme');
