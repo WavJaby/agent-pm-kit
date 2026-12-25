@@ -23,7 +23,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFil
 import { join, resolve } from "node:path";
 import { runToolBounded } from "../../../lib/run-tool-core.ts"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PLUGIN_ROOT } from "../../../lib/plugin-root.ts";
-import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
+import { ACTIVE_SECS, PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
@@ -259,9 +259,6 @@ function ownFiles(root: string, sid: string | null | undefined, platform: Platfo
   return new Set([...(sid ? sessionEdits(root, sid, platform) : [])].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
 }
 
-// A writer session is live while its transcript was written this recently. = context_usage.py ACTIVE_SECS (test_notes_stop holds them equal):
-// the longest normal silence of a working session is one foreground job wait (540 s).
-export const ACTIVE_SECS = 600;
 const liveAt = (transcript: string, now: number): boolean => { try { return now - statSync(transcript).mtimeMs < ACTIVE_SECS * 1000; } catch { return false; } };
 
 // Root-relative paths (`docs/.agent/plan/x.md`, `src/m.py`) whose latest logged writer is another live session: their drift findings and one_line

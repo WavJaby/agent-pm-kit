@@ -538,12 +538,6 @@ test("notes-stop: Antigravity PostToolUse edit holds the file while PostToolUse 
   });
 });
 
-test("notes-stop: ACTIVE_SECS equals context_usage.py ACTIVE_SECS", async () => {
-  const { ACTIVE_SECS } = await import(pathToFileURL(CORE).href);
-  const py = fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py"), "utf8");
-  assert.equal(ACTIVE_SECS, Number(py.match(/^ACTIVE_SECS = (\d+)\b/m)[1]));
-});
-
 // L3b F1: a worker's markers sit in its own worktree, not in the main checkout the corpus belongs to.
 function plainWorktree(h) {
   const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };

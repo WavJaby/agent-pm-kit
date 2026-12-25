@@ -16,13 +16,13 @@ import { readLedger } from "./project-docs/project.ts";
 import { LOCAL, accountMap, isWorker, sameWindow, sessionThreads, usageRoots, workerTags } from "./quota/lib.ts";
 import { PRICE, cut, epoch, family, isObj, parseJson } from "./quota/parse.ts";
 import { PLATFORMS, labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts.ts";
-import { isDelegatedThread } from "./sticky.ts";
+import { ACTIVE_SECS, isDelegatedThread } from "./sticky.ts";
 
 const SKILL = "delegation-orchestrator";
 const WINDOW = 1_000_000; // every current Claude model (claude-api skill shared/models.md); auto-compact fires at ~97 % of it
 const TAIL_BYTES = 4 << 20; // the last main-thread assistant record is always within the tail; only compaction boundaries need the whole file
 const HEAD_RECORDS = 200; // the first prompt sits in the first few records
-export const ACTIVE_SECS = 600; // a worker transcript written this recently is active; longest normal silence = one foreground job wait (540 s)
+const HOURS = 12; // window of --state's workers, and of the search for the PM session
 const LINES_SHOWN = 10;
 
 // Band rules by index into context.bands_k ([scope, land, stop]). An extension replaces the bands; the land text names it.
@@ -230,9 +230,9 @@ const ago = (now: number, t: number): string => {
 };
 const kilo = (tokens: number): string => `${Math.floor(tokens / 1000)}K`;
 
-/** The PM's context as the pace hook reads it. ctx null = no usage yet; band "" = off for the family. */
+/** A PM session's context. ctx null = no usage yet; band "" = off for the family. */
 export type Parent = { session: string; ctx: string | null; band: string };
-export function parentOf(platform: PlatformName, file: string): Parent {
+function parentOf(platform: PlatformName, file: string): Parent {
   const session = sessionOf[platform](file), m = platform === "claude" ? tailState(file) : measure(platform, file);
   if (!m || m.tokens === null) return { session, ctx: null, band: "" };
   const b = band(m.tokens, family(m.model), { t3: t3Thread(), ext: extensionOf(platform, session, file), session });
@@ -326,9 +326,9 @@ function quotaLines(now: number): string[] {
   return rows.length ? rows.map((r) => quotaLine(r, now)) : ["quota: no reading"];
 }
 
-export type Where = { platform?: PlatformName | undefined; cwd: string; session?: string | undefined; transcript?: string | undefined; hours?: number | undefined };
+export type Where = { platform: PlatformName; cwd: string; session?: string | undefined; transcript?: string | undefined; hours?: number | undefined };
 /** The transcript a call names, and the project dirs around it. transcript = a hook's transcript_path; a Claude one may name a project dir that does not exist (derived from the shell's cwd): then only its stem counts. file null: nothing named (Claude) or found. */
-async function locate({ platform = "claude", cwd, session, transcript }: Where): Promise<{ dirs: string[]; session: string | undefined; file: string | null }> {
+async function locate({ platform, cwd, session, transcript }: Where): Promise<{ dirs: string[]; session: string | undefined; file: string | null }> {
   if (platform !== "claude") {
     const file = transcript ? stripWinLongPrefix(transcript) : session ? await transcriptOf(platform, session) : newestFirst(await listed[platform]())[0] ?? null;
     return { dirs: [], session, file: file && isFile(file) ? file : null };
@@ -341,9 +341,15 @@ async function locate({ platform = "claude", cwd, session, transcript }: Where):
   return { dirs, session: id, file };
 }
 
+/** The parent of a --state call, for the pace hook; null = no transcript to read yet. */
+export async function pmContext(w: Where): Promise<Parent | null> {
+  const at = await locate(w), file = at.file ?? (w.platform !== "claude" || at.session ? null : pmOf(recent(at.dirs, w.hours ?? HOURS, Date.now() / 1000)));
+  return file ? parentOf(w.platform, file) : null;
+}
+
 /** The --state lines (HELP). */
 export async function stateLines(w: Where): Promise<string[]> {
-  const now = Date.now() / 1000, platform = w.platform ?? "claude", hours = w.hours ?? 12, at = await locate(w);
+  const now = Date.now() / 1000, platform = w.platform, hours = w.hours ?? HOURS, at = await locate(w);
   if (platform !== "claude") { if (!at.file) throw missing(platform, w); return [parentLine(platform, at.file, now)]; }
   const r = recent(at.dirs, hours, now), file = at.session ? at.file : pmOf(r);
   return [file ? parentLine(platform, file, now) : "parent: no non-worker transcript in the window; pass --session", ...childLines(r, now), ...workerLines(w.cwd, hours, now), ...quotaLines(now)];
@@ -352,7 +358,7 @@ const missing = (platform: PlatformName, w: Where): Stop => new Stop(`no ${platf
 
 /** One session's context, or its native subagent's (agent), with its live extension; throws Stop when there is none to read. */
 export async function contextReport(w: Where & { agent?: string | undefined }): Promise<Report & { extend: number | null; file: string }> {
-  const platform = w.platform ?? "claude", at = await locate(w);
+  const platform = w.platform, at = await locate(w);
   let file = at.file;
   if (platform !== "claude") { if (!file) throw missing(platform, w); } else {
     const all = at.session ? [] : newestFirst(transcripts(at.dirs));
@@ -367,9 +373,9 @@ export async function contextReport(w: Where & { agent?: string | undefined }): 
 }
 
 async function extend(value: string, w: Where): Promise<string> {
-  const platform = w.platform ?? "claude", at = await locate(w);
+  const platform = w.platform, at = await locate(w);
   let file = at.file, agent = false;
-  if (platform === "claude" && !file) { if (w.session) agent = (file = findAgent(w.session)) !== null; else if (!at.session) file = pmOf(recent(at.dirs, w.hours ?? 12, Date.now() / 1000)); }
+  if (platform === "claude" && !file) { if (w.session) agent = (file = findAgent(w.session)) !== null; else if (!at.session) file = pmOf(recent(at.dirs, w.hours ?? HOURS, Date.now() / 1000)); }
   if (!file) throw new Stop("no transcript for --extend: pass --session, or no non-worker transcript in the window");
   const key = agent ? w.session! : sessionOf[platform](file), id = key.slice(0, 8);
   if (value === "off") { await store((e) => { delete e[key]; }); return `extension of ${id} cleared`; }

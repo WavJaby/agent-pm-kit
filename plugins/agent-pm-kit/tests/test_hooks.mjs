@@ -930,7 +930,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
 
   // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
   const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
-  const expectedNames = ["worktree_set", "project_rules", "personal.py", "config", "docs_state.py", "docs_graph.py", "docs_drift.py", "docs_move.py", "route.py", "quota_status", "context_usage.py"];
+  const expectedNames = ["worktree_set", "project_rules", "personal.py", "config", "docs_state.py", "docs_graph.py", "docs_drift.py", "docs_move.py", "route.py", "quota_status", "context_usage"];
   for (const [label, noteText] of [["claude", claudePm], ["antigravity", pmText]]) {
     const toolLines = noteText.split("\n").filter((l) => /^- [\w.]+: (node|uv run --no-project --quiet) "[^"]+"$/.test(l));
     assert.deepEqual(toolLines.map((l) => l.slice(2, l.indexOf(":"))), expectedNames, label);
@@ -949,7 +949,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
   assert.equal(declined.out, "");
 }));
 
-test("pace on Antigravity passes --platform antigravity in wrapUp (default cap row) and measure (--state)", () => withHome(({ home, write, run }) => {
+test("pace on Antigravity reads that platform's transcript in wrapUp (default cap row) and measure", () => withHome(({ home, write, run }) => {
   const brief = "Role: implementer\nTask: synthetic-g4\nKind: bounded\n";
   const tp = write(`.gemini/antigravity-cli/brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`,
     JSON.stringify({ type: "USER_INPUT", content: brief }) + "\n");
@@ -959,20 +959,17 @@ import { pace, wrapUp } from ${JSON.stringify(new URL("../lib/pace.ts", import.m
 import { readEvent } from ${JSON.stringify(new URL("../lib/platform/antigravity.ts", import.meta.url).href)};
 const workerEv = readEvent(JSON.stringify({ hookEventName: "PostToolUse", conversationId: ${JSON.stringify(AGY_CONV)}, cwd: ${JSON.stringify(home)}, transcriptPath: ${JSON.stringify(tp)}, lastUserInput: ${JSON.stringify(brief)}, modelName: "gemini-4-neon-low", toolCall: { id: "c1", name: "read_file", args: {} }, result: "ok" }));
 let workerArgs = null;
-const wrapText = await wrapUp(workerEv, async (name, args) => { workerArgs = [name, ...args]; return JSON.stringify({ tokens: 220_000, model: "gemini-4-neon-low", extend: null }); });
+const wrapText = await wrapUp(workerEv, async (at) => { workerArgs = at; return { tokens: 220_000, model: "gemini-4-neon-low", extend: null }; });
 const pmEv = readEvent(JSON.stringify({ hookEventName: "PreInvocation", invocationNum: 0, conversationId: ${JSON.stringify(AGY_CONV)}, cwd: ${JSON.stringify(home)}, transcriptPath: ${JSON.stringify(tp)}, lastUserInput: "Check status.", modelName: "gemini-4-neon-low" }));
 let pmArgs = null;
-const pmText = await pace(pmEv, "prompt", async (name, args) => {
-  if (name === "context_usage.py") { pmArgs = [name, ...args]; return "parent 44444444 ctx 420K (written 0m ago) band: 400K: stop: run check"; }
-  return "";
-});
+const pmText = await pace(pmEv, "prompt", async (at) => { pmArgs = at; return { session: "", ctx: "420K", band: "400K: stop: run check" }; });
 process.stdout.write(JSON.stringify({ workerArgs, wrapText, pmArgs, pmText }));
 `);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
   const got = JSON.parse(r.out);
-  assert.deepEqual(got.workerArgs, ["context_usage.py", "--json", "--cwd", home, "--platform", "antigravity", "--transcript", tp]);
+  assert.deepEqual(got.workerArgs, { platform: "antigravity", cwd: home, transcript: tp });
   assert.match(got.wrapText, /Context 220K, past 70 % of your 300K impl soft cap \(gemini-4-neon-low\)/);
-  assert.deepEqual(got.pmArgs, ["context_usage.py", "--state", "--cwd", home, "--platform", "antigravity", "--transcript", tp]);
+  assert.deepEqual(got.pmArgs, { platform: "antigravity", cwd: home, transcript: tp });
   assert.match(got.pmText, /ctx 420K, band: 400K: stop: run check/);
 }));

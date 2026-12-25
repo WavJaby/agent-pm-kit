@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // PM-state hooks of a project whose docs/.agent exists (README graph-state Q2, Q4, Q8); workers get nothing (no manager messages, no project state to carry).
-// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the clean-point check command with this session's id; the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
+// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage --state`, read in this process (lib/context-usage.ts), + the clean-point check command with this session's id; the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with the state marker only (otherwise no output, no block):
 // stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `docs_state.py show --clean --session <id>` and the prompt hint.
@@ -11,18 +11,19 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
-import { DOCS_TABLE, docsPaths, optInAt, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
+import { DOCS_TABLE, docsPaths, nodeRun, optInAt, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
 import { locked, writeFileAtomic } from "./lockfile.ts";
 import { runTool } from "./run-tool-core.ts";
+import { Stop, stateLines, t3Thread } from "./context-usage.ts";
 import { readLedger } from "./project-docs/project.ts";
-import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
+import { PM, addContext, block, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { readHookEvent, renderHookOutput } from "./platform/index.ts";
 import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./platform/types.ts";
 
-type EntryPaths = { docsStatePy: string; contextUsagePy: string };
-// Each tool's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap; the two timeouts sum under hooks.json's 45 s.
+type EntryPaths = { docsStatePy: string; contextUsageMjs: string };
+// Each part's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap. The timeout leaves the rest of hooks.json's 45 s to the in-process part.
 const TOOL_TIMEOUT_MS = 20_000;
 const SESSION_BLOCK_DIFF_LIMIT = 0.7;
 // Per-session state (state blocks, blocked keys) of a session idle this long goes: 30 days = Claude Code's default transcript retention (cleanupPeriodDays), after which the session cannot be resumed.
@@ -31,7 +32,7 @@ const SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const BLOCKED_LOCK_WAIT_MS = 5000; // half the Stop hook's 10 s limit (hooks.json): a holder does one read + one write (ms), and the wait must end before the hook is killed
 // PreCompact stdout becomes summary instructions (10,000-character cap per hook).
 function guidance(paths: EntryPaths): string {
-  return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${uvRun(paths.docsStatePy, "show")}\` and from the session by \`${uvRun(paths.contextUsagePy, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `
+  return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${uvRun(paths.docsStatePy, "show")}\` and from the session by \`${nodeRun(paths.contextUsageMjs, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `
     + "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
 }
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
@@ -82,20 +83,11 @@ export function blockReason(missing: ReturnType<typeof unrecorded>, docsStatePy:
   return `unrecorded manager messages: ${list}. Record them now with one \`${uvRun(docsStatePy, "rec")}\` call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
 }
 
-// Stop gate, T3 PM session (context_usage.t3_thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one lib/pace.ts stored (context_usage's own text; no python here).
-const BAND_NAME = /(?:^|: )(land|stop): /; // band texts start with their name (context_usage BANDS, T3_RULES)
-
-/** The PM's own thread id in a T3 PM session, else "" (context_usage.t3_thread in JS): T3CODE_THREAD_ID set, not a delegated thread, unless setup.json records t3: false. */
-export function t3Thread(env: NodeJS.ProcessEnv = process.env): string {
-  const thread = env.T3CODE_THREAD_ID ?? "";
-  if (!thread || isDelegatedThread(env)) return "";
-  let setup: { t3?: boolean } = {};
-  try { setup = JSON.parse(readFileSync(join(stateRoot(), "setup.json"), "utf8").replace(/^﻿/, "")); } catch { /* absent: the T3 default */ }
-  return setup.t3 === false ? "" : thread;
-}
+// Stop gate, T3 PM session (t3Thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one lib/pace.ts stored (context-usage.ts's own text; nothing is measured here).
+const BAND_NAME = /(?:^|: )(land|stop): /; // band texts start with their name (context-usage.ts RULES, T3_RULES)
 
 /** The Stop gate's block reason for a T3 PM session at the land or stop band with no /compact queued since the last compaction; "" when silent: not T3, no transcript or measure, another band, the measure older than the last compaction, queued, or blocked before for this band and compaction. */
-export function compactBlock(p: HookEvent, contextUsagePy: string, env: NodeJS.ProcessEnv = process.env): string {
+export function compactBlock(p: HookEvent, contextUsageMjs: string, env: NodeJS.ProcessEnv = process.env): string {
   const thread = t3Thread(env);
   if (!thread || !p.transcript?.ref) return "";
   const m = paceBand(p.sessionId!);
@@ -103,7 +95,7 @@ export function compactBlock(p: HookEvent, contextUsagePy: string, env: NodeJS.P
   const { queued, boundary } = p.transcript.compactState(thread);
   if (queued || (boundary && boundary.epoch > m.t)) return "";
   if (!firstBlocks(p.sessionId ?? "", [{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
-  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`${uvRun(contextUsagePy, `--extend K --session ${p.sessionId}`)}\` (K in thousand tokens), stating the size and reason.`;
+  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`${nodeRun(contextUsageMjs, `--extend K --session ${p.sessionId}`)}\` (K in thousand tokens), stating the size and reason.`;
 }
 
 /** Projects already asked (I6), keyed by repo root; in the plugin state root, never in the project. Value {v, date}; a bare date string = asked with the pre-I6 text. */
@@ -208,34 +200,41 @@ function cleanSessionBlocks(dir: string, currentSessionId: string | null | undef
   }
 }
 
+/** context_usage --state of this session, or the reason there is none (fails open as tool() does). Claude: by session id alone, its transcript is not written yet at a startup. */
+async function contextState(p: HookEvent, root: string): Promise<string> {
+  const session = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? p.sessionId as string : undefined;
+  try {
+    return (await stateLines({ platform: p.platform, cwd: root, session, transcript: p.platform === "claude" ? undefined : p.transcript?.ref || undefined })).join("\n");
+  } catch (e) {
+    if (!(e instanceof Stop)) hookError("project-state session-start", e);
+    return `context_usage failed: ${(e as Error).message}`;
+  }
+}
+
 /** SessionStart: project state and the clean-point check command naming this session. */
-export function sessionStart(p: HookEvent, root: string, paths: EntryPaths, runProjectTool: typeof tool = tool): string {
+export async function sessionStart(p: HookEvent, root: string, paths: EntryPaths): Promise<string> {
   if (p.source !== "resume") resetPromptState(p.sessionId!);
-  const sid = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? ["--session", p.sessionId as string] : [];
   const lead = p.source === "compact"
     ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
     : "Project state for the PM, derived from the docs graph, git and the ledger.";
-  const ctxArgs = p.platform === "claude"
-    ? ["--state", "--cwd", root, ...sid]
-    : ["--state", "--cwd", root, "--platform", p.platform, ...(p.transcript?.ref ? ["--transcript", p.transcript.ref] : []), ...sid];
-  const parts = [lead, `$ ${uvRun(paths.docsStatePy, "show")}` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ ${uvRun(paths.contextUsagePy, "--state")}` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ctxArgs, root)];
+  const parts = [lead, `$ ${uvRun(paths.docsStatePy, "show")}` + "\n" + tool("docs_state", paths.docsStatePy, ["show"], root), `$ ${nodeRun(paths.contextUsageMjs, "--state")}` + "\n" + await contextState(p, root)];
   if (p.sessionId) parts.push(`This session's id: ${p.sessionId}. Clean-point check: \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId}`)}\``);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 
-function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void {
+async function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): Promise<void> {
   if (role(p) !== PM) return;
   if (mode === "session-start" || mode === "pre-compact") {
     const root = storeRoot(p.cwd);
     if (root === null) return;
-    if (mode === "session-start") addContext({ platform: p.platform, event: "SessionStart" }, sessionStart(p, root, paths));
+    if (mode === "session-start") addContext({ platform: p.platform, event: "SessionStart" }, await sessionStart(p, root, paths));
     else process.stdout.write(renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, guidance(paths)) }));
     return;
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
     const fresh = a ? firstBlocks(p.sessionId ?? "", unrecorded(p.transcript, a.rows, a.since)) : [];
-    const reasons = [compactBlock(p, paths.contextUsagePy), fresh.length ? blockReason(fresh, paths.docsStatePy) : ""].filter(Boolean);
+    const reasons = [compactBlock(p, paths.contextUsageMjs), fresh.length ? blockReason(fresh, paths.docsStatePy) : ""].filter(Boolean);
     if (reasons.length) block(p, reasons.join(" "));
     return;
   }
@@ -249,11 +248,11 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
 }
 
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).
-export function main(platform: PlatformName): void {
+export async function main(platform: PlatformName): Promise<void> {
   const mode = process.argv[2];
   try {
     const paths: EntryPaths = pluginTools(PLUGIN_ROOT);
-    if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readHookEvent(platform), paths);
+    if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) await handle(mode, readHookEvent(platform), paths);
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {
     hookError(`project-state ${mode}`, e);

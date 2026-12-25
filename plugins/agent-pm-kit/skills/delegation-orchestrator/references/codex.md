@@ -14,13 +14,13 @@ As `references/t3.md`: `delegate_task` with that provider's model in `target`, i
 As `references/t3.md`: `delegate_task` with `providerInstanceId`.
 
 ## Steer a running worker
-`mcp__t3_code_direct__t3_thread_send` to its thread. No native message tool. A granted `need <K>K`: `context_usage.py --platform codex --extend K --session <id>` first, then the send; `<id>` = the id its cap message names.
+`mcp__t3_code_direct__t3_thread_send` to its thread. No native message tool. A granted `need <K>K`: `context_usage.mjs --platform codex --extend K --session <id>` first, then the send; `<id>` = the id its cap message names.
 
 ## Answer a worker's question
 As `references/t3.md`, with `mcp__t3_code_direct__t3_pending_request` (`read`, `respond`), `mcp__t3_code_direct__t3_thread_send` (`CONSULT-ANSWER:`) and `mcp__t3_code_direct__delegate_task` in async mode. No native question path. Manager-away fallback and *Notify the manager* as `references/t3.md`.
 
 ## Continue a capped worker
-As `references/t3.md`, with `mcp__t3_code_direct__delegate_task`: a new worktree, first step `git merge <capped branch>`; `t3_thread_send` to the capped thread only for a granted `need`. Context size: a Codex worker `context_usage.py --platform codex --session <id>`; a Claude worker `context_usage.py --session <id>`.
+As `references/t3.md`, with `mcp__t3_code_direct__delegate_task`: a new worktree, first step `git merge <capped branch>`; `t3_thread_send` to the capped thread only for a granted `need`. Context size: a Codex worker `context_usage.mjs --platform codex --session <id>`; a Claude worker `context_usage.mjs --session <id>`.
 
 ## Classify a failed worker
 As `references/t3.md`, with `mcp__t3_code_direct__t3_thread_list` and `mcp__t3_code_direct__t3_thread_read`. End a worker no longer needed with `mcp__t3_code_direct__task_cancel`.

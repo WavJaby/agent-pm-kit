@@ -4,4 +4,4 @@
 import { main } from "../lib/project-state.ts";
 import { platformOf } from "../lib/platform/index.ts";
 
-main(platformOf(process.argv));
+await main(platformOf(process.argv));

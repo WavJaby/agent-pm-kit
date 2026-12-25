@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { withHome } from "../harness.mjs";
+import { quotaLine } from "../../lib/context-usage.ts";
 import { tool } from "../tool.mjs";
 
 const A = "aaaaaaaa-session-a", B = "bbbbbbbb-session-b", CX = "11111111-1111-4111-8111-111111111111", AGY = "44444444-4444-4444-8444-444444444444", THREAD = "0e69b4ff-1111-4222-8333-444455556666";
@@ -17,7 +18,7 @@ const boundary = (t, isSidechain = false) => ({ type: "system", subtype: "compac
 /** Temp home with ~/.claude and ~/.claude-x; the project at work/proj. */
 function scene(fn) {
   withHome((h) => {
-    const cwd = path.join(h.home, "work", "proj"), key = cwd.replace(/[^A-Za-z0-9]/g, "-"); // Claude Code's project dir name
+    const begun = nowS(), cwd = path.join(h.home, "work", "proj"), key = cwd.replace(/[^A-Za-z0-9]/g, "-"); // Claude Code's project dir name
     fs.mkdirSync(cwd, { recursive: true });
     for (const c of [".claude", ".claude-x"]) h.write(`${c}/.claude.json`, "{}");
     const put = (rel, rows, age = 60) => { const f = h.write(rel, jsonl(rows)); fs.utimesSync(f, nowS() - age, nowS() - age); return f; };
@@ -29,16 +30,21 @@ function scene(fn) {
       return { rc: r.status, err: r.stderr.trim(), out: r.stdout.replaceAll("\r", "") };
     };
     const ctx = (args, env) => { const r = raw(args, env); assert.equal(r.rc, 0, r.err); return r.out.trimEnd(); };
+    // each printed age, in order, against its fixture's age (s) at the scene's start: `<age> ago` -> `ok ago` when it is that age plus at most the time the scene has run, so a loaded host fails nothing and a wrong age still does
+    const aged = (out, ...ages) => out.replace(/(?:(\d+)h(\d\d)|(\d+))m ago/g, (s, hours, rest, minutes) => {
+      const shown = minutes === undefined ? hours * 60 + Number(rest) : Number(minutes), age = ages.shift();
+      return shown >= Math.floor(age / 60) && shown <= Math.floor((age + nowS() - begun) / 60) ? "ok ago" : s;
+    });
     const parent = (id, env) => ctx(["--state", "--session", id], env).split("\n")[0];
-    fn({ h, cwd, put, session, raw, ctx, parent, extensions: () => JSON.parse(fs.readFileSync(path.join(h.state, "context-extend.json"), "utf8")) });
+    fn({ h, cwd, put, session, raw, ctx, aged, parent, extensions: () => JSON.parse(fs.readFileSync(path.join(h.state, "context-extend.json"), "utf8")) });
   });
 }
 
-test("the newest session of any config dir, a named one, one from a subdirectory, and CLAUDE_CONFIG_DIR first", () => scene(({ h, cwd, session, ctx, parent }) => {
+test("the newest session of any config dir, a named one, one from a subdirectory, and CLAUDE_CONFIG_DIR first", () => scene(({ h, cwd, session, ctx, aged, parent }) => {
   session(A, talk(90_000), { age: 600 });
   const b = session(B, talk(120_000), { cfg: ".claude-x" });
-  assert.match(ctx(["--state"]).split("\n")[0], /^parent bbbbbbbb ctx 120K \(written 1m ago\) band: normal$/);
-  assert.match(parent(A), /^parent aaaaaaaa ctx 90K \(written 10m ago\) band: normal$/);
+  assert.match(aged(ctx(["--state"]).split("\n")[0], 60), /^parent bbbbbbbb ctx 120K \(written ok ago\) band: normal$/);
+  assert.match(aged(parent(A), 600), /^parent aaaaaaaa ctx 90K \(written ok ago\) band: normal$/);
   const sub = path.join(cwd, "a", "b");
   fs.mkdirSync(sub, { recursive: true });
   assert.match(ctx(["--state", "--cwd", sub, "--transcript", path.join(path.dirname(b), "gone", `${B}.jsonl`)]), /^parent bbbbbbbb ctx 120K /);
@@ -59,6 +65,38 @@ test("bands: scope, land, stop at the shipped thresholds; a T3 PM gets the calls
   assert.match(at(333_000, { T3CODE_THREAD_ID: THREAD }), /stop: run /);
   h.write(`${ST}/delegation-orchestrator/config.json`, { "context.bands_k": { opus: "off" } });
   assert.equal(at(333_000), undefined);
+}));
+
+test("bands: the model family's own entry, else default, an unknown model too", () => scene(({ h, session, parent }) => {
+  h.write(`${ST}/delegation-orchestrator/config.json`, { "context.bands_k": { default: [100, 200, 300], haiku: [50, 60, 70] } });
+  for (const [model, tokens, want] of [["claude-haiku-5-5", 65_000, "60K: land: "], ["claude-sonnet-5-6", 65_000, "normal"], ["other-model", 150_000, "100K: scope: "], ["claude-sonnet-5-6", 99_999, "normal"], ["claude-sonnet-5-6", 900_000, "300K: stop: "]]) {
+    const r = reply(tokens);
+    session(A, [talk(0)[0], { ...r, message: { ...r.message, model } }]);
+    assert.ok(parent(A).split(" band: ")[1].startsWith(want), `${model} ${tokens}: ${parent(A)}`);
+  }
+}));
+
+test("--active names a brief that cites its state note by the note", () => scene(({ session, ctx }) => {
+  session(A, talk(40_000, "Act as the implementation sub-agent. State note: `D:/a b/.agent-pm-kit/state-notes/E--p/req7-task.md`"));
+  assert.match(ctx(["--active", "60"]), /  req7-task$/);
+}));
+
+test("quota lines: every account and Antigravity group with state, policy, room and resets; an early reset names the provider's too", { skip: process.env.AGENT_PM_KIT_TEST_IMPL === "py" }, () => scene(({ h, session, ctx }) => {
+  const H = 3600, t = Math.floor(nowS());
+  session(A, talk(40_000));
+  h.write(`${ST}/usage-log.jsonl`, jsonl([
+    { t, acct: "aaaa00000001", used5: 10, reset5: t + 2 * H, used7: 80, reset: t + 84 * H }, // 20 left / half the week left = 0.40
+    { t, platform: "antigravity", group: "Gemini Models", window: "weekly", used_pct: 30, reset_t: t + 84 * H }, // 70 / 50 = 1.40
+    { t, platform: "antigravity", group: "Gemini Models", window: "5h", used_pct: 5, reset_t: t + 2 * H }]));
+  const quota = () => ctx(["--state"]).split("\n").filter((l) => l.startsWith("quota"));
+  const lines = quota();
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^quota aaaa00000001 open room 0\.40 5h 10% 7d 80% \(7d reset in 3d\)$/);
+  assert.match(lines[1], /^quota Gemini Models open room 1\.40 5h 5% 7d 30% \(7d reset in 3d\)$/);
+  h.write(`${ST}/accounts.json`, { accounts: { aaaa00000001: { policy: "stop", reset_at: t + 42 * H } } });
+  assert.match(quota()[0], /^quota aaaa00000001 closed stop policy stop room \S+ 5h 10% 7d 80% \(7d reset in 4[12]h\d\dm, early; provider's in 3d\)$/);
+  const row = { acct: "a1", name: "work", t3_provider: null, policy: "pace", closed: "", first: false, room: null, used5: 0, used7: 0, reset7: null, reset7_provider: null };
+  assert.equal(quotaLine(row, t), "quota a1 [work] open room - 5h 0% 7d 0% (7d reset in ?)");
 }));
 
 test("--extend: normal below K, the stop rule from K, off clears; refused at or below the context; a main-thread compaction ends it, a subagent's does not", () => scene(({ session, raw, ctx, parent, extensions }) => {
@@ -92,7 +130,7 @@ test("a native subagent: its own size and its own extension, by agent id", () =>
   assert.equal(raw(["--json", "--session", A, "--agent", "none"]).rc, 1);
 }));
 
-test("--state: workers by brief or session-acct thread, one child line per task; ledger dispatches running or reported, ten lines at most", () => scene(({ h, cwd, session, ctx }) => {
+test("--state: workers by brief or session-acct thread, one child line per task; ledger dispatches running or reported, ten lines at most", () => scene(({ h, cwd, session, ctx, aged }) => {
   const sender = '[T3 Code: the agent in T3 thread "pm-1" sent this message, not the user.]\n\n', now = nowS();
   session(A, talk(40_000, `${sender}Review the plan.`)); // sender line without a brief: a PM
   session("dddddddd-w", talk(30_000, `${sender}Role: implementer\nTask: notes\n\nWrite.`), { age: 30 });
@@ -103,23 +141,23 @@ test("--state: workers by brief or session-acct thread, one child line per task;
   const lines = (kind) => ctx(["--state"]).split("\n").filter((l) => l.startsWith(kind));
   ledger([d("node:run12345", 125, { thread: "thread:delegated-task:run12345", task: "impl", nodes: ["G1", "G2"], model: "m1" }), d("audit001", 3600), { t: "report", ts: iso(now - 605), id: "audit001", status: "completed" }, d("lost0001", 72_005), d("old00001", 72_000), { t: "report", ts: iso(now - 68_000), id: "old00001", status: "completed" }]);
   assert.match(lines("parent")[0], /^parent aaaaaaaa ctx 40K /);
-  assert.deepEqual(lines("child"), ["child notes active 0m ago ctx 30K [dddddddd]", "child ? ended 20m ago ctx 50K [eeeeeeee]"]);
-  assert.deepEqual(lines("worker"), ["worker impl running 2m ago m1 acct abcdef nodes G1 (+1) [run12345]", "worker lost0001 running 20h00m ago ? acct fedcba nodes - [lost0001]", "worker audit001 reported:completed 10m ago ? acct fedcba nodes - [audit001]"]);
+  assert.deepEqual(lines("child").map((l, i) => aged(l, [30, 1200][i])), ["child notes active ok ago ctx 30K [dddddddd]", "child ? ended ok ago ctx 50K [eeeeeeee]"]);
+  assert.deepEqual(lines("worker").map((l, i) => aged(l, [125, 72_005, 605][i])), ["worker impl running ok ago m1 acct abcdef nodes G1 (+1) [run12345]", "worker lost0001 running ok ago ? acct fedcba nodes - [lost0001]", "worker audit001 reported:completed ok ago ? acct fedcba nodes - [audit001]"]);
   ledger(Array.from({ length: 12 }, (_, i) => d(`w${i}`, 60 * i + 5)));
   assert.deepEqual([lines("worker").length, lines("worker").at(-1)], [11, "worker (+2 more)"]);
 }));
 
-test("Codex and Antigravity: size, window, active list, parent line only, extension ended by a Codex compaction", () => scene(({ put, ctx, raw }) => {
+test("Codex and Antigravity: size, window, active list, parent line only, extension ended by a Codex compaction", () => scene(({ put, ctx, aged, raw }) => {
   const count = (t, n) => ({ timestamp: iso(t), type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: n }, model_context_window: 258_400 } } }), now = nowS();
   const cx = put(`.codex/sessions/2026/12/13/rollout-2026-12-13T10-00-00-${CX}.jsonl`, [{ timestamp: iso(now - 300), type: "turn_context", payload: { model: "gpt-5.5" } }, count(now - 100, 150_000), { timestamp: iso(now), type: "event_msg", payload: { type: "token_count", info: null } }]);
   put(`.gemini/antigravity-cli/brain/${AGY}/.system_generated/logs/transcript_full.jsonl`, [{ type: "PLANNER_RESPONSE", created_at: iso(now), model: "gemini-4-neon-low", input_tokens: 40_000, cache_read_tokens: 410_000 }, { type: "PLANNER_RESPONSE", content: "no counts" }]);
   const codex = (...a) => ctx(["--platform", "codex", ...a]), agy = (...a) => ctx(["--platform", "antigravity", ...a]);
   assert.match(codex("--session", CX), /context 150,000 \/ 258,400 = 58\.0 %\nverdict: ok/);
-  assert.match(codex("--state", "--transcript", cx), /^parent 11111111 ctx 150K \(written 1m ago\) band: normal$/);
+  assert.match(aged(codex("--state", "--transcript", cx), 60), /^parent 11111111 ctx 150K \(written ok ago\) band: normal$/);
   assert.equal(codex("--active", "60"), "11111111    150,000   58.0%  gpt-5.5");
   codex("--extend", "200", "--session", CX);
   assert.equal(JSON.parse(codex("--json", "--session", CX)).extend, 200);
-  fs.appendFileSync(cx, jsonl([{ timestamp: iso(now + 60), type: "compacted", payload: {} }]));
+  fs.appendFileSync(cx, jsonl([{ timestamp: iso(nowS() + 60), type: "compacted", payload: {} }]));
   assert.equal(JSON.parse(codex("--json", "--session", CX)).extend, null);
   assert.match(agy("--state"), /^parent 44444444 ctx 450K .* band: 333K: stop: [^\n]*$/);
   const { session, tokens, window, pct, verdict } = JSON.parse(agy("--json", "--session", AGY));

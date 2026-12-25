@@ -14,9 +14,9 @@ import { pause } from "../lib/lockfile.ts";
 import { CHILD_WAIT_MS, PLUGIN, claudeEvent, hook, rows, withHome } from "./harness.mjs";
 
 const DOCS_STATE = path.join(PLUGIN, "skills", "project-docs", "tools", "docs_state.py").split(path.sep).join("/");
-const CTX_USAGE = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py").split(path.sep).join("/");
+const CTX_USAGE = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.mjs").split(path.sep).join("/");
 const DOCS_STATE_CMD = (args) => `uv run --no-project --quiet "${DOCS_STATE}" ${args}`;
-const CTX_USAGE_CMD = (args) => `uv run --no-project --quiet "${CTX_USAGE}" ${args}`;
+const CTX_USAGE_CMD = (args) => `node "${CTX_USAGE}" ${args}`;
 
 const FIX = fileURLToPath(new URL("./fixtures/", import.meta.url));
 const uuid = (head) => `${head}-1111-4222-8333-444455556666`; // synthetic tail, so no full uuid is spelled in the file
@@ -479,12 +479,15 @@ test("session-start: a Worker, a project without docs/.agent (old layout: the co
   assert.equal(sessionStart(h, p, "startup", { cwd: path.join(h.home, "old") }).out, "");
 }));
 
-test("session-start: a tool that fails is named in its block, the other block and the hook stay intact", () => withHome((h) => {
+test("session-start: a part that fails is named in its block, the other block and the hook stay intact", () => withHome((h) => {
   const p = project(h, []);
-  const r = sessionStart(h, p, "startup", {}, { PATH: "" }); // uv unfindable: both tools fail to start
+  const r = sessionStart(h, p, "startup", {}, { PATH: "" }); // uv unfindable
   assert.equal(r.rc, 0, r.err);
   const ctx = startContext(r);
-  assert.ok(ctx.includes(`$ ${DOCS_STATE_CMD("show")}\ndocs_state not run: ENOENT\n\n$ ${CTX_USAGE_CMD("--state")}\ncontext_usage not run: ENOENT\n\nThis session's id: ${SESSION}. Clean-point check: `), ctx);
+  assert.ok(ctx.includes(`$ ${DOCS_STATE_CMD("show")}\ndocs_state not run: ENOENT\n\n$ ${CTX_USAGE_CMD("--state")}\nparent: no non-worker transcript in the window; pass --session\nchild none written in the window\nquota: no reading\n\nThis session's id: ${SESSION}. Clean-point check: `), ctx);
+  const codex = h.run(hook("project-state.mjs"), ["session-start", "--platform", "codex"], { input: { session_id: SESSION, cwd: p.proj, transcript_path: null, hook_event_name: "SessionStart", source: "startup" } }); // no rollout yet: the context read throws
+  assert.equal(codex.rc, 0, codex.err);
+  assert.match(startContext(codex), /\ncontext_usage failed: no Codex rollout for [^\n]*\n\nThis session's id: /);
 }));
 
 test("pre-compact: the guidance text for manual and auto in a project with docs/.agent, a plain text block never a decision; a Worker and a project without docs/.agent get nothing", () => withHome((h) => {
@@ -672,9 +675,7 @@ test("SessionStart clear/compact re-arms pace prompt text", () => withHome((h) =
   const p = project(h, []), script = h.write("pace-repeat.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SESSION)}, cwd: ${JSON.stringify(h.home)} };
-const ctx = "parent ${SESSION} ctx 45K (written 2 min ago) band: over 80 % (fixture rule)\\nchild none written in the window";
-const quota = "0123ab closed 7d full room 0.50 left 0 % time-left 0 % used5 100 7d reset 12-17 05:00 5h reset 12-11 05:40";
-const read = async (name) => name === "context_usage.py" ? ctx : quota;
+const read = async () => ({ session: "", ctx: "45K", band: "over 80 % (fixture rule)" });
 process.stdout.write(await pace(claudeEvent(p), "prompt", read));`);
   const prompt = () => h.run(script);
   assert.match(prompt().out, /pace: action needed/);

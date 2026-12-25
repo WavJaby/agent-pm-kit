@@ -133,7 +133,7 @@ test("pluginTools + uvRun + nodeRun: forward-slashed tool paths under a plugin r
   assert.equal(t.docsGraphPy, "E:/plugin-root/skills/project-docs/tools/docs_graph.py");
   assert.equal(t.docsDriftPy, "E:/plugin-root/skills/project-docs/tools/docs_drift.py");
   assert.equal(t.docsMovePy, "E:/plugin-root/skills/project-docs/tools/docs_move.py");
-  assert.equal(t.contextUsagePy, "E:/plugin-root/skills/delegation-orchestrator/scripts/context_usage.py");
+  assert.equal(t.contextUsageMjs, "E:/plugin-root/skills/delegation-orchestrator/scripts/context_usage.mjs");
   assert.equal(t.routePy, "E:/plugin-root/skills/delegation-orchestrator/scripts/route.py");
   assert.equal(t.quotaStatusMjs, "E:/plugin-root/skills/delegation-orchestrator/scripts/quota_status.mjs");
   assert.equal(t.configMjs, "E:/plugin-root/tools/config.mjs");

@@ -2,23 +2,21 @@
 // PM pace hook. `prompt` (UserPromptSubmit) suppresses digit-only repeats per context; state/band/policy changes and `startup|clear|compact` re-arm.
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.ts storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
-// Numbers and rules have one home each: context band = context_usage.py --state (its BANDS rule), account state and room = lib/routing/accounts.ts, in this process.
+// Numbers and rules have one home each: context band = lib/context-usage.ts, account state and room = lib/routing/accounts.ts, both read in this process.
 // Accounts come from the meter readings alone (meterRows): no spend, since this session's own transcript has always changed since the last read, so every call would parse it again, and a cold store all of them. A used % is then up to half a meter step off quota_status's estimate.
 // Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.ts); never blocks a prompt or a tool.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
-// (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k cap for the brief's Kind (lib/worker-caps.ts capSub; forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers and a no-cap Kind (research): silent. No usage log needed.
-// The cap text offers `need <K>K: <reason>` with the id the PM extends (session id; agent id for a native one). A live extension (the report's "extend", set by the PM with context_usage.py --extend K --session <id>) replaces the cap: quiet below K, the cap text from K; a changed extension re-arms the levels.
+// (context-usage.ts contextReport; a native one: its own transcript) against its worker.caps_k cap for the brief's Kind (lib/worker-caps.ts capSub; forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers and a no-cap Kind (research): silent. No usage log needed.
+// The cap text offers `need <K>K: <reason>` with the id the PM extends (session id; agent id for a native one). A live extension (the report's "extend", set by the PM with context_usage --extend K --session <id>) replaces the cap: quiet below K, the cap text from K; a changed extension re-arms the levels.
 // Usage: node hooks/pace.mjs prompt|tool < hook-payload.json
-import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, forFamily, localWhen, storedKey } from "./config.ts";
-import { PLUGIN_ROOT } from "./plugin-root.ts";
-import { toolArgv } from "./run-tool-core.ts";
+import { Stop, contextReport, pmContext, type Where } from "./context-usage.ts";
 import { parseBrief } from "./brief.ts";
 import { family } from "./quota/parse.ts";
 import { capSub } from "./worker-caps.ts";
@@ -26,16 +24,13 @@ import { labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 
-const SCRIPTS = join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts");
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
 const validSession = (id: string | null | undefined): id is string => /^[0-9a-f-]{36}$/.test(id ?? "");
 // pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = routing/accounts.ts STALE_MIN.
-const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 const quietBand = (b: any): boolean => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the PM)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
 const WRAP = 1, CAP = 2; // wrapUp levels, said once each
-type ToolReader = (script: string, args: string[]) => Promise<string | null>;
 type RowReader = (now: number) => AccountRow[];
 const claudeRows: RowReader = (now) => meterRows(["claude"], now);
 
@@ -60,7 +55,7 @@ export async function main(platform: PlatformName) {
 
 
 /** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
-export async function pace(p: HookEvent, mode: string, runTool: ToolReader = run, readAccounts: RowReader = claudeRows): Promise<string> {
+export async function pace(p: HookEvent, mode: string, readContext: typeof pmContext = pmContext, readAccounts: RowReader = claudeRows): Promise<string> {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
   if (!existsSync(usageLog())) return "";
   const file = join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`);
@@ -68,7 +63,7 @@ export async function pace(p: HookEvent, mode: string, runTool: ToolReader = run
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, runTool)), accts: accountsAt(now, old, readAccounts), ...safeConfigState(now), overrun: lastOverrun() };
+  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, readContext)), accts: accountsAt(now, old, readAccounts), ...safeConfigState(now), overrun: lastOverrun() };
   const changes = old.t === undefined ? [] : diff(old, cur);
   let text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
   if (mode === "prompt" && text) {
@@ -98,7 +93,7 @@ export function resetPromptState(sessionId: string): void {
 }
 
 /** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said, ext}: last measure time + highest level said under extension ext (null = none). */
-export async function wrapUp(p: HookEvent, runTool: ToolReader = run): Promise<string> {
+export async function wrapUp(p: HookEvent, readReport: typeof contextReport = contextReport): Promise<string> {
   const agent = typeof p.subagent?.id === "string" && /^[\w-]+$/.test(p.subagent.id) ? p.subagent.id : "";
   if (p.subagent?.id != null && !(agent && String(p.subagent?.type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
   const brief = briefOf(p);
@@ -110,7 +105,7 @@ export async function wrapUp(p: HookEvent, runTool: ToolReader = run): Promise<s
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const m = await ownContext(p, agent, runTool);
+  const m = await ownContext(p, agent, readReport);
   const caps = m && forFamily(cfg["worker.caps_k"], family(m.model), agent ? "native" : undefined);
   const ext = m ? m.ext : old.ext ?? null;
   const said = ext === (old.ext ?? null) ? old.said ?? 0 : 0; // a granted, changed or ended extension re-arms the levels
@@ -121,9 +116,6 @@ export async function wrapUp(p: HookEvent, runTool: ToolReader = run): Promise<s
 }
 
 /** {role, kind} of a Worker payload: a native agent's role from its agent_type, kind null (its payload carries the parent's transcript); else the first prompt's `Role:` (default implementer) and `Kind:` lines. */
-/** context_usage.py defaults to Claude; non-Claude platforms (Codex, Antigravity) pass `--platform <name>`. */
-const platformArgs = (p: HookEvent): string[] => (p.platform === "claude" ? [] : ["--platform", p.platform]);
-
 function briefOf(p: HookEvent): { role: string; kind: string | null } {
   if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };
   const text = p.transcript?.firstPrompt() ?? "";
@@ -131,17 +123,20 @@ function briefOf(p: HookEvent): { role: string; kind: string | null } {
   return { role, kind };
 }
 
-/** {tokens, model, ext} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's; ext = its live extension K or null), null when not readable. */
-async function ownContext(p: HookEvent, agent: string, runTool: ToolReader): Promise<{ tokens: number; model: string; ext: number | null } | null> {
-  const args = ["--json", "--cwd", String(p.cwd ?? home()), ...platformArgs(p)];
-  if (p.transcript?.ref) args.push("--transcript", p.transcript?.ref);
-  else if (validSession(p.sessionId)) args.push("--session", p.sessionId);
-  else return null;
-  if (agent) args.push("--agent", agent);
+/** The session a payload names. The transcript first: the cwd moves with the shell, the transcript does not. */
+const whereOf = (p: HookEvent): Where => ({ platform: p.platform, cwd: String(p.cwd ?? home()), ...(p.transcript?.ref ? { transcript: p.transcript.ref } : validSession(p.sessionId) ? { session: p.sessionId } : {}) });
+
+/** {tokens, model, ext} of the worker's own context (agent = a native subagent, whose transcript_path is its parent's; ext = its live extension K or null); null when there is none yet, or when the read failed (logged). */
+async function ownContext(p: HookEvent, agent: string, readReport: typeof contextReport): Promise<{ tokens: number; model: string; ext: number | null } | null> {
+  const at = whereOf(p);
+  if (!at.transcript && !at.session) return null;
   try {
-    const r = JSON.parse(await runTool("context_usage.py", args) as string);
-    return typeof r.tokens === "number" ? { tokens: r.tokens, model: r.model ?? "", ext: typeof r.extend === "number" ? r.extend : null } : null;
-  } catch { return null; }
+    const r = await readReport({ ...at, ...(agent ? { agent } : {}) });
+    return { tokens: r.tokens, model: r.model ?? "", ext: r.extend };
+  } catch (e) {
+    if (!(e instanceof Stop)) hookError("pace", e);
+    return null;
+  }
 }
 
 /** Pure: tokens vs cap (thousand tokens; not a number = no cap -> silent) at pct -> {said, text}: the level reached (WRAP at pct of cap, CAP at cap) is said once, only when above `said`.
@@ -158,38 +153,15 @@ export function wrapNote(tokens: number, capK: any, pct: number, model: string, 
   return { said: level, text };
 }
 
-/** Context size and band. context_usage timing out is its own state: logged, and ctx + band stay as `old` had them, so no band change is emitted from a missing reading. */
-async function measure(p: HookEvent, old: any, runTool: ToolReader): Promise<any> {
-  const args = ["--state", "--cwd", String(p.cwd ?? home()), ...platformArgs(p)];
-  if (p.transcript?.ref) args.push("--transcript", p.transcript?.ref); // the cwd moves with the shell; the transcript does not
-  else if (validSession(p.sessionId)) args.push("--session", p.sessionId);
-  const ctxText = await runTool("context_usage.py", args);
-  const s = summarize(ctxText ?? "");
-  if (ctxText === null) {
-    hookError("pace", new Error(`context_usage.py timed out after ${TOOL_TIMEOUT_MS} ms: context band kept as before`));
-    Object.assign(s, { ctx: old.ctx ?? "?", band: old.band === undefined ? "" : old.band }); // a stored null (no usage yet) stays null: "" would announce a band change at the next reading
+/** {ctx, band} of this session; band null = no usage yet: quiet, no change announced from or to it. A failed read is logged and keeps the last ones, so no change is announced from a missing reading. */
+async function measure(p: HookEvent, old: any, readContext: typeof pmContext): Promise<{ ctx: string; band: string | null }> {
+  try {
+    const c = await readContext(whereOf(p));
+    return c === null || c.ctx === null ? { ctx: "-", band: null } : { ctx: c.ctx, band: c.band };
+  } catch (e) {
+    hookError("pace", e);
+    return { ctx: old.ctx ?? "-", band: old.band ?? null };
   }
-  return s;
-}
-
-/** Stdout of one plugin tool; null when it timed out, "" when it did not run. rc 1 is a reading with findings, not a failure. */
-function run(script: string, args: string[]): Promise<string | null> {
-  const [cmd, ...rest] = toolArgv(join(SCRIPTS, script), args);
-  return new Promise<string | null>((resolve) => {
-    execFile(cmd, rest, { encoding: "utf8", timeout: TOOL_TIMEOUT_MS, windowsHide: true }, (err, out) => {
-      resolve(err?.killed ? null : err && err.code !== 1 ? "" : (out ?? "").replace(/\r\n/g, "\n")); // Windows Python writes CRLF; `.` stops at \r
-    });
-  });
-}
-
-/** {ctx, band} from context_usage --state text. band null = no usage yet (first prompt): quiet, no change announced from or to it. Pure. */
-export function summarize(ctxText: string): { ctx: string; band: string | null } {
-  const parent = ctxText.split("\n").find((l) => /^parent[ :]/.test(l)) ?? ""; // "parent <id> ..." or, with no transcript, "parent: ..."
-  // no usage yet: parent_line's "parent <id>: no main-thread usage in <path>" or its no-transcript head "parent: no non-worker transcript ..."; not a failure
-  if (/^parent(?: \S+)?: no (?:main-thread usage|non-worker transcript)/.test(parent)) return { ctx: "-", band: null };
-  const ctx = parent.match(/ctx (\S+)/)?.[1], band = parent.match(/ band: (.*)$/)?.[1]!.trim();
-  // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
-  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line") };
 }
 
 /** Account rows -> {acct: {label, state, closed, room, stale, age}}; room to the 2 decimals the text shows. Pure. */
@@ -275,7 +247,7 @@ export function diff(old: any, cur: any): string[] {
   return out;
 }
 
-/** The session's last stored measure: {t (epoch s), band (context_usage's band text; null = no usage yet)}, null when none is stored. The Stop gate (hooks/project-state.mjs) reads it; it runs no python. */
+/** The session's last stored measure: {t (epoch s), band (context-usage.ts's band text; null = no usage yet)}, null when none is stored. The Stop gate (hooks/project-state.mjs) reads it. */
 export function paceBand(sessionId: string): any {
   if (!validSession(sessionId)) return null;
   const s = readState(join(STATE_DIR, `${sessionId}.json`));
