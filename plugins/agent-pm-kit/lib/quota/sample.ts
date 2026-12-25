@@ -51,7 +51,7 @@ Rows -> <state>/usage-log.jsonl: t, used7, reset, used5, reset5, acct (12 hex of
 Due: now - max(newest row of the platform in the log, its last attempt) >= cadence - ${DUE_SLACK_S} s. The log survives a lost state file; the attempt keeps a failing sampler at its own cadence.
 Due samplers run in parallel, each with its own timeout (its process tree is killed); one failure never stops the others. Only platform, exit code and last stderr line print: a sampler's stdout carries account keys. Exit 1 if any due sampler failed.
 Overlap: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than ${LOCK_STALE_S} s, is taken over = that run was killed at the task limit or crashed -> one row in overruns.jsonl + a printed line.
-Fit: \`quota_fit.mjs --write-fits\` is due every fit.refresh_h, starts detached, one at a time, ${FIT_TIMEOUT_S} s limit, never in the exit code. Its result is fit.log; a failed one is shown by route.py rank, quota_status and the pace hook.
+Fit: \`quota_fit.mjs --write-fits\` is due every fit.refresh_h, starts detached, one at a time, ${FIT_TIMEOUT_S} s limit, never in the exit code. Its result is fit.log; a failed one is shown by route.mjs rank, quota_status and the pace hook.
 After any sampling, accounts.json is rewritten when an override ended at a budget's 7 d reset or at stop's even rate, and when a subscription's last day (\`config.mjs accounts NAME ends DATE\`) has passed: that budget goes to policy stop, once per date, with one printed line.
 Scheduled each minute by tools/schedule.mjs: \`node <state>/launch.mjs sample --write\`, 3 min limit, only while the user is logged on (Linux: linger).
 

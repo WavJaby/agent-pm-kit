@@ -791,8 +791,8 @@ test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
   assert.equal(warn.status, "warn");
   assert.equal(warn.reason, "no offered models cached");
   assert.equal(warn.fix.kind, "offer");
-  assert.ok(warn.fix.action.startsWith("uv run --no-project --quiet \""));
-  assert.match(warn.fix.action, /route\.py" offer --refresh$/);
+  assert.ok(warn.fix.action.startsWith("node \""));
+  assert.match(warn.fix.action, /route\.mjs" offer --refresh$/);
 
   const fail = classifyRoutingOffer({ status: 1, stdout: "", stderr: "route error\n" }, FAKE_CTX);
   assert.equal(fail.status, "fail");
@@ -822,12 +822,14 @@ test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () =
 test("doctor CLI: uv-dependent checks return not tested when uv is missing", () => withHome(({ home, run }) => {
   const emptyPath = path.join(home, "empty-path");
   fs.mkdirSync(emptyPath);
-  const result = run(ENTRY, ["--check", "rules-claude,config-links,routing-offer"], { extraEnv: { PATH: emptyPath } });
+  const result = run(ENTRY, ["--check", "rules-claude,config-links"], { extraEnv: { PATH: emptyPath } });
   assert.equal(result.rc, 0, result.err);
   for (const row of JSON.parse(result.out).checks) {
     assert.equal(row.status, "not tested", JSON.stringify(row));
     assert.equal(row.reason, "uv not found", JSON.stringify(row));
   }
+  const node = run(ENTRY, ["--check", "routing-offer"], { extraEnv: { PATH: emptyPath } });
+  assert.equal(JSON.parse(node.out).checks[0].status, "warn", node.out); // runs on Node: no uv needed
 }));
 
 test("doctor CLI: personal-store runs without uv: valid entries pass, a malformed one is named", () => withHome(({ home, run, write }) => {

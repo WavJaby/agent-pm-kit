@@ -69,7 +69,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] | --clean --sessi
                 While it is on (not with `--plan`), an item of a legacy doc reads `<group> <id> legacy ...` in every group (the same list).
                 `migration-drain: on` (req:111) with `migration: incremental` adds `drain next: <module> (<n> legacy doc(s), <c> commits 30 d)`: the module an idle slot drains next (docs_graph.drain_next); `none` when every module is migrated. Any other value is an anomaly.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
-  routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
+  routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.mjs audit`. Not with `--plan`.
                 A second line lists this project's leftover state notes (route_log.leftover_notes: the note's task has no running dispatch and no open attempt), each with its last routing outcome (`fail`: a continuation still reads the note), and the command that removes them.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   owed          what a landing leaves owed (uncapped): `owed <req:n>: <section> landed <sha7>` for each open request a landed section cites (`cites` edge from the section) with no ledger row on the request since that landing's `commit` row (any state / close / dispatch row on the request clears it, a manager message row does not; `owed_lines`); `archive? <doc>: docs_move.mjs --archive <doc>` for each live plan where neither the doc nor any descendant (graph `parent` descendants, and for a README every live doc in its directory subtree) has an open / review item (`plan_items`), an open request anchored at it (`at`), or a running dispatch on one of its nodes: a candidate, the PM reads the doc and archives it or records its open work as a row (`plan_candidates`; also drift `plan-closed`)
@@ -1247,7 +1247,7 @@ def _route_log():
 
 def routing_state() -> list[dict]:
     """Open routing attempts of this project (route_log.caller_project(cwd): the cwd's project root; the routing log is per OS user, rows carry their project): route_log.open_attempts. Outside a project: none.
-    Rows without a project (older log) are route.py audit --all's only."""
+    Rows without a project (older log) are route.mjs audit --all's only."""
     rl = _route_log()
     try:
         proj = rl.caller_project(None)
@@ -1291,7 +1291,7 @@ def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]
     return out
 
 
-ROUTING_OLDEST = 3  # open routing tasks named on the `routing` line, oldest open first; `route.py audit` lists all
+ROUTING_OLDEST = 3  # open routing tasks named on the `routing` line, oldest open first; `route.mjs audit` lists all
 
 
 def note_lines(notes: list[tuple[str, str | None]] | None) -> list[str]:
@@ -1299,7 +1299,7 @@ def note_lines(notes: list[tuple[str, str | None]] | None) -> list[str]:
     if not notes:
         return []
     named = ", ".join(f"{task} ({outcome or 'no outcome'})" for task, outcome in notes)
-    return [f"routing {len(notes)} leftover state note(s): {named}; remove those no continuation will read: route.py note --remove {' '.join(task for task, _ in notes)}"]
+    return [f"routing {len(notes)} leftover state note(s): {named}; remove those no continuation will read: route.mjs note --remove {' '.join(task for task, _ in notes)}"]
 
 
 def routing_lines(opens: list[dict] | None) -> list[str]:
@@ -1307,7 +1307,7 @@ def routing_lines(opens: list[dict] | None) -> list[str]:
     if not opens:
         return []
     oldest = list(dict.fromkeys(a["task"] for a in sorted(opens, key=lambda a: a["t_open"])))[:ROUTING_OLDEST]
-    return [f"routing {len(opens)} open attempt(s), this project; oldest: {', '.join(oldest)} (route.py audit)"]
+    return [f"routing {len(opens)} open attempt(s), this project; oldest: {', '.join(oldest)} (route.mjs audit)"]
 
 
 def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, capped: bool) -> list[str]:
@@ -1410,7 +1410,7 @@ def clean_reasons(g: Graph, rows: list[dict], routing: list[dict], session: str)
 
     mine = [a for a in routing if (d := a.get("dispatch") or {}).get("session") == session and (row := ended.get(d.get("id"))) is not None and not continued(a.get("task"), _epoch(row.get("ts")))]
     if mine:
-        reasons.append(f"open routing attempts: {len(mine)} (route.py audit)")
+        reasons.append(f"open routing attempts: {len(mine)} (route.mjs audit)")
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     optin = _epoch(opted_in_at(rows))
     reports = hand_backs(rows)
