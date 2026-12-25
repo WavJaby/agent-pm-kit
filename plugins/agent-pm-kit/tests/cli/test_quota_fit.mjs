@@ -73,7 +73,7 @@ test("plain: without a recorded plan the tier the CLI stored decides: the same t
   h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: {} }));
   const r = call(h);
   assert.equal(r.rc, 0, r.err);
-  assert.deepEqual(r.lines.filter((l) => /^== (pooled|unknown)/.test(l)), [`== pooled plan max20x (${three}): 24 intervals`, `== pooled plan max5x (${one}, ${two}): 48 intervals`]);
+  assert.deepEqual(r.lines.filter((l) => /^== (pooled|unknown)/.test(l)), [`== pooled plan max5x (${one}, ${two}): 48 intervals`, `== pooled plan max20x (${three}): 24 intervals`]);
 }));
 
 test("plain: one reading makes no interval, and its plan's line says no fit", () => withHome((h) => {
