@@ -631,3 +631,61 @@ test("end-to-end launch.mjs hook PostToolUse --platform antigravity: Read note a
     assert.equal(dispatch("PostToolUse", postToolRow(cwd, tp, "read_file", { Path: filePlain }, origRead)), "");
     assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
   }));
+
+test("antigravity ownEdits: newest first to last Manager message or dispatch, across agent relays", () =>
+  withHome(({ home, write }) => {
+    const fileA = path.resolve(home, "src", "a.ts");
+    const fileB = path.resolve(home, "src", "b.ts");
+    const fileC = path.resolve(home, "src", "c.ts");
+    assert.deepEqual(transcriptAt(path.join(home, "missing.jsonl")).ownEdits(), { since: null, calls: [] });
+
+    const relay = "Delegated task t1 (r) in child thread c1 [completed]:\ndone";
+    const rows = [
+      { step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${PM_MSG_T3}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:00Z" },
+      { step_index: 1, type: "PLANNER_RESPONSE", created_at: "2026-12-19T01:00:01Z", tool_calls: [{ name: "edit_file", args: { Path: JSON.stringify(fileA) } }] },
+      { step_index: 2, type: "USER_INPUT", content: `<USER_REQUEST>\n${t3Wrap(`${SENDER}${relay}`)}\n</USER_REQUEST>`, created_at: "2026-12-19T01:00:02Z" },
+      {
+        step_index: 3,
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-19T01:00:03Z",
+        tool_calls: [
+          { name: "run_command", args: { CommandLine: JSON.stringify("cat src/a.ts") } },
+          { name: "run_command", args: { CommandLine: JSON.stringify("echo x > src/b.ts") } },
+        ],
+      },
+    ];
+    const tp = write(brainRel(CONV_A), jsonl(...rows));
+    const first = transcriptAt(tp).ownEdits(home);
+    assert.equal(first.since, "msg:44444444.00000000");
+    assert.deepEqual(first.calls, [{ paths: [fileB] }, { paths: [fileA] }]);
+
+    // Growing stretch keeps `since` stable.
+    rows.push({ step_index: 4, type: "PLANNER_RESPONSE", created_at: "2026-12-19T01:00:04Z", tool_calls: [{ name: "write_file", args: { Path: JSON.stringify(fileC) } }] });
+    write(brainRel(CONV_A), jsonl(...rows));
+    const grown = transcriptAt(tp).ownEdits(home);
+    assert.equal(grown.since, first.since);
+    assert.deepEqual(grown.calls, [{ paths: [fileC] }, { paths: [fileB] }, { paths: [fileA] }]);
+
+    // Wrapped call_mcp_tool delegate_task resets the stretch (without call.id -> deterministic step key).
+    rows.push({
+      step_index: 5,
+      type: "PLANNER_RESPONSE",
+      created_at: "2026-12-19T01:00:05Z",
+      tool_calls: [{ name: "call_mcp_tool", args: { ServerName: '"t3-code"', ToolName: '"delegate_task"', Arguments: JSON.stringify('{"task":"Role: implementer"}') } }],
+    });
+    rows.push({ step_index: 6, type: "PLANNER_RESPONSE", created_at: "2026-12-19T01:00:06Z", tool_calls: [{ name: "edit_file", args: { Path: JSON.stringify(fileA) } }] });
+    write(brainRel(CONV_A), jsonl(...rows));
+    assert.deepEqual(transcriptAt(tp).ownEdits(home), { since: "dispatch:44444444.00000005:0", calls: [{ paths: [fileA] }] });
+
+    // Direct mcp_t3-code_delegate_task with id resets the stretch.
+    rows.push({ step_index: 7, type: "PLANNER_RESPONSE", created_at: "2026-12-19T01:00:07Z", tool_calls: [{ id: "call_d1", name: "mcp_t3-code_delegate_task", args: {} }] });
+    rows.push({ step_index: 8, type: "PLANNER_RESPONSE", created_at: "2026-12-19T01:00:08Z", tool_calls: [{ name: "write_file", args: { Path: JSON.stringify(fileB) } }] });
+    write(brainRel(CONV_A), jsonl(...rows));
+    assert.deepEqual(transcriptAt(tp).ownEdits(home), { since: "dispatch:call_d1", calls: [{ paths: [fileB] }] });
+
+    // worker_run start resets the stretch.
+    rows.push({ step_index: 9, type: "PLANNER_RESPONSE", created_at: "2026-12-19T01:00:09Z", tool_calls: [{ name: "run_command", args: { CommandLine: JSON.stringify("node worker_run.mjs start --task t") } }] });
+    rows.push({ step_index: 10, type: "PLANNER_RESPONSE", created_at: "2026-12-19T01:00:10Z", tool_calls: [{ name: "edit_file", args: { Path: JSON.stringify(fileC) } }] });
+    write(brainRel(CONV_A), jsonl(...rows));
+    assert.deepEqual(transcriptAt(tp).ownEdits(home), { since: "dispatch:44444444.00000009:0", calls: [{ paths: [fileC] }] });
+  }));

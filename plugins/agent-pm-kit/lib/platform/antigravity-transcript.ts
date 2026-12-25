@@ -4,11 +4,62 @@ import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSy
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
+import { lookupCall } from "../brief.ts";
+import { linesBackward } from "../lines-backward.ts";
 import { home } from "../paths.ts";
 import { stripSenderHeader } from "../sticky.ts";
 import { distinctCompletions, relayCompletions, textParts, textReason } from "./claude-transcript.ts";
 import { stripWinLongPrefix } from "./codex-transcript.ts";
-import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, Transcript } from "./types.ts";
+import { WORKER_RUN_START, resolveWritePath, shellWrites, usableCwd } from "./shell-reads.ts";
+import toolNames from "./tools.json" with { type: "json" };
+import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, OwnEditCall, OwnEdits, ToolKind, Transcript } from "./types.ts";
+
+const T3_TOOL_KIND: Readonly<Record<string, ToolKind>> = {
+  delegate_task: "dispatch-t3",
+  task_cancel: "cancel-t3",
+  t3_pending_request: "pending-t3",
+  t3_thread_send: "send-t3",
+};
+
+const AGY_TOOL_KIND = new Map<string, ToolKind>((Object.entries(toolNames.antigravity) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.filter((n) => n !== "call_mcp_tool" && n !== "mcp_t3-code_tool_call").map((name): [string, ToolKind] => [name, kind])));
+
+function parseJsonValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Resolve an Antigravity tool call (including `call_mcp_tool` and `mcp_t3-code_tool_call` wrappers) to `{kind, input}`. */
+export function resolveAntigravityTool(name: string | undefined, args: unknown): { kind: ToolKind | null; input: unknown } {
+  if (!name) return { kind: null, input: args };
+  if (name === "call_mcp_tool") {
+    const a = args as { ServerName?: unknown; ToolName?: unknown; Arguments?: unknown } | null | undefined;
+    if (a?.ServerName !== "t3-code") return { kind: null, input: args };
+    if (typeof a.ToolName === "string" && a.ToolName in T3_TOOL_KIND) {
+      return { kind: T3_TOOL_KIND[a.ToolName]!, input: parseJsonValue(a.Arguments) };
+    }
+    if (a.ToolName === "tool_call") {
+      const inner = parseJsonValue(a.Arguments) as { name?: unknown; arguments?: unknown } | null | undefined;
+      const target = inner?.name;
+      if (typeof target === "string" && target in T3_TOOL_KIND) {
+        return { kind: T3_TOOL_KIND[target]!, input: parseJsonValue(inner?.arguments) };
+      }
+    }
+    return { kind: null, input: args };
+  }
+  if (name === "mcp_t3-code_tool_call") {
+    const a = args as { name?: unknown; arguments?: unknown } | null | undefined;
+    const target = a?.name;
+    if (typeof target === "string" && target in T3_TOOL_KIND) {
+      return { kind: T3_TOOL_KIND[target]!, input: parseJsonValue(a?.arguments) };
+    }
+    return { kind: null, input: args };
+  }
+  return { kind: AGY_TOOL_KIND.get(name) ?? null, input: args };
+}
 
 type TranscriptRecord = Record<string, unknown>;
 
@@ -260,8 +311,74 @@ export function compactState(_file: string, _thread: string): CompactState {
   return { queued: false, boundary: null };
 }
 
+function decodeArgs(args: unknown): Record<string, unknown> {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args as Record<string, unknown>)) out[k] = decodeArg(v);
+  return out;
+}
+
+/** Own edit calls (edit_file/write_file and run_command shell writes) since the last Manager message or worker dispatch, newest first. */
+export function ownEdits(file: string, fallbackCwd?: string, conversationId?: string): OwnEdits {
+  const clean = stripWinLongPrefix(file);
+  const session = antigravitySessionKey(clean, conversationId);
+  const calls: OwnEditCall[] = [];
+  try {
+    for (const { line } of linesBackward(clean)) {
+      if (!line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) continue;
+      let o: TranscriptRecord;
+      try {
+        o = JSON.parse(line) as TranscriptRecord;
+      } catch {
+        continue;
+      }
+      if (o?.type === "USER_INPUT" && typeof o.content === "string") {
+        const inner = unwrapT3(o.content);
+        if (inner && !textReason(inner)) {
+          const tail = stepHex(o.step_index);
+          const key = tail ? `${session}.${tail}` : String(o.step_index ?? o.created_at ?? "msg");
+          return { since: `msg:${key}`, calls };
+        }
+        continue;
+      }
+      if (o?.type !== "PLANNER_RESPONSE" || !Array.isArray(o.tool_calls)) continue;
+      const toolCalls = o.tool_calls as Array<{ id?: unknown; name?: unknown; args?: unknown }>;
+      const stepKey = stepHex(o.step_index) ?? String(o.step_index ?? "step");
+      for (let i = toolCalls.length - 1; i >= 0; i--) {
+        const call = toolCalls[i];
+        const name = typeof call?.name === "string" ? call.name : undefined;
+        const decoded = decodeArgs(call?.args);
+        const resolved = resolveAntigravityTool(name, decoded);
+        const dispatchKey = typeof call?.id === "string" && call.id ? call.id : `${session}.${stepKey}:${i}`;
+        if (resolved.kind === "dispatch-t3" || resolved.kind === "dispatch-native") {
+          if (!lookupCall({ tool: { name: name ?? null, kind: resolved.kind, input: resolved.input, response: null, useId: typeof call?.id === "string" ? call.id : null } })) {
+            return { since: `dispatch:${dispatchKey}`, calls };
+          }
+          continue;
+        }
+        if (resolved.kind === "edit") {
+          const p = resolveWritePath(usableCwd(fallbackCwd), decoded.Path);
+          if (p !== undefined) calls.push({ paths: [p] });
+          continue;
+        }
+        if (name === "run_command") {
+          const cmd = String(decoded.CommandLine ?? "");
+          if (WORKER_RUN_START.test(cmd)) return { since: `dispatch:${dispatchKey}`, calls };
+          const cwd = typeof decoded.Cwd === "string" ? decoded.Cwd : fallbackCwd;
+          const paths = shellWrites(cmd, cwd);
+          if (paths.length) calls.push({ paths });
+        }
+      }
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { since: null, calls: [] };
+    throw e;
+  }
+  return { since: null, calls };
+}
+
 /** Antigravity Transcript handle for one transcript path. fallbackPrompt = current `lastUserInput` before the transcript holds a `USER_INPUT`. */
-export function antigravityTranscript(ref: string, fallbackPrompt?: string, conversationId?: string): Transcript {
+export function antigravityTranscript(ref: string, fallbackPrompt?: string, conversationId?: string, defaultCwd?: string): Transcript {
   const cleanRef = stripWinLongPrefix(ref);
   return {
     ref: cleanRef,
@@ -279,5 +396,6 @@ export function antigravityTranscript(ref: string, fallbackPrompt?: string, conv
     toolUseTime: (useId: string | null | undefined) => toolUseTime(cleanRef, useId),
     lastAssistantText: () => lastAssistantText(cleanRef),
     compactState: (thread: string) => compactState(cleanRef, thread),
+    ownEdits: (cwd?: string) => ownEdits(cleanRef, cwd ?? defaultCwd, conversationId),
   };
 }

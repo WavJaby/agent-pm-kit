@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { hookError } from "../hook-errors.ts";
 import { home } from "../paths.ts";
-import { antigravityTranscript, stripT3Wrapper } from "./antigravity-transcript.ts";
+import { antigravityTranscript, resolveAntigravityTool, stripT3Wrapper } from "./antigravity-transcript.ts";
 import { hostPath, resolveIn, shellFiles, usableCwd } from "./shell-reads.ts";
 import toolNames from "./tools.json" with { type: "json" };
 import { PLATFORM_SESSION_ENV, type Platform, type HookEvent, type HookEventName, type HookOutput, type MappedHookEvent, type ToolKind, type Transcript } from "./types.ts";
@@ -16,15 +16,6 @@ export const workerNoteLines: readonly string[] = ["WSL: run WSL commands as `ws
 // dispatch-native is empty (S2 K2 decision 3). T3 MCP tools arrive direct (`mcp_t3-code_<tool>`), via `mcp_t3-code_tool_call`, or wrapped (`call_mcp_tool` -> `ServerName: "t3-code"`).
 // `call_mcp_tool` and `mcp_t3-code_tool_call` sit in every T3 kind so hook-run's matcher translation forwards them; resolveTool inspects their args and unwraps the inner input.
 export const tools: Readonly<Record<ToolKind, readonly string[]>> = toolNames.antigravity;
-
-const T3_TOOL_KIND: Readonly<Record<string, ToolKind>> = {
-  delegate_task: "dispatch-t3",
-  task_cancel: "cancel-t3",
-  t3_pending_request: "pending-t3",
-  t3_thread_send: "send-t3",
-};
-
-const TOOL_KIND = new Map<string, ToolKind>((Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.filter((n) => n !== "call_mcp_tool" && n !== "mcp_t3-code_tool_call").map((name): [string, ToolKind] => [name, kind])));
 
 export interface AntigravityToolCall {
   readonly id?: string;
@@ -53,43 +44,6 @@ export interface AntigravityHookInput {
   readonly terminationReason?: string;
   readonly fullyIdle?: boolean;
   readonly continuationActive?: boolean;
-}
-
-function parseJsonValue(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-}
-
-function resolveTool(name: string | undefined, args: unknown): { kind: ToolKind | null; input: unknown } {
-  if (!name) return { kind: null, input: args };
-  if (name === "call_mcp_tool") {
-    const a = args as { ServerName?: unknown; ToolName?: unknown; Arguments?: unknown } | null | undefined;
-    if (a?.ServerName !== "t3-code") return { kind: null, input: args };
-    if (typeof a.ToolName === "string" && a.ToolName in T3_TOOL_KIND) {
-      return { kind: T3_TOOL_KIND[a.ToolName]!, input: parseJsonValue(a.Arguments) };
-    }
-    if (a.ToolName === "tool_call") {
-      const inner = parseJsonValue(a.Arguments) as { name?: unknown; arguments?: unknown } | null | undefined;
-      const target = inner?.name;
-      if (typeof target === "string" && target in T3_TOOL_KIND) {
-        return { kind: T3_TOOL_KIND[target]!, input: parseJsonValue(inner?.arguments) };
-      }
-    }
-    return { kind: null, input: args };
-  }
-  if (name === "mcp_t3-code_tool_call") {
-    const a = args as { name?: unknown; arguments?: unknown } | null | undefined;
-    const target = a?.name;
-    if (typeof target === "string" && target in T3_TOOL_KIND) {
-      return { kind: T3_TOOL_KIND[target]!, input: parseJsonValue(a?.arguments) };
-    }
-    return { kind: null, input: args };
-  }
-  return { kind: TOOL_KIND.get(name) ?? null, input: args };
 }
 
 const FILE_PATH_TOOLS = new Set(["read_file", "edit_file", "write_file"]);
@@ -155,7 +109,7 @@ export function readEvent(stdin: string): HookEvent {
   // Stop also carries `error: ""`, so check toolCall or result (not error).
   const hasTool = p.toolCall != null || p.result !== undefined;
   const tc = p.toolCall;
-  const resolved = hasTool ? resolveTool(tc?.name, tc?.args) : null;
+  const resolved = hasTool ? resolveAntigravityTool(tc?.name, tc?.args) : null;
   return {
     platform: "antigravity",
     event,
@@ -168,7 +122,7 @@ export function readEvent(stdin: string): HookEvent {
     subagent: null,
     stopActive: Boolean(p.continuationActive),
     lastAssistantText: null,
-    transcript: p.transcriptPath == null ? null : antigravityTranscript(p.transcriptPath, p.lastUserInput, p.conversationId),
+    transcript: p.transcriptPath == null ? null : antigravityTranscript(p.transcriptPath, p.lastUserInput, p.conversationId, p.cwd),
     model: typeof p.modelName === "string" ? p.modelName : null,
   };
 }

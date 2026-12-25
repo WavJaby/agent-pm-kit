@@ -3,8 +3,14 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { lookupCall } from "../brief.ts";
+import { linesBackward } from "../lines-backward.ts";
 import { ATTACH_BOILERPLATE, T3_HEADER, T3_INJECTED, T3_OTHER_HEADER, citationParts, stripSenderHeader } from "../sticky.ts";
-import type { CompactState, Completion, HookEvent, ManagerMessage, MessageParts, Notice, Transcript } from "./types.ts";
+import { WORKER_RUN_START, resolveWritePath, shellWrites, usableCwd } from "./shell-reads.ts";
+import toolNames from "./tools.json" with { type: "json" };
+import type { CompactState, Completion, HookEvent, ManagerMessage, MessageParts, Notice, OwnEditCall, OwnEdits, ToolKind, Transcript } from "./types.ts";
+
+const CLAUDE_TOOL_KIND = new Map<string, ToolKind>((Object.entries(toolNames.claude) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])));
 
 type TranscriptRecord = Record<string, any>;
 type Answer = { question: string; header: any; answer: string; notes?: string };
@@ -408,6 +414,76 @@ export function latestAgentDispatches(transcriptPath: string | null | undefined,
   return [];
 }
 
+/** Own edit calls (Edit/Write/MultiEdit and shell writes) since the last Manager message or worker dispatch, newest first. */
+export function ownEdits(path: string, fallbackCwd?: string): OwnEdits {
+  const session = basename(path, ".jsonl").slice(0, 8);
+  const calls: OwnEditCall[] = [];
+  const seen = new Set<string>();
+  let lines: Generator<{ line: string }>;
+  try {
+    lines = linesBackward(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { since: null, calls: [] };
+    throw e;
+  }
+  try {
+    for (const { line } of lines) {
+      if (!line.includes('"assistant"') && !line.includes('"user"') && !line.includes('"queued_command"')) continue;
+      const o = parseLine(line) as TranscriptRecord | null;
+      if (!o || o.isSidechain || o.forkedFrom) continue;
+      if (isInput(o)) {
+        let answers: Answer[] | undefined;
+        if (o.type === "user" && o.toolUseResult?.answers && typeof o.toolUseResult.answers === "object" && Array.isArray(o.message?.content)) {
+          const res = o.message.content.find((x: any) => x?.type === "tool_result" && !x.is_error);
+          if (res?.tool_use_id) answers = answersOf(o, new Map([[res.tool_use_id, []]]));
+        }
+        const written = answers ? answerLine(answers) : recordText(o);
+        if (notManager(o, written, answers) === null) {
+          const id = o.type !== "user" ? o.attachment?.source_uuid : answers ? o.uuid : o.promptId;
+          const key = typeof id === "string" ? `${session}.${id.slice(0, 8)}` : typeof o.uuid === "string" ? `${session}.${o.uuid.slice(0, 8)}` : String(o.timestamp ?? "msg");
+          return { since: `msg:${key}`, calls };
+        }
+        continue;
+      }
+      if (o.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
+      const content = o.message.content as any[];
+      const cwd = typeof o.cwd === "string" ? o.cwd : fallbackCwd;
+      for (let i = content.length - 1; i >= 0; i--) {
+        const b = content[i];
+        if (b?.type !== "tool_use") continue;
+        if (typeof b.id === "string") {
+          if (seen.has(b.id)) continue;
+          seen.add(b.id);
+        }
+        const name = typeof b.name === "string" ? b.name : "";
+        const kind = CLAUDE_TOOL_KIND.get(name) ?? null;
+        const dispatchKey = typeof b.id === "string" ? b.id : `${o.message?.id ?? o.uuid ?? o.timestamp ?? "call"}:${i}`;
+        if (kind === "dispatch-native" || kind === "dispatch-t3") {
+          if (!lookupCall({ tool: { name, kind, input: b.input, response: null, useId: typeof b.id === "string" ? b.id : null } })) {
+            return { since: `dispatch:${dispatchKey}`, calls };
+          }
+          continue;
+        }
+        if (kind === "edit") {
+          const resolved = resolveWritePath(usableCwd(cwd), b.input?.file_path);
+          if (resolved !== undefined) calls.push({ paths: [resolved] });
+          continue;
+        }
+        if (name === "Bash" || name === "PowerShell") {
+          const cmd = String(b.input?.command ?? "");
+          if (WORKER_RUN_START.test(cmd)) return { since: `dispatch:${dispatchKey}`, calls };
+          const paths = shellWrites(cmd, cwd);
+          if (paths.length) calls.push({ paths });
+        }
+      }
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { since: null, calls: [] };
+    throw e;
+  }
+  return { since: null, calls };
+}
+
 /** Claude Code Transcript handle for one JSONL path. */
 export function claudeTranscript(ref: string): Transcript {
   return {
@@ -421,5 +497,6 @@ export function claudeTranscript(ref: string): Transcript {
     toolUseTime: (useId: string | null | undefined) => toolUseTime(ref, useId),
     lastAssistantText: () => lastAssistantText(ref),
     compactState: (thread: string) => compactState(ref, thread),
+    ownEdits: (cwd?: string) => ownEdits(ref, cwd),
   };
 }

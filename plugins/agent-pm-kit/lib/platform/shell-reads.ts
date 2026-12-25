@@ -162,3 +162,116 @@ export function shellFiles(command: unknown, base: string): string[] {
   }
   return [...files];
 }
+
+/** Headless worker launch via shell (`worker_run[.mjs] start`). */
+export const WORKER_RUN_START = /\bworker_run(?:\.mjs)?["']?\s+start\b/;
+
+// Source file extensions for shell write target extraction (matches evidence/pm_edits.ts).
+const WRITE_EXT = "py|pyi|ts|tsx|js|jsx|mjs|cjs|java|kt|kts|rs|c|cc|cpp|cxx|h|hpp|cs|go|swift|sh|ps1|vue|svelte|css|scss|html|xaml|sql|gradle|cmake|toml|ino|S|ld|glsl|cu|lua|rb|php|dart|smali";
+const WRITE_TARGET = `(?:"([^"\\r\\n&|;<>()=,]+\\.(?:${WRITE_EXT}))"|'([^'\\r\\n&|;<>()=,]+\\.(?:${WRITE_EXT}))'|([^\\s'"\`&|;<>()=,]+\\.(?:${WRITE_EXT}))(?=["']?(?:\\s|$|[;&|])))`;
+const REDIR = new RegExp(`(?<![0-9&<>=-])>>?\\s*${WRITE_TARGET}`, "g");
+const TEE_CMD = /\btee\b([^|;&\n]+)/g;
+const LIT_TARGET = new RegExp(WRITE_TARGET, "g");
+const SED_INPLACE = /\b(?:sed\s+(?:-[a-zA-Z]*\s+)*-i|sed\s+-[a-zA-Z]*i|perl\s+-[a-z0-9]*i)/;
+const SCRIPT_WRITE = /write_text\(|write_bytes\(|open\([^)\n]*,\s*['"][wa]b?['"]|(?:write|append)File(?:Sync)?\(|\b(?:Set|Add)-Content\b|\bOut-File\b|WriteAllText\(/;
+const WHOLE_PATH = new RegExp(`(['"\`])([^\\s'"\`&|;<>()=,*{}\\[\\]]+\\.(?:${WRITE_EXT}))\\1`, "g"); // string that is a whole path: prose or a regex naming a file is none
+const HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=[ \t]*(?:\n|$))/g;
+const LITERAL_ASSIGN = /(?:^|[;&\n][ \t]*)(?:export[ \t]+)?([A-Za-z_]\w*)=["']?([^\s"';&$()]+)["']?(?=[\s;&])/g;
+const CD_TARGET = /(?:^|[;&\n][ \t]*)(?:cd|Set-Location|sl)[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"';&|]+))/gi;
+const SSH_SEGMENT = /^[ \t]*(?:[A-Za-z_]\w*=\S+[ \t]+)*ssh\b/;
+
+// hostPath plus Git Bash `/<drive>/...` paths on Windows.
+export function writeHostPath(p: unknown): string | undefined {
+  if (typeof p !== "string" || p === "" || p.includes("\0")) return undefined;
+  if (WIN) {
+    const gitBash = /^\/([A-Za-z])(?:\/(.*))?$/.exec(p);
+    if (gitBash) return `${gitBash[1]!.toUpperCase()}:\\${(gitBash[2] ?? "").replace(/\//g, "\\")}`;
+  }
+  return hostPath(p);
+}
+
+// Resolve a write target against base when relative; without base keep normalized relative path.
+export function resolveWritePath(base: string | undefined, p: unknown): string | undefined {
+  const h = writeHostPath(p);
+  if (h === undefined) return undefined;
+  if (path.isAbsolute(h)) return path.resolve(h);
+  return base !== undefined ? path.resolve(base, h) : path.normalize(h);
+}
+
+// Drop quote-aware top-level command segments whose verb is `ssh` (remote writes, not local files).
+function stripSshSegments(s: string): string {
+  const kept: string[] = [];
+  let quote = "";
+  let start = 0;
+  const push = (end: number, sep: string) => {
+    const seg = s.slice(start, end);
+    if (!SSH_SEGMENT.test(seg)) kept.push(seg + sep);
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (quote) {
+      if (c === quote) quote = "";
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+    } else if (c === "\n" || c === ";") {
+      push(i, c);
+      start = i + 1;
+    } else if ((c === "&" && s[i + 1] === "&") || (c === "|" && s[i + 1] === "|")) {
+      push(i, s.slice(i, i + 2));
+      start = i + 2;
+      i++;
+    } else if (c === "|") {
+      push(i, "|");
+      start = i + 1;
+    }
+  }
+  push(s.length, "");
+  return kept.join("");
+}
+
+// Literal shell write targets (redirect, tee, sed/perl -i, inline script write calls).
+// Relative targets resolve against the command's last top-level cd, else cwd; globs, remote ssh segments and heredoc bodies (for redirect/sed) are excluded.
+export function shellWrites(command: unknown, cwd?: string): string[] {
+  if (typeof command !== "string" || !command.trim()) return [];
+  let cmd = command.replace(/\r\n/g, "\n");
+  for (const [, v, x] of cmd.matchAll(LITERAL_ASSIGN)) {
+    cmd = cmd.replaceAll(new RegExp(`\\$(?:${v}\\b|\\{${v}\\})`, "g"), () => x!);
+  }
+  // Handle heredocs: an ssh heredoc is remote (drop body + header); a local heredoc strips its body for redirect/sed/cd while keeping it for SCRIPT_WRITE.
+  const localScript = stripSshSegments(
+    cmd.replace(HEREDOC, (full, _q, _tag, _rest, offset: number) => {
+      const lineStart = Math.max(cmd.lastIndexOf("\n", offset), cmd.lastIndexOf(";", offset), cmd.lastIndexOf("&", offset), cmd.lastIndexOf("|", offset)) + 1;
+      return SSH_SEGMENT.test(cmd.slice(lineStart, offset)) ? "" : full;
+    }),
+  );
+  const bodies = stripSshSegments(
+    cmd.replace(HEREDOC, (_full, _q, _tag, rest: string, offset: number) => {
+      const lineStart = Math.max(cmd.lastIndexOf("\n", offset), cmd.lastIndexOf(";", offset), cmd.lastIndexOf("&", offset), cmd.lastIndexOf("|", offset)) + 1;
+      return SSH_SEGMENT.test(cmd.slice(lineStart, offset)) ? "" : `<<H${rest}\n`;
+    }),
+  );
+  let base = cwd !== undefined ? (writeHostPath(cwd) ?? usableCwd(cwd)) : undefined;
+  if (base !== undefined && path.isAbsolute(base)) base = path.resolve(base);
+  for (const m of bodies.matchAll(CD_TARGET)) {
+    const dir = m[1] ?? m[2] ?? m[3];
+    if (dir) base = resolveWritePath(base, dir) ?? base;
+  }
+  const out = new Set<string>();
+  const put = (t: string | undefined) => {
+    if (!t || /[*?[\]{}]/.test(t)) return;
+    const f = resolveWritePath(base, t);
+    if (f !== undefined) out.add(f);
+  };
+  const addTargets = (re: RegExp, s: string) => {
+    for (const m of s.matchAll(re)) put(m[1] ?? m[2] ?? m[3]);
+  };
+  addTargets(REDIR, bodies);
+  for (const m of bodies.matchAll(TEE_CMD)) addTargets(LIT_TARGET, m[1]!);
+  for (const l of bodies.split("\n")) if (SED_INPLACE.test(l)) addTargets(LIT_TARGET, l);
+  if (SCRIPT_WRITE.test(localScript)) {
+    for (const m of localScript.matchAll(WHOLE_PATH)) put(m[2]);
+  }
+  return [...out];
+}

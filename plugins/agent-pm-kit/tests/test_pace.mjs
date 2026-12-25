@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, line, accountsOf, wrapNote } from "../lib/pace.ts";
+import { claudeTranscript } from "../lib/platform/claude-transcript.ts";
+import { shellWrites } from "../lib/platform/shell-reads.ts";
 import { capSub } from "../lib/worker-caps.ts";
 import { SID, hook, withHome } from "./harness.mjs";
 
@@ -565,4 +567,100 @@ process.stdout.write(JSON.stringify(out));`,
     assert.match(out[1], /- fits\.json missing \(no cost fit\); the last scheduled fit failed .*: rc 1; boom: repair: node ".*quota_fit\.mjs" --write-fits\n+CHANGE the scheduled %\/\$ fit failed/s);
     assert.doesNotMatch(out[2] + out[3], /CHANGE/);
     assert.equal(out[4], "");
+  }));
+
+test("shellWrites: redirects, tee, sed/perl -i, inline scripts, scratch cd, heredocs, ssh, and literal variables", () =>
+  withHome(({ home }) => {
+    const r = (...parts) => path.resolve(home, ...parts);
+    const cases = [
+      ["echo x > src/a.ts", [r("src", "a.ts")]],
+      ['echo x >> "src/my file.ts"', [r("src", "my file.ts")]],
+      ["cmd 2> err.ts 2>&1", []],
+      ['echo "a >= b.ts"', []],
+      ["echo x | tee src/a.ts", [r("src", "a.ts")]],
+      ["echo x | tee -a src/a.ts src/b.py", [r("src", "a.ts"), r("src", "b.py")]],
+      ["sed -i 's/old.ts/new.ts/' src/a.ts", [r("src", "a.ts")]],
+      ["sed -i.bak -e 's/a/b/' src/b.py", [r("src", "b.py")]],
+      ["perl -pi -e 's/a/b/' src/c.rs", [r("src", "c.rs")]],
+      ["sed -i 's/a/b/' src/*.ts", []],
+      ["python -c \"from pathlib import Path; Path('src/a.py').write_text('x')\"", [r("src", "a.py")]],
+      ["node -e \"fs.writeFileSync('src/a.ts', 'hello')\"", [r("src", "a.ts")]],
+      ["pwsh -c \"Set-Content 'src/a.ps1' 'x'\"", [r("src", "a.ps1")]],
+      // Docs edit naming a code path in prose: not a whole-path string, so not counted.
+      ["python -c \"Path('docs/plan.md').write_text('See src/a.ts for details')\"", []],
+      ["python -c \"print('src/a.py')\"", []],
+      // Scratch cd resolves relative targets under .tmp instead of cwd.
+      ["cd .tmp && echo x > a.py", [r(".tmp", "a.py")]],
+      // Heredoc body `>` is text, not a redirect; opening line redirect still counts.
+      ["cat <<'EOF' > docs/notes.md\nif a > src/a.ts:\nEOF", []],
+      ["cat <<'EOF' > src/a.ts\nif a > src/b.ts:\nEOF", [r("src", "a.ts")]],
+      // Remote ssh writes are skipped; local writes in the same chain stay.
+      ['ssh host "echo x > src/a.ts"', []],
+      ["ssh host <<'EOF'\npython3 -c \"open('src/a.ts','w').write('x')\"\nEOF", []],
+      ['echo x > src/local.ts && ssh host "echo y > src/remote.ts"', [r("src", "local.ts")]],
+      // Literal shell variables expand; computed variables do not.
+      ['F=src/a.ts; echo x > "$F"', [r("src", "a.ts")]],
+      ["DIR=src; tee -a ${DIR}/b.py", [r("src", "b.py")]],
+      ['F=$(mktemp); echo x > "$F"', []],
+    ];
+    for (const [cmd, want] of cases) assert.deepEqual(shellWrites(cmd, home), want, cmd);
+  }));
+
+test("claudeTranscript.ownEdits: newest first to last Manager message or dispatch, across lookup agents and compaction", () =>
+  withHome(({ home, write }) => {
+    const fileA = path.join(home, "src", "a.ts");
+    const fileB = path.join(home, "src", "b.ts");
+    const fileC = path.join(home, "src", "c.ts");
+    const fileSide = path.join(home, "src", "side.ts");
+    const jsonl = (...rows) => rows.map((x) => JSON.stringify(x)).join("\n") + "\n";
+    const asst = (id, name, input, extra = {}) => ({ type: "assistant", cwd: home, message: { id: `m_${id}`, content: [{ type: "tool_use", id, name, input }] }, ...extra });
+
+    assert.deepEqual(claudeTranscript(path.join(home, "missing.jsonl")).ownEdits(), { since: null, calls: [] });
+
+    // No Manager message or dispatch -> since: null, calls still collected.
+    const bare = write("bare.jsonl", jsonl(asst("t0", "Edit", { file_path: fileA })));
+    assert.deepEqual(claudeTranscript(bare).ownEdits(), { since: null, calls: [{ paths: [fileA] }] });
+
+    // Stretch opened by Manager message: survives lookup agent, compaction, T3 relay, and deduplicates streaming tool_use.
+    const rows = [
+      { type: "user", promptId: "11111111-aaaa", uuid: "u1", timestamp: "2026-12-26T01:00:00.000Z", message: { role: "user", content: "Build feature X" } },
+      asst("t1", "Edit", { file_path: fileA }),
+      asst("t2", "Agent", { subagent_type: "Explore", prompt: "Find callers of foo" }), // lookup agent, not a dispatch
+      { type: "system", subtype: "compact_boundary", timestamp: "2026-12-26T01:01:00.000Z" },
+      { type: "user", isCompactSummary: true, promptId: "comp1", message: { role: "user", content: "Summary" } },
+      { type: "user", promptId: "relay1", message: { role: "user", content: 'Delegated task "x" [completed] in child thread c1:\ndone' } },
+      asst("t3", "Bash", { command: "cat src/a.ts" }), // read, not a write
+      asst("t4", "Bash", { command: "echo hi > src/b.ts" }),
+      asst("t4", "Bash", { command: "echo hi > src/b.ts" }), // streaming duplicate
+      asst("t5", "Write", { file_path: fileSide }, { isSidechain: true }),
+    ];
+    const tp = write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    const first = claudeTranscript(tp).ownEdits();
+    assert.equal(first.since, "msg:aaaaaaaa.11111111");
+    assert.deepEqual(first.calls, [{ paths: [fileB] }, { paths: [fileA] }]);
+
+    // Growing the stretch keeps `since` identical.
+    rows.push(asst("t6", "Write", { file_path: fileC }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    const grown = claudeTranscript(tp).ownEdits();
+    assert.equal(grown.since, first.since);
+    assert.deepEqual(grown.calls, [{ paths: [fileC] }, { paths: [fileB] }, { paths: [fileA] }]);
+
+    // Dispatch (Role: implementer) starts a new stretch.
+    rows.push(asst("t7", "Agent", { subagent_type: "general-purpose", prompt: "Role: implementer\nTask: s1\n" }));
+    rows.push(asst("t8", "Edit", { file_path: fileA }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    assert.deepEqual(claudeTranscript(tp).ownEdits(), { since: "dispatch:t7", calls: [{ paths: [fileA] }] });
+
+    // worker_run start also opens a new stretch.
+    rows.push(asst("t9", "Bash", { command: 'node "worker_run.mjs" start --task x' }));
+    rows.push(asst("t10", "Edit", { file_path: fileB }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    assert.deepEqual(claudeTranscript(tp).ownEdits(), { since: "dispatch:t9", calls: [{ paths: [fileB] }] });
+
+    // AskUserQuestion answer stops the stretch as a Manager message.
+    rows.push({ type: "user", uuid: "22222222-bbbb", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "ask1", content: "ok" }] }, toolUseResult: { answers: { "Proceed?": "Yes" } } });
+    rows.push(asst("t11", "Edit", { file_path: fileC }));
+    write("aaaaaaaa-1111.jsonl", jsonl(...rows));
+    assert.deepEqual(claudeTranscript(tp).ownEdits(), { since: "msg:aaaaaaaa.22222222", calls: [{ paths: [fileC] }] });
   }));
