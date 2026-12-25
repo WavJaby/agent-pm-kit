@@ -5,7 +5,7 @@
 - Claude Code.
 - Node 22 or newer (hooks, launcher and tools).
 - git. On Windows, Git for Windows: its `sh` runs the pre-commit gate.
-- Only when you update from a 0.1.x layout: `uv`, once. The command that converts the layout runs the last 0.1.x release, whose tools are Python; `uv` fetches Python itself when none is installed.
+- Only when you update from a 0.1.x layout: `uv`, once. The converter is part of the 0.1.x branch, whose tools are Python; `uv` fetches Python itself when none is installed.
 - Optional, a project whose code lives in WSL: `wsl.exe` on the host, `git` and `sh` inside the distro (see [Using project-docs in a project](#using-project-docs-in-a-project)).
 
 ## Install
@@ -26,7 +26,7 @@
 
 Something looks wrong later: run `/agent-pm-kit:doctor`, or add a few words on what you saw. It checks the install, names the cause with one proposed fix at a time, and changes nothing without your yes.
 
-Updating from `0.1.x` (signs: flat `~/.agent-pm-kit/rules/*.md`, `<!-- agent-pm-kit:begin -->` in `CLAUDE.md`, `setup.json` without `modules` or with flat rule names, private dirs or `HANDOFF.md` in public `docs/`, `docs/.agent/data/ledger.jsonl`, `scripts/.agent/`): convert with a temp `0.1.x` clone and `migrate.py` as described in [the setup skill](plugins/agent-pm-kit/skills/setup/SKILL.md#2-backup-then-01x-layouts).
+Updating from `0.1.x`: this version does not read data still in an old `0.1.x` layout. How to recognise and convert it: [the setup skill](plugins/agent-pm-kit/skills/setup/SKILL.md#2-backup-then-01x-layouts).
 
 ## Personal memory
 
