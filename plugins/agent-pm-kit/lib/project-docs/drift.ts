@@ -270,7 +270,7 @@ const HELP = `usage: docs_drift.mjs [--only CHECK]... [--quiet] [--external-root
 
 What the docs claim, against what is true. A finding is one line, \`<doc>: <what>\`; what to do about it is the reader's decision.
 
-Checks, archived docs exempt from all but stale-date and archive-mirror:
+Checks; an archived doc is history, judged by stale-date, archive-mirror and graph (its frontmatter) only:
 ${NAMES.map((n) => `  ${n.padEnd(15)} ${CHECKS[n].about}`).join("\n")}
 
 Reads: docs/, the project instruction files, scripts/, the code root and its git history, the ledger

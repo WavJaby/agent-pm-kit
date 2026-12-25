@@ -219,7 +219,7 @@ cases("docs_drift", {
   "plan-closed names an archive candidate without asking any worktree for its status": async (r) => {
     await r.repo("proj", { "pyproject.toml": '[project]\nname = "demo"\n', [`${PRIVATE}/plan/t/a.md`]: doc("kind: plan", "# a\n") }, { commit: true });
     await r.git("proj", "worktree", "add", "-q", "../linked");
-    const d = await r.traced("docs_drift", "proj", "--only", "plan-closed");
+    const d = await r.traced("docs_drift", "proj", "--only", "plan-closed", "--only", "plan-path"); // plan-path reads HEAD: a run without any git call would prove nothing
     has(d.all, "=== plan-closed: 1 ===", ".agent/plan/t/a.md: candidate");
     assert.ok(d.gits.length > 0);
     assert.deepEqual(d.gits.filter((argv) => argv.includes("status")), []);
