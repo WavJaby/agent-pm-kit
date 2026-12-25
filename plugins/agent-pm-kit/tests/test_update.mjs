@@ -189,7 +189,9 @@ test("old layout on the host: the refusal alone, no setup nudge, and no start of
   const { home, state, run, write } = h;
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
   const log = path.join(home, "spawns.log");
-  for (const tool of ["setup.py", "personal.py"]) fs.writeFileSync(path.join(rootOf(hookFile), "tools", tool), `import sys\nopen(${JSON.stringify(log)}, "a").write("${tool} " + " ".join(sys.argv[1:]) + "\\n")\n`);
+  const stub = (tool, code) => fs.writeFileSync(path.join(rootOf(hookFile), "tools", tool), code);
+  stub("setup.py", `import sys\nopen(${JSON.stringify(log)}, "a").write("setup.py " + " ".join(sys.argv[1:]) + "\\n")\n`);
+  stub("personal.mjs", `import fs from "node:fs";\nfs.appendFileSync(${JSON.stringify(log)}, "personal.mjs " + process.argv.slice(2).join(" ") + "\\n");\n`);
   const say = (extra = {}) => context(run(hookFile, [], { input: startPayload(home, "resume", extra) }).out);
   // stale on purpose: the installed copies are missing and the personal index is older than its entry -> both syncs are due
   const index = write(".agent-pm-kit/personal/index/INDEX.md", "# Personal memory index\n");
@@ -208,7 +210,7 @@ test("old layout on the host: the refusal alone, no setup nudge, and no start of
   const spawned = () => { try { return fs.readFileSync(log, "utf8").trim().split(/\r?\n/).sort(); } catch { return []; } };
   const end = Date.now() + CHILD_WAIT_MS;
   while (spawned().length < 2 && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-  assert.deepEqual(spawned(), ["personal.py sync", "setup.py sync"]);
+  assert.deepEqual(spawned(), ["personal.mjs sync", "setup.py sync"]);
   assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
 }));
 

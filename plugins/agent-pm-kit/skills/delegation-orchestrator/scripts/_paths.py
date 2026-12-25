@@ -24,7 +24,7 @@ def state_root():
 
 
 def personal_index():
-    """-> <state>/personal/index/INDEX.md at call time: the personal store's generated index (tools/personal.py writes it, setup.py codex_override reads it)."""
+    """-> <state>/personal/index/INDEX.md at call time: the personal store's generated index (lib/personal-tool.ts writes it, setup.py codex_override reads it)."""
     return os.path.join(state_root(), "personal", "index", "INDEX.md")
 
 
