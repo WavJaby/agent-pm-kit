@@ -14,17 +14,17 @@
 // are always re-derivable, so they wait for the next turn.
 //
 // Cost control: each half is skipped unless its own tree exists (drift: the docs/.project-docs opt-in marker), and each has a cheap gate
-// ahead of `uv run` -- a substring sweep for notes, an mtime fingerprint for drift. Turns that
+// ahead of it -- a substring sweep for notes, an mtime fingerprint for drift. Turns that
 // touched neither pay a few stats.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { runToolBounded } from "../../../lib/run-tool-core.ts"; // uv from tools.json or PATH, the one way node starts a Python tool
+import { runInWorker, runToolBounded } from "../../../lib/run-tool-core.ts";
 import { PLUGIN_ROOT } from "../../../lib/plugin-root.ts";
 import { ACTIVE_SECS, PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
-import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
+import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, nodeRun, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
 import { PLATFORM_NAMES, type HookEvent, type PlatformName } from "../../../lib/platform/types.ts";
@@ -53,7 +53,7 @@ type DocStat = { p: string; sig: string };
 
 // From the plugin root: it moves per version, so no home-relative path.
 const TOOLS = join(PLUGIN_ROOT, "skills", "project-docs", "tools");
-const NOTES_PY = join(TOOLS, "notes.py");
+const NOTES_TOOL = join(TOOLS, "notes.mjs");
 const DRIFT_PY = join(TOOLS, "docs_drift.py");
 
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
@@ -63,11 +63,7 @@ const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplic
 
 // Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 
-// A plain substring sweep, ahead of `uv run`. Turns where nobody wrote a marker are the
-// overwhelming majority, and this is the difference between paying ~1.4s of uv startup on
-// every one of them and paying ~0.1s. A false hit (`@@` in a string, a pasted diff) only
-// costs the uv run that would have happened anyway; notes.py decides what is really a
-// marker. Deliberately not a tokenize pass -- that is notes.py's job, not a duplicate of it.
+// A plain substring sweep, no parser: a false hit (`@@` in a string, a pasted diff) only names one file too many; notes.mjs decides what is really a marker.
 // Where annotated code lives. `src/` is the package; `scripts/` is the agent tooling, which
 // carries traps worth exactly as much and used to be swept by nothing. A project with neither
 // is walked from its root.
@@ -205,7 +201,7 @@ function codeFiles(root: string): string[] {
   return rel.filter((p) => SOURCE_SUFFIXES.some((s) => p.endsWith(s)) && keptParts(p.split("/").slice(0, -1)));
 }
 
-// Project files: the full sweep, as before. A byte-level test: notes.py decides what is really a marker.
+// Project files: the full sweep, as before. A byte-level test: notes.mjs decides what is really a marker.
 function hasMarker(abs: string): boolean {
   try {
     return readFileSync(abs, "utf8").includes("@@");
@@ -315,8 +311,8 @@ function worktreeMarked(root: string, cwd: string | null | undefined): { dir: st
   }
 }
 
-// The index is untracked: a clone, a checkout or pull of the corpus, or a delete leaves it missing or behind the `.note` files (= notes.py _index_outdated),
-// and the read hook then serves nothing or old text. `notes.py stale` rebuilds it.
+// The index is untracked: a clone, a checkout or pull of the corpus, or a delete leaves it missing or behind the `.note` files (= #outdated in lib/project-docs/notes.ts),
+// and the read hook then serves nothing or old text. A `stale` run rebuilds it.
 function noteStats(root: string): NoteStat[] {
   const { notes } = docsPaths(root);
   const rels: string[] = [];
@@ -336,7 +332,7 @@ function indexOutdated(root: string): boolean {
 }
 
 // Could any note be stale? Answered from the file-level digests alone, so the common case
-// costs a few file reads instead of starting Python. Only a file whose bytes moved is worth
+// costs a few file reads instead of a `stale` run. Only a file whose bytes moved is worth
 // the precise per-symbol comparison, and only annotated files are looked at at all.
 // Keys resolve through keyPath, so a `@code/` entry reads the code-root file it names. Before, it read a path that never exists and always said "moved".
 function annotatedFilesMoved(root: string): boolean {
@@ -345,7 +341,7 @@ function annotatedFilesMoved(root: string): boolean {
   const { files = {} } = JSON.parse(readFileSync(p, "utf8")) as { files?: Record<string, string> };
   return Object.entries(files).some(([key, digest]) => {
     const abs = keyPath(root, key);
-    if (abs === null || !existsSync(abs)) return true; // no code root, or the file is gone: notes.py says which
+    if (abs === null || !existsSync(abs)) return true; // no code root, or the file is gone: `stale` says which
     return createHash("sha1").update(readFileSync(abs)).digest("hex").slice(0, 16) !== digest;
   });
 }
@@ -420,9 +416,9 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
   // reminder.
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
-    const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.py stale", script: NOTES_PY, args: ["stale"], inputs: () => staleInputs(root) });
+    const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.mjs stale", run: (ms) => runStale(root, ms), inputs: () => staleInputs(root) });
     // A run that fails checks nothing, so it is a notes state to repair, never silence.
-    if (failure) return blockOnce(root, failure, `project-docs: \`notes.py stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
+    if (failure) return blockOnce(root, failure, `project-docs: \`notes.mjs stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
     // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
     // the only copy of every note in it. LOST: a symbol renamed in place, which is neither
     // stale nor stranded.
@@ -435,7 +431,7 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
     }
   }
 
-  // Pending markers: a plain substring sweep, no `uv`, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
+  // Pending markers: a plain substring sweep, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
   const own = worktreeMarked(root, ev.cwd);
   const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId, ev.platform)])];
   if (!marked.length) return gateCheck(root);
@@ -444,7 +440,7 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
     : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
   return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes `
            + `(${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). `
-           + "They are still readable in the source. Run `notes.py extract --write` at a "
+           + `They are still readable in the source. Run \`${nodeRun(NOTES_TOOL, "extract --write")}\` at a `
            + "stopping point -- before a commit or a compact." + worktree);
 }
 
@@ -467,24 +463,40 @@ function staleInputs(root: string): string {
 // One bound for all checks of one invocation, below the hook's own 130 s (hooks.json): the platform killing the hook first would orphan the uv -> python tree.
 const CHECKS_TIMEOUT_MS = 120_000;
 
-// The one way this hook runs a Python check -> {out} | {out: "", failure, repeated}. A failure is logged once and remembered with its inputs:
-// the same inputs start no second uv run and return repeated: true. inputs() is read again after a failed run: `stale` writes files it also reads.
-// Bounded runner: on timeout the whole uv -> python process tree is killed so Windows never leaves an orphan holding cwd or hammering 9P.
-type Check = { id: string; label: string; script: string; args: string[]; inputs: () => string };
-async function runCheck(root: string, ctx: StopContext, { id, label, script, args, inputs }: Check): Promise<{ out: string; failure?: string; repeated?: boolean }> {
+// err: what the reader gets; cause: its one line for the error log.
+type Ran = { ok: true; out: string } | { ok: false; why: string; err: string; cause: string };
+
+/** `notes stale` in a worker thread: no process start. A refusal names what to repair; an error comes as its stack, cause first. */
+async function runStale(root: string, ms: number): Promise<Ran> {
+  const r = await runInWorker<{ report: string } | { refused: string }>("lib/project-docs/notes.ts", "staleReport", [root], ms);
+  if (!r.ok) return { ok: false, why: r.failure, err: r.error.slice(0, 2000), cause: r.error.split("\n", 1)[0]! };
+  if ("refused" in r.value) return { ok: false, why: "refused", err: r.value.refused, cause: r.value.refused };
+  return { ok: true, out: r.value.report.trim() };
+}
+
+/** A Python tool. Past the bound the whole uv -> python tree dies: an orphan on Windows would hold cwd and hammer 9P. */
+async function runPython(root: string, ms: number, script: string, args: string[]): Promise<Ran> {
+  const s = await runToolBounded(script, args, { cwd: root, timeoutMs: ms });
+  if (s.status === 0 && !s.timedOut && !s.error) return { ok: true, out: s.stdout.trim() };
+  const err = (s.stderr || s.error || "").trim() || (s.timedOut ? `timed out (${CHECKS_TIMEOUT_MS / 1000} s for all checks of one run)` : "");
+  return { ok: false, why: s.timedOut ? "timeout" : String(s.status ?? s.error ?? "unknown"), err: err.slice(-2000), cause: err.split(/\r?\n/).at(-1)! }; // a traceback's cause is its last line
+}
+
+// The one way this hook runs a check -> {out} | {out: "", failure, repeated}. A failure is logged once and remembered with its inputs:
+// the same inputs start no second run and return repeated: true. inputs() is read again after a failed run: `stale` writes files it also reads.
+type Check = { id: string; label: string; run: (timeoutMs: number) => Promise<Ran>; inputs: () => string };
+async function runCheck(root: string, ctx: StopContext, { id, label, run, inputs }: Check): Promise<{ out: string; failure?: string; repeated?: boolean }> {
   const stamp = stampPath(root, ctx.prefix);
   const state = readStamp(stamp);
   const last = state.failed?.[id];
   if (last && last.inputs === inputs()) return { out: "", failure: last.text, repeated: true };
-  const s = await runToolBounded(script, args, { cwd: root, timeoutMs: Math.max(0, ctx.deadline - Date.now()) });
-  if (s.status === 0 && !s.timedOut && !s.error) {
+  const r = await run(Math.max(0, ctx.deadline - Date.now()));
+  if (r.ok) {
     if (last) writeFileSync(stamp, JSON.stringify({ ...state, failed: { ...state.failed, [id]: undefined } }));
-    return { out: s.stdout.trim() };
+    return { out: r.out };
   }
-  const err = (s.stderr || s.error || "").trim() || (s.timedOut ? `timed out (${CHECKS_TIMEOUT_MS / 1000} s for all checks of one run)` : "");
-  const why = s.timedOut ? "ETIMEDOUT" : (s.status ?? s.error ?? "unknown");
-  const text = `${label} failed (${why}): ${err.slice(-2000)}`;
-  hookError(`notes-stop.${id}`, new Error(`${label} failed: ${err.split(/\r?\n/).at(-1)}`)); // a traceback's cause is its last line
+  const text = `${label} failed (${r.why}): ${r.err}`;
+  hookError(`notes-stop.${id}`, new Error(`${label} failed: ${r.cause}`));
   writeFileSync(stamp, JSON.stringify({ ...state, failed: { ...state.failed, [id]: { inputs: inputs(), text } } }));
   return { out: "", failure: text };
 }
@@ -586,7 +598,7 @@ async function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   if (state.fingerprint === fingerprint) return undefined;
 
   // Generated blocks (index:, data:) are never written here: drift `generated-stale` reports them, the agent runs the tool's --write.
-  const { out, failure, repeated } = await runCheck(root, ctx, { id: "drift", label: "docs_drift.py", script: DRIFT_PY, args: DRIFT_CHECKS.flatMap((c) => ["--only", c]), inputs: () => fingerprint });
+  const { out, failure, repeated } = await runCheck(root, ctx, { id: "drift", label: "docs_drift.py", run: (ms) => runPython(root, ms, DRIFT_PY, DRIFT_CHECKS.flatMap((c) => ["--only", c])), inputs: () => fingerprint });
   // A check that cannot run must not be mistaken for a clean corpus, but it also must not trap the turn: one notice per input state, never a block.
   // The fingerprint stays put, so the next change to a document retries.
   if (failure) return repeated ? undefined : (ctx.prompt ? tell : say)(`project-docs: the docs check failed, so no document is being checked. It runs again after the next document change.\n\n${failure}`);

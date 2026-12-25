@@ -1,8 +1,8 @@
 # Hidden notes
 
-Source comments are for the human engineer. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- is a hidden note: a `@@` marker in the doc block of the symbol it concerns, moved by `notes.py extract --write` into `docs/.agent/hidden-note/<repo-relative path>.note` (`## <symbol>` sections, no signatures). The read hook injects a file's notes before an `Edit`/`Write` and after a `Read`. Off where `layout: off` (dispatch-only): write no `@@` marker; nothing extracts it there, so it would stay in the user's source.
+Source comments are for the human engineer. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- is a hidden note: a `@@` marker in the doc block of the symbol it concerns, moved by `notes.mjs extract --write` into `docs/.agent/hidden-note/<repo-relative path>.note` (`## <symbol>` sections, no signatures). The read hook injects a file's notes before an `Edit`/`Write` and after a `Read`. Off where `layout: off` (dispatch-only): write no `@@` marker; nothing extracts it there, so it would stay in the user's source.
 
-Notes for the agent live in `docs/.agent/hidden-note/`, one `.note` file per annotated source file: the file's repo-relative path plus `.note` (`src/mypackage/audio/buffer.py` -> `docs/.agent/hidden-note/src/mypackage/audio/buffer.py.note`). Each file holds `## <symbol>` sections of note text. No signatures are stored. The hooks read and write the store; you write `@@` markers in source; `tools/notes.py` runs everything else.
+Notes for the agent live in `docs/.agent/hidden-note/`, one `.note` file per annotated source file: the file's repo-relative path plus `.note` (`src/mypackage/audio/buffer.py` -> `docs/.agent/hidden-note/src/mypackage/audio/buffer.py.note`). Each file holds `## <symbol>` sections of note text. No signatures are stored. The hooks read and write the store; you write `@@` markers in source; `tools/notes.mjs` runs everything else.
 
 ## Which tree a fact goes in
 
@@ -125,7 +125,7 @@ Read hook (`hooks/notes-context-core.ts#record`; `notesProject` and `indexKey` i
 2. Else the session's cwd corpus, when the file is in its code root (or a worktree of it) or under its tree.
 3. Else `unmapped`.
 
-Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.py` write rebuilds. It is untracked: any `notes.py` command rebuilds it when it is missing or older than the newest `.note` (a clone, a pull or reset of the corpus), and the Stop hook runs `stale` then. It holds stored notes only: a marker in source is not injected until `extract --write`. Injected text is capped at 9,500 characters; symbols cut by the cap are listed at the end and their file logs `truncated`.
+Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.mjs` write rebuilds. It is untracked: any `notes.mjs` command rebuilds it when it is missing or older than the newest `.note` (a clone, a pull or reset of the corpus), and the Stop hook runs `stale` then. It holds stored notes only: a marker in source is not injected until `extract --write`. Injected text is capped at 9,500 characters; symbols cut by the cap are listed at the end and their file logs `truncated`.
 
 ### `.hook-log`
 
@@ -147,7 +147,7 @@ A bug also writes one row to the hook-errors log (`lib/hook-errors.ts`); the hoo
 
 ## Commit gate
 
-- `hooks/pre-commit` runs `notes.py pending --staged`: a commit whose staged files hold unextracted `@@` markers fails; in a linked worktree it judges that worktree's staged files. The gate checks and fails; it never rewrites. `--no-verify` skips it.
+- `hooks/pre-commit` runs `notes.mjs pending --staged`: a commit whose staged files hold unextracted `@@` markers fails; in a linked worktree it judges that worktree's staged files. The gate checks and fails; it never rewrites. `--no-verify` skips it.
 - `git_hooks.py --init` adds a marked block to `.git/hooks/pre-commit` (it calls `node ~/.agent-pm-kit/launch.mjs pre-commit`); `--uninstall` removes only the block. Hooks are per clone: the Stop hook reports a missing or out-of-date gate.
 - The gate sees git-tracked files only. Markers under a gitignored `scripts/`, `test/` or `docs/.agent/` are covered by the Stop hook's pending report and nothing else.
 
@@ -159,9 +159,9 @@ Run `extract --write` before a compact, before a commit, or at a stopping point.
 
 ## Acting on a report
 
-The Stop hook (`notesStop` in `hooks/notes-stop-core.ts`) runs `notes.py stale` when an annotated file's bytes changed or the index is outdated. A `stale` run that fails blocks once with its error and is not started again until something it reads changes. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs after them (a drift block carries the notice); in a PM session it runs at the next prompt instead (skill project-docs, drift).
+The Stop hook (`notesStop` in `hooks/notes-stop-core.ts`) runs `notes.mjs stale` when an annotated file's bytes changed or the index is outdated. A `stale` run that fails blocks once with its error and is not started again until something it reads changes. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs after them (a drift block carries the notice); in a PM session it runs at the next prompt instead (skill project-docs, drift).
 
-Code-root markers: the sweep covers the project's own checkout, plus the session's cwd when that is a linked worktree of the project or of its code root (not a UNC code root). A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.py pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
+Code-root markers: the sweep covers the project's own checkout, plus the session's cwd when that is a linked worktree of the project or of its code root (not a UNC code root). A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.mjs pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
 
 | report | means | do |
 |---|---|---|
@@ -182,23 +182,23 @@ Bulk, one call each: `ok --all --write` for many STALE after a sweep (read the l
 In `tools/`, beside `SKILL.md`; project root as in SKILL.md, Tools. Git not required.
 
 ```bash
-N=<skill-dir>/tools/notes.py
-uv run $N extract [--write] [--checkout DIR]    # markers -> .note files, then out of source
-uv run $N pending [--staged] [--checkout DIR]   # unextracted markers; exit 1 if any
-uv run $N stale                                 # STALE / LOST / STRANDED / PARTIAL, with proposals
-uv run $N renames [--accept --write]            # proposals for LOST notes
-uv run $N query [--all] [substring]             # substring: keys and note bodies; --all: every note, source gone included
-uv run $N ok [--all | key...] --write           # affirm: the code moved, the note still holds
-uv run $N drop <key>... --write
-uv run $N move <old> <new> --write              # --stdin: OLD NEW pairs, one per line
-uv run $N rehome <old> <new> --write            # a .note file or a subtree
+N=<skill-dir>/tools/notes.mjs
+node $N extract [--write] [--checkout DIR]    # markers -> .note files, then out of source
+node $N pending [--staged] [--checkout DIR]   # unextracted markers; exit 1 if any
+node $N stale                                 # STALE / LOST / STRANDED / PARTIAL, with proposals
+node $N renames [--accept --write]            # proposals for LOST notes
+node $N query [--all] [substring]             # substring: keys and note bodies; --all: every note, source gone included
+node $N ok [--all | key...] --write           # affirm: the code moved, the note still holds
+node $N drop <key>... --write
+node $N move <old> <new> --write              # --stdin: OLD NEW pairs, one per line
+node $N rehome <old> <new> --write            # a .note file or a subtree
 ```
 
 Everything is read-only without `--write`. `--package` (top level: a repo-relative path such as `src/pkg`, `src/main/java/com/x`, or `@code/src/pkg`) is needed only by `query <substring>`, and only where no unambiguous default exists (`Backend.default_package`).
 
 ## Languages
 
-`tools/_lang.py` is the `Backend` contract:
+`lib/project-docs/lang/symbol.ts` (plugin root) is the `Backend` contract:
 
 - `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (C, Rust, JavaScript and TypeScript report skipped syntax through `partial`; JavaScript and TypeScript never raise).
 - `partial(text)`: line ranges that `parse` skipped.
@@ -206,4 +206,4 @@ Everything is read-only without `--write`. `--package` (top level: a repo-relati
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.
 - `skip(path)`, `default_package(repo)`, `declared` (trailing `Key:` lines another tool owns).
 
-A new language: `tools/_lang_<name>.py`; one row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a case in `plugins/agent-pm-kit/tests/cli/test_languages.mjs`.
+A new language: `lib/project-docs/lang/<name>.ts` and its row in `LANGUAGES` (`lang/index.ts`); the same for `docs_links.py` and `docs_graph.py`, which parse through `tools/_lang_<name>.py` and its row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a case in `plugins/agent-pm-kit/tests/cli/test_languages.mjs`.

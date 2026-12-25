@@ -6,7 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - `config.mjs accounts NAME ends YYYY-MM-DD` records the last day of an account's subscription. The listing and the PM's session start show it (`ends`, later `ended`). It is a note: nothing stops or switches at that date.
-- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). The note and docs tools move to them in later 0.2 changes; until then they keep using the Python parsers.
+- The language parsers for hidden notes (Python, Java, Rust, C, JavaScript) also exist in TypeScript, as WebAssembly grammars shipped with the plugin (about 6 MB more per release). Hidden notes use them now; the docs tools move to them in later 0.2 changes and keep the Python parsers until then.
 
 ### Changed
 - `lease.py` and `export_usage.py` are replaced by `lease.mjs` and `export_usage.mjs`, run with `node`; the `--selftest` flags are gone.
@@ -21,6 +21,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `quota_status` says on stderr when Antigravity usage cannot be read because Node is older than 22.13.
 - `docs_state.py show --clean` requires `--session <id>` and finds the session's unrecorded manager messages itself; the session-start note names the session id and this one command. A check it cannot make (no transcript, a failed node or git run, no `optin` row) exits 1 with the reason instead of passing.
 - The project-docs tools share one section-id pattern and one link resolution; a link that leaves `docs/` and re-enters it (`../docs/x.md`) now resolves.
+- `notes.py` is replaced by `notes.mjs`, run with `node`: same commands, files and note keys, no uv. Options take full names only.
+- Moving the notes of a whole file (`notes.mjs move OLD NEW`, `@@move`, `renames --accept`) keeps a note whose symbol the new file lacks under its old key and reports it; it used to be deleted.
+- The Stop hook checks hidden notes inside its own process instead of starting uv.
 - `docs_drift.py` no longer runs `git status` in every linked worktree, so it starts fewer processes.
 - `docs_move.py`, `docs_split.py`, `docs_renumber.py` and `docs_frontmatter.py` are replaced by `docs_move.mjs`, `docs_split.mjs`, `docs_renumber.mjs` and `docs_frontmatter.mjs`, run with `node`. `docs_data.mjs`, `docs_links.mjs` and `docs_readme.mjs` take the place of the `.py` commands; those three files stay only as modules of `docs_graph.py`, `docs_drift.py` and `docs_state.py`. Options need their full names.
 - `docs_data` and `docs_links affirm` treat the project's own docs (an own-docs root in `.external-roots`) as read-only, as `docs_move` and `docs_frontmatter` do.
@@ -38,14 +41,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The setup playbooks for HANDOFF retirement, personal memory migration and platform memory retirement. What `migration: incremental` still needs is now `project-docs/references/incremental-migration.md`.
 
 ### Fixed
+- `notes stale` no longer stops with an error at a note that has no text.
 - Two sessions changing skill config at the same moment could lose one of the changes; writes now take a lock.
 - `export_usage.mjs --since` read month 13 as January of the next year; it is refused now.
 - Two sessions taking the same free or expired lease at the same moment could both be told they hold it; one of them now gets the other's name and exit code 1. Releasing an expired lease no longer removes one that another session takes at that moment.
 - `setup.py own-rules scan` names the right rule when two kit rules share a heading.
 - `docs_state.py show` no longer crashes when a WSL share does not answer (WinError 64).
-- `docs_state.py rec` and `notes.py --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
+- `docs_state.py rec` and `notes.mjs move --stdin` read their input as UTF-8. On a Windows host with another code page, Chinese or accented text was stored garbled.
 
 ### Action needed
+- Replace `notes.py` with `notes.mjs` in your own scripts, project instructions and permission rules, and call it with `node` instead of `uv run`.
 - Delete a leftover `docs/.agent/.index.json`, and drop `docs_index.py` and the removed `docs_drift.py` checks and options from your project instructions and scripts.
 - Replace `config.py` and `schedule.py` with the `.mjs` names in your own scripts and notes, and call them with `node`. Jobs already installed keep running; no reinstall.
 - Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the allow rule for `tools/config.mjs`; without it auto mode may stop the PM's config changes. The two `tools/config.py` rules in your settings.json can go.

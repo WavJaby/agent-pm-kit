@@ -419,7 +419,7 @@ export function indexKey(project: string | null | undefined, file: unknown): "no
 }
 
 // Inverse of indexKey: the path a notes key names (`@code/<rel>` under the code root, else under the project). null: a code key with no code root.
-// JS only: notes.py resolves keys through its registry, and the Stop hook cannot import it.
+// For the hooks: the notes tool resolves a key through its walks, which this must agree with.
 export function keyPath(project: string, key: string): string | null {
   const base = canonPath(project);
   if (!key.startsWith(CODE_KEY)) return path.join(base, key);

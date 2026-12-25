@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { cases, NOTES, PRIVATE } from "../repo.mjs";
+import { tool } from "../tool.mjs";
 
 const CLEAN = "0 stale, 0 lost, 0 stranded";
 const THING = "src/main/java/demo/Thing.java";
@@ -171,6 +172,49 @@ cases("notes", {
     put("proj/src/x.py", def("h", "unrelated"));
     await ok("notes", "proj", "extract", "--write"); // a write while the note is stranded keeps the rename base
     assert.match(await ok("notes", "proj", "stale"), /-> src\/new\.py {2}\(git: file rename/);
+  },
+
+  "move of a whole file: a note whose symbol the new file lacks stays under the old key and is reported; the others go": async ({ repo, put, run, ok, read, exists, at }) => {
+    await repo("proj", { "src/old.py": `"""@@ file note"""\n${def("kept", "kept note")}\n\n${def("gone", "only copy")}` });
+    await ok("notes", "proj", "extract", "--write");
+    fs.rmSync(at("proj/src/old.py"));
+    put("proj/src/new.py", def("kept"));
+    const old = `proj/${NOTES}/src/old.py.note`;
+    assert.match(await ok("notes", "proj", "move", "src/old.py", "src/new.py", "--write"), /2 notes re-homed src\/old\.py -> src\/new\.py; 1 without a counterpart stay/);
+    assert.equal(read(`proj/${NOTES}/src/new.py.note`), "## <module>\nfile note\n\n## kept\nkept note\n");
+    assert.equal(read(old), "## gone\nonly copy\n");
+    const stale = await ok("notes", "proj", "stale");
+    assert.match(stale, /^STRANDED src\/old\.py .*\n\s+only copy$/m);
+    assert.match(stale, /0 stale, 0 lost, 1 stranded/);
+    // what the report leaves to decide: drop reaches a note whose file is gone, and the last note takes its .note file along
+    const unknown = await run("notes", "proj", "drop", "src/old.py#kept", "--write");
+    assert.equal(unknown.rc, 1, unknown.all);
+    await ok("notes", "proj", "drop", "src/old.py#gone");
+    assert.ok(exists(old)); // dry run
+    await ok("notes", "proj", "drop", "src/old.py#gone", "--write");
+    assert.ok(!exists(old));
+    assert.ok((await ok("notes", "proj", "stale")).includes(CLEAN));
+  },
+
+  "move --stdin: pairs as UTF-8, non-ASCII symbol names included; an odd word count is refused": async ({ repo, put, ok, read, exec }) => {
+    await repo("proj", { "src/m.py": `${def("größe", "note one")}\n\n${def("寬度", "note two")}` });
+    await ok("notes", "proj", "extract", "--write");
+    put("proj/src/m.py", `${def("höhe")}\n\n${def("高度")}`);
+    const [cmd, ...pre] = tool("notes"), move = (input) => exec(cmd, [...pre, "move", "--stdin", "--write"], { cwd: "proj", input });
+    const odd = await move("src/m.py#größe src/m.py#höhe src/m.py#寬度");
+    assert.notEqual(odd.rc, 0, odd.all);
+    assert.match(odd.err, /3 words/);
+    const moved = await move("src/m.py#größe src/m.py#höhe\nsrc/m.py#寬度 src/m.py#高度\n");
+    assert.equal(moved.rc, 0, moved.all);
+    assert.equal(read(`proj/${NOTES}/src/m.py.note`), "## höhe\nnote one\n\n## 高度\nnote two\n");
+  },
+
+  "stale names a note without text": async ({ repo, put, ok }) => {
+    await repo("proj", { "src/m.py": def("f", "a note") });
+    await ok("notes", "proj", "extract", "--write");
+    put(`proj/${NOTES}/src/m.py.note`, "## f\n");
+    put("proj/src/m.py", def("f", "", "    return 2\n"));
+    assert.match(await ok("notes", "proj", "stale"), /^STALE   src\/m\.py#f\n\s+\n[^]*1 stale, 0 lost, 0 stranded/m);
   },
 
   "code root: extract --checkout files a worktree's notes under @code/, the project's own beside them": async ({ repo, put, git, run, ok, read, at }) => {

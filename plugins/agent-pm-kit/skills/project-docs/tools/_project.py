@@ -1,6 +1,6 @@
 """Where a project starts, and the corpus grammar every tool has to agree on.
 
-These tools live in the skill directory of the plugin and are invoked against whatever project is current, so anchoring on `__file__` would point at the plugin, not the project. One home for the walk: notes.py and both hooks used to carry their own copy, and three walkers disagreeing on where a project starts resolves a file to notes in one place and not the other.
+These tools live in the skill directory of the plugin and are invoked against whatever project is current, so anchoring on `__file__` would point at the plugin, not the project. One home for the walk: walkers disagreeing on where a project starts resolves a file to notes in one place and not the other.
 
 The same argument covers the markdown grammar below: one section-id pattern, one link resolution, no tool re-types either.
 """

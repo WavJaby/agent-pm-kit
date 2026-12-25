@@ -5,33 +5,53 @@ import { Refusal } from "./project.ts";
 
 type Options = NonNullable<ParseArgsConfig["options"]>;
 export type Args = { values: Record<string, string | boolean | string[] | undefined>; positionals: string[] };
+/** args: least and most positional arguments after the command name. */
+export type Command = { usage: string; options?: Options; args?: readonly [number, number] };
+export type Parsed = { command: string; args: string[]; values: { [name: string]: string | boolean | undefined } };
 /** A call the tool cannot read: usage on stderr, exit 2. */
 export class UsageError extends Error {}
 
 export const say = (line: string): void => { process.stdout.write(`${line}\n`); };
 export const DRY_RUN = "Dry run. Nothing changed. Pass --write to apply.";
 
-/** help: its first line is the usage. body -> exit code; a Refusal prints its message, any other error keeps its stack. */
-export async function runCli(help: string, options: Options, argv: readonly string[], body: (args: Args) => number | Promise<number>): Promise<number> {
+function parse(argv: readonly string[], options: Options): Args {
   try {
-    let args: Args;
-    try {
-      args = parseArgs({ args: [...argv], options: { ...options, help: { type: "boolean", short: "h" } }, allowPositionals: true, strict: true }) as Args;
-    } catch (e) {
-      throw new UsageError((e as Error).message);
-    }
-    if (args.values.help) {
-      process.stdout.write(help);
-      return 0;
-    }
-    return await body(args);
+    return parseArgs({ args: [...argv], options: { ...options, help: { type: "boolean", short: "h" } }, allowPositionals: true, strict: true }) as Args;
   } catch (e) {
-    if (e instanceof UsageError) {
-      process.stderr.write(`${help.split("\n", 1)[0]}\nerror: ${e.message}\n`);
-      return 2;
-    }
-    if (!(e instanceof Refusal)) throw e;
-    process.stderr.write(`${e.message}\n`);
-    return 1;
+    throw new UsageError((e as Error).message);
   }
 }
+
+/** A tool of commands. argv = a command name, its arguments and options in any order; common: options every command takes. null = help was asked for. */
+export function parseCommand(argv: readonly string[], commands: Readonly<Record<string, Command>>, common: Options = {}): Parsed | null {
+  const parsed = parse(argv, Object.assign({}, common, ...Object.values(commands).map((c) => c.options ?? {})));
+  const values = parsed.values as Parsed["values"], [command, ...args] = parsed.positionals;
+  if (values.help) return null;
+  const names = Object.keys(commands).join(", ");
+  if (command === undefined) throw new UsageError(`a command is required: ${names}`);
+  if (!Object.hasOwn(commands, command)) throw new UsageError(`unknown command '${command}': one of ${names}`);
+  const spec = commands[command]!, [least, most] = spec.args ?? [0, 0];
+  const foreign = Object.keys(values).find((v) => !Object.hasOwn(common, v) && !Object.hasOwn(spec.options ?? {}, v));
+  if (foreign !== undefined) throw new UsageError(`${command} takes no --${foreign}\nusage: ${spec.usage}`);
+  if (args.length < least || args.length > most) throw new UsageError(`${command}: ${args.length} arguments\nusage: ${spec.usage}`);
+  return { command, args, values };
+}
+
+/** Runs a tool's body -> its exit code; a Refusal or a usage error (after `usage`, when given) ends as its message on stderr, any other error keeps its stack. */
+export async function exitCode(body: () => number | Promise<number>, usage = ""): Promise<number> {
+  try {
+    return await body();
+  } catch (e) {
+    if (!(e instanceof Refusal || e instanceof UsageError)) throw e;
+    process.stderr.write(e instanceof UsageError && usage ? `${usage}\nerror: ${e.message}\n` : `${e.message}\n`);
+    return e instanceof UsageError ? 2 : 1;
+  }
+}
+
+/** A tool of options only. help: its first line is the usage. */
+export const runCli = (help: string, options: Options, argv: readonly string[], body: (args: Args) => number | Promise<number>): Promise<number> => exitCode(() => {
+  const args = parse(argv, options);
+  if (!args.values.help) return body(args);
+  process.stdout.write(help);
+  return 0;
+}, help.split("\n", 1)[0]);
