@@ -1055,7 +1055,7 @@ test("dispatch-log stop: an outcome recorded before the worker's report reaches 
 
 // ---- billing errors: a dispatched worker's failure -> its account on stop
 
-const ACCOUNT_UUID = "00000000-0000-4000-8000-000000000001";
+const ACCOUNT_UUID = "uuid-default";
 const LOGIN = createHash("sha256").update(ACCOUNT_UUID).digest("hex").slice(0, 12); // the account key of a login (account-core.ts header)
 const PLAN_ENDED = "Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly), or use an Anthropic API key instead"; // as recorded 2026-12-17
 const NOT_INCLUDED = "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.";
