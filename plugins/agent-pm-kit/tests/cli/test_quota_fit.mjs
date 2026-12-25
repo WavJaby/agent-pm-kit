@@ -95,6 +95,36 @@ test("--write-fits: weights of both windows, k75, task rows, size spread", () =>
   near(doc.spread.value, 2, "spread"); // p80 of $5, 10, 20 = 20 over the median 10
 }));
 
+if (process.env.AGENT_PM_KIT_TEST_IMPL !== "py") test("a halved limit rate: fits.json and the reports hold the weights of today and name the change; est5 of an old task is today's", () => withHome((h) => {
+  const n = 80, change = 50, rows = [], main = [];
+  let u5 = 0;
+  for (let i = 0; i <= n; i++) {
+    rows.push({ t: T + i * STEP, acct: A, used5: u5, reset5: T + 90 * STEP, used7: u5 / 10, reset: T + 300 * STEP });
+    if (i === n) break;
+    u5 += (i < change ? 0.5 : 0.25) * spent(i);
+    main.push(opus(T + i * STEP + 600, `m${i}`, spent(i)));
+  }
+  h.write(`${ST}/usage-log.jsonl`, jsonl(rows));
+  h.write(".claude/projects/p/main.jsonl", jsonl(main.slice(1)));
+  h.write(".claude/projects/p/w-first.jsonl", jsonl([{ type: "user", message: { content: "Role: implementer\nTask: first\nKind: bounded\n\nGo" } }, main[0]])); // $5, long before the change
+  h.write(`${ST}/session-acct.jsonl`, jsonl(["main", "w-first"].map((session_id) => ({ t: T - 9, session_id, acct: A, cfg: ".claude", thread: session_id === "main" ? "" : "thread:delegated-task:1" }))));
+  h.write(`${ST}/accounts.json`, JSON.stringify({ accounts: { [A]: { plan: "max5x" } } }));
+  const r = call(h, "--write-fits"), doc = JSON.parse(fs.readFileSync(path.join(h.home, ST, "routing", "fits.json"), "utf8")), { opus: w } = doc.plans.max5x;
+  assert.equal(r.rc, 0, r.err);
+  for (const [k, want] of [["w5", 0.25], ["lo5", 0.25], ["hi5", 0.25], ["w7", 0.025], ["lo7", 0.025], ["hi7", 0.025]]) near(w[k], want, k);
+  const { factor, ...rest } = doc.level.max5x;
+  near(factor, 0.5, "factor");
+  assert.deepEqual([Object.keys(doc.level), rest], [["max5x"], { since: T + change * STEP, n: n - change }]);
+  near(doc.tasks[0].est5, 1.25, "est5"); // $5 at 0.25 %/$
+  near(doc.k75.max5x.value, 0.1, "k75");
+  const said = /^(acct aaaa00000001|pooled plan max5x \(aaaa00000001\)|max5x): %\/\$ at 0\.50 x its usual level since \d\d-\d\d \d\d:\d\d \(30 intervals\)/;
+  assert.equal(r.lines.filter((l) => said.test(l)).length, 1);
+  for (const [args, lines, weight] of [[[], 2, "  opus: 0.250 %/$"], [["--week"], 2, "  opus: 0.025 %/$"], [["--by-task"], 1, "weights %/$ (pooled, exclude=other, window 1800 s): 5h opus 0.250; 7d opus 0.025"]]) {
+    const got = call(h, ...args).lines;
+    assert.deepEqual([got.filter((l) => said.test(l)).length, got.filter((l) => l.startsWith(weight)).length], [lines, lines], args.join(" ") || "plain");
+  }
+}));
+
 test("arguments: a bad value is refused with exit 2 and writes nothing", () => withHome((h) => {
   fixture(h);
   for (const args of [["--exclude", "all"], ["--platform", "claud"], ["--window", "x"], ["--by-task", "--platform", "codex"]]) assert.equal(call(h, "--write-fits", ...args).rc, 2, args.join(" "));
