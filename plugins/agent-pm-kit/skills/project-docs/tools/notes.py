@@ -470,17 +470,19 @@ def _move(
     # Tested the other way round, a git rename proposal on an annotated file re-homed the file note alone and left every other note stranded.
     if any(m == old for m, _ in tree.values()) and target == module:
         # A key path: the file was renamed or moved. Re-home every note in it by swapping the path, which is exactly what a file rename does to a note key.
-        # Anything with no counterpart in the new file stays behind and is reported -- a rename that also deleted a symbol is two changes, and the second is not ours to guess at.
+        # Anything with no counterpart in the new file stays behind and is reported -- a rename that also deleted a symbol is two changes, and the second is not ours to guess at. So does a note whose place already holds another text.
         objs = _load_src(module)
+        left = store.setdefault(old, _store_read(old))
         moved = 0
-        for name, (src_module, text) in sorted(tree.items()):
-            if src_module != old:
-                continue
+        for name in sorted(left):
             landed = f"{module}{name[len(old):]}"
-            if landed in objs:
-                notes[landed] = text
-                affirmed.add(landed)
-                moved += 1
+            if landed not in objs or notes.get(landed, left[name]) != left[name]:
+                why = "already has another note" if landed in objs else "is no symbol there"
+                print(f"kept     {name}  ({landed} {why}) in {_store_path(old).relative_to(PROJECT).as_posix()}")
+                continue
+            notes[landed] = left.pop(name)
+            affirmed.add(landed)
+            moved += 1
         retire.add(old)
         print(f"         {moved} notes re-homed {old} -> {module}")
         return
@@ -494,18 +496,20 @@ def _move(
     raise SystemExit(f"{where}: move source '{old}' matches no note and no annotated module")
 
 
-def _commit(store: dict[str, dict[str, str]], affirmed: set[str], retire: set[str]) -> int:
-    """Write every touched module's `.note` file, retire the files a whole-file move emptied, republish the index.
+def _write_store(store: dict[str, dict[str, str]], retire: set[str]) -> None:
+    """Write every touched module's `.note` file; the sources of a whole-file move (`retire`) last, once their notes are read back at the new place. One left empty is deleted.
 
     A stranded module (source gone) is written like any other: a note moved *out* of it leaves the rest where they were.
     """
-    retired = {module: _store_path(module) for module in retire}  # before the writes: a retired module is found by its file
-    for module, notes in sorted(store.items()):
+    for module, notes in sorted(store.items(), key=lambda item: (item[0] in retire, item[0])):
         _store_write(module, notes)
-    for module, path in sorted(retired.items()):
-        path.unlink(missing_ok=True)
-        print(f"retired {path.relative_to(PROJECT)}")
-    _note_paths.cache_clear()
+        if module in retire and not notes:
+            print(f"retired {_store_path(module).relative_to(PROJECT)}")
+
+
+def _commit(store: dict[str, dict[str, str]], affirmed: set[str], retire: set[str]) -> int:
+    """Write the store, republish the index."""
+    _write_store(store, retire)
     _write_index(affirmed)
     return 0
 
@@ -660,9 +664,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
         return 0
 
     # Order is the safety property: the note reaches the store and is read back there before the only other copy is removed from source. A failure between the two leaves the note duplicated, which is recoverable; the reverse order loses it.
-    retired = {module: _store_path(module) for module in retire}
-    for module, notes in sorted(store.items()):
-        _store_write(module, notes)
+    _write_store(store, retire)
 
     for path, (backend, text) in edits.items():
         before = _read(path)
@@ -681,11 +683,6 @@ def cmd_extract(args: argparse.Namespace) -> int:
                 "The notes are already in the store, so nothing is lost -- delete the markers by hand."
             )
         path.write_text(text, encoding="utf-8", newline="")
-
-    for module, path in sorted(retired.items()):
-        path.unlink(missing_ok=True)
-        print(f"retired {path.relative_to(PROJECT)}")
-    _note_paths.cache_clear()
 
     # Last, and only now: the digests must describe the source as it will sit on disk, with the markers already gone.
     _write_index(affirmed)
