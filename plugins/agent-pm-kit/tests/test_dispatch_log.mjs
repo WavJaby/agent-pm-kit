@@ -896,6 +896,14 @@ test("dispatch-log stopRows: a relay that names only the child thread reports th
   assert.deepEqual(stopRows(p(f), ledger, ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }, { t: "report", ts, session: "s1", id: "task-b", status: "failed" }]);
 }));
 
+test("dispatch-log stopRows: workers that end together arrive in one message: each relay reports its dispatch; a relay line quoted inside a report's paragraph does not", () => withHome((h) => {
+  const ts = "2026-12-25T10:06:00.000Z", dispatch = (id) => ({ t: "dispatch", ts, session: "s0", id, thread: `thread:${id}` });
+  const one = (id, status, body) => threadRelay(id, status, `thread:${id}`, body).message.content;
+  const content = [one("a", "completed", `Done.\n\nThe parser reads:\n${one("d", "failed", "x")}`), one("b", "failed", "Broken."), one("c", "completed", "CONSULT: A or B?")].join("\n\n");
+  const f = h.write("m.jsonl", jsonl({ type: "user", message: { role: "user", content } }));
+  assert.deepEqual(stopRows(claudeEvent({ transcript_path: f, session_id: "s1" }), ["a", "b", "c", "d"].map(dispatch), ts).map((r) => [r.id, r.status]), [["a", "completed"], ["b", "failed"]]);
+}));
+
 test("dispatch-log cancelRows: task_cancel of a resumed task -> the cancelled report of its attempt (the dispatch id); none once that attempt is reported", () => {
   const ts = "2026-12-09T10:07:00.000Z";
   const ledger = [{ t: "dispatch", ts, session: "s0", id: TASK_ID, thread: THREAD_ID }, { t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED }];

@@ -20,7 +20,7 @@ import { memoryNotice } from "./memory.ts";
 import { NAME, findRoot, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot, t3AntigravityInstances } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
-import { t3Thread } from "./project-state.ts";
+import { t3Thread } from "./context-usage.ts";
 import { codexStale, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { toolArgv } from "./run-tool-core.ts";
 import { readHookEvent } from "./platform/index.ts";

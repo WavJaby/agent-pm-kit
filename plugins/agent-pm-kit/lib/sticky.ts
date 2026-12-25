@@ -32,6 +32,9 @@ export function stripSenderHeader(text: string): string {
   return text.replace(SENDER_LINE, "");
 }
 
+/** A session whose transcript was written this recently is active: the longest normal silence of a working one is a foreground job wait (540 s). */
+export const ACTIVE_SECS = 600;
+
 /** Positive identification of a T3 delegated-task thread only: absent or any other id -> false. */
 export function isDelegatedThread(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.T3CODE_THREAD_ID ?? "").startsWith(T3_DELEGATED_PREFIX);

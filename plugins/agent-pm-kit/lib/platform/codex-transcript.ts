@@ -4,7 +4,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { stripSenderHeader } from "../sticky.ts";
-import { relayCompletion, textParts, textReason } from "./claude-transcript.ts";
+import { distinctCompletions, relayCompletions, textParts, textReason } from "./claude-transcript.ts";
 import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, Transcript } from "./types.ts";
 
 type RolloutRecord = Record<string, any>;
@@ -152,19 +152,8 @@ export function promptMessage(path: string, sinceTs: string | undefined, prompt:
   return managerMessages(path, sinceTs).findLast((m) => m.promptId === prompt.id && m.raw === text);
 }
 
-/** Worker completions the rollout received: T3 relays (`Delegated task ...` UserMessage) as claude-transcript completions, one per (id, status, consult); a relay that does not parse is skipped. */
-export function completions(path: string): Completion[] {
-  const out: Completion[] = [];
-  const seen = new Set<string>();
-  for (const { text } of userMessages(path)) {
-    if (!text.startsWith("Delegated task ")) continue;
-    const { id, status, consult } = relayCompletion(text);
-    if (!id || !status || seen.has(`${id} ${status} ${consult}`)) continue;
-    seen.add(`${id} ${status} ${consult}`);
-    out.push(consult ? { id, status, consult } : { id, status });
-  }
-  return out;
-}
+/** Worker completions the rollout received: the T3 relays of its UserMessages, as claude-transcript completions. */
+export const completions = (path: string): Completion[] => distinctCompletions([...userMessages(path)].flatMap(({ text }) => relayCompletions(text)));
 
 /**
  * Time (ms) of the rollout's tool-call record (function_call or custom_tool_call) whose call_id = useId: when the call started. null: not found.

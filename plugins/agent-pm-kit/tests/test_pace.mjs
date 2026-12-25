@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
-// pace: text parsing and transition lines from fixtures in the two tools' formats; hook runs with and without the usage log, for PM and Worker payloads.
+// pace: action and transition lines from fixture readings; hook runs with and without the usage log, for PM and Worker payloads.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diff, line, accountsOf, summarize, wrapNote } from "../lib/pace.ts";
+import { diff, line, accountsOf, wrapNote } from "../lib/pace.ts";
 import { capSub } from "../lib/worker-caps.ts";
 import { SID, hook, withHome } from "./harness.mjs";
 
-// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...).
-const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
-const QUIET_CTX = CTX.replace("under 50 % (fixture rule)", "normal");
+// lib/context-usage.ts pmContext readings
+const CTX = { session: SID, ctx: "45K", band: "under 50 % (fixture rule)" };
+const QUIET_CTX = { ...CTX, band: "normal" };
 const STOP = "no new worker on this account";
 const STALE = "quota reading STALE: check the usage-sample task before pacing on it";
 // the fields of a lib/routing/accounts.ts row the hook reads; state as quota_status words it
@@ -18,8 +18,8 @@ const row = (acct, { label = "", state = "open", room = 1 } = {}) => {
   const [name, t3_provider = null] = label.split(", ");
   return { acct, name: name || null, t3_provider, room, first: state === "first", closed: state.startsWith("closed ") ? state.slice(7) : "" };
 };
-// roomMin is measure()'s cfg["route.room_min"] (shipped 0.9); summarize() alone does not set it
-const S = (ctx, rows, roomMin = 0.9) => ({ ...summarize(ctx), accts: accountsOf([rows].flat()), roomMin });
+// a stored measure; roomMin = cfg["route.room_min"] (shipped 0.9)
+const S = ({ ctx, band }, rows, roomMin = 0.9) => ({ ctx, band, accts: accountsOf([rows].flat()), roomMin });
 
 test("accounts: one entry per row: state, room to 2 decimals, label, age of a stale one; no room is null", () => {
   assert.deepEqual(accountsOf([row("0123ab", { label: "work, prov_w", room: 0.9549 }), row("4567cd", { state: "closed stale 40m", room: 0.2 }), row("89abcd", { state: "closed stop", room: null }), row("eeee00000005", { state: "first" })]), {
@@ -28,14 +28,13 @@ test("accounts: one entry per row: state, room to 2 decimals, label, age of a st
     "89abcd": { label: "", state: "closed stop", closed: true, room: null, stale: false, age: null },
     eeee00000005: { label: "", state: "first", closed: false, room: 1, stale: false, age: null },
   });
-  assert.deepEqual(summarize(""), { ctx: "?", band: "context_usage gave no parent line" });
 });
 
 test("line: nothing to say -> empty output: open or first accounts at or above route.room_min, no stale reading, quiet band or bands off; no quota reading", () => {
   const q = [row("0123ab", { room: 0.90 }), row("4567cd", { state: "first", room: 1.20 }), row("89abcd", { room: null })];
   assert.equal(line(S(QUIET_CTX, q)), "");
-  assert.equal(line(S(QUIET_CTX.replace(" band: normal", ""), q)), ""); // bands off for this family
-  assert.equal(line(S(QUIET_CTX.replace("band: normal", "band: normal (extended to 400K by the PM)"), q)), ""); // a PM extension below its K: still normal
+  assert.equal(line(S({ ...QUIET_CTX, band: "" }, q)), ""); // bands off for this family
+  assert.equal(line(S({ ...QUIET_CTX, band: "normal (extended to 400K by the PM)" }, q)), ""); // a PM extension below its K: still normal
   assert.equal(line(S(QUIET_CTX, [])), "");
 });
 
@@ -130,7 +129,7 @@ test("pace: a user config without route.room_min reads the shipped 0.9 (0.85 spe
   const drive = (name, quota, sid = SID, ctx = QUIET_CTX) => `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(sid)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
-const text = await pace(claudeEvent(p), "prompt", async () => ${JSON.stringify(ctx)}, () => ${JSON.stringify([quota])});
+const text = await pace(claudeEvent(p), "prompt", async () => (${JSON.stringify(ctx)}), () => ${JSON.stringify([quota])});
 process.stdout.write(JSON.stringify({ ${name}: text }));`;
   const at85 = write("drive-085.mjs", drive("text", row("0123ab", { room: 0.85 })));
   const o1 = JSON.parse(run(at85).out);
@@ -184,8 +183,8 @@ test("diff: a burn set again after an early 7d-reset end is announced when that 
 });
 
 test("diff: no band change from or to null (no usage yet on the first prompt)", () => {
-  const none = S(`parent ${SID}: no main-thread usage in t.jsonl`, []);
-  const normal = S(CTX.replace("under 50 % (fixture rule)", "normal"), []);
+  const none = S({ ctx: "-", band: null }, []);
+  const normal = S(QUIET_CTX, []);
   assert.deepEqual(diff(none, normal), []);
   assert.deepEqual(diff(normal, none), []);
   assert.deepEqual(diff(none, S(CTX, [])), []); // a real band rule after it: silent too
@@ -209,41 +208,37 @@ test("pace hook: Workers and print-mode runs get nothing, even with a log", () =
   assert.equal(fs.existsSync(path.join(state, "cache")), false);
 }));
 
-test("pace: with a log, prompt measures (one tool asked) and writes the session state; a tool call inside pace.check_s is silent, asks nothing and rewrites nothing", () => withHome(({ home, state, run, write }) => {
+test("pace: with a log, prompt measures (one reading of the payload's transcript) and writes the session state; a tool call inside pace.check_s is silent, asks nothing and rewrites nothing", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
 const asked = [];
-const tool = async (name, args) => (asked.push(name), ${JSON.stringify(CTX)});
-const prompt = await pace(claudeEvent(p), "prompt", tool);
+const read = async (where) => (asked.push(where), ${JSON.stringify(CTX)});
+const prompt = await pace(claudeEvent(p), "prompt", read);
 const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
 const before = fs.readFileSync(file, "utf8");
 const n = asked.length;
-const later = await pace(claudeEvent(p), "tool", tool);
+const later = await pace(claudeEvent(p), "tool", read);
 process.stdout.write(JSON.stringify({ prompt, asked: asked.slice(0, n), later, askedLater: asked.slice(n), same: fs.readFileSync(file, "utf8") === before, t: JSON.parse(before).t }));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
   const o = JSON.parse(r.out);
   assert.match(o.prompt, /^\[hook:pace -> PM; not from the Manager\]\npace: action needed\n- ctx 45K, band: under 50 % \(fixture rule\)/);
-  assert.deepEqual(o.asked, ["context_usage.py"]);
+  assert.deepEqual(o.asked, [{ platform: "claude", cwd: home, transcript: "t.jsonl" }]);
   assert.equal(typeof o.t, "number");
   assert.deepEqual([o.later, o.askedLater, o.same], ["", [], true]);
 }));
 
-// Behavioural half: the direct run (real uv + tools) exits 0 with no swallowed error. Its text needs the tools inside TOOL_TIMEOUT_MS, which load can exceed (then silent, a timeout row logged), so only its shape is asserted when it speaks (pace() + line() + summarize() cover the text from fixtures).
-test("pace hook: with an account in the log, the direct run measures without a swallowed error (module-level consts initialised before the entry)", () => withHome(({ home, state, run, write }) => {
+test("pace hook: with an account in the log, the direct run reads the transcript's own band, with no uv or python to start and no swallowed error", () => withHome(({ home, state, run, write }) => {
   const now = Math.floor(Date.now() / 1000);
   write(".agent-pm-kit/usage-log.jsonl", [0, 1800, 3600].map((ago) => JSON.stringify({ t: now - 3600 + ago, used5: 10 + ago / 600, reset5: now + 7200, used7: 20 + ago / 3600, reset: now + 86400, acct: "aaaa00000001" })).join("\n") + "\n");
-  const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "t.jsonl"), prompt: "hi" };
-  const r = run(hook("pace.mjs"), ["prompt"], { input });
+  const input = { session_id: SID, cwd: home, transcript_path: write(`p/${SID}.jsonl`, usage(290_000) + "\n"), prompt: "hi" };
+  const r = run(hook("pace.mjs"), ["prompt"], { input, extraEnv: { PATH: "" } });
   assert.equal(r.rc, 0);
-  assert.doesNotMatch(r.err, /pace hook:/, r.err);
-  const log = path.join(state, "hook-errors.log"); // a tool timeout on a loaded host is a logged state of its own (test below), not a swallowed error
-  const errors = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter((l) => l.trim() && !/timed out after \d+ ms/.test(l)) : [];
-  assert.deepEqual(errors, []);
-  if (r.out) assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[hook:pace -> PM/);
+  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /^\[hook:pace -> PM.*\npace: action needed\n- ctx 290K, band: 285K: scope: /); // context.bands_k default: scope from 285K
 }));
 
 // Every transcript read leaves one file in the store (<state>/cache/quota-report/v3), so its files count the reads. A plan fit + spend of the last day: what makes quota_status open transcripts.
@@ -260,41 +255,38 @@ test("pace hook: accounts are answered from the meters; no transcript is parsed,
   assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /aaaa00000001 open room 0\.40: room below route\.room_min/);
 }));
 
-// A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
-test("pace: context_usage timing out keeps the previous band, emits no CHANGE, and logs to hook-errors.log", () => withHome(({ home, state, run, write }) => {
+// A read that throws: logged like any hook failure, ctx + band stay as the last measure had them, and the accounts are still announced.
+test("pace: a failing context read keeps the previous band, still announces the accounts, and logs to hook-errors.log", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
-const ctx = ${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"))};
-const tool = (timedOut) => async (name) => (name === "context_usage.py" ? (timedOut ? null : ctx) : "");
-await pace(claudeEvent(p), "prompt", tool(false));
-const text = await pace(claudeEvent(p), "prompt", tool(true));
-process.stdout.write(text);`);
+const rows = (room) => () => [{ ...${JSON.stringify(row("0123ab"))}, room }], broken = async () => { throw new Error("read broke"); };
+await pace(claudeEvent(p), "prompt", async () => (${JSON.stringify(CTX)}), rows(1));
+process.stdout.write(await pace(claudeEvent(p), "prompt", broken, rows(0.5)));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
-  assert.doesNotMatch(r.out, /gave no parent line|CHANGE/);
-  assert.equal(r.out, ""); // same action text in this context; timeout state still leaves the stored band unchanged
-  assert.equal(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `${SID}.json`), "utf8")).band, "over 80 % (fixture rule)");
-  assert.match(fs.readFileSync(path.join(state, "hook-errors.log"), "utf8"), /context_usage\.py timed out/);
+  assert.match(r.out, /- ctx 45K, band: under 50 %/);
+  assert.match(r.out, /CHANGE 0123ab room 0\.50 below/);
+  assert.doesNotMatch(r.out, /CHANGE context band/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `${SID}.json`), "utf8")).band, CTX.band);
+  assert.match(fs.readFileSync(path.join(state, "hook-errors.log"), "utf8"), /read broke/);
 }));
 
-test("pace: a context_usage timeout while the state reads no usage keeps the null band, so the next reading announces no band change", () => withHome(({ home, state, run, write }) => {
+test("pace: a failing context read on the first prompt, or after a reading with no usage yet, leaves the band null: the next reading announces no band change", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
-const reading = (ctx) => async (name) => (name === "context_usage.py" ? ctx : "");
+const reading = (c) => async () => { if (c === "broken") throw new Error("read broke"); return c; };
 const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
-const first = await pace(claudeEvent(p), "prompt", reading(${JSON.stringify(`parent ${SID}: no main-thread usage in t.jsonl`)}));
-const timedOut = await pace(claudeEvent(p), "prompt", reading(null));
-const band = JSON.parse(fs.readFileSync(file, "utf8")).band;
-const next = await pace(claudeEvent(p), "prompt", reading(${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "normal"))}));
-process.stdout.write(JSON.stringify({ first, timedOut, band, next }));`);
+const out = [];
+for (const c of ["broken", { session: "", ctx: null, band: "" }, "broken", null, ${JSON.stringify(QUIET_CTX)}]) out.push([await pace(claudeEvent(p), "prompt", reading(c)), JSON.parse(fs.readFileSync(file, "utf8")).band]);
+process.stdout.write(JSON.stringify(out));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
-  assert.deepEqual(JSON.parse(r.out), { first: "", timedOut: "", band: null, next: "" });
+  assert.deepEqual(JSON.parse(r.out), [["", null], ["", null], ["", null], ["", null], ["", "normal"]]);
 }));
 
 test("pace hook: an unknown mode exits 0 with a stderr note and no output", () => withHome(({ home, run, write }) => {
@@ -330,19 +322,20 @@ test("wrapNote, extension K: quiet below K (no WRAP), CAP from K naming the gran
 const usage = (tokens, extra = {}) => JSON.stringify({ type: "assistant", ...extra, message: { model: "claude-haiku-5-5", stop_reason: "tool_use", usage: { input_tokens: 1000, cache_read_input_tokens: tokens - 1000, cache_creation_input_tokens: 0 } } });
 const brief = (role, kind) => JSON.stringify({ type: "user", message: { content: `Act as the implementation sub-agent for this task.\n\nRole: ${role}\nTask: t${kind ? `\nKind: ${kind}` : ""}` } });
 
-// Worker checks drive wrapUp in-process with context_usage.py --json fixtures ({tokens, model, extend}; its transcript, extension and compaction rules are test_context_usage.py's): no live uv run, so no timing-dependent outcome.
-// steps: [{p, reply, fresh}] -> [{text, args}] per step; reply = the tool's stdout (null = timed out); fresh = state t reset to 0 first (pace.check_s passed); args = the context_usage argv, null when not run.
+// Worker checks drive wrapUp in-process with contextReport fixtures ({tokens, model, extend}; its transcript, extension and compaction rules are cli/test_context_usage.mjs's).
+// steps: [{p, reply, fresh}] -> [{text, args}] per step; reply null = nothing to read (Stop), "broken" = the read fails; fresh = state t reset to 0 first (pace.check_s passed); args = what the read was asked, null when not run.
 function wrap({ state, write, run }, steps) {
   const script = write("wrap.mjs", `import fs from "node:fs";
 import path from "node:path";
 import { wrapUp } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { Stop } from ${JSON.stringify(new URL("../lib/context-usage.ts", import.meta.url).href)};
 import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const out = [];
 for (const s of ${JSON.stringify(steps)}) {
   const file = path.join(${JSON.stringify(path.join(state, "cache", "pace"))}, "worker-" + s.p.session_id + (s.p.agent_id ? "." + s.p.agent_id : "") + ".json");
   if (s.fresh) fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), t: 0 }));
   let args = null;
-  const text = await wrapUp(claudeEvent(s.p), async (name, a) => { args = [name, ...a]; return s.reply; });
+  const text = await wrapUp(claudeEvent(s.p), async (a) => { args = a; if (s.reply === null) throw new Stop("none"); if (s.reply === "broken") throw new Error("read broke"); return s.reply; });
   out.push({ text, args });
 }
 process.stdout.write(JSON.stringify(out));`);
@@ -350,7 +343,7 @@ process.stdout.write(JSON.stringify(out));`);
   assert.equal(r.rc, 0, r.err);
   return JSON.parse(r.out);
 }
-const reply = (tokens, extend = null) => JSON.stringify({ tokens, model: "claude-haiku-5-5", extend });
+const reply = (tokens, extend = null) => ({ tokens, model: "claude-haiku-5-5", extend });
 const said = (state, sid, agent) => JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${sid}${agent ? `.${agent}` : ""}.json`), "utf8"));
 
 test("pace, worker: a native pm-kit agent measures its own transcript (--agent) against haiku:native 200K; once per check interval; other subagents and researchers get nothing", () => withHome((h) => {
@@ -362,10 +355,10 @@ test("pace, worker: a native pm-kit agent measures its own transcript (--agent) 
     { p: input, reply: reply(210_000) }, // inside pace.check_s
     { p: { ...input, agent_id: "a2", agent_type: "Explore" }, reply: reply(500_000) },
     { p: { ...input, agent_id: "a2", agent_type: "agent-pm-kit:researcher" }, reply: reply(500_000) },
-    { p: { ...input, agent_id: "a4" }, reply: "" }, // no own transcript: context_usage fails -> "" -> silent, measured time kept
+    { p: { ...input, agent_id: "a4" }, reply: null }, // no own transcript: silent, measured time kept
   ]);
   assert.match(cap.text, /^\[hook:pace -> Worker; not from the Manager\]\nContext 210K reached your 200K impl soft cap \(claude-haiku-5-5\)\. .*; id a1\)/);
-  assert.deepEqual(cap.args, ["context_usage.py", "--json", "--cwd", home, "--transcript", t, "--agent", "a1"]);
+  assert.deepEqual(cap.args, { platform: "claude", cwd: home, transcript: t, agent: "a1" });
   assert.equal(said(state, SID, "a1").said, 2);
   for (const s of [inside, explore, researcher]) assert.deepEqual(s, { text: "", args: null });
   assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${SID}.a2.json`)), false);
@@ -400,7 +393,7 @@ test("pace, worker: a grant re-arms the levels (said 0, ext K)", () => withHome(
   assert.deepEqual([st.said, st.ext], [0, 250]);
 }));
 
-test("pace, worker: a delegated session reads its brief against the haiku entry (250K): WRAP at 70 %; a timeout says nothing and counts nothing; Kind picks the cap row; research is silent", () => withHome((h) => {
+test("pace, worker: a delegated session reads its brief against the haiku entry (250K): WRAP at 70 %; a failing read says nothing, counts nothing and is logged; Kind picks the cap row; research is silent", () => withHome((h) => {
   const { home, state, run, write } = h;
   const t = write("p/w.jsonl", [brief("implementer"), usage(180_000)].join("\n") + "\n");
   const input = { session_id: SID, cwd: home, transcript_path: t, hook_event_name: "PostToolUse" };
@@ -408,15 +401,16 @@ test("pace, worker: a delegated session reads its brief against the haiku entry 
   const res = write("p/r.jsonl", [brief("researcher"), usage(500_000)].join("\n") + "\n");
   const mech = write("p/m.jsonl", [brief("implementer", "mechanical"), usage(315_000)].join("\n") + "\n");
   const rk = write("p/k.jsonl", [brief("implementer", "research"), usage(500_000)].join("\n") + "\n");
-  const [timeout, wrapped, researcher, mechanical, research] = wrap(h, [
-    { p: input, reply: null },
+  const [broken, wrapped, researcher, mechanical, research] = wrap(h, [
+    { p: input, reply: "broken" },
     { p: input, reply: reply(180_000), fresh: true },
     { p: { ...input, session_id: sid(1), transcript_path: res }, reply: reply(500_000) },
     { p: { ...input, session_id: sid(3), transcript_path: mech }, reply: reply(315_000) },
     { p: { ...input, session_id: sid(4), transcript_path: rk }, reply: reply(500_000) },
   ]);
-  assert.equal(timeout.text, "");
-  assert.deepEqual(timeout.args, ["context_usage.py", "--json", "--cwd", home, "--transcript", t]);
+  assert.equal(broken.text, "");
+  assert.match(fs.readFileSync(path.join(state, "hook-errors.log"), "utf8"), /read broke/);
+  assert.deepEqual(broken.args, { platform: "claude", cwd: home, transcript: t });
   assert.match(wrapped.text, /\nContext 180K, past 70 % of your 250K impl soft cap \(claude-haiku-5-5\): start wrapping up/);
   assert.deepEqual([researcher, research].map((s) => s.args), [null, null]);
   assert.match(mechanical.text, /\nContext 315K, past 70 % of your 450K one_concept soft cap \(claude-haiku-5-5\): start wrapping up/); // haiku has no own one_concept entry -> default 450K
@@ -432,8 +426,8 @@ test("pace, worker: a delegated session reads its brief against the haiku entry 
     { p: { ...input, session_id: sid(7), transcript_path: pr }, reply: reply(500_000) },
     { p: { ...input, session_id: sid(8), transcript_path: po }, reply: reply(500_000) },
   ]);
-  assert.equal(prosed.args?.[0], "context_usage.py");
-  assert.equal(prosedOf.args?.[0], "context_usage.py");
+  assert.equal(prosed.args?.transcript, pr);
+  assert.equal(prosedOf.args?.transcript, po);
 }));
 
 test("capSub: brief Kind -> worker.caps_k sub-key (lib/worker-caps.ts)", () => {
@@ -460,9 +454,9 @@ import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.met
 const sid = ${JSON.stringify(SID)}, p = { session_id: sid, cwd: ${JSON.stringify(home)} };
 let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify([row("0123ab", { room: 0.85 })])};
 const prompt = () => pace(claudeEvent(p), "prompt", async () => ctx, () => quota);
-const first = await prompt(); ctx = ctx.replace("45K", "46K"); quota = ${JSON.stringify([row("0123ab", { room: 0.86 })])};
+const first = await prompt(); ctx = { ...ctx, ctx: "46K" }; quota = ${JSON.stringify([row("0123ab", { room: 0.86 })])};
 const repeat = await prompt(); quota = ${JSON.stringify([row("0123ab", { room: 0.95 })])};
-const room = await prompt(); ctx = ctx.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)");
+const room = await prompt(); ctx = { ...ctx, band: "over 80 % (fixture rule)" };
 const band = await prompt();
 quota = ${JSON.stringify([row("0123ab", { room: 0.95 }), row("4567cd", { state: "closed 7d full", room: 0.20 })])};
 const closed = await prompt();

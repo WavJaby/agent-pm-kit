@@ -38,7 +38,7 @@ PM binding (T3: `t3_thread_send` to its thread).
 PM binding. In T3 the worker's question tool is `ask_question` (`rules/worker/worker.md` Consult / raise); headless it ends its turn with `CONSULT:`.
 
 ## Continue a capped worker
-A NEW worker with the same model, `thought_level` and `Task:` name (SKILL §11; the intake hook seeds `.tmp/<Task>/state.md` at start and the state-note hook mirrors it out). Context size: `context_usage.py --platform antigravity --session <id>`; a granted `need <K>K` uses `--platform antigravity --extend K --session <id>`.
+A NEW worker with the same model, `thought_level` and `Task:` name (SKILL §11; the intake hook seeds `.tmp/<Task>/state.md` at start and the state-note hook mirrors it out). Context size: `context_usage.mjs --platform antigravity --session <id>`; a granted `need <K>K` uses `--platform antigravity --extend K --session <id>`.
 
 ## Classify a failed worker
 PM binding (T3: thread status by `t3_thread_list` / `t3_thread_read`). `authentication required`: agy is signed out; the manager signs in with `agy` in a terminal, then start again. A group at its limit: no new worker on that group's models until its reset (`quota_status.mjs --platform antigravity`). An error that Antigravity access is disabled: the worker is gone; start no Antigravity worker until the manager has resolved it, and tell the manager (*Notify the manager*).

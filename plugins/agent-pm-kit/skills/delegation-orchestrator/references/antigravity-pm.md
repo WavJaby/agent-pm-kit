@@ -20,13 +20,13 @@ As `references/t3.md`: `mcp_t3-code_delegate_task` with that provider's model in
 As `references/t3.md`: `mcp_t3-code_delegate_task` with `providerInstanceId`.
 
 ## Steer a running worker
-`t3_thread_send` (via `mcp_t3-code_tool_call`) to its thread. No native message tool for kit workers. A granted `need <K>K`: `context_usage.py --platform <platform> --extend K --session <id>` first (`--platform antigravity` for Antigravity, `--platform codex` for Codex, omit for Claude), then the send; `<id>` = the id its cap message names.
+`t3_thread_send` (via `mcp_t3-code_tool_call`) to its thread. No native message tool for kit workers. A granted `need <K>K`: `context_usage.mjs --platform <platform> --extend K --session <id>` first (`--platform antigravity` for Antigravity, `--platform codex` for Codex, omit for Claude), then the send; `<id>` = the id its cap message names.
 
 ## Answer a worker's question
 As `references/t3.md`, with `t3_pending_request` (`read`, `respond`), `t3_thread_send` (`CONSULT-ANSWER:`) and `mcp_t3-code_delegate_task` in async mode. No native question path. Manager-away fallback and *Notify the manager* as `references/t3.md`.
 
 ## Continue a capped worker
-As `references/t3.md`, with `mcp_t3-code_delegate_task`: a new worktree, first step `git merge <capped branch>`; `t3_thread_send` to the capped thread only for a granted `need`. Context size: `context_usage.py --platform antigravity --session <id>` for an Antigravity worker, `--platform codex` for Codex, omit `--platform` for Claude.
+As `references/t3.md`, with `mcp_t3-code_delegate_task`: a new worktree, first step `git merge <capped branch>`; `t3_thread_send` to the capped thread only for a granted `need`. Context size: `context_usage.mjs --platform antigravity --session <id>` for an Antigravity worker, `--platform codex` for Codex, omit `--platform` for Claude.
 
 ## Classify a failed worker
 As `references/t3.md`, with `t3_thread_list` and `t3_thread_read`. End a worker no longer needed with `task_cancel`.

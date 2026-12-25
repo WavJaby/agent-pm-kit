@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import { home } from "../paths.ts";
 import { stripSenderHeader } from "../sticky.ts";
-import { relayCompletion, textParts, textReason } from "./claude-transcript.ts";
+import { distinctCompletions, relayCompletions, textParts, textReason } from "./claude-transcript.ts";
 import { stripWinLongPrefix } from "./codex-transcript.ts";
 import type { CompactState, Completion, HookEvent, ManagerMessage, Notice, Transcript } from "./types.ts";
 
@@ -178,15 +178,10 @@ export function managerMessages(file: string, sinceTs?: string, conversationId?:
   return out;
 }
 
-function parseRelay(inner: string): Completion | null {
-  const body = stripSenderHeader(inner).trim();
-  if (!body.startsWith("Delegated task ")) return null;
-  const { id, status, consult } = relayCompletion(body);
-  return id && status ? (consult ? { id, status, consult } : { id, status }) : null;
-}
+const relays = (inner: string): Completion[] => relayCompletions(stripSenderHeader(inner).trim());
 
 /**
- * Automated notices of an Antigravity transcript: [{key, ts}] for each `USER_INPUT` whose T3 sender line names an agent or whose unwrapped body is a T3 completion relay (`relayCompletion`; excluded from `managerMessages`).
+ * Automated notices of an Antigravity transcript: [{key, ts}] for each `USER_INPUT` whose T3 sender line names an agent or whose unwrapped body is a T3 completion relay (`relayCompletions`; excluded from `managerMessages`).
  * key = as `managerMessages` (session 8 + 8-hex `step_index`).
  */
 export function automatedNotices(file: string, conversationId?: string): Notice[] {
@@ -194,7 +189,7 @@ export function automatedNotices(file: string, conversationId?: string): Notice[
   const out: Notice[] = [];
   for (const { o, inner } of userInputs(file)) {
     const tail = stepHex(o.step_index);
-    if (!tail || (stripSenderHeader(inner) === inner && !parseRelay(inner))) continue;
+    if (!tail || (stripSenderHeader(inner) === inner && !relays(inner).length)) continue;
     out.push({ key: `${session}.${tail}`, ts: typeof o.created_at === "string" ? o.created_at : undefined });
   }
   return out;
@@ -216,18 +211,8 @@ export function promptMessage(file: string, sinceTs: string | undefined, prompt:
   return managerMessages(file, sinceTs, conversationId).findLast((m) => m.raw === text);
 }
 
-/** Worker completions the transcript received: T3 relays (`Delegated task ...` `USER_INPUT`) as claude-transcript completions, one per (id, status, consult); unparsed relays skipped. */
-export function completions(file: string): Completion[] {
-  const out: Completion[] = [];
-  const seen = new Set<string>();
-  for (const { inner } of userInputs(file)) {
-    const c = parseRelay(inner);
-    if (!c || seen.has(`${c.id} ${c.status} ${c.consult}`)) continue;
-    seen.add(`${c.id} ${c.status} ${c.consult}`);
-    out.push(c);
-  }
-  return out;
-}
+/** Worker completions the transcript received: the T3 relays of its `USER_INPUT`s, as claude-transcript completions. */
+export const completions = (file: string): Completion[] => distinctCompletions([...userInputs(file)].flatMap(({ inner }) => relays(inner)));
 
 /** Time (ms) of the `PLANNER_RESPONSE` whose `tool_calls` entry carries `id === useId` (or `call_id === useId`), else null (`PLANNER_RESPONSE.tool_calls` currently records `{name, args}` without an id). */
 export function toolUseTime(file: string, useId: string | null | undefined): number | null {
