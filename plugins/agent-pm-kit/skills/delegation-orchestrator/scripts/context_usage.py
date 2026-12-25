@@ -9,11 +9,11 @@ Also prints every compact boundary (trigger, pre -> post tokens), the cost of on
 and a verdict against --warn-tokens. --active lists every session written in the last N minutes (main + T3 children share the project dir), so children near
 their context cap show up too.
 
---state prints the PM's derived session state, one line each (the session half of the PM's state; the project half is `docs_state.py show`):
+--state prints the PM's derived session state, one line each (the session half of the PM's state; the project half is `docs_state.mjs show`):
   parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model; no band part when the family's entry is "off".
     In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules queue /compact themselves (the exact call is in the band text); the Stop gate of hooks/project-state.mjs blocks once per band per compaction while none is queued.
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.mjs show). Pure pacing reminders: autoCompactWindow is not read.
-    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only, then /compact at a clean point; stop: `docs_state.py show --clean --session <id>` (clean -> /compact now, else finish the blocking item first). Outside T3 a clean point is a notice to the manager (/compact is clean). Work in flight that needs room: the PM extends itself (--extend K), stating size and reason.
+    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only, then /compact at a clean point; stop: `docs_state.mjs show --clean --session <id>` (clean -> /compact now, else finish the blocking item first). Outside T3 a clean point is a notice to the manager (/compact is clean). Work in flight that needs room: the PM extends itself (--extend K), stating size and reason.
     A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
@@ -61,14 +61,14 @@ WINDOW = {"fable": 1_000_000, "opus": 1_000_000, "sonnet": 1_000_000, "haiku": 1
 TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within the tail; whole-file scan only for compact boundaries
 # --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7. A live extension (extension_of) replaces the bands in band(); the land and stop texts name it.
 BANDS = [
-    (2, "stop: run `docs_state.py show --clean --session {session}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"),  # stop: one report cycle left
-    (1, "land: merge/land/dispatch/answer only; at a clean point (`docs_state.py show --clean --session {session}` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.mjs --extend K`), stating the size and reason"),  # land: two to four report cycles left
+    (2, "stop: run `docs_state.mjs show --clean --session {session}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"),  # stop: one report cycle left
+    (1, "land: merge/land/dispatch/answer only; at a clean point (`docs_state.mjs show --clean --session {session}` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.mjs --extend K`), stating the size and reason"),  # land: two to four report cycles left
     (0, "scope: no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
 # The T3 texts (a PM session, t3_thread): the PM queues /compact itself; {thread} is filled by rule_text. references/t3.md Compact at a clean point.
 T3_RULES = {
-    2: "stop: queue /compact now (`docs_state.py show --clean --session {session}` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
-    1: "land: merge/land/dispatch/answer only; at the next clean point (`docs_state.py show --clean --session {session}` exits 0) queue /compact: t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
+    2: "stop: queue /compact now (`docs_state.mjs show --clean --session {session}` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
+    1: "land: merge/land/dispatch/answer only; at the next clean point (`docs_state.mjs show --clean --session {session}` exits 0) queue /compact: t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
 }
 
 

@@ -16,7 +16,7 @@
 // Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server, {content, structuredContent, isError} on Codex (C0 P2; mcpText reads its text); the result carries no worktree path / branch in any runtime.
 // Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
 // entry (<common dir>/worktrees/<name>/gitdir, written once by `git worktree add`) was created between the call's tool_use record (transcript timestamp) and now, minus those an
-// earlier dispatch row holds: [{path}]. Several in one window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use`.
+// earlier dispatch row holds: [{path}]. Several in one window (parallel calls) are all recorded: `docs_state.mjs show` keeps every one `in use`.
 // since = the call's start (tool_use time), on every worktree-isolated row: T3 delegate_task returns before T3 adds the worktree (measured 2026-12-06: 40 of 46
 // such rows held none; branch created in the second the row was written), so `show` reads a worktree born after `since` and recorded by no row as that worker's, `in use`.
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
@@ -32,18 +32,18 @@
 //   An account already on `stop` stays as it is, no notice. No account known -> the notice only.
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { stopBudget } from "./config-tool.ts";
 import { hookError } from "./hook-errors.ts";
 import { acquire, release, writeFileAtomic } from "./lockfile.ts";
-import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, nodeRun, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
+import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, nodeRun, pluginTools, projectRoot, stateOn } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { closedByPm, type ConsultRow, type DispatchRow, type ReportRow } from "./project-docs/ledger.ts";
 import { readLedger, runningDispatches } from "./project-docs/project.ts";
 import { costBlock, workerCost, type Cost } from "./quota/dispatch-cost.ts";
 import { budgetTargets } from "./quota/lib.ts";
 import { budgetId, callerProject, dispatchBudget, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
-import { runInWorker, runToolBounded } from "./run-tool-core.ts";
+import { runInWorker } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, parseBrief } from "./brief.ts";
 import { promptCompletions, t3Failure } from "./platform/claude-transcript.ts";
 import { isBillingError, readHookEvent } from "./platform/index.ts";
@@ -302,7 +302,7 @@ const reportRow = (session: any, id: any, status: any, ts: string, extra: { reas
 function taskBusy(ledgerRows: any[], task: string | null): string {
   const d = task === null ? undefined : runningDispatches(ledgerRows).findLast((r) => r.task === task);
   if (!d) return "";
-  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with \`${uvRun(TOOLS.docsStatePy, `rec close {"${d.id}": "<reason>"}`)}\`; separate work takes its own Task: name.`;
+  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with \`${nodeRun(TOOLS.docsStateMjs, `rec close {"${d.id}": "<reason>"}`)}\`; separate work takes its own Task: name.`;
 }
 
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
@@ -368,12 +368,11 @@ export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date(
 }
 
 const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
-const STATE = join(PLUGIN_ROOT, "skills", "project-docs", "tools", "docs_state.py");
 const CONTEXT_TIMEOUT_MS = 7_000; // run beside the migration reminder: the same PostToolUse budget
 
 /** PM warnings for an invalid Task token, first Nodes id (must be an id'd section or request), or stale context ids (`doc#Section`, `path#Symbol` after the first);
- *  one `docs_state.py context --work <first> ...ids` run (no message text, no legacy marks). Never prevents the dispatch row. */
-export async function briefWarnings(root: string | null, text: string): Promise<string> {
+ *  one bounded briefProblems call (state.ts). Never prevents the dispatch row. */
+export async function briefWarnings(root: string | null, text: string, timeoutMs = CONTEXT_TIMEOUT_MS): Promise<string> {
   const out = [];
   const value = TASK_TEXT_LINE.exec(text)?.[1]?.trim();
   if (value && /\s/.test(value)) out.push("Task: must be one token; this dispatch row will have task null and routing cannot match it.");
@@ -385,13 +384,12 @@ export async function briefWarnings(root: string | null, text: string): Promise<
   if (first && !allNodes.some((n) => n.includes("#"))) out.push(`Nodes names no \`path#Symbol\` or \`doc#Section\`: run \`${nodeRun(TOOLS.docsGraphMjs, `around ${first}`)}\` and add the part the worker will read.`);
   if (!first || !root) return out.join("\n");
   const ids = allNodes.slice(1).filter((n) => n.includes("#"));
-  const r = await runToolBounded(STATE, ["context", "--work", first, ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });
-  if (r.timedOut || r.status !== 0) {
-    const why = r.timedOut ? `timed out after ${CONTEXT_TIMEOUT_MS} ms` : `${(r.stdout ?? "").trim()} ${(r.stderr ?? "").trim()}`.trim() || `rc ${r.status}`;
-    out.push(`Nodes items could not be checked: ${why}.`);
+  const r = await runInWorker<string[]>("lib/project-docs/state.ts", "briefProblems", [root, first, ids], timeoutMs);
+  if (!r.ok) {
+    out.push(`Nodes items could not be checked: ${r.failure === "timeout" ? `timed out after ${timeoutMs} ms` : r.error.split("\n", 1)[0]}.`);
     return out.join("\n");
   }
-  for (const line of (r.stdout ?? "").split("\n").map((l: string) => l.trim()).filter(Boolean)) {
+  for (const line of r.value) {
     if (line.startsWith("work ")) {
       const near = line.includes("; did you mean ") ? line.slice(line.indexOf("; did you mean ")) : "";
       out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`${nodeRun(TOOLS.docsGraphMjs, `around ${first}`)}\`.`);
@@ -411,7 +409,7 @@ export async function legacyNodes(root: string, nodes: string[]): Promise<Record
 }
 
 /** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Names only the brief's nodes
- *  `docs_drift --legacy` marks (never a code path, `req:<n>` or a migrated doc); the full list stays `docs_state.py show --filter migration`. */
+ *  `docs_drift --legacy` marks (never a code path, `req:<n>` or a migrated doc); the full list stays `docs_state.mjs show --filter migration`. */
 export async function migrationReminder(root: string, rows: any[], legacy: (root: string, nodes: string[]) => Record<string, string> | Promise<Record<string, string>> = legacyNodes): Promise<string> {
   if (migrationMode(root) !== "incremental") return "";
   const nodes = rows.find((r) => r.t === "dispatch")?.nodes ?? [];
@@ -423,7 +421,7 @@ export async function migrationReminder(root: string, rows: any[], legacy: (root
   }
   return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
     (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
-    `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${nodeRun(TOOLS.docsGraphMjs, "around <id>")}\` marks a legacy doc; \`${uvRun(TOOLS.docsStatePy, "show --filter migration")}\` lists all), ` +
+    `If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (\`${nodeRun(TOOLS.docsGraphMjs, "around <id>")}\` marks a legacy doc; \`${nodeRun(TOOLS.docsStateMjs, "show --filter migration")}\` lists all), ` +
     "with project-docs references/incremental-migration.md as the how.";
 }
 

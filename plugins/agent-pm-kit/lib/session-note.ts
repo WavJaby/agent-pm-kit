@@ -6,7 +6,7 @@ import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-
 import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, moduleOn, platformImported } from "./modules.ts";
-import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
+import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { sessionNotices } from "./routing/route.ts";
 import { HOST } from "./schedule.ts";
 import { NOTE_MAX, fitRules, workerRules } from "./rules.ts";
@@ -103,7 +103,7 @@ function kitToolsBlock(root: string): string {
     ["project_rules", nodeRun(t.projectRulesMjs)],
     ["personal", nodeRun(t.personalMjs)],
     ["config", nodeRun(t.configMjs)],
-    ["docs_state.py", uvRun(t.docsStatePy)],
+    ["docs_state", nodeRun(t.docsStateMjs)],
     ["docs_graph", nodeRun(t.docsGraphMjs)],
     ["docs_drift", nodeRun(t.docsDriftMjs)],
     ["docs_move", nodeRun(t.docsMoveMjs)],

@@ -35,7 +35,7 @@ export function stateNotePath(root: string, task: string, state?: string): strin
 export function pluginTools(root: string) {
   const at = (...parts: string[]): string => path.join(root, ...parts).split(path.sep).join("/");
   return {
-    docsStatePy: at("skills", "project-docs", "tools", "docs_state.py"),
+    docsStateMjs: at("skills", "project-docs", "tools", "docs_state.mjs"),
     docsGraphMjs: at("skills", "project-docs", "tools", "docs_graph.mjs"),
     docsDriftMjs: at("skills", "project-docs", "tools", "docs_drift.mjs"),
     docsMoveMjs: at("skills", "project-docs", "tools", "docs_move.mjs"),

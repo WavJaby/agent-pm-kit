@@ -1,6 +1,6 @@
 ---
 name: project-docs
-description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (report / plan / papers / reference / archive; item state as ledger rows written by `docs_state.py rec`, derived by `docs_state.py show`), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as one `.note` file per source file under docs/.agent/hidden-note/ (Python, Java, Rust, C, JavaScript), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED report.'
+description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (report / plan / papers / reference / archive; item state as ledger rows written by `docs_state.mjs rec`, derived by `docs_state.mjs show`), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as one `.note` file per source file under docs/.agent/hidden-note/ (Python, Java, Rust, C, JavaScript), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED report.'
 ---
 
 # Project docs
@@ -138,7 +138,7 @@ node $T/docs_links.mjs check      # doc -> code citations vs git (--since BASE, 
 node $T/docs_graph.mjs around NODE  # parent chain, children, neighbours, code status (path A B, json)
 node $T/docs_graph.mjs candidates # split nominations by size and growth, one line each (read-only: an agent judges, nothing is applied)
 node $T/docs_landed.mjs plan/x.md#S3 --since 2026-11-20   # commits naming an item (id, backticked names, branches, feature words), ranked; code root + git external roots; the agent judges
-uv run $T/docs_state.py show       # the state store (ledger, requests, item state, git): delegation-orchestrator §7
+node $T/docs_state.mjs show         # the state store (ledger, requests, item state, git): delegation-orchestrator §7
 node $T/docs_frontmatter.mjs      # merge fields from a JSON map into each block, null deletes (--write)
 node $T/docs_readme.mjs           # regenerate a directory listing (--write); docs_move / docs_frontmatter / docs_split do it for what they change, run it after a hand-made doc; no hook writes it
 node $T/docs_data.mjs             # regenerate tables between data: markers from their .csv/.jsonl (--write)
@@ -149,11 +149,11 @@ node $T/tool_inventory.mjs        # the runnable-tool listing, derived (--check,
 node $T/git_hooks.mjs --init      # install the pre-commit gate: a marked block in the shell pre-commit (another tool's hook stays; the block goes after it). Default: report its state; --uninstall removes the block
 ```
 
-Everything is read-only without `--write` (`docs_drift.mjs` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
+Everything is read-only without `--write` (`docs_drift.mjs` never writes); `docs_state.mjs` writes only through `rec` and `init` (delegation-orchestrator §7).
 
 For less used tools (`paper.mjs`, `docs_split.mjs`, `docs_renumber.mjs`, `docs_landed.mjs`): [references/tools.md](references/tools.md).
 
-- `docs_state.py`: the state store (ledger, `show`, `rec`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
+- `docs_state.mjs`: the state store (ledger, `show`, `rec`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
 
 - `docs_drift.mjs --help` lists the checks (`--only` selects, `--quiet` counts). More on some of them:
   - `paper-source`: a live paper-study document (derived or written kind) whose directory holds no `source/*.tex` and no PDF; a paper with no e-print declares `no-source:` in its directory README.

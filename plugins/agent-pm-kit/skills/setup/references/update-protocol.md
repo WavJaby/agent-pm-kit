@@ -12,6 +12,6 @@ One protocol for every change agent-pm-kit makes to something the user already h
 Entry points, one per scope:
 
 - `global`: `/agent-pm-kit:setup`, run by the user. Covers every account and platform: primary, sync of the other targets to it, pm-kit rules, settings.
-- `project`: project-docs offers itself once per project (Stop hook) and `docs_state.py init` starts it on the manager's yes (skill project-docs, `references/adopting.md`).
+- `project`: project-docs offers itself once per project (Stop hook) and `docs_state.mjs init` starts it on the manager's yes (skill project-docs, `references/adopting.md`).
 
 A 0.1.x layout is no target of these: `tools/migrate.mjs check` prints the one command that converts it, the PM session start shows the same text, and setup and ledger writes refuse until it ran.

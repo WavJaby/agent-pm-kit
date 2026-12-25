@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // What the docs claim against what is true (entry: skills/project-docs/tools/docs_drift.mjs; the Stop and dispatch hooks call driftFindings and legacyAmong in a worker thread).
 // Nothing is inferred: a check compares two things the files say, or a claim against the filesystem or git. Where judgement is needed it reports and stops.
-// Python twin until docs_state.py is ported: tools/docs_drift.py.
+// Python twin until docs_state.mjs is ported: tools/docs_drift.py.
 import fs from "node:fs";
 import path from "node:path";
 import { DOCS_TABLE, migrationMode, realPath } from "../paths.ts";

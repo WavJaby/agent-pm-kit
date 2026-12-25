@@ -7,7 +7,7 @@ import { build, lookup } from "./graph.ts";
 import { init } from "./init.ts";
 import { gitRunner, requireRoot, SEAT_UNKNOWN } from "./project.ts";
 import { record, refusal } from "./record.ts";
-import { CAPS, cleanReasons, contextProblem, isItem, MAX_CHARS, more, NAMES, NEXT_PER_PLAN, sectionNear, show, type Group } from "./state.ts";
+import { briefProblems, CAPS, cleanReasons, MAX_CHARS, NAMES, NEXT_PER_PLAN, show, showText, type Group } from "./state.ts";
 
 const HELP = `usage: docs_state.mjs COMMAND ...
 
@@ -113,9 +113,7 @@ export const main = (argv: readonly string[]): Promise<number> => exitCode(async
     return 0;
   }
   if (command === "context") {
-    const g = build(requireRoot()), work = v.work as string | undefined;
-    if (work && !isItem(g, work)) say(`work ${work}: names no id'd section or request${work.includes("#") ? sectionNear(g, work) : ""}`);
-    for (const id of args) { const why = await contextProblem(g, id); if (why) say(`${id}: ${why}`); }
+    for (const line of await briefProblems(requireRoot(), v.work as string | undefined, args)) say(line);
     return 0;
   }
   const session = v.session as string | undefined, asked = (v.filter ?? []) as unknown as Group[], bound = String(v["max-chars"] ?? MAX_CHARS), unknown = asked.filter((n) => !NAMES.includes(n));
@@ -132,6 +130,6 @@ export const main = (argv: readonly string[]): Promise<number> => exitCode(async
   if (v.plan && !g.is(plan, "doc")) throw new UsageError(`--plan ${v.plan}: not a doc of the graph`);
   const shown = await show(g, asked, Number(bound), plan);
   if (v.json) say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name }, null, 1));
-  else say(shown.flatMap((s) => [...s.lines, ...more(s)]).join("\n") || "no open state");
+  else say(showText(shown));
   return 0;
 });

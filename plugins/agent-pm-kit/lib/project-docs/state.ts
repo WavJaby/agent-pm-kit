@@ -6,7 +6,7 @@ import { DOCS_TABLE, docsPaths, migrationMode, optInAt, stateOn } from "../paths
 import { isoSeconds } from "../iso-time.ts";
 import { leftoverNotes, openAttempts, projectOf, readRows, type Attempt } from "../routing/log.ts";
 import { branchesOf, inProgress, landedAt, sameDirKey, unpushed, worktreeSets, type Worktree } from "./git-state.ts";
-import { ITEM_MARK_TYPES, lookup, short, splitId, UNKNOWN_REQUEST, type Graph, type Node } from "./graph.ts";
+import { build, ITEM_MARK_TYPES, lookup, short, splitId, UNKNOWN_REQUEST, type Graph, type Node } from "./graph.ts";
 import { loadState, planCandidates, trunkOf, type State } from "./items.ts";
 import { Layout } from "./layout.ts";
 import { commitsOf, handedBack, resolved, rowsOf, running, type DispatchRow } from "./ledger.ts";
@@ -14,7 +14,7 @@ import { closest } from "./links.ts";
 import { DRAIN_DAYS, drainNext, type Drain } from "./modules.ts";
 import { dispatchNodes, drainMode, gitRunner, isArchived, moduleLabel, readLedger, stateProblem, type LedgerRow } from "./project.ts";
 
-export const TOOL = "docs_state.py"; // the file the printed commands name
+export const TOOL = "docs_state.mjs"; // the file the printed commands name
 export const OPT_IN = `docs/${DOCS_TABLE.OPT_IN}`;
 export const INCREMENTAL = "incremental";
 export const MAX_CHARS = 6000; // with context_usage --state it stays under the 10,000 characters a hook may inject
@@ -87,6 +87,17 @@ export async function contextProblem(g: Graph, id: string): Promise<string | nul
   const file = path.resolve(g.code, head);
   if (!fs.existsSync(file) && !fs.existsSync(path.resolve(g.root, head))) return "names no file of the code root";
   return symbol && fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? g.symbols.lookup(head, symbol) : null;
+}
+
+/** What a brief's `Nodes:` ids name wrongly, one `<id>: <why>` line each; `work <id>: <why>` for the item it works on, which must be an id'd section or a request. */
+export async function briefProblems(root: string, work: string | undefined, ids: readonly string[]): Promise<string[]> {
+  const g = build(root), out: string[] = [];
+  if (work && !isItem(g, work)) out.push(`work ${work}: names no id'd section or request${work.includes("#") ? sectionNear(g, work) : ""}`);
+  for (const id of ids) {
+    const why = await contextProblem(g, id);
+    if (why) out.push(`${id}: ${why}`);
+  }
+  return out;
 }
 
 /** Dispatches of a broken brief or without a recorded commit, one line each. Judged from the opt-in on: an append-only ledger could never clear older ones. Context ids only while it runs: a later rename is drift. */
@@ -330,6 +341,10 @@ export async function show(g: Graph, asked: readonly Group[], maxChars: number, 
   }
   return shown;
 }
+
+export const showText = (shown: readonly Shown[]): string => shown.flatMap((s) => [...s.lines, ...more(s)]).join("\n") || "no open state";
+/** `show` without options, for a hook. */
+export const showAll = async (root: string): Promise<string> => showText(await show(build(root), [], MAX_CHARS, null));
 
 // --- the clean point ---
 

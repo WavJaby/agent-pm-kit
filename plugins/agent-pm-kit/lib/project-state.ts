@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
 // PM-state hooks of a project whose docs/.agent exists (README graph-state Q2, Q4, Q8); workers get nothing (no manager messages, no project state to carry).
-// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage --state`, read in this process (lib/context-usage.ts), + the clean-point check command with this session's id; the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
+// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.mjs show` (a bounded worker thread: a hanging git must not hold the session start) + `context_usage --state`, both read in this process, + the clean-point check command with this session's id; the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with the state marker only (otherwise no output, no block):
-// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `docs_state.py show --clean --session <id>` and the prompt hint.
+// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `docs_state.mjs show --clean --session <id>` and the prompt hint.
 // prompt (UserPromptSubmit): no state store in a git project -> the per-project question (I6, offer), once per project (project-docs-asked.json). Else injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.ts): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
-import { DOCS_TABLE, docsPaths, nodeRun, optInAt, pluginTools, projectRoot, stateOn, stateRoot, uvRun } from "./paths.ts";
+import { DOCS_TABLE, docsPaths, nodeRun, optInAt, pluginTools, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { locked, writeFileAtomic } from "./lockfile.ts";
-import { runTool } from "./run-tool-core.ts";
+import { runInWorker } from "./run-tool-core.ts";
 import { Stop, stateLines, t3Thread } from "./context-usage.ts";
 import { readLedger } from "./project-docs/project.ts";
 import { PM, addContext, block, role, sticky } from "./sticky.ts";
@@ -22,9 +22,9 @@ import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { readHookEvent, renderHookOutput } from "./platform/index.ts";
 import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./platform/types.ts";
 
-type EntryPaths = { docsStatePy: string; contextUsageMjs: string };
+type EntryPaths = { docsStateMjs: string; contextUsageMjs: string };
 // Each part's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap. The timeout leaves the rest of hooks.json's 45 s to the in-process part.
-const TOOL_TIMEOUT_MS = 20_000;
+const SHOW_TIMEOUT_MS = 20_000;
 const SESSION_BLOCK_DIFF_LIMIT = 0.7;
 // Per-session state (state blocks, blocked keys) of a session idle this long goes: 30 days = Claude Code's default transcript retention (cleanupPeriodDays), after which the session cannot be resumed.
 // A session resumed later all the same (longer setting, other platform) costs one full block or one repeated Stop block.
@@ -32,7 +32,7 @@ const SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const BLOCKED_LOCK_WAIT_MS = 5000; // half the Stop hook's 10 s limit (hooks.json): a holder does one read + one write (ms), and the wait must end before the hook is killed
 // PreCompact stdout becomes summary instructions (10,000-character cap per hook).
 function guidance(paths: EntryPaths): string {
-  return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${uvRun(paths.docsStatePy, "show")}\` and from the session by \`${nodeRun(paths.contextUsageMjs, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `
+  return `PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`${nodeRun(paths.docsStateMjs, "show")}\` and from the session by \`${nodeRun(paths.contextUsageMjs, "--state")}\`, and re-injected after this compaction by the SessionStart hook; no file carries it. `
     + "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
 }
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
@@ -78,9 +78,9 @@ function firstBlocks<T extends { key: string }>(session: string, missing: T[]): 
 }
 
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
-export function blockReason(missing: ReturnType<typeof unrecorded>, docsStatePy: string): string {
+export function blockReason(missing: ReturnType<typeof unrecorded>, docsStateMjs: string): string {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
-  return `unrecorded manager messages: ${list}. Record them now with one \`${uvRun(docsStatePy, "rec")}\` call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
+  return `unrecorded manager messages: ${list}. Record them now with one \`${nodeRun(docsStateMjs, "rec")}\` call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
 }
 
 // Stop gate, T3 PM session (t3Thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one lib/pace.ts stored (context-usage.ts's own text; nothing is measured here).
@@ -111,11 +111,11 @@ function ownDocs(root: string): boolean {
 }
 
 /** I6 text; `full` first unless the project keeps its own docs. */
-export function offerText(dispatchFirst: boolean, docsStatePy: string): string {
+export function offerText(dispatchFirst: boolean, docsStateMjs: string): string {
   const full = `full: request ledger and item state plus project-docs (a private docs corpus in \`docs/.agent/\`, drift checks, hidden notes; optional pre-commit gate)`;
   const disp = "dispatch-only: request ledger, item state and the Stop gate only, in `docs/.agent/` (git-ignored, no Markdown); your `docs/` and docs tooling are never read as ours or written";
   const [a, b] = dispatchFirst ? [`${disp} (recommended: this project keeps its own docs)`, full] : [`${full} (recommended)`, disp];
-  const cmd = (o: string) => (o === full ? `\`${uvRun(docsStatePy, "init")}\` (+ \`--gate\` on a yes to the gate)` : `\`${uvRun(docsStatePy, "init --layout off")}\``);
+  const cmd = (o: string) => (o === full ? `\`${nodeRun(docsStateMjs, "init")}\` (+ \`--gate\` on a yes to the gate)` : `\`${nodeRun(docsStateMjs, "init --layout off")}\``);
   return "agent-pm-kit: this project has no project state yet (no `docs/.agent/.project-docs`), so no request ledger, item state or Stop gate on unrecorded messages runs here. "
     + `The manager picks one; ask in this turn's closing message: (1) ${a}; (2) ${b}; (3) neither. On (1): ${cmd(dispatchFirst ? disp : full)}; on (2): ${cmd(dispatchFirst ? full : disp)}. `
     + "Nothing is created without the answer. Asked once per project.";
@@ -130,7 +130,7 @@ export function offer(cwd: string | null | undefined, paths: EntryPaths): string
   if (asked[root]?.v >= ASK_VERSION) return undefined;
   mkdirSync(stateRoot(), { recursive: true });
   writeFileSync(askedFile(), JSON.stringify({ ...asked, [root]: { v: ASK_VERSION, date: new Date().toISOString().slice(0, 10) } }));
-  return offerText(ownDocs(root), paths.docsStatePy);
+  return offerText(ownDocs(root), paths.docsStateMjs);
 }
 
 /** Root of the project at cwd when its state store is on (stateOn), else null. */
@@ -139,12 +139,12 @@ function storeRoot(cwd: string | null | undefined): string | null {
   return root !== null && stateOn(root) ? root : null;
 }
 
-/** stdout of a project tool run at root, or the reason it did not produce any (fails open: the reason is the text). */
-function tool(name: string, script: string, args: string[], root: string): string {
-  const r = runTool(script, args, { cwd: root, encoding: "utf8", timeout: TOOL_TIMEOUT_MS, windowsHide: true }) as unknown as SpawnSyncReturns<string>;
-  if (r.error) return `${name} not run: ${(r.error as NodeJS.ErrnoException).code ?? r.error.message}`;
-  if (r.status !== 0) return `${name} failed (rc=${r.status}): ${(r.stderr ?? "").trim().split("\n").pop()}`;
-  return r.stdout.trim();
+/** `docs_state.mjs show` of root, or the reason there is none (fails open: the reason is the text; logged). */
+export async function docsState(root: string, timeoutMs = SHOW_TIMEOUT_MS): Promise<string> {
+  const r = await runInWorker<string>("lib/project-docs/state.ts", "showAll", [root], timeoutMs);
+  if (r.ok) return r.value;
+  hookError("project-state session-start", new Error(`docs_state show: ${r.error}`));
+  return `docs_state failed: ${r.failure === "timeout" ? `timed out after ${timeoutMs} ms` : r.error.split("\n", 1)[0]}`;
 }
 
 function blockChanges(previous: string, current: string): string {
@@ -200,7 +200,7 @@ function cleanSessionBlocks(dir: string, currentSessionId: string | null | undef
   }
 }
 
-/** context_usage --state of this session, or the reason there is none (fails open as tool() does). Claude: by session id alone, its transcript is not written yet at a startup. */
+/** context_usage --state of this session, or the reason there is none (fails open as docsState does). Claude: by session id alone, its transcript is not written yet at a startup. */
 async function contextState(p: HookEvent, root: string): Promise<string> {
   const session = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? p.sessionId as string : undefined;
   try {
@@ -217,8 +217,8 @@ export async function sessionStart(p: HookEvent, root: string, paths: EntryPaths
   const lead = p.source === "compact"
     ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
     : "Project state for the PM, derived from the docs graph, git and the ledger.";
-  const parts = [lead, `$ ${uvRun(paths.docsStatePy, "show")}` + "\n" + tool("docs_state", paths.docsStatePy, ["show"], root), `$ ${nodeRun(paths.contextUsageMjs, "--state")}` + "\n" + await contextState(p, root)];
-  if (p.sessionId) parts.push(`This session's id: ${p.sessionId}. Clean-point check: \`${uvRun(paths.docsStatePy, `show --clean --session ${p.sessionId}`)}\``);
+  const parts = [lead, `$ ${nodeRun(paths.docsStateMjs, "show")}` + "\n" + await docsState(root), `$ ${nodeRun(paths.contextUsageMjs, "--state")}` + "\n" + await contextState(p, root)];
+  if (p.sessionId) parts.push(`This session's id: ${p.sessionId}. Clean-point check: \`${nodeRun(paths.docsStateMjs, `show --clean --session ${p.sessionId}`)}\``);
   return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 
@@ -234,7 +234,7 @@ async function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths)
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
     const fresh = a ? firstBlocks(p.sessionId ?? "", unrecorded(p.transcript, a.rows, a.since)) : [];
-    const reasons = [compactBlock(p, paths.contextUsageMjs), fresh.length ? blockReason(fresh, paths.docsStatePy) : ""].filter(Boolean);
+    const reasons = [compactBlock(p, paths.contextUsageMjs), fresh.length ? blockReason(fresh, paths.docsStateMjs) : ""].filter(Boolean);
     if (reasons.length) block(p, reasons.join(" "));
     return;
   }
@@ -244,7 +244,7 @@ async function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths)
     return;
   }
   const m = p.transcript?.promptMessage(a.since, p.prompt);
-  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with \`${uvRun(paths.docsStatePy, "rec")}\` in this turn (an unrecorded key blocks one Stop).`));
+  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with \`${nodeRun(paths.docsStateMjs, "rec")}\` in this turn (an unrecorded key blocks one Stop).`));
 }
 
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).

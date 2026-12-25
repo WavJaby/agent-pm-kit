@@ -129,7 +129,7 @@ test("linked worktree (real git): projectRoot = the main checkout, from any subd
 test("pluginTools + uvRun + nodeRun: forward-slashed tool paths under a plugin root and runnable commands", () => {
   const root = path.join("E:", "plugin-root");
   const t = paths.pluginTools(root);
-  assert.equal(t.docsStatePy, "E:/plugin-root/skills/project-docs/tools/docs_state.py");
+  assert.equal(t.docsStateMjs, "E:/plugin-root/skills/project-docs/tools/docs_state.mjs");
   assert.equal(t.docsGraphMjs, "E:/plugin-root/skills/project-docs/tools/docs_graph.mjs");
   assert.equal(t.docsDriftMjs, "E:/plugin-root/skills/project-docs/tools/docs_drift.mjs");
   assert.equal(t.docsMoveMjs, "E:/plugin-root/skills/project-docs/tools/docs_move.mjs");
@@ -140,8 +140,8 @@ test("pluginTools + uvRun + nodeRun: forward-slashed tool paths under a plugin r
   assert.equal(t.personalMjs, "E:/plugin-root/tools/personal.mjs");
   assert.equal(t.worktreeSetMjs, "E:/plugin-root/tools/worktree_set.mjs");
   assert.equal(t.projectRulesMjs, "E:/plugin-root/tools/project_rules.mjs");
-  assert.equal(paths.uvRun(t.docsStatePy, "rec"), 'uv run --no-project --quiet "E:/plugin-root/skills/project-docs/tools/docs_state.py" rec');
-  assert.equal(paths.uvRun(t.docsStatePy), 'uv run --no-project --quiet "E:/plugin-root/skills/project-docs/tools/docs_state.py"');
+  assert.equal(paths.uvRun("E:/old/migrate.py", "check"), 'uv run --no-project --quiet "E:/old/migrate.py" check');
+  assert.equal(paths.uvRun("E:/old/migrate.py"), 'uv run --no-project --quiet "E:/old/migrate.py"');
   assert.equal(paths.nodeRun(t.worktreeSetMjs, "land wt"), 'node "E:/plugin-root/tools/worktree_set.mjs" land wt');
   assert.equal(paths.nodeRun(t.worktreeSetMjs), 'node "E:/plugin-root/tools/worktree_set.mjs"');
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Manager-message words, read from the local transcripts at query time. A message key = session prefix + "." + message id prefix; its record is the one the platform's `managerMessages` gives in the session's one local transcript. The ledger keeps keys only; nothing is written.
-// Python twin _transcripts.py stays until docs_state.py and docs_graph.py are ported; tests/test_transcripts_scan.mjs holds both equal.
+// Python twin _transcripts.py stays until docs_state.mjs and docs_graph.py are ported; tests/test_transcripts_scan.mjs holds both equal.
 import { realPath } from "./paths.ts";
 import { contextReaders } from "./platform/context.ts";
 import { ownSession, platformAdapter, transcriptPlatform } from "./platform/index.ts";

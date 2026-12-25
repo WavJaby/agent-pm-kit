@@ -88,11 +88,6 @@ function project(h, { corpus = true } = {}) {
   const file = path.join(proj, "docs", ".agent", ".ledger.jsonl");
   return { proj, file, ledger: () => (fs.existsSync(file) ? rows(file) : []), errors: () => (fs.existsSync(path.join(h.state, "hook-errors.log")) ? rows(path.join(h.state, "hook-errors.log")) : []) };
 }
-// The one fake of both tools the hook runs through uv (node stands in): docs_graph `around <id>`; docs_state `context <ids>`, where an id with `stale` in it names no id'd section (did-you-mean S1).
-function fakeGraphRunner(h, p) {
-  fs.writeFileSync(path.join(p.proj, "run"), `const args = process.argv.slice(2);\nif (args.includes("context")) {\n  const rest = args.slice(args.indexOf("context") + 1);\n  for (let i = 0; i < rest.length; i++) {\n    if (rest[i] === "--work") { const w = rest[++i]; if (w?.includes("missing")) console.log("work " + w + ": names no id'd section or request"); continue; }\n    if (rest[i].includes("stale")) console.log(rest[i] + ": names no id'd section or request; did you mean plan/x.md#S1");\n  }\n  process.exit(0);\n}\nconst node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
-  h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
-}
 const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });
 const stop = (h, p, transcript, extra = {}) => h.run(hook("dispatch-log.mjs"), ["stop"], { input: { session_id: "s1", transcript_path: transcript, cwd: p.proj, hook_event_name: "Stop", stop_hook_active: false, ...extra } });
 const noTs = (r) => { assert.match(r.ts, ISO); const { ts, cost, ...rest } = r; return rest; }; // cost: section "worker cost"
@@ -118,7 +113,6 @@ function delegatePayload(taskOverride) {
 
 test("dispatch-log post-tool: background Agent -> one dispatch row with task, role, nodes, id, model, isolation", () => withHome((h) => {
   const p = project(h);
-  fakeGraphRunner(h, p);
   const base = payload("payload-post-tool-agent-background-1.json");
   const brief = "Role: reviewer\nTask: graph-state\nNodes: plan/x.md#G3c plan/x.md#D5 plan/x.md#Q8\n\nbody";
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief, isolation: "worktree" } });
@@ -140,7 +134,6 @@ test("dispatch-log post-tool warns on a Task value with spaces but keeps the dis
 
 test("dispatch-log post-tool warns when the first Nodes item is not an id'd section or request and still records it", () => withHome((h) => {
   const p = project(h);
-  fakeGraphRunner(h, p);
   const base = payload("payload-post-tool-agent-background-1.json");
   const brief = "Role: implementer\nTask: graph-check\nNodes: plan/missing.md#S9\n\nbody";
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
@@ -152,19 +145,32 @@ test("dispatch-log post-tool warns when the first Nodes item is not an id'd sect
 
 test("dispatch-log post-tool warns on a stale doc#Section context id with the did-you-mean candidate, never blocks, and records the dispatch", () => withHome((h) => {
   const p = project(h);
-  fakeGraphRunner(h, p);
   const base = payload("payload-post-tool-agent-background-1.json");
-  const brief = "Role: implementer\nTask: ctx-stale\nNodes: plan/x.md#S1 plan/x.md#stale-section\n\nbody";
+  const brief = "Role: implementer\nTask: ctx-stale\nNodes: plan/x.md#S1 plan/x.md#G3b\n\nbody";
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
   assert.equal(r.rc, 0, r.err);
   assert.equal(p.ledger()[0].nodes.length, 2);
-  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /Nodes context id does not resolve.*plan\/x\.md#stale-section: names no id'd section or request; did you mean plan\/x\.md#S1/);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /Nodes context id does not resolve.*plan\/x\.md#G3b: names no id'd section or request; did you mean plan\/x\.md#G3c/);
   assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log briefWarnings: a docs state that fails or passes its bound is one warning naming why", () => withHome((h) => {
+  const p = project(h);
+  const script = h.write("warn.mjs", `import { briefWarnings } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};
+    const late = await briefWarnings(process.argv[2], "Nodes: plan/x.md#S1", 1);
+    console.log(JSON.stringify([late, await briefWarnings(process.argv[3], "Nodes: plan/x.md#S1")]));`);
+  const broken = path.join(h.home, "broken");
+  fs.cpSync(p.proj, broken, { recursive: true });
+  fs.mkdirSync(path.join(broken, "docs", ".agent", ".ledger.jsonl")); // unreadable as a file
+  const r = h.run(script, [p.proj, broken]);
+  assert.equal(r.rc, 0, r.err);
+  const [late, failed] = JSON.parse(r.out);
+  assert.equal(late, "Nodes items could not be checked: timed out after 1 ms.");
+  assert.match(failed, /^Nodes items could not be checked: Error: EISDIR[^\n]*\.$/);
 }));
 
 test("dispatch-log post-tool warns when Nodes names no #-id (request and whole doc only) and still records the dispatch", () => withHome((h) => {
   const p = project(h);
-  fakeGraphRunner(h, p);
   const base = payload("payload-post-tool-agent-background-1.json");
   const brief = "Role: implementer\nTask: no-span\nNodes: req:7 plan/x.md\n\nbody";
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
@@ -175,7 +181,6 @@ test("dispatch-log post-tool warns when Nodes names no #-id (request and whole d
 
 test("dispatch-log post-tool: valid path#Symbol and doc#Section context ids -> no context warning", () => withHome((h) => {
   const p = project(h);
-  fakeGraphRunner(h, p);
   const base = payload("payload-post-tool-agent-background-1.json");
   const brief = "Role: implementer\nTask: ctx-ok\nNodes: plan/x.md#S1 plan/x.md#S2 plan/x.md#V8b\n\nbody";
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
@@ -200,7 +205,6 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   const base = payload("payload-post-tool-agent-background-1.json");
   const input = { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: t\nNodes: plan/x.md#S1 plan/x.md#S2\n\nbody" } };
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a # this checkout\r\nmigration: Incremental\r\n");
-  fakeGraphRunner(h, p); // the intake check runs through uv; the legacy pass is the real one
   const r = postTool(h, p, input);
   assert.equal(r.rc, 0, r.err);
   const out = JSON.parse(r.out).hookSpecificOutput;
@@ -208,21 +212,22 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   assert.ok(out.additionalContext.startsWith("[hook:dispatch-log -> PM"), out.additionalContext);
   // The fixture plan has no open item (no state row), so docs_drift marks every section legacy: the reminder names exactly the legacy nodes the brief names.
   assert.ok(out.additionalContext.includes("Incremental docs migration is on") && out.additionalContext.includes("Legacy among its nodes: plan/x.md#S1, plan/x.md#S2. ")
-    && /`uv run --no-project --quiet "[^"]*docs_state\.py" show --filter migration`/.test(out.additionalContext), out.additionalContext);
+    && /`node "[^"]*docs_state\.mjs" show --filter migration`/.test(out.additionalContext), out.additionalContext);
   assert.equal(p.ledger().length, 1); // the dispatch row is written as without the flag
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a\n# migration: incremental\n"); // commented out = off
   assert.equal(postTool(h, p, input).out, "");
 }));
 
+/** Functions whose thread start found the dispatch row in the ledger. */
+const rowsSeen = (file) => fs.readFileSync(file, "utf8").trim().split("\n").filter((l) => l.includes('"t":"dispatch"')).map((l) => l.split(" ", 1)[0]).sort();
 test("dispatch-log post-tool: the ledger row is written before the legacy pass starts, so a pass that hangs or is killed with the hook cannot lose it", () => withHome((h) => {
   const p = project(h);
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n");
-  fakeGraphRunner(h, p);
-  // a thread that starts the legacy pass records what the ledger holds at that moment, then fails
+  // each thread the hook starts (Nodes check, legacy pass) records what the ledger holds at that moment, then fails
   const seen = path.join(h.home, "seen.txt"), spy = h.write("spy.mjs", `import fs from "node:fs";
 import wt from "node:worker_threads";
 import { syncBuiltinESMExports } from "node:module";
-wt.Worker = class { constructor(_, o) { fs.writeFileSync(${JSON.stringify(seen)}, o.workerData.fn + " " + fs.readFileSync(${JSON.stringify(p.file)}, "utf8")); throw new Error("no thread"); } };
+wt.Worker = class { constructor(_, o) { fs.appendFileSync(${JSON.stringify(seen)}, o.workerData.fn + " " + fs.readFileSync(${JSON.stringify(p.file)}, "utf8")); throw new Error("no thread"); } };
 syncBuiltinESMExports();
 `);
   const base = payload("payload-post-tool-agent-background-1.json");
@@ -230,7 +235,7 @@ syncBuiltinESMExports();
   const r = h.run(hook("dispatch-log.mjs"), ["post-tool"], { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}` } });
   assert.equal(r.rc, 0, r.err);
   assert.equal(p.ledger().length, 1);
-  assert.match(fs.readFileSync(seen, "utf8"), /^legacyAmong .*"t":"dispatch"/); // the row was on disk when the pass ran
+  assert.deepEqual(rowsSeen(seen), ["briefProblems", "legacyAmong"]); // the row was on disk when each ran
   assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /could not be read/);
 }));
 

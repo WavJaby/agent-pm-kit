@@ -38,7 +38,7 @@ As `references/t3.md`, with `t3_thread_list` and `t3_thread_read`. End a worker 
 As `references/t3.md`: `keepalive arm` with the session id (`conversationId`) the SessionStart note's clean-point line names; the wake is a `t3 thread send`. The 1 h TTL it aims at is Claude's; Antigravity's cache TTL is unmeasured.
 
 ## Compact at a clean point
-As `references/t3.md`, with `t3_thread_send` mode `queue` for `/compact`, then the continuation line. Unmeasured on Antigravity: confirm that a queued `/compact` compacts an Antigravity thread before relying on it; otherwise start a fresh T3 thread at a clean point (`docs_state.py show --clean --session <id>` exits 0).
+As `references/t3.md`, with `t3_thread_send` mode `queue` for `/compact`, then the continuation line. Unmeasured on Antigravity: confirm that a queued `/compact` compacts an Antigravity thread before relying on it; otherwise start a fresh T3 thread at a clean point (`docs_state.mjs show --clean --session <id>` exits 0).
 
 ## Set the PM's own effort
 `t3_thread_configure` (via `mcp_t3-code_tool_call`) with the Antigravity effort option (`thought_level`) in `options`.

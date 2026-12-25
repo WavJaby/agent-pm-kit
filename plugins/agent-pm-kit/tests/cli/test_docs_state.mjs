@@ -178,7 +178,7 @@ cases("docs_state", {
       `held ${P}#S3 waiting for X`, `held ${P}#S9 review owed (${f7} on feat)`, `ask ${P}#S4 which option?`, "ask report/R8.md#R8 which way?", `manager ${P}#S5 approve the merge`,
       `away ${P}#D1 2026-12-01 chose A -- manager away -- test`,
       `next ${P}#S1 First`, `next ${P}#S10 Tenth`, `next ${P}#S13 Thirteenth`, "next plan/topic/r.md#T1 Item T1", "next plan/topic/r.md#T2 Item T2", "next plan/topic/r.md#T3", "next plan/topic/q.md#Q1 Item Q1", "next plan/topic/q.md#Q2 Item Q2",
-      "(+5: docs_state.py show --filter next)", ...[7, 6, 5, 4, 3].map((n) => `report report/R${n}.md finding ${n}`), "(+1: docs_state.py show --filter report)"];
+      "(+5: docs_state.mjs show --filter next)", ...[7, 6, 5, 4, 3].map((n) => `report report/R${n}.md finding ${n}`), "(+1: docs_state.mjs show --filter report)"];
     const [all, some, reports, one, cut, json, ready, bare] = await Promise.all([show(r, "proj"), show(r, "proj", "--filter", "request", "--filter", "next"), show(r, "proj", "--filter", "report"),
       show(r, "proj", "--plan", "plan/topic/q.md"), show(r, "proj", "--max-chars", "700"), show(r, "proj", "--json", "--filter", "ask"), clean(r, "proj", SHOW), r.run("docs_state", "proj", "show", "--clean")]);
     const got = lines(all);
@@ -188,7 +188,7 @@ cases("docs_state", {
     assert.deepEqual(lines(some).map((l) => l.split(" ")[0]), ["request", ...Array(13).fill("next")]); // 3 + 5 + 4 plan items + the queued report
     assert.equal(lines(some).at(-1), "next report/R1.md#R1 finding"); // older than the 5 newest: the report cap would hide it
     lacks(reports, "report/R1.md");
-    assert.deepEqual(lines(one), ["next plan/topic/q.md#Q1 Item Q1", "next plan/topic/q.md#Q2 Item Q2", "next plan/topic/q.md#Q3 Item Q3", "(+2: docs_state.py show --filter next)"]);
+    assert.deepEqual(lines(one), ["next plan/topic/q.md#Q1 Item Q1", "next plan/topic/q.md#Q2 Item Q2", "next plan/topic/q.md#Q3 Item Q3", "(+2: docs_state.mjs show --filter next)"]);
     const total = (s) => lines(s).reduce((n, l) => n + Number(/^\(\+(\d+): /.exec(l)?.[1] ?? 1), 0); // lines shown + lines hidden
     assert.ok(cut.length <= 700, cut);
     assert.match(lines(cut).at(-1), /^\(\+\d+: .*--filter/);
@@ -271,7 +271,7 @@ cases("docs_state", {
     const line = `owed req:1: ${P}#S1 landed ${sha}`;
     const landing = await rec(r, "proj", { state: { [`${P}#S2`]: "queued" }, commits: { [`${P}#S1`]: sha } });
     assert.equal(landing.rc, 0, landing.all);
-    assert.deepEqual(lines(landing.out).filter((l) => l.startsWith("owed")), [line, "owed: 1 (docs_state.py show --filter owed)"]);
+    assert.deepEqual(lines(landing.out).filter((l) => l.startsWith("owed")), [line, "owed: 1 (docs_state.mjs show --filter owed)"]);
     assert.deepEqual(await owed(), [line]);
     const named = await rec(r, "proj", { state: { "req:1": "queued" } });
     assert.equal(named.rc, 0, named.all);
@@ -586,7 +586,7 @@ cases("docs_state init", {
     has(r.read(exclude("repo")), "/docs/.agent/");
     assert.deepEqual([r.exists("repo/.gitignore"), r.exists("repo/.git/hooks/pre-commit"), await r.git("repo", "status", "--porcelain", "-uall")], [false, false, ""]);
     await r.git("repo", "check-ignore", "-q", "docs/.agent/x");
-    has(await r.git(priv, "log", "--format=%s", "--name-only"), "docs_state.py init", ".project-docs", ".gitignore");
+    has(await r.git(priv, "log", "--format=%s", "--name-only"), "docs_state.mjs init", ".project-docs", ".gitignore");
     const drift = await r.run("docs_drift", "repo", "--only", "visibility");
     assert.equal(drift.rc, 0, drift.all);
     has(drift.out, "=== visibility: 0 ===");

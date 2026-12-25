@@ -53,7 +53,7 @@ export function requireRoot(cwd: string = process.cwd()): string {
     }
   }
   if (root === null) {
-    throw new Refusal(`no project root above the working directory: looked for ${DOCS_TABLE.ROOT_MARKERS.join(", ")}\n\`mkdir -p docs/${PRIVATE}\` at the project root marks it as one (a git repo needs nothing); then \`docs_state.py init\` starts project-docs there.`);
+    throw new Refusal(`no project root above the working directory: looked for ${DOCS_TABLE.ROOT_MARKERS.join(", ")}\n\`mkdir -p docs/${PRIVATE}\` at the project root marks it as one (a git repo needs nothing); then \`docs_state.mjs init\` starts project-docs there.`);
   }
   return root;
 }

@@ -58,7 +58,7 @@ const refused = async (r, ...table) => {
 const show = async (r, group) => lines(await r.ok("docs_state", "proj", "show", "--filter", group)).filter((l) => l !== "no open state");
 const around = async (r, id) => lines(await r.ok("docs_graph", "proj", "around", id));
 const nodes = (g) => Object.fromEntries(g.nodes.map((n) => [n.id, n]));
-const open = (n) => `open requests: ${n} (docs_state.py show --filter request)`;
+const open = (n) => `open requests: ${n} (docs_state.mjs show --filter request)`;
 const typed = (id, text, more = {}) => ({ type: "user", uuid: `${id}-1111`, promptId: `${id}-0000`, promptSource: "sdk", timestamp: DAY, message: { role: "user", content: text }, ...more });
 const transcript = (r, session, records, project = "t") => r.put(`.claude/projects/${project}/${session}.jsonl`, records.map((x) => `${JSON.stringify(x)}\n`).join(""));
 const notification = "<task-notification><status>completed</status></task-notification>";
@@ -365,7 +365,7 @@ cases("docs requests", {
     fs.mkdirSync(r.at(".claude/projects/t/unreadab.jsonl")); // found, and no program can read a directory
     const clean = async (session) => { const p = await r.run("docs_state", "proj", "show", "--clean", "--session", session); return [p.rc, p.out.trim()]; };
     const [ok, owed, missing, broken] = await Promise.all(["cleanses", "oneowed0", "missing0", "unreadab"].map(clean));
-    assert.deepEqual([ok, owed, missing], [[0, "clean"], [1, "unrecorded manager messages: oneowed0.00000006 (record with docs_state.py rec)"], [1, "manager messages not checked: no local transcript of session missing0"]]);
+    assert.deepEqual([ok, owed, missing], [[0, "clean"], [1, "unrecorded manager messages: oneowed0.00000006 (record with docs_state.mjs rec)"], [1, "manager messages not checked: no local transcript of session missing0"]]);
     assert.equal(broken[0], 1);
     assert.match(broken[1], /^manager messages not checked: session unreadab: /);
     fs.renameSync(r.at("proj/.git"), r.at("proj/moved.git"));

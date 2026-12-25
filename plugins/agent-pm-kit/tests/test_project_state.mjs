@@ -7,15 +7,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { BUILTIN_COMMANDS, managerMessages, promptMessage } from "../lib/platform/claude-transcript.ts";
 import { MESSAGE_KEY, SCHEDULED_LINE, T3_HEADER } from "../lib/sticky.ts";
 import { pause } from "../lib/lockfile.ts";
-import { CHILD_WAIT_MS, PLUGIN, claudeEvent, hook, rows, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, PLUGIN, claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 
-const DOCS_STATE = path.join(PLUGIN, "skills", "project-docs", "tools", "docs_state.py").split(path.sep).join("/");
+const DOCS_STATE = path.join(PLUGIN, "skills", "project-docs", "tools", "docs_state.mjs").split(path.sep).join("/");
 const CTX_USAGE = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.mjs").split(path.sep).join("/");
-const DOCS_STATE_CMD = (args) => `uv run --no-project --quiet "${DOCS_STATE}" ${args}`;
+const DOCS_STATE_CMD = (args) => `node "${DOCS_STATE}" ${args}`;
 const CTX_USAGE_CMD = (args) => `node "${CTX_USAGE}" ${args}`;
 
 const FIX = fileURLToPath(new URL("./fixtures/", import.meta.url));
@@ -44,9 +44,9 @@ function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", msgKeys = [], 
 }
 const stop = (h, p, extra = {}, env = {}) => h.run(hook("project-state.mjs"), ["stop"], { input: { ...payload("payload-stop-block-active-false-29.json"), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj }, extraEnv: env });
 const prompt = (h, p, name, extra = {}) => h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload(name), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj } });
-// `docs_state.py show --clean --session <id>` at cwd, home = the test home
+// `docs_state.mjs show --clean --session <id>` at cwd, home = the test home
 const clean = (h, cwd, session) => {
-  const r = spawnSync(process.platform === "win32" ? "python" : "python3", [DOCS_STATE, "show", "--clean", "--session", session], { cwd, encoding: "utf8", env: { ...process.env, HOME: h.home, USERPROFILE: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, ".claude"), CODEX_HOME: "" } });
+  const r = spawnSync(process.execPath, [DOCS_STATE, "show", "--clean", "--session", session], { cwd, encoding: "utf8", env: { ...process.env, HOME: h.home, USERPROFILE: h.home, CLAUDE_CONFIG_DIR: path.join(h.home, ".claude"), CODEX_HOME: "" } });
   return { rc: r.status, out: r.stdout.trim(), err: r.stderr };
 };
 /** The clean-point check's reason about the manager messages of project p's session, its transcript placed where the tool looks (a local config dir's projects); "" = none. */
@@ -56,7 +56,7 @@ const messageReason = (h, p) => {
   fs.copyFileSync(p.transcript, path.join(dir, `${SESSION}.jsonl`));
   return clean(h, p.proj, SESSION).out.split("\n").find((l) => l.includes("manager messages")) ?? "";
 };
-const unrecorded = (...keys) => `unrecorded manager messages: ${keys.join(", ")} (record with docs_state.py rec)`;
+const unrecorded = (...keys) => `unrecorded manager messages: ${keys.join(", ")} (record with docs_state.mjs rec)`;
 const reasonKeys = (r) => [...JSON.parse(r.out).reason.matchAll(/(?<![\w.])([0-9A-Za-z-]{8}\.[0-9a-f]{8}) "/g)].map((m) => m[1]);
 const hintKey = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext.match(/message key (\S+):/)[1];
 
@@ -384,7 +384,7 @@ test("prompt hint: no record yet (steer attachment not written), not a manager m
   const w = project(h, [wake]);
   assert.equal(prompt(h, w, "payload-ups-plain-28.json", { prompt: text(wake), prompt_id: wake.promptId }).out, ""); // scheduled wake: the classifier says not manager
   const na = project(h, LOOP(), { marker: null });
-  assert.doesNotMatch(prompt(h, na, "payload-ups-plain-28.json").out, /docs_state\.py rec/); // no marker: the opt-in question at most, never the record hint
+  assert.doesNotMatch(prompt(h, na, "payload-ups-plain-28.json").out, /docs_state\.mjs"? rec/); // no marker: the opt-in question at most, never the record hint
   const ok = project(h, LOOP());
   const wk = h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload("payload-ups-plain-28.json"), transcript_path: ok.transcript, cwd: ok.proj }, extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } });
   assert.equal(wk.out, "");
@@ -402,7 +402,7 @@ test("prompt hint: an equal text sent earlier does not win over the current reco
   assert.equal(promptMessage(unwritten.transcript, undefined, claudeEvent({ prompt_id: uuid("c0000009"), prompt: "好" }).prompt).key, "de5340d9.c0000009");
 }));
 
-// --- clean-point check: docs_state.py derives the session's unrecorded keys with the Stop gate's classifier
+// --- clean-point check: docs_state.mjs derives the session's unrecorded keys with the Stop gate's classifier
 test("show --clean: a session without a local transcript is not clean; with one, exit 1 names the unrecorded keys, exit 0 once recorded", () => withHome((h) => {
   const p = project(h, LOOP());
   const all = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
@@ -481,13 +481,38 @@ test("session-start: a Worker, a project without docs/.agent (old layout: the co
 
 test("session-start: a part that fails is named in its block, the other block and the hook stay intact", () => withHome((h) => {
   const p = project(h, []);
-  const r = sessionStart(h, p, "startup", {}, { PATH: "" }); // uv unfindable
+  const noThread = h.write("no-thread.mjs", `import wt from "node:worker_threads";
+import { syncBuiltinESMExports } from "node:module";
+wt.Worker = class { constructor() { throw new Error("no thread"); } };
+syncBuiltinESMExports();
+`);
+  const r = sessionStart(h, p, "startup", {}, { NODE_OPTIONS: `--import ${pathToFileURL(noThread).href}` });
   assert.equal(r.rc, 0, r.err);
   const ctx = startContext(r);
-  assert.ok(ctx.includes(`$ ${DOCS_STATE_CMD("show")}\ndocs_state not run: ENOENT\n\n$ ${CTX_USAGE_CMD("--state")}\nparent: no non-worker transcript in the window; pass --session\nchild none written in the window\nquota: no reading\n\nThis session's id: ${SESSION}. Clean-point check: `), ctx);
+  assert.match(ctx, /\ndocs_state failed: [^\n]*did not start: no thread\n\n/);
+  assert.equal(p.errors().length, 1);
+  assert.ok(ctx.includes(`\n\n$ ${CTX_USAGE_CMD("--state")}\nparent: no non-worker transcript in the window; pass --session\nchild none written in the window\nquota: no reading\n\nThis session's id: ${SESSION}. Clean-point check: `), ctx);
   const codex = h.run(hook("project-state.mjs"), ["session-start", "--platform", "codex"], { input: { session_id: SESSION, cwd: p.proj, transcript_path: null, hook_event_name: "SessionStart", source: "startup" } }); // no rollout yet: the context read throws
   assert.equal(codex.rc, 0, codex.err);
   assert.match(startContext(codex), /\ncontext_usage failed: no Codex rollout for [^\n]*\n\nThis session's id: /);
+}));
+
+test("session-start: a git that hangs ends at the bound, is named in the block, and does not hold the hook process", () => withHome((h) => {
+  const p = project(h, []), done = path.join(h.home, "hang-over"), tree = path.join(h.home, "tree");
+  fs.rmSync(path.join(p.proj, ".git"), { recursive: true });
+  const git = (...args) => { const r = h.exec("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: p.proj }); assert.equal(r.rc, 0, r.err); };
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "x");
+  git("worktree", "add", "-q", tree);
+  git("config", "core.fsmonitor", `sh -c 'sleep 10; : > "${done.replaceAll("\\", "/")}"'`); // git status waits for this command
+  const script = h.write("hang.mjs", `import { docsState } from ${JSON.stringify(pathToFileURL(lib("project-state.ts")).href)};
+    console.log(await docsState(process.argv[2], 3000));`);
+  const r = h.run(script, [p.proj], { cwd: h.home }), early = !fs.existsSync(done);
+  for (let i = 0; i < 300 && !fs.existsSync(done); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // the left-over git holds the directories
+  for (const dir of [tree, p.proj]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  assert.equal(r.out.trim(), "docs_state failed: timed out after 3000 ms", r.err);
+  assert.ok(early, "the process outlived the hanging git");
+  assert.equal(p.errors().length, 1);
 }));
 
 test("pre-compact: the guidance text for manual and auto in a project with docs/.agent, a plain text block never a decision; a Worker and a project without docs/.agent get nothing", () => withHome((h) => {
@@ -517,7 +542,7 @@ test("state gate: docs/.agent without .project-docs -> no session-start block, n
 
 // Stop gate, T3 PM (compactBlock): the band is the one lib/pace.ts stored; a /compact this thread queued after the last compaction, a measure older than that compaction, another band, or a non-T3 session -> silent.
 const T3_THREAD = "0e69b4ff-1111-4222-8333-444455556666";
-const LAND = `300K: land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.py show --clean --session ${SESSION}\` exits 0) queue /compact: t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`; then the same call with message \`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.\``;
+const LAND = `300K: land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.mjs show --clean --session ${SESSION}\` exits 0) queue /compact: t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`; then the same call with message \`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.\``;
 const recLine = (o) => JSON.stringify(o);
 const turnLine = (ts) => recLine({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "text", text: "done" }] } });
 const queuedLine = (ts, thread = T3_THREAD) => recLine({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_q", name: "mcp__t3-code__t3_thread_send", input: { threadId: thread, message: "/compact", mode: "queue" } }] } });
@@ -548,7 +573,7 @@ test("Stop gate: a measure older than the last compaction, another band, an exte
   assert.equal(compactStop(h, { band: LAND, t: 1_000_000, lines: after }).out, ""); // measured before the compaction: stale
   assert.equal(compactStop(h, { band: "150K: scope: no new side lines; no tool output over ~2K tokens into the PM" }).out, "");
   assert.equal(compactStop(h, { band: "normal (extended to 100K by the PM)" }).out, "");
-  assert.equal(JSON.parse(compactStop(h, { band: `100K: extension 100K reached: stop: queue /compact now (\`docs_state.py show --clean --session ${SESSION}\` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`` }).out).decision, "block");
+  assert.equal(JSON.parse(compactStop(h, { band: `100K: extension 100K reached: stop: queue /compact now (\`docs_state.mjs show --clean --session ${SESSION}\` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`` }).out).decision, "block");
 }));
 
 test("Stop gate: not a T3 PM (no thread id, a delegated thread, setup.json t3: false) -> silent", () => withHome((h) => {
@@ -576,7 +601,7 @@ test("project-state prompt: git project, no marker -> the I6 question once, full
   assert.equal(fs.existsSync(askedPath(h)), false);
   const r = ask(h, proj);
   assert.equal(r.rc, 0, r.err);
-  assert.match(ctx(r), /no project state yet.*\(1\) full: .*\(recommended\); \(2\) dispatch-only: .*\(3\) neither\. On \(1\): `uv run --no-project --quiet ".*docs_state\.py" init` \(\+ `--gate`.*on \(2\): `uv run --no-project --quiet ".*docs_state\.py" init --layout off`.*Asked once per project/s);
+  assert.match(ctx(r), /no project state yet.*\(1\) full: .*\(recommended\); \(2\) dispatch-only: .*\(3\) neither\. On \(1\): `node ".*docs_state\.mjs" init` \(\+ `--gate`.*on \(2\): `node ".*docs_state\.mjs" init --layout off`.*Asked once per project/s);
   assert.equal(ask(h, proj).out, ""); // asked once
   assert.deepEqual(fs.readdirSync(proj).sort(), before);
   const plain = path.join(h.home, "plain");
@@ -612,7 +637,7 @@ test("project-state: cwd inside docs/.agent (its own git repo), deeper, or in a 
 
 test("project-state prompt: own docs (tracked docs/*.md or a docs-site config) -> dispatch-only recommended first", () => withHome((h) => {
   const site = bare(h, "site", { "mkdocs.yml": "site_name: x\n" });
-  assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `uv run --no-project --quiet ".*" init --layout off`/s);
+  assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `node ".*" init --layout off`/s);
   const md = path.join(h.home, "md");
   fs.mkdirSync(path.join(md, "docs"), { recursive: true });
   fs.writeFileSync(path.join(md, "docs", "guide.md"), "# Guide\n");
@@ -687,7 +712,7 @@ process.stdout.write(await pace(claudeEvent(p), "prompt", read));`);
 }));
 
 // --- Antigravity PM session: prompt hint, Stop gate, clean-point check, and ledger `msg` rows from a brain fixture
-test("antigravity PM: prompt hint, Stop block, clean-point check (by conversation id), and docs_state.py rec writes ledger msg rows", () => withHome((h) => {
+test("antigravity PM: prompt hint, Stop block, clean-point check (by conversation id), and docs_state.mjs rec writes ledger msg rows", () => withHome((h) => {
   const convId = "44444444-4444-4444-8444-444444444444";
   const proj = path.join(h.home, "agy-proj");
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
@@ -734,11 +759,10 @@ test("antigravity PM: prompt hint, Stop block, clean-point check (by conversatio
   assert.equal(stopOut.decision, "continue");
   assert.deepEqual(reasonKeys(st), ["44444444.00000000", "44444444.00000004"]);
 
-  // docs_state.py rec resolves the brain fixture keys and writes ledger `msg` rows
-  const docsStatePy = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+  // docs_state.mjs rec resolves the brain fixture keys and writes ledger `msg` rows
   const rec = spawnSync(
-    process.platform === "win32" ? "python" : "python3",
-    [docsStatePy, "rec"],
+    process.execPath,
+    [DOCS_STATE, "rec"],
     {
       cwd: proj,
       encoding: "utf8",

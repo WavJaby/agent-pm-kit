@@ -21,7 +21,7 @@ Nodes (id = what NODE accepts, a leading \`.agent/\` optional):
   doc      docs-relative path                  .agent/plan/x/README.md
   section  doc#ID, a heading's section id      .agent/plan/x/README.md#S1
   code     cited path, or path#Symbol          src/a.c, src/m.py#K.g (\`around\` takes an uncited one too)
-  request  \`req:<n>\`, a manager request        req:41 (ledger rows, written by \`docs_state.py rec\`)
+  request  \`req:<n>\`, a manager request        req:41 (ledger rows, written by \`docs_state.mjs rec\`)
   data     docs-relative .csv / .jsonl         .agent/plan/x/evidence/runs.csv
 
 Edges (from -> to):

@@ -545,7 +545,7 @@ export function freshFindings(findings: string[], baseline: string[]): string[] 
   return findings.filter((f) => now.get(driftKey(f))! > (was.get(driftKey(f)) || 0));
 }
 
-// Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, carried out by `docs_state.py init` or
+// Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, carried out by `docs_state.mjs init` or
 // by hand); one stat decides, so a project that did not opt in gets no run and no file. Whether it is committed is the project's choice.
 // Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
 const pmSession = (ev: HookEvent): boolean => role(ev) === PM;

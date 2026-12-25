@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Context size of a session from its transcript, the PM's pacing band, extensions, and the PM's derived session state (parent / child / worker / quota lines). Grammar and rules: HELP.
 // T3 and SDK sessions run no statusline, so the transcript is the one source that works everywhere. Context = the prompt of the last main-thread request: input + cache read + cache writes.
-// Python twin context_usage.py stays as a library until docs_state.py and docs_graph.py are ported; tests/cli/test_context_usage.mjs holds both equal, the quota lines apart.
+// Python twin context_usage.py stays as a library until docs_state.mjs and docs_graph.py are ported; tests/cli/test_context_usage.mjs holds both equal, the quota lines apart.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -27,14 +27,14 @@ const LINES_SHOWN = 10;
 const SCOPE = 0, LAND = 1, STOP = 2;
 const RULES = [
   "scope: no new side lines; no tool output over ~2K tokens into the PM", // top of the measured cost optimum
-  "land: merge/land/dispatch/answer only; at a clean point (`docs_state.py show --clean --session {session}` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.mjs --extend K`), stating the size and reason", // two to four report cycles left
-  "stop: run `docs_state.py show --clean --session {session}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first", // one report cycle left
+  "land: merge/land/dispatch/answer only; at a clean point (`docs_state.mjs show --clean --session {session}` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.mjs --extend K`), stating the size and reason", // two to four report cycles left
+  "stop: run `docs_state.mjs show --clean --session {session}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first", // one report cycle left
 ];
 const RESUME = "then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`";
 /** T3 PM session: the PM queues /compact itself (references/t3.md, Compact at a clean point). */
 const T3_RULES: Readonly<Record<number, string>> = {
-  [LAND]: `land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.py show --clean --session {session}\` exits 0) queue /compact: t3_thread_send mode queue, threadId {thread}, message \`/compact\`; ${RESUME}`,
-  [STOP]: `stop: queue /compact now (\`docs_state.py show --clean --session {session}\` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId {thread}, message \`/compact\`; ${RESUME}`,
+  [LAND]: `land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.mjs show --clean --session {session}\` exits 0) queue /compact: t3_thread_send mode queue, threadId {thread}, message \`/compact\`; ${RESUME}`,
+  [STOP]: `stop: queue /compact now (\`docs_state.mjs show --clean --session {session}\` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId {thread}, message \`/compact\`; ${RESUME}`,
 };
 
 /** A run that ends with a message on stderr. */
@@ -272,7 +272,7 @@ Context = the prompt of the last main-thread request (input + cache read + cache
   --agent       native subagent ID of the session: its own transcript
   --warn-tokens verdict threshold (default: config context.warn_k x 1000)
   --active      every session written in the last MIN minutes, largest first
-  --state       the PM's session state; the project half is docs_state.py show. Codex and Antigravity: the parent line only
+  --state       the PM's session state; the project half is docs_state.mjs show. Codex and Antigravity: the parent line only
     parent <id> ctx <N>K (written <age> ago) band: <rule>    bands = config context.bands_k [scope, land, stop] of the model's family; no band part when off; in a T3 PM session the land and stop rules hold the exact /compact call
     child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>]    worker transcripts of the last --hours (default 12), newest per task; active = written < 10 min ago; ended = its last turn ended; ? = no Task: line
     worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <first> (+N) [<id tail>]    ledger dispatches: running = no report row, always listed; reported within --hours

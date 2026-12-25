@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Commits that may have landed a doc item, ranked by the names and words of its section (entry: skills/project-docs/tools/docs_landed.mjs; `docs_graph modules` ranks open items). HELP states the scoring.
-// Python twin until docs_state.py is ported: tools/docs_landed.py.
+// Python twin until docs_state.mjs is ported: tools/docs_landed.py.
 import fs from "node:fs";
 import path from "node:path";
 import { DOCS_TABLE, realPath } from "../paths.ts";
@@ -13,7 +13,7 @@ const HELP = `usage: docs_landed.mjs DOC#ID --since DATE [--code-root DIR]
 
 Commits since a date that may have landed one doc item, ranked.
 
-An item's recorded state can be older than the code, and a landing made outside the PM leaves no ledger row, so \`docs_state.py show\` cannot see it. This lists candidates; the reader judges each and records a real landing (\`docs_state.py rec\` \`commits\`) or a corrected state (\`state\`).
+An item's recorded state can be older than the code, and a landing made outside the PM leaves no ledger row, so \`docs_state.mjs show\` cannot see it. This lists candidates; the reader judges each and records a real landing (\`docs_state.mjs rec\` \`commits\`) or a corrected state (\`state\`).
 Nothing is matched by meaning. Recall is not promised: a rebased landing whose branch is gone and whose message names nothing of the section stays invisible.
 
 Searched for, from the item's section:

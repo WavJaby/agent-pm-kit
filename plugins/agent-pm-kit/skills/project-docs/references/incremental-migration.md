@@ -3,9 +3,9 @@
 For a project whose docs are in an older layout and that has the line `migration: incremental` in `docs/.agent/.project-docs` ([adopting.md](adopting.md)). Each task brings the legacy docs it touches into the layout, in the same worker as the task. `T` = `<skill-dir>/tools`.
 
 - Legacy doc: derived, never stored (`lib/project-docs/layout.ts`): a drift `kind`, `archive-mirror`, `plan-path`, `module-path` or `plan-closed` finding, no `one_line`, or no `kind` where its path states none.
-- Progress: `docs_state.py show` carries one line `migration incremental: N legacy doc(s) left`; `show --filter migration` lists them with the reason.
+- Progress: `docs_state.mjs show` carries one line `migration incremental: N legacy doc(s) left`; `show --filter migration` lists them with the reason.
 - PM: the brief names the legacy docs of the item and of the docs the task will edit; the dispatch hook reminds after each dispatch. Worker: Retire and frontmatter, Placement, then Oversized docs below, for those docs only.
-- End: the next `docs_state.py rec` with no legacy doc left and no module open (`drain next` none) removes the `migration:` line and says so; nothing else ends the mode.
+- End: the next `docs_state.mjs rec` with no legacy doc left and no module open (`drain next` none) removes the `migration:` line and says so; nothing else ends the mode.
 - Own docs ([SKILL.md](../SKILL.md), "Own docs") are never migrated.
 
 One tool at a time, each printed plan read before `--write`.
@@ -40,4 +40,4 @@ A nominated doc whose `one_line` no longer states the whole content but holds on
 
 ### Gate
 
-`docs_drift.mjs`: finding count by category unchanged except the categories this drains (`kind`, `one-line`, `archive-mirror`, `plan-path`, `module-path`, `plan-closed`, `data-table`). `docs_state.py show`: the same items (anchors may change).
+`docs_drift.mjs`: finding count by category unchanged except the categories this drains (`kind`, `one-line`, `archive-mirror`, `plan-path`, `module-path`, `plan-closed`, `data-table`). `docs_state.mjs show`: the same items (anchors may change).

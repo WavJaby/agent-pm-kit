@@ -945,7 +945,7 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
   assert.match(text, /Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker\./);
   assert.match(text, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\):/);
   assert.doesNotMatch(text, /^Intake command:/m);
-  assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.py show/);
+  assert.doesNotMatch(text, /Plugin root for|Project state for the PM|docs_state\.mjs show/);
 
   // Direct session-note on an Antigravity PM row emits pluginRootLine + Kit tools for antigravity and no worker note.
   const pmPayload = { ...workerPayload, lastUserInput: agyT3Wrap("Plan the release."), transcriptPath: path.join(home, "missing.jsonl") };
@@ -959,15 +959,14 @@ test("antigravity SessionStart worker row yields role-rules + session-note (same
 
   // PM Kit tools block on both claude and antigravity lists runnable prefixes with every printed path existing in the plugin build.
   const claudePm = JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(proj), cwd: proj }).out).hookSpecificOutput.additionalContext;
-  const expectedNames = ["worktree_set", "project_rules", "personal", "config", "docs_state.py", "docs_graph", "docs_drift", "docs_move", "route", "quota_status", "context_usage"];
+  const expectedNames = ["worktree_set", "project_rules", "personal", "config", "docs_state", "docs_graph", "docs_drift", "docs_move", "route", "quota_status", "context_usage"];
   for (const [label, noteText] of [["claude", claudePm], ["antigravity", pmText]]) {
-    const toolLines = noteText.split("\n").filter((l) => /^- [\w.]+: (node|uv run --no-project --quiet) "[^"]+"$/.test(l));
+    const toolLines = noteText.split("\n").filter((l) => /^- \w+: node "[^"]+"$/.test(l));
     assert.deepEqual(toolLines.map((l) => l.slice(2, l.indexOf(":"))), expectedNames, label);
     for (const l of toolLines) {
-      const m = /^- ([\w.]+): (node|uv run --no-project --quiet) "([^"]+)"$/.exec(l);
+      const m = /^- (\w+): node "([^"]+\.mjs)"$/.exec(l);
       assert.ok(m, `${label}: ${l}`);
-      assert.equal(m[2], m[3].endsWith(".mjs") ? "node" : "uv run --no-project --quiet", `${label}: ${l}`);
-      assert.ok(fs.existsSync(m[3]), `${label} missing built tool: ${m[3]}`);
+      assert.ok(fs.existsSync(m[2]), `${label} missing built tool: ${m[2]}`);
     }
   }
 

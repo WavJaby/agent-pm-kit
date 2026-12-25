@@ -3,7 +3,7 @@
 // In the table: a migration whose absence leaves data where, or in a form, this version does not read. Not in it: one that only appends `close` / `msg` ledger rows, changes a value read the same without it,
 // homes content by judgement (guided), or whose old form this version still converts (the pre-commit shim: git_hooks.mjs --init).
 // Each check reads the layout, never <state>/migrations.json, and is true only where the 0.1.x probe of the same id is: the printed command always clears what is refused.
-// Callers: bootstrap (PM session start notice), setup and personal, docs_state.py through tools/migrate.mjs check.
+// Callers: bootstrap (PM session start notice), setup and personal, docs_state.mjs through tools/migrate.mjs check.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

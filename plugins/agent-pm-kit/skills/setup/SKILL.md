@@ -133,7 +133,7 @@ For the project in cwd when it has `docs/.agent` (project facts live only there;
 
 Tell the user, short: what changed (`rules/agent-pm-kit` links, the personal store and its links, settings keys, jobs, config links), the backup dirs and `T restore <dir>` (files only; `T remove` takes out the links), that linked rules load in the next session, and that the reply language is `reply_language` in `~/.agent-pm-kit/options.json`, changed with `T language <tag>` (a BCP-47 tag such as `en` or `zh-TW`; `""` = none, no language hook) or by rerunning setup. T3 answer `no`: also print the `Cannot:` items as in step 7.
 
-Also say: project state runs only in a project that opted in (`docs/.agent/.project-docs`); in a git project with no marker the PM is asked once per project to pick full (state + project-docs), dispatch-only (request ledger, item state, Stop gate) or neither, and runs `docs_state.py init` (`--gate` adds the pre-commit gate) or `init --layout off` on the answer (skill project-docs, `references/adopting.md`). Setup asks nothing about it.
+Also say: project state runs only in a project that opted in (`docs/.agent/.project-docs`); in a git project with no marker the PM is asked once per project to pick full (state + project-docs), dispatch-only (request ledger, item state, Stop gate) or neither, and runs `docs_state.mjs init` (`--gate` adds the pre-commit gate) or `init --layout off` on the answer (skill project-docs, `references/adopting.md`). Setup asks nothing about it.
 
 ## 9. Doctor and install report (optional)
 

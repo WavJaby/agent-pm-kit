@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Manager messages by key from Claude, Codex and Antigravity transcripts under a temp home. Every case runs on lib/transcripts-scan.ts and on its Python twin _transcripts.py, which docs_state.py and docs_graph.py still import.
+// Manager messages by key from Claude, Codex and Antigravity transcripts under a temp home. Every case runs on lib/transcripts-scan.ts and on its Python twin _transcripts.py, which docs_state.mjs and docs_graph.py still import.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

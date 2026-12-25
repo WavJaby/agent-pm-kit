@@ -304,7 +304,7 @@ test("end-to-end launch.mjs hook --platform codex: the largest PM start note (ev
   assert.equal(r.rc, 0, r.err);
   const ctx = JSON.parse(r.out).hookSpecificOutput?.additionalContext ?? "";
   assert.match(ctx, /\[hook:role-rules -> PM;/);
-  assert.match(ctx, /\(\+\d+: docs_state\.py show --filter /); // the ledger block is at its cap
+  assert.match(ctx, /\(\+\d+: docs_state\.mjs show --filter /); // the ledger block is at its cap
   const tokens = Math.ceil(Buffer.byteLength(ctx, "utf8") / 4); // Codex's own estimate (codex-rs approx_token_count)
   assert.ok(tokens > 2500, `${tokens} tokens: the fixture no longer passes Codex's default limit`);
   assert.ok(tokens <= limit, `start note ${tokens} tokens > additionalContextLimit ${limit}`);

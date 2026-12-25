@@ -58,7 +58,7 @@ test("bands: scope, land, stop at the shipped thresholds; a T3 PM gets the calls
   assert.equal(at(284_999), "normal");
   assert.match(at(285_000), /^285K: scope: /);
   assert.match(at(315_000), /^315K: land: .*`context_usage\.mjs --extend K`/);
-  assert.match(at(333_000), new RegExp(`^333K: stop: run \`docs_state\\.py show --clean --session ${A}\`; clean -> tell the manager once`));
+  assert.match(at(333_000), new RegExp(`^333K: stop: run \`docs_state\\.mjs show --clean --session ${A}\`; clean -> tell the manager once`));
   assert.match(at(333_000, { T3CODE_THREAD_ID: THREAD }), new RegExp(`^333K: stop: queue /compact now .* threadId ${THREAD}, message \`/compact\``));
   assert.match(at(333_000, { T3CODE_THREAD_ID: "thread:delegated-task:x" }), /stop: run /);
   h.write(`${ST}/setup.json`, { t3: false });
