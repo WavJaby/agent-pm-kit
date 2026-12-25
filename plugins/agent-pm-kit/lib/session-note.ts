@@ -79,7 +79,8 @@ export function workerNote({ route, cwd, root, platform, model }: NoteCtx): stri
   const rules = workerRules(root, state, { reached, on: (n) => moduleOn(n) });
   if (!rules.length) return lines;
   const open = `${lines}\nWorker rules:\n\n`;
-  return open + fitRules(rules, route === "agent" ? NOTE_MAX - sticky("session-note", WORKER, open).length : Infinity);
+  const own = reached ? rules.length : workerRules(root, state, { reached: true, on: (n) => moduleOn(n) }).length; // worker/ leads the list and stays longest
+  return open + fitRules(rules, route === "agent" ? NOTE_MAX - sticky("session-note", WORKER, open).length : Infinity, own);
 }
 
 /** Does the worker's global instruction set already hold shared/? agent: its Claude config link; paste: the platform's imported copy. */

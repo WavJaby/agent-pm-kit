@@ -155,16 +155,25 @@ export function workerRules(root: string, state: string, { reached, on }: { reac
 // Claude Code moves hook text past 10,000 characters into a file and shows a preview: every rules note stays under this, header included.
 export const NOTE_MAX = 9_000;
 
-/** Texts of parts ([{file, text}]) in order, joined by a blank line, within max characters. What does not fit is named by path in a last line, to be read first: a rule is never cut or dropped silently. */
-export function fitRules(parts: RulePart[], max: number): string {
-  const all = parts.map((p) => p.text).join("\n\n");
-  if (all.length <= max) return all;
-  const line = (files: string[]) => `Rules past the note limit, read first: ${files.join(", ")}`;
-  let room = max - line(parts.map((p) => p.file)).length;
-  const inline = parts.filter((p) => {
-    const fits = p.text.length + 2 <= room;
-    if (fits) room -= p.text.length + 2;
-    return fits;
-  });
-  return [...inline.map((p) => p.text), line(parts.filter((p) => !inline.includes(p)).map((p) => p.file))].join("\n\n");
+/** Texts of parts ([{file, text}]) in order, joined by a blank line, within max characters. What does not fit (the largest first; the leading `first` parts last of all) is named by path in a last line, to be read first: a rule is never cut or dropped silently. */
+export function fitRules(parts: RulePart[], max: number, first = 0): string {
+  const out = new Set<RulePart>();
+  const compose = () =>
+    [
+      ...parts.filter((p) => !out.has(p)).map((p) => p.text),
+      ...(out.size
+        ? [
+            `Rules past the note limit, read first: ${parts
+              .filter((p) => out.has(p))
+              .map((p) => p.file)
+              .join(", ")}`,
+          ]
+        : []),
+    ].join("\n\n");
+  const bySize = (list: RulePart[]) => list.toSorted((a, b) => b.text.length - a.text.length); // largest first: fewest rules left to read by path
+  for (const p of [...bySize(parts.slice(first)), ...bySize(parts.slice(0, first))]) {
+    if (compose().length <= max) break;
+    out.add(p);
+  }
+  return compose();
 }

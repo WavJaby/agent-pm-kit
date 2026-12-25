@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { codexInputsSha, rulesSha, setUnchanged } from "../lib/rules.ts";
+import { codexInputsSha, fitRules, rulesSha, setUnchanged } from "../lib/rules.ts";
 
 function withDir(fn) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "apk-rules-"));
@@ -77,3 +77,20 @@ test("setUnchanged: same core names, chosen modules in manifest order, every mod
     };
     for (const [what, [rec, want]] of Object.entries(rows)) assert.equal(setUnchanged(d, rec), want, what);
   }));
+
+test("fitRules: long paths of rules that fit take no room; only a rule left out is named, and the note stays within max", () => {
+  const long = (n) => `/${"d".repeat(100)}/${n}.md`;
+  const small = ["a", "b", "c"].map((n) => ({ file: long(n), text: n.repeat(300) }));
+  const big = { file: long("big"), text: "x".repeat(5000) };
+  const text = fitRules([big, ...small], 1100);
+  assert.equal(text, [...small.map((p) => p.text), `Rules past the note limit, read first: ${big.file}`].join("\n\n"));
+  const tight = fitRules([big, ...small], 1000); // the line itself pushes one more rule out
+  assert.ok(tight.length <= 1000, String(tight.length));
+  for (const p of [big, ...small]) assert.ok(tight.includes(p.text) !== tight.includes(p.file), p.file.slice(-6));
+});
+
+test("fitRules: the leading `first` parts leave last, whatever their size", () => {
+  const [a, b] = [900, 300].map((n, i) => ({ file: `${i}.md`, text: "x".repeat(n) }));
+  assert.equal(fitRules([a, b], 1000, 1), `${a.text}\n\nRules past the note limit, read first: 1.md`);
+  assert.equal(fitRules([a, b], 1000), `${b.text}\n\nRules past the note limit, read first: 0.md`);
+});
