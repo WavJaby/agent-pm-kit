@@ -5,6 +5,7 @@
 // Drift-tag selects the latest source tag using the fetched refs. After rebuilding it, check-drift compares that tree with the fetched release branch; run it from the rebuilt worktree.
 // Works on the current directory's repository, not on the one this file is in: the drift workflow runs this branch's tool on an older tag's worktree.
 // Reads: .build/plugin, local source tags and origin's release branch and distribution tags. Writes: publish pushes to origin. Tests: tools/test_repo_tools.mjs.
+// Default: read-only
 import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

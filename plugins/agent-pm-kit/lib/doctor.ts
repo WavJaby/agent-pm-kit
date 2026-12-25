@@ -368,7 +368,7 @@ async function runFileReport(args: string[]): Promise<void> {
   await fileReport(PLUGIN_ROOT, file, parsed.values.repo);
 }
 
-export async function main(): Promise<void> {
+export async function main(argv: string[]): Promise<void> {
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EPIPE") process.exitCode = 1;
     else {
@@ -383,9 +383,9 @@ export async function main(): Promise<void> {
     return;
   }
   try {
-    const [command, ...args] = process.argv.slice(2);
+    const [command, ...args] = argv;
     if (command === "file-report") await runFileReport(args);
-    else await runDoctor(process.argv.slice(2));
+    else await runDoctor(argv);
   } catch (error) {
     if (error instanceof UsageError || (error as NodeJS.ErrnoException)?.code?.startsWith("ERR_PARSE_ARGS")) {
       process.stderr.write(`doctor: ${errorLine(error)}\n${USAGE}\n`);

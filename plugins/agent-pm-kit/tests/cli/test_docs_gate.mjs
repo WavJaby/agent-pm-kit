@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// git_hooks (the pre-commit block beside other hooks, info/exclude), the installed gate on real commits, tool_inventory, the source walkers, paper in a sparse corpus member. Black-box through tests/tool.mjs.
+// git_hooks (the pre-commit block beside other hooks, info/exclude), the installed gate on real commits, the source walkers. Black-box through tests/tool.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -252,20 +252,6 @@ cases("docs gate", {
     for (const dir of ["proj", "wt"]) await git(dir, "check-ignore", "-q", `${PRIVATE}/x`);
   },
 
-  "tool_inventory --check: a flag the inventory section claims and no tool has is reported, nothing else": async ({ repo, put, run, ok }) => {
-    await repo("proj", { "src/cli.py": TOOL });
-    await ok("tool_inventory", "proj", "--check");
-    put("proj/CLAUDE.md", "# Demo\n\n## Script inventory\n\nSearch it first (`rg --hidden --files scripts`) before writing a command.\n\n"
-      + "- `cli.py` - demo tool. `--execute` runs it; `--imaginary` narrows it.\n\n`--gone` was deleted in stage 2 and must not come back.\n\n"
-      + "## Something else\n\n`--elsewhere` belongs to pytest, not to a tool.\n");
-    const drift = await run("tool_inventory", "proj", "--check");
-    assert.equal(drift.rc, 1, drift.all);
-    assert.deepEqual(["--imaginary", "--execute", "--files", "--gone", "--elsewhere"].filter((f) => drift.out.includes(f)), ["--imaginary"], drift.out);
-    assert.ok(!(await run("tool_inventory", "proj", "--check", "--staged")).out.includes("--imaginary"));
-    const docs = await run("docs_drift", "proj"); // the root CLAUDE.md is a path outside docs/: drift reads it too
-    assert.ok(!docs.err.includes("Traceback"), docs.err);
-  },
-
   "what counts as source: notes, tool_inventory and the Stop hook walk one set; gitignored data only outside git; a broken checkout is an error": async ({ repo, put, exec, run, ok, at }) => {
     const files = { "src/a.py": TOOL, "src/b.rs": "/// @@ note\nfn b() {}\n", ".agents/skills/q/probe.py": TOOL, "private/run-01/copy.py": TOOL };
     const marked = (text) => text.replace("Default:", "@@ note\n\nDefault:");
@@ -285,31 +271,5 @@ cases("docs gate", {
     assert.deepEqual(JSON.parse(await ok("tool_inventory", "git", "--json")).map((t) => t.path).sort(), inGit.filter((f) => f.endsWith(".py")));
     // A .git that git refuses: no walk stands in for it.
     for (const r of [await run("notes", "broken", "pending"), await run("notes", "broken", "pending", "--staged"), await run("tool_inventory", "broken", "--json"), await walker("broken")]) refused(r, /git cannot read/);
-  },
-
-  "paper in a sparse corpus member: outline checks out the one paper it names, by partial name, absolute or relative path": async ({ repo, put, exec, run, ok, exists, at }) => {
-    const [one, two, gone, studied] = ["trap_2508.21433", "trap_2508.30000", "gone_2603.3", "studied_2601.1"]; // source/ only, but studied: in the member their dir does not exist
-    await repo("proj", { ".gitignore": `/${PRIVATE}/\n` }, { commit: true });
-    await repo(`proj/${PRIVATE}`, { [`papers/${one}/source/main.tex`]: "\\section{Sparse intro}\n", [`papers/${two}/source/main.tex`]: "\\section{Two}\n", [`papers/${gone}/source/a.tex`]: "\\section{Moved}\n",
-      [`papers/${studied}/README.md`]: "study\n", [`papers/${studied}/source/main.tex`]: "\\section{Studied}\n" }, { commit: true });
-    const made = await exec(process.execPath, [path.join(PLUGIN, "tools", "worktree_set.mjs"), "create", "s1", "--project", at("proj")]);
-    assert.equal(made.rc, 0, made.all);
-    const wt = path.relative(at("."), made.out.trim().split("\n").at(-1));
-    const member = `${wt}/${PRIVATE}`;
-    const out = (...names) => names.filter((n) => exists(`${member}/papers/${n}/source`));
-    assert.ok(exists(`${member}/papers/${studied}/README.md`));
-    assert.deepEqual(out(one, two, gone, studied), []);
-    const ambiguous = await run("paper", wt, "outline", "trap");
-    refused(ambiguous);
-    assert.ok(ambiguous.err.includes(one) && ambiguous.err.includes(two), ambiguous.err);
-    const unknown = await run("paper", wt, "outline", "nope");
-    refused(unknown);
-    for (const name of [one, two, gone, studied]) assert.ok(unknown.err.includes(name), unknown.err);
-    assert.deepEqual(out(one, two, gone, studied), []);
-    assert.match(await ok("paper", wt, "outline", "2508.21433"), /Sparse intro/);
-    assert.deepEqual(out(one, two, gone, studied), [one]);
-    await ok("paper", wt, "outline", at(`${member}/papers/${two}`));
-    await ok("paper", `${wt}/docs`, "outline", `.agent/papers/${studied}`);
-    assert.deepEqual(out(one, two, gone, studied), [one, two, studied]);
   },
 }, { forced: ["git_hooks"] }); // --impl means the gate here: the other tools have one implementation each

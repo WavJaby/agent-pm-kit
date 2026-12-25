@@ -28,7 +28,7 @@ A literature MCP (Undermind and the like) is a **discovery** layer; it never cha
 
 **A figure's numbers are almost always recoverable locally** (the e-print ships the figure files). Three tiers, cheapest first; stop at the one that answers:
 
-In a worktree set the corpus member leaves every `papers/*/source/` out: a grep over `papers/` finds nothing there and says nothing. Run `paper.py outline <paper>` first (any `paper.py` call checks that paper's source out), or search sources in the main checkout.
+In a worktree set the corpus member leaves every `papers/*/source/` out: a grep over `papers/` finds nothing there and says nothing. Run `paper.mjs outline <paper>` first (any `paper.mjs` call checks that paper's source out), or search sources in the main checkout.
 
 ```bash
 grep -rc includegraphics <paper>/source/   # 0 -> figures are inline TikZ/pgfplots
@@ -37,6 +37,6 @@ pdftotext -layout <paper>/source/figs/x.pdf -   # a vector chart's own text laye
 
 1. **`.tex` text** -- prose, `tabular`, and TikZ/pgfplots **coordinates**: a paper drawing its own plots carries every value in the source.
 2. **The figure file's text layer**: a matplotlib export keeps labels and bar values as text, so `pdftotext` returns the numbers. Most figure PDFs carry their values this way (measured: DESIGN.md).
-3. **Render and look**, when the text layer comes back scrambled (absolutely placed glyphs): `uv run --with pymupdf python -c "...get_pixmap(dpi=150).save(out)"`, then `Read` the PNG. `Read` cannot open a PDF here (Git for Windows ships `pdftotext` but no `pdftoppm`), so the render step is required.
+3. **Render and look**, when the text layer comes back scrambled (absolutely placed glyphs): `paper.mjs figures <paper> --extract` writes a PNG with `pdftoppm`, or prints the `uv` command that does it where `pdftoppm` is missing (Git for Windows ships only `pdftotext`); then `Read` the PNG. `Read` cannot open a PDF there.
 
 ⇒ **Everything is read locally; `read_pdfs` is for a paper with no e-print at all.** Ask the subagent to inventory *every* table and figure rather than "the main results", and for the conditions attached to each number.

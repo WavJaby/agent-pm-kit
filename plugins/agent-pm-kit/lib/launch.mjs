@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Stable entry point for everything started outside Claude (scheduled jobs, statusLine, git hooks): the plugin root changes per version and old roots are deleted.
+// Stable entry point for everything started outside Claude: scheduled jobs, statusLine, git hooks.
+// The plugin root changes per version and old roots are deleted.
 // hooks/bootstrap.mjs copies this file to <state>/launch.mjs and writes the current root to <state>/root at each SessionStart. Self-contained: it runs from the state root.
 // usage: node <state>/launch.mjs <statusline|keepalive|sample|route|pre-commit|config-links|hook> [args]
+// Default: read-only
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
