@@ -198,6 +198,9 @@ export function refModel(recs: readonly UsageRecord[]): string | null {
   return usd.sort((a, b) => b.usd - a.usd || (a.fam < b.fam ? -1 : 1))[0]?.fam ?? null;
 }
 
+/** 5 h % per 7 d % from one model's two weights, band = the corners; null unless both are usable. */
+export const fitRatio = (five: Weight | null | undefined, week: Weight | null | undefined): Weight | null => (usable(five) && usable(week) ? [five[0] / week[0], five[1] / week[2], five[2] / week[1]] : null);
+
 /** Weights of one pool at the shown precision. ratio = 5 h % per 7 d % (1 / k), null without a measured k; fitRatio = the same from the ref model's two weights, a cross-check.
  *  free: weight of the free models, zeros when they cost no quota, null when the measured one is unusable. min: intervals a weight needs (fit.min_intervals). */
 export type WeightContext = Per<{ pool: Record<string, Weight>; own: Map<Acct, Record<string, Weight>>; samples: Record<string, number>; free: Weight | null }> & { ref: string | null; ratio: Weight | null; fitRatio: Weight | null; kinds: Record<string, TermKind>; min: number };
@@ -205,7 +208,7 @@ export type WeightContext = Per<{ pool: Record<string, Weight>; own: Map<Acct, R
 function weightContext(fits: PoolFits, recs: readonly UsageRecord[], k: Ratio | null, free: Per<FreeCheck | null>, min: number): WeightContext {
   const of = per((q) => ({ pool: shownAll(fits[q].fit.res), own: new Map([...fits[q].own].map(([ac, x]) => [ac, shownAll(x.fit.res)])), samples: fits[q].samples, free: !free[q] || free[q].rule === "keep" ? ([0, 0, 0] as Weight) : free[q].w && shown(free[q].w) }));
   const ref = refModel(recs), a = of["5h"].pool[ref ?? ""], b = of["7d"].pool[ref ?? ""];
-  return { ...of, ref, ratio: kValue(k) === null ? null : [1 / k!.value, 1 / k!.hi, 1 / k!.lo], fitRatio: usable(a) && usable(b) ? [a[0] / b[0], a[1] / b[2], a[2] / b[1]] : null, kinds: Object.fromEntries(recs.map((r) => [r.fam, termKind(r)])), min };
+  return { ...of, ref, ratio: kValue(k) === null ? null : [1 / k!.value, 1 / k!.hi, 1 / k!.lo], fitRatio: fitRatio(a, b), kinds: Object.fromEntries(recs.map((r) => [r.fam, termKind(r)])), min };
 }
 
 /** own: the owner's row; pooled; fallback: pooled, as the owner's is unusable; derived: 7 d only, the pooled 5 h weight over ratio; free; none. */
