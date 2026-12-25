@@ -12,7 +12,7 @@ import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUse
 import { isObj, parseJson } from "../quota/parse.ts";
 import { unreadReason } from "../quota/parse-t3.ts";
 import { cellKey, taskCosts } from "./bench.ts";
-import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Row } from "./log.ts";
+import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Candidate, type Row } from "./log.ts";
 
 export const PLATFORMS = ["claude", "codex", "antigravity"] as const;
 const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
@@ -94,7 +94,7 @@ function costOf(fits: Fits, bench: Map<string, number>, rows: readonly Row[]): (
 
 /** Per account with open dispatches (under RUN_MAX_H old, no report, no outcome): their expected cost less what the meter has risen since the oldest began. */
 export function running(accounts: readonly Account[], rows: readonly Row[], meters: Meters, fits: Fits, bench: Map<string, number>, now: number, spend: Spend = {}): Map<string, Running> {
-  const reported = new Set(rows.flatMap((r) => (r.type === "report" ? [r.id] : []))), pair = (r: { task: string; candidate: Row["candidate"] }): string => `${r.task} ${candStr(r.candidate)}`;
+  const reported = new Set(rows.flatMap((r) => (r.type === "report" ? [r.id] : []))), pair = (r: { task: string; candidate: Candidate }): string => `${r.task} ${candStr(r.candidate)}`;
   const closed = new Set(attempts(rows).filter((a) => a.outcome !== null).map(pair)), cost = costOf(fits, bench, rows), out = new Map<string, Running>();
   for (const a of accounts) {
     const open = rows.flatMap((r) => {

@@ -38,8 +38,8 @@ export function withHome(fn) {
     const r = spawnSync(process.execPath, [file, ...argv], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
-  const exec = (cmd, args = [], { extraEnv = {}, cwd } = {}) => {  // any program (uv, python) under the same temp home
-    const r = spawnSync(cmd, args, { env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
+  const exec = (cmd, args = [], { input, extraEnv = {}, cwd } = {}) => {  // any program (uv, python) under the same temp home
+    const r = spawnSync(cmd, args, { input, env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
   const write = (rel, data) => {
