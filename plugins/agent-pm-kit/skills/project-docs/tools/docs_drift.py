@@ -776,7 +776,7 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None)
         return []
     if state is None:  # the graph build and git state are the costly slice: only once a plan doc is in `paths`
         from docs_state import load_state  # imports this module: deferred, not at the top
-        state = load_state(code_root(ROOT, None), graph)
+        state = load_state(code_root(ROOT, None), graph, nodes_only=True)  # plan_candidates reads commit states: no `git status` per worktree
     from docs_state import plan_candidates
 
     return [f"{rel}: candidate -- read it, then archive it (docs_move.py --archive) or record its open work as a state row" for rel in plan_candidates(*state) if rel in rels]
