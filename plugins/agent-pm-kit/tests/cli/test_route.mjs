@@ -5,8 +5,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { OPTIONAL, SHIPPED } from "../../lib/routing/bench.ts";
-import { withHome } from "../harness.mjs";
+import { SOURCE_PLUGIN, withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
 const H = 3600, DAY = 24 * H, ST = ".agent-pm-kit", LOG = `${ST}/routing/log.jsonl`, CONFIG = `${ST}/delegation-orchestrator/config.json`, AGY = `${ST}/routing/agy-models.json`;
@@ -47,15 +48,19 @@ function attempt(project, text, kind, outcome, ago = DAY, { wall, task = `t${++i
 }
 const times = (n, f) => Array.from({ length: n }, f).flat();
 
-/** A temp home with one git project; the offered-model lists are read and empty, so no real agy starts. */
+const has = (dir, name) => ["", ".exe", ".cmd"].some((x) => fs.existsSync(path.join(dir, name + x)));
+const PATH = (process.env.PATH ?? "").split(path.delimiter).filter((d) => !has(d, "agy")).join(path.delimiter); // the host's agy is never found
+/** uv's directories, kept while LOCALAPPDATA and HOME are the temp home. */
+const UV = tool("route")[0] === "uv" ? Object.fromEntries([["UV_CACHE_DIR", "cache"], ["UV_PYTHON_INSTALL_DIR", "python"]].map(([k, c]) => [k, spawnSync("uv", [c, "dir"], { encoding: "utf8" }).stdout.trim()])) : {};
+/** A temp home with one git project; agy's list is read and empty, so no command asks for it. */
 const withRoute = (body) => withHome((h) => {
   const repo = path.join(h.home, "proj");
   assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
   h.write(AGY, { fetched: nowS(), models: [] });
-  const project = repo.replaceAll("\\", "/"), extraEnv = { CODEX_HOME: path.join(h.home, ".codex"), PYTHONIOENCODING: "utf-8" };
+  const project = repo.replaceAll("\\", "/"), env = { ...UV, PATH, LOCALAPPDATA: h.home, CODEX_HOME: path.join(h.home, ".codex"), PYTHONIOENCODING: "utf-8" };
   const r = {
-    ...h, repo, project,
-    run(...args) { const [cmd, ...pre] = tool("route"), got = h.exec(cmd, [...pre, ...args], { extraEnv, cwd: repo }); return { ...got, out: got.out.replaceAll("\r\n", "\n"), err: got.err.replaceAll("\r\n", "\n") }; },
+    ...h, repo, project, env,
+    run(...args) { const [cmd, ...pre] = tool("route"), got = h.exec(cmd, [...pre, ...args], { extraEnv: env, cwd: repo }); return { ...got, out: got.out.replaceAll("\r\n", "\n"), err: got.err.replaceAll("\r\n", "\n") }; },
     ok(...args) { const got = r.run(...args); assert.equal(got.rc, 0, got.err); return got.out; },
     lines: (...args) => r.ok(...args).split("\n").filter(Boolean),
     json: (...args) => JSON.parse(r.ok(...args, "--json")),
@@ -262,4 +267,122 @@ test("rank: running work is charged less the meter's rise since it began; Fable'
   assert.deepEqual([own.cap.cell, own.cap.used7], ["fable low claude-code", 42]);
   near(own.cap.room, (58 - 2 * (0.6 + 1.6)) / 50, "Fable's meter", 0.002);
   near(own.again.room, (99 - 2 * (1.1 + 1.6)) / 50, "Fable's meter refilled", 0.002);
+}));
+
+// ---- the offered models and the weekly refresh
+
+const AGY_OUT = ["Fetching available models...", "gemini-3.8-neon-high\tOld", "gemini-4-neon-high\tNeon (High)", "gemini-4-neon-xhigh\tNeon (XHigh)", "gemini-pro-orchestrator-neon\tOrchestrator", "gemini-pro-orchestrator\tOrchestrator", "claude-opus-5-5-low\tOpus", ""].join("\n"); // agy 1.5.16: '<id>\t<label>', a line per effort
+/** Installs a fake agy that prints `out` and exits rc -> its calls so far, one argv each. */
+function fakeAgy(h, out, rc = 0) {
+  const js = h.write("agy/agy.mjs", `import fs from "node:fs";\nfs.appendFileSync(${JSON.stringify(path.join(h.home, "agy", "calls"))}, JSON.stringify(process.argv.slice(2)) + "\\n");\nprocess.stdout.write(${JSON.stringify(out)});\nprocess.exitCode = ${rc};\n`);
+  const bin = process.platform === "win32" ? h.write("agy/agy.cmd", `@"${process.execPath}" "${js}" %*\r\n`) : h.write("agy/agy", `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`);
+  fs.chmodSync(bin, 0o755);
+  h.write(`${ST}/tools.json`, { agy: bin });
+  return () => (fs.existsSync(path.join(h.home, "agy", "calls")) ? fs.readFileSync(path.join(h.home, "agy", "calls"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+}
+const cached = (h) => JSON.parse(fs.readFileSync(path.join(h.home, AGY), "utf8")), codexList = (h, dir, models) => { h.write(`${dir}/models_cache.json`, { models }); h.write(`${dir}/auth.json`, {}); };
+const families = (lines) => lines.filter((l) => !/^(antigravity list fetched |antigravity: |no list from )/.test(l));
+
+test("offer: agy's ids without their effort, Codex's from every home, newest first per family; Claude's only from its own list", () => withRoute((h) => {
+  codexList(h, ".codex", [{ slug: "gpt-6-astra" }, { slug: "gpt-6.1-sol" }, { slug: "gpt-5" }, { slug: "gpt-reserve", visibility: "hide" }, { slug: "gpt-9-sol", visibility: "hide" }]);
+  codexList(h, ".codex-b", [{ slug: "gpt-6.2-astra", visibility: "list" }, { slug: "gpt-6.1-sol" }]);
+  const calls = fakeAgy(h, AGY_OUT), out = h.lines("offer", "--refresh"), [[flag, , ...rest]] = calls();
+  assert.deepEqual([flag, rest], ["--log-file", ["models"]]);
+  assert.deepEqual(cached(h).models, ["gemini-3.8-neon", "gemini-4-neon", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "claude-opus-5-5"]);
+  assert.match(out.find((l) => l.startsWith("antigravity list")), /^antigravity list fetched \d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.ok(!out.some((l) => l.startsWith("no list from")));
+  assert.deepEqual(families(out), ["astra: gpt-6.2-astra gpt-6-astra", "neon: gemini-4-neon gemini-3.8-neon", "pro-orchestrator: gemini-pro-orchestrator", "pro-orchestrator-neon: gemini-pro-orchestrator-neon", "sol: gpt-6.1-sol"]);
+  const before = cached(h);
+  for (const [text, rc, why] of [[AGY_OUT, 3, "agy exit 3"], ["Fetching available models...\n", 0, "agy models listed no usable id"]]) {
+    fakeAgy(h, text, rc);
+    const got = h.run("offer", "--refresh");
+    assert.equal(got.rc, 1);
+    assert.match(got.err, new RegExp(`antigravity refresh failed, cache unchanged: ${why}`));
+    assert.deepEqual(cached(h), before);
+  }
+}));
+
+test("offer: T3's caches come before the platforms' own lists; without any source nothing is filtered", () => withRoute((h) => {
+  for (const bad of [null, "not json"]) {
+    if (bad) { h.write(AGY, bad); h.write(".codex/models_cache.json", bad); } else fs.rmSync(path.join(h.home, AGY));
+    const out = h.lines("offer", "--cached");
+    assert.deepEqual([out.filter((l) => l.startsWith("no list from")).map((l) => l.split(" ")[3]), out.at(-1)], [["codex", "antigravity"], "discovered: nothing (no filter)"]);
+  }
+  codexList(h, ".codex", [{ slug: "gpt-6-astra" }]);
+  h.write(AGY, { fetched: 1, models: ["gemini-3-neon"] });
+  for (const [name, ids] of [["codex", ["gpt-7-sol"]], ["antigravity", ["gemini-helium", "claude-opus-5-5"]], ["claudeAgent", ["claude-opus-5-5", "claude-mythos-5-2"]], ["claudeAgent-2", ["claude-sonnet-5-5"]], ["unknown-provider", ["x-9-zed"]]]) h.write(`.t3/caches/${name}.json`, { checkedAt: "2026-12-21T00:00:00Z", models: ids.map((slug) => ({ slug })) });
+  const calls = fakeAgy(h, AGY_OUT);
+  assert.deepEqual(families(h.lines("offer")), ["helium: gemini-helium", "mythos: claude-mythos-5-2", "opus: claude-opus-5-5", "sol: gpt-7-sol", "sonnet: claude-sonnet-5-5"]);
+  assert.deepEqual(calls(), []); // T3 has Antigravity's list: agy's old one is not read again
+  const rows = byCell(h.json("board", "bounded")); // offered, without a price or a benchmark: a row, no cost
+  assert.deepEqual(["claude-mythos-5-2 high", "gemini-helium high"].map((c) => [rows[c].usd, rows[c].state]), [[null, "not trusted"], [null, "not trusted"]]);
+}));
+
+test("offer: an agy list over an hour old is read again; a failing agy is asked once an hour", () => withRoute((h) => {
+  const old = () => h.write(AGY, { fetched: nowS() - 2 * H, models: ["gemini-3-neon"] }), tried = `${ST}/routing/agy-models-tried.json`;
+  old();
+  let calls = fakeAgy(h, "gemini-4-neon\tN\n");
+  for (let i = 0; i < 2; i++) assert.deepEqual(families(h.lines("offer")), ["neon: gemini-4-neon"]);
+  assert.equal(calls().length, 1);
+  old(); fs.rmSync(path.join(h.home, tried));
+  calls = fakeAgy(h, "", 1);
+  const first = h.run("offer"), second = h.run("offer");
+  assert.match(first.err, /antigravity refresh failed, cache kept: agy exit 1/);
+  assert.deepEqual([second.err, calls().length, families(second.out.split("\n").filter(Boolean))], ["", 2, ["neon: gemini-3-neon"]]);
+  h.write(tried, { t: nowS() - H });
+  assert.match(h.run("offer").err, /agy exit 1/);
+  assert.equal(calls().length, 3);
+}));
+
+/** Answers the child's fetch from the recorded replies, by a module loaded before the tool -> the URLs asked. refuse: every request fails. */
+function fakeFetch(h, { refuse = false } = {}) {
+  const dir = path.join(SOURCE_PLUGIN, "tests", "fixtures", "bench"), log = path.join(h.home, "fetched"), hook = h.write("fetch.mjs", `import fs from "node:fs";
+const HF = { agent_steerability: "hf_agent_steerability.json", search: "hf_search.json", agent: "hf_agent.json" }, read = (n) => fs.readFileSync(${JSON.stringify(dir)} + "/" + n);
+globalThis.fetch = async (url) => {
+  const u = new URL(url), q = u.searchParams, from = Number(q.get("offset"));
+  fs.appendFileSync(${JSON.stringify(log)}, u.host + "\\n");
+  if (${refuse}) return new Response("", { status: 503 });
+  if (u.host === "epoch.ai") return new Response(read("epoch_eci.csv"));
+  if (u.host !== "datasets-server.huggingface.co") throw new Error("no reply for " + url);
+  const doc = JSON.parse(read(HF[q.get("config")]));
+  return new Response(JSON.stringify({ num_rows_total: doc.rows.length, ...doc, rows: doc.rows.slice(from, from + Number(q.get("length"))) }));
+};
+`);
+  h.env.NODE_OPTIONS = `--import ${pathToFileURL(hook).href}`;
+  return () => [...new Set(fs.readFileSync(log, "utf8").trim().split("\n"))].sort();
+}
+
+test("refresh: without agy and without a download it skips both", () => withRoute((h) => {
+  assert.equal(h.ok("refresh"), "offer refresh skipped: agy not found\nbenchmark refresh skipped: no benchmark download\n");
+}));
+
+test("refresh: agy's list; it fails alone with exit 1", () => withRoute((h) => {
+  fakeAgy(h, AGY_OUT);
+  assert.match(h.ok("refresh"), /^antigravity: 5 id\(s\)/);
+  assert.equal(cached(h).models.length, 5);
+  fakeAgy(h, "", 1);
+  const got = h.run("refresh");
+  assert.deepEqual([got.rc, got.out], [1, "benchmark refresh skipped: no benchmark download\n"]);
+  assert.match(got.err, /^error: antigravity refresh failed, cache unchanged: agy exit 1/);
+}));
+
+// Node only: the Python tool cannot be given other replies from outside, and the network is never asked.
+test("refresh: the download is made anew without the sources it did not opt into; a refusal writes nothing and agy's list is still read", { skip: process.env.AGENT_PM_KIT_TEST_IMPL === "py" && "fetch is replaced in Node only" }, () => withRoute((h) => {
+  const { optional: _, task_cost: _t, ...old } = download({}, {}, { fetched: "2026-11-01" }), rel = `${ST}/routing/benchmarks.local.json`, read = () => fs.readFileSync(path.join(h.home, rel), "utf8");
+  h.write(rel, { ...old, sources: old.sources.filter((s) => !s.id.startsWith("benchlm")) });
+  const before = read();
+  fakeAgy(h, AGY_OUT);
+  fakeFetch(h, { refuse: true });
+  const failed = h.run("refresh");
+  assert.equal(failed.rc, 1);
+  assert.match(failed.out, /^antigravity: 5 id\(s\)[^]*\nverdict: FAIL \(nothing written\)\n$/);
+  assert.match(failed.err, /^error: .*503/m);
+  assert.equal(read(), before);
+  fakeAgy(h, "", 1); // the other way round: agy fails, the download is still made
+  const asked = fakeFetch(h), got = h.run("refresh"), doc = JSON.parse(read());
+  assert.equal(got.rc, 1);
+  assert.match(got.err, /^error: antigravity refresh failed/);
+  assert.match(got.out, /\nwritten .*benchmarks\.local\.json\n$/);
+  assert.deepEqual(asked(), ["datasets-server.huggingface.co", "epoch.ai"]);
+  assert.ok(doc.rows.length > 0 && doc.sources.every((s) => s.fetched !== "2026-11-01") && !doc.optional?.length);
 }));
