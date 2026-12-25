@@ -5,7 +5,7 @@
 export const ROLES = ["implementer", "researcher", "designer", "reviewer", "tester"] as const; // the five worker roles (rules section Worker) = quota_lib.ROLES
 export const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // one token = the route key grammar
-export const KIND_LINE = /^Kind: (?!<)(\S+)[ \t\r]*$/m; // the value is checked by route_log, not here
+export const KIND_LINE = /^Kind: (?!<)(\S+)[ \t\r]*$/m; // the value is checked by routing/log.ts, not here
 export const EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m;
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m;
 export const NODES_SEP = /[\s,]+/; // spaces and/or commas; a comma is never part of an id

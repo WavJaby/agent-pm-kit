@@ -807,25 +807,17 @@ def _unlock(fd):
 
 
 def append_rows(path, rows):
-    """Rows -> one JSON line each, appended under the exclusive lock <path>.lock: Windows O_APPEND is seek + write, not atomic across processes,
-    so concurrent writers overwrite each other's rows. Sidecar, not the log: a byte lock on the log would block its readers on Windows.
-    A log whose last byte is not a newline gets one first, so no row joins another line."""
+    """Rows -> one JSON line each, appended under <path>.lock (_paths.locked, the lock the TypeScript writers take): Windows O_APPEND is seek + write, not atomic across processes,
+    so concurrent writers overwrite each other's rows. A log whose last byte is not a newline gets one first, so no row joins another line."""
     payload = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows).encode("utf-8")
-    fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        _lock(fd)
-        try:
-            need_nl = False
-            if os.path.exists(path) and os.path.getsize(path):
-                with open(path, "rb") as f:
-                    f.seek(-1, os.SEEK_END)
-                    need_nl = f.read(1) != b"\n"
-            with open(path, "ab") as f:
-                f.write((b"\n" if need_nl else b"") + payload)
-        finally:
-            _unlock(fd)
-    finally:
-        os.close(fd)
+    with _paths.locked(path):
+        need_nl = False
+        if os.path.exists(path) and os.path.getsize(path):
+            with open(path, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                need_nl = f.read(1) != b"\n"
+        with open(path, "ab") as f:
+            f.write((b"\n" if need_nl else b"") + payload)
 
 
 def refilled(a, b, quota):

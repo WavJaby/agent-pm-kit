@@ -11,7 +11,7 @@ Shipped: no rows, fetched and source_date null, CC-BY-4.0 declarations only, no 
 Download: the shipped sources' declarations (drift-refused), their fetch dates, rows and cost; plus, per opted-in OPTIONAL family, that family's sources (declared here, drift-refused), rows and task_cost. Never AA or Vals (D3).
 OPTIONAL family (opt-in, local only, e.g. BenchLM CC BY-NC): declarations + a kind_proxy overlay held in this module, never in the shipped file; the overlay fills only kinds the shipped file leaves at quality none and applies only when the download lists the family.
 Written by bench_fetch.py only.
-Library: no CLI. Download: bench_fetch.py refresh. Maintainer check: tools/bench_refresh.py check.
+Library: no CLI. Download: bench_fetch.py refresh. Maintainer check: tools/bench_refresh.ts check.
 """
 import datetime, json, math, os, re
 import _paths
@@ -421,15 +421,6 @@ def logit_table(doc, sid):
         raise ValueError(f"scale map onto {onto['id']}: common models all score the same")
     b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
     return {cell(r): my + b * (float(r["score"]) - mx) for r in rows}
-
-
-def coverage(doc, models, families):
-    """-> errors: every priced model id needs a row or an unscored entry; every PRICE family needs a model id carrying it as a hyphen/dot token. Checked only with a download (no rows, nothing to cover)."""
-    have = {r["model"] for r in doc["rows"]} | set(doc["unscored"])
-    errs = [f"no row or unscored entry for priced model {m}" for m in sorted(models - have)]
-    tokens = {t for m in have for t in re.split(r"[-.]", m)}
-    errs += [f"no model for price family {f!r}" for f in sorted(families - tokens)]
-    return errs
 
 
 def stale(doc, today, days=STALE_DAYS):

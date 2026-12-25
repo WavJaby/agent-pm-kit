@@ -9,7 +9,7 @@ Fixtures are written to temp dirs; every expected value is worked out by hand in
 Reads: skills/delegation-orchestrator/scripts; writes only temp dirs
 Default: read-only
 """
-import contextlib, io, json, os, re, shutil, sys, tempfile, time, unittest
+import argparse, contextlib, io, json, os, re, shutil, sys, tempfile, time, unittest
 from datetime import datetime, timezone
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
@@ -508,6 +508,54 @@ class Sources(unittest.TestCase):
         self.assertEqual(by_id["aaaaaaaa-line"]["task"], "rel-notes")  # sender line + composed brief -> its Task: line
         self.assertIsNone(by_id["bbbbbbbb-older"]["task"])  # older pattern behind the sender line: untaskable, no fallback
         self.assertIsNone(by_id["cccccccc-pm"]["task"])
+
+
+class TaskKind(unittest.TestCase):
+    def test_kind_with_task_line(self):
+        got = q.task_of("Role: implementer\nTask: r2-x\nKind: bounded\nPhase: plan\nbody")
+        self.assertEqual(got, {"task": "r2-x", "phase": "plan", "task_kind": "bounded"})
+
+    def test_crlf_brief(self):
+        self.assertEqual(q.task_of("Task: r2-x\r\nKind: research\r\n")["task_kind"], "research")
+
+    def test_older_brief_is_untaskable(self):
+        got = q.task_of("Role: researcher\nRead state/old-one.md first.\nKind: unknown")
+        self.assertEqual(got, {"task": None, "phase": None, "task_kind": None})  # no Task: line: no task, so no kind
+
+    def test_placeholder_and_prose_are_no_kind(self):
+        self.assertIsNone(q.task_of("Task: x\nKind: <kind>")["task_kind"])
+        self.assertIsNone(q.task_of("Task: x\nKind: of the work is prose")["task_kind"])
+        self.assertIsNone(q.task_of("Task: x")["task_kind"])
+
+    def test_no_task_has_no_kind(self):
+        self.assertEqual(q.task_of("no brief here\nKind: bounded"), {"task": None, "phase": None, "task_kind": None})
+
+
+class ByTaskKind(unittest.TestCase):
+    def sessions(self):
+        recs, sess = [], {}
+        for name, task, kind, usd in [("s1", "t-one", "bounded", 1.0), ("s2", "t-one", "bounded", 2.0), ("s3", "t-two", None, 3.0),
+                                      ("s4", "t-three", "research", 4.0), ("s5", "t-three", "design", 5.0)]:
+            sess[name] = {"task": task, "task_kind": kind, "phase": None, "machine": q.LOCAL, "child": True,
+                          "parent": None, "delegated": False, "id": name}
+            recs.append((1000.0, "opus", name, (1, 1, 1, 1, 1), usd, "aaaa00000001"))
+        return recs, sess
+
+    def test_kind_per_task(self):
+        recs, sess = self.sessions()
+        tasks, _ = qf.task_rows(recs, sess, {}, {})
+        self.assertEqual({d["task"]: d["kind"] for d in tasks}, {"t-one": "bounded", "t-two": None, "t-three": "mixed"})
+
+    def test_kind_column_in_text(self):
+        recs, sess = self.sessions()
+        tasks, un = qf.task_rows(recs, sess, {}, {})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            qf.print_by_task(tasks, un, {"5h": {}, "7d": {}}, argparse.Namespace(exclude="other", window=1800, verbose=False), 15.0)
+        lines = buf.getvalue().splitlines()
+        self.assertEqual(next(x for x in lines if x.startswith("task ")).split()[1], "kind")
+        self.assertEqual({x.split()[0]: x.split()[1] for x in lines if x.startswith(("t-one", "t-two", "t-three"))},
+                         {"t-one": "bounded", "t-two": "-", "t-three": "mixed"})
 
 
 if __name__ == "__main__":

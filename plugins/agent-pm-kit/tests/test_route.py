@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1943,6 +1944,118 @@ class WeeklyRefresh(unittest.TestCase):
         with mock.patch.object(rt.schedule_tool, "probe") as probe:
             self.assertEqual(rt.session_notices(self.state, now=NOW), [])
         probe.assert_not_called()
+
+
+S = "claude-haiku-5-5 xhigh claude-code @aaaa00000001"  # s: the first candidate of a chain
+T = "claude-opus-5-5 medium claude-code @aaaa00000001"  # t: the escalation
+
+
+def git_repo(d, name):
+    """-> path of a fresh git repo <d>/<name>."""
+    p = os.path.join(d, name)
+    os.makedirs(p)
+    subprocess.run(["git", "init", "-q", p], check=True)
+    return p
+
+
+class StateNotes(unittest.TestCase):
+    """One note per task, deleted when the task ends (route_log.drop_notes), never while it runs or has an open attempt."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = tmp.name
+        self.state = os.path.join(self.d, "st")
+        repo = git_repo(self.d, "repo")
+        self.proj = rl.project_key(repo)
+        self.ledger = os.path.join(repo, "docs", ".agent", ".ledger.jsonl")
+        os.makedirs(os.path.dirname(self.ledger))
+
+    def note(self, task):
+        p = rl._paths.state_note_path(self.proj, task, self.state)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("x")
+        return p
+
+    def ledger_rows(self, *rows):
+        with open(self.ledger, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r) + "\n" for r in rows)
+
+    def dispatched(self, *cands, task="t1"):
+        rl.append([rl.dispatch_row(i + 1, task, "bounded", c, project=self.proj, id=f"d{i}") for i, c in enumerate(cands)], self.state)
+
+    def route(self, *args):
+        return subprocess.run([sys.executable, os.path.join(SCRIPTS, "route.py"), "--state", self.state, *args, "--project", self.proj], capture_output=True, encoding="utf-8", cwd=self.d)
+
+    def test_done_and_abandoned_delete_the_note_fail_keeps_it(self):
+        for outcome, args, kept in (("done", (), False), ("abandoned", (), False), ("fail", ("--cause", "model"), True)):
+            with self.subTest(outcome):
+                self.dispatched(S, task=outcome)
+                p, other = self.note(outcome), self.note("other")
+                r = self.route("record", outcome, "--outcome", outcome, *args)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((os.path.exists(p), os.path.exists(other)), (kept, True))
+
+    def test_landing_deletes_the_note(self):
+        self.dispatched(S)
+        p = self.note("t1")
+        rl.close_landed(self.proj, {"t1"}, state=self.state)
+        self.assertFalse(os.path.exists(p))
+
+    def test_open_attempt_keeps_the_note(self):  # a replacement on another candidate dispatched before the first is recorded abandoned
+        self.dispatched(S, T)
+        p = self.note("t1")
+        self.assertEqual(self.route("record", "t1", "--outcome", "abandoned", "--candidate", S).returncode, 0)
+        self.assertTrue(os.path.exists(p))
+        self.assertEqual(self.route("record", "t1", "--outcome", "done").returncode, 0)
+        self.assertFalse(os.path.exists(p))
+
+    def test_running_dispatch_keeps_the_note_until_its_report(self):
+        self.dispatched(S)
+        p = self.note("t1")
+        self.ledger_rows({"t": "dispatch", "id": "d0", "task": "t1"})
+        self.assertEqual(self.route("record", "t1", "--outcome", "done").returncode, 0)
+        self.assertTrue(os.path.exists(p))
+        self.ledger_rows({"t": "dispatch", "id": "d0", "task": "t1"}, {"t": "report", "id": "d0", "status": "completed"})
+        rl.main(["--state", self.state, "report", "d0", "--project", self.proj])
+        self.assertFalse(os.path.exists(p))
+
+    def test_leftovers_and_remove(self):
+        self.dispatched(S, task="open")
+        rl.append([rl.outcome_row(5, "failed", S, "fail", cause="brief", project=self.proj)], self.state)
+        self.ledger_rows({"t": "dispatch", "id": "r0", "task": "runs"})
+        notes = {t: self.note(t) for t in ("open", "failed", "runs", "stray")}
+        self.assertEqual(rl.leftover_notes(self.proj, self.state), [("failed", "fail"), ("stray", None)])
+        for live in ("open", "runs"):
+            r = self.route("note", "--remove", "stray", live)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn(live, r.stderr)
+        self.assertTrue(all(map(os.path.exists, notes.values())))  # refused: nothing deleted
+        self.assertEqual(self.route("note", "--remove", "failed", "stray").returncode, 0)
+        self.assertEqual([t for t, p in notes.items() if os.path.exists(p)], ["open", "runs"])
+
+    def test_note_prints_one_path_per_project_and_task(self):  # route.py note: <state>/state-notes/<dir key of the project root>/<task>.md; a linked worktree names its main checkout's
+        with tempfile.TemporaryDirectory() as d:
+            main = git_repo(d, "main")
+            subprocess.run(["git", "-C", main, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
+            wt, state = os.path.join(d, "wt"), os.path.join(d, "st")
+            subprocess.run(["git", "-C", main, "worktree", "add", "-q", wt, "-b", "wt"], check=True)
+            route = os.path.join(os.path.dirname(rl.__file__), "route.py")
+
+            def note(*args):
+                return subprocess.run([sys.executable, route, "--state", state, "note", *args], capture_output=True, encoding="utf-8", cwd=d)
+
+            got = note("w1", "--project", wt)
+            self.assertEqual(got.returncode, 0, got.stderr)
+            key = re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(rl.project_key(main)))
+            self.assertEqual(got.stdout.strip(), os.path.join(state, "state-notes", key, "w1.md").replace(os.sep, "/"))
+            self.assertEqual(note("w1", "--project", main).stdout, got.stdout)
+            self.assertFalse(os.path.exists(state))  # read-only
+            for bad in ("a/b", "..", "two words"):
+                r = note(bad, "--project", main)
+                self.assertEqual(r.returncode, 2, bad)
+                self.assertIn("usable as a file name", r.stderr)
 
 
 if __name__ == "__main__":

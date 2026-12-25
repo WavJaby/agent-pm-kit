@@ -143,7 +143,7 @@ export function latest7d(accts: Iterable<string>, platform: Platform | null = DE
 }
 
 /** Rows -> one JSON line each in one write. Node opens for append with FILE_APPEND_DATA (Windows) / O_APPEND: each write lands whole at the end, so concurrent TypeScript writers need no lock.
- *  Not beside a Python writer of the same file: its append is seek + write under a byte lock Node cannot take, and it would overwrite a row. The writers of one file move together.
+ *  Beside a Python writer of the same file, call it under <file>.lock (lockfile.ts locked = _paths.locked): that append is seek + write and would overwrite a row.
  *  A log whose last byte is not a newline (a writer died) gets one first, so no row joins another line. */
 export function appendRows(file: string, rows: readonly object[]): void {
   const fd = fs.openSync(file, "a+");
