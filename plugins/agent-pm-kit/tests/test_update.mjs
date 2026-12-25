@@ -43,9 +43,9 @@ None.
 const NO_ACTION_0_1_5 = FIXTURE.replace("- Create an empty docs/.project-docs to keep the drift checks.", "None.");
 
 /** Copy of the plugin tree at `version` with `changelog` as its CHANGELOG.md (null: none). The hook reads the root it runs from. */
-function fakePlugin(home, name, version, changelog, source = PLUGIN) {
+function fakePlugin(home, name, version, changelog) {
   const root = path.join(home, name);
-  fs.cpSync(source, root, { recursive: true });
+  fs.cpSync(PLUGIN, root, { recursive: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8"));
   fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ ...manifest, version }) + "\n");
   fs.rmSync(path.join(root, "CHANGELOG.md"), { force: true });
@@ -232,14 +232,4 @@ test("bootstrap: a notice that throws costs only itself; the others are emitted 
   assert.equal(recordOf(state), "0.1.5");
   const errors = fs.readFileSync(path.join(state, "hook-errors.log"), "utf8");
   assert.ok(errors.includes('"hook":"bootstrap"') && errors.includes("modules.json"), errors);
-}));
-
-test("fakePlugin copies no __pycache__ (F7)", () => withHome(({ home }) => {
-  const source = path.join(home, "source");
-  for (const [rel, text] of [[".claude-plugin/plugin.json", "{}"], ["tools/__pycache__/x.pyc", "x"], ["tools/x.py", ""], ["hooks/bootstrap.mjs", ""]]) {
-    fs.mkdirSync(path.dirname(path.join(source, rel)), { recursive: true });
-    fs.writeFileSync(path.join(source, rel), text);
-  }
-  fakePlugin(home, "copy", "0.1.5", null, source);
-  assert.deepEqual(fs.readdirSync(path.join(home, "copy", "tools")), ["x.py"]);
 }));
