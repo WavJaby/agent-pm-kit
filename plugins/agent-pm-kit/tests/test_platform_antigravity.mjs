@@ -14,7 +14,7 @@ const NOTES_HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-c
 const NOTE_A = "NOTE-A-7731: hop below window/4 misses transients.";
 const NOTE_B = "NOTE-B-4417: 3 chosen because 4 overflowed the buffer.";
 const NOTE_C = "NOTE-C-2290: spaced name.";
-import { dispatchedPlatform, platformAdapter } from "../lib/platform/index.ts";
+import { platformAdapter } from "../lib/platform/index.ts";
 import { configDir, editHooksAtPostToolUse, eventOf, merge, projectRulesByHook, readEvent, render, replyIsRead, ruleFiles, tools as agyTools, transcriptAt } from "../lib/platform/antigravity.ts";
 import { antigravityContext } from "../lib/platform/antigravity-context.ts";
 import { antigravitySessionKey, cliTranscriptPath, escalationsSince, stripT3Wrapper } from "../lib/platform/antigravity-transcript.ts";
@@ -88,12 +88,12 @@ const stopRow = (cwd, transcript, continuationActive, executionNum = 0, lastUser
 
 const jsonl = (...records) => records.map((r) => JSON.stringify(r)).join("\n") + "\n";
 
-test("antigravity adapter is registered in platform/index.ts as a DispatchedPlatform", () => {
+test("antigravity adapter is registered in platform/index.ts with the dispatcher functions", () => {
   const a = platformAdapter("antigravity");
   assert.equal(a.readEvent, readEvent);
   assert.equal(a.render, render);
   assert.equal(a.tools, agyTools);
-  const d = dispatchedPlatform("antigravity");
+  const d = platformAdapter("antigravity");
   assert.ok(d);
   assert.equal(d.merge, merge);
   assert.equal(d.eventOf, eventOf);

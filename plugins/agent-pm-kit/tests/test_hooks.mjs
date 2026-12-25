@@ -236,7 +236,7 @@ test("role-rules: a PM gets pm/, a worker worker/, each whole in one note under 
 
 test("role-rules: registered for startup, clear and compact, not for resume (the transcript still holds the copy); every registered start gives the whole text again", () => withHome((h) => {
   installSplit(h);
-  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")).hooks.SessionStart.filter((g) => g.hooks.some((x) => x.args[0].endsWith("/role-rules.mjs")));
+  const groups = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")).hooks.SessionStart.filter((g) => g.hooks.some((x) => x.args.includes("role-rules")));
   assert.equal(groups.length, 1);
   const runs = (source) => new RegExp(`^(${groups[0].matcher})$`).test(source);
   assert.deepEqual(["startup", "resume", "clear", "compact"].filter(runs), ["startup", "clear", "compact"]);
@@ -638,42 +638,19 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
   }
   // Literal expected set: edit together with hooks.json. A dropped or doubled registration fails here.
   const expected = [
-    ["SessionStart", null, "bootstrap.mjs", []],
-    ["SessionStart", null, "session-acct.mjs", []],
-    ["SessionStart", "startup|resume|clear|compact", "session-note.mjs", []],
-    ["SessionStart", null, "config-links.mjs", ["session-start"]],
-    ["SessionStart", "startup|clear|compact", "role-rules.mjs", []],
-    ["SessionStart", "startup|clear|compact", "project-rules.mjs", []],
-    ["SessionStart", "startup|resume|clear|compact", "project-state.mjs", ["session-start"]],
-    ["SessionStart", "startup", "intake.mjs", []],
-    ["PreCompact", "manual|auto", "project-state.mjs", ["pre-compact"]],
-    ["PreCompact", "manual|auto", "docs-snap.mjs", []],
-    ["SessionStart", "startup|resume|clear|compact", "language-note.mjs", []],
-    ["SubagentStart", "agent-pm-kit:.*", "session-note.mjs", []],
-    ["SubagentStart", "agent-pm-kit:.*", "intake.mjs", []],
-    ["SubagentStop", "agent-pm-kit:.*", "state-note.mjs", []],
+    ["SessionStart", null, "run.mjs", ["SessionStart"]],
+    ["SessionStart", "startup|clear|compact", "run.mjs", ["SessionStart", "role-rules"]],
+    ["SessionStart", "startup|resume|clear|compact", "run.mjs", ["SessionStart", "project-state"]],
+    ["SubagentStart", "agent-pm-kit:.*", "run.mjs", ["SubagentStart"]],
+    ["SubagentStart", "agent-pm-kit:.*", "run.mjs", ["SubagentStart", "intake"]],
+    ["SubagentStop", "agent-pm-kit:.*", "run.mjs", ["SubagentStop"]],
     ["WorktreeCreate", null, "worktree.mjs", ["create"]],
     ["WorktreeRemove", null, "worktree.mjs", ["remove"]],
-    ["UserPromptSubmit", null, "language-note.mjs", []],
-    ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
-    ["UserPromptSubmit", null, "project-state.mjs", ["prompt"]],
-    ["UserPromptSubmit", null, "dispatch-log.mjs", ["prompt"]],
-    ["UserPromptSubmit", null, "notes-stop.mjs", ["prompt"]],
-    ["UserPromptSubmit", null, "intake.mjs", []],
-    ["PostToolUse", null, "pace.mjs", ["tool"]],
-    ["PostToolUse", "Read|Bash|PowerShell", "notes-context.mjs", []],
-    ["PostToolUse", "Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel|mcp__t3-code__t3_pending_request|mcp__t3-code__t3_thread_send", "dispatch-log.mjs", ["post-tool"]],
-    ["PostToolUse", "Edit|Write|MultiEdit", "state-note.mjs", []],
-    ["PreToolUse", "Agent|mcp__t3-code__delegate_task", "dispatch-log.mjs", ["pre-tool"]],
-    ["PreToolUse", "Edit|Write|MultiEdit", "notes-context.mjs", []],
-    ["Stop", null, "notes-stop.mjs", []],
-    ["Stop", null, "last-stop.mjs", []],
-    ["Stop", null, "dispatch-log.mjs", ["stop"]],
-    ["Stop", null, "project-state.mjs", ["stop"]],
-    ["Stop", null, "docs-snap.mjs", []],
-    ["Stop", null, "config-links.mjs", ["stop"]],
-    ["Stop", null, "lang-check.mjs", []],
-    ["Stop", null, "state-note.mjs", []],
+    ["PreCompact", "manual|auto", "run.mjs", ["PreCompact"]],
+    ["UserPromptSubmit", null, "run.mjs", ["UserPromptSubmit"]],
+    ["PostToolUse", null, "run.mjs", ["PostToolUse"]],
+    ["PreToolUse", "Agent|mcp__t3-code__delegate_task|Edit|Write|MultiEdit", "run.mjs", ["PreToolUse"]],
+    ["Stop", null, "run.mjs", ["Stop"]],
   ];
   const key = (t) => JSON.stringify(t);
   assert.deepEqual(tuples.map(key).sort(), expected.map(key).sort());
@@ -682,7 +659,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
 // notes-context (S4): a project with .code-root -> a checkout (.git dir) and a worktree (.git file, gitdir:) laid out as git writes them; no git binary.
 const NOTES = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");
 const INDEX = "host/docs/.agent/hidden-note/.notes-index.json"; // relative to the temp home
-const CAP = 9_500; // injected-text cap, chars
+const CAP = 8_500; // injected-text cap, chars
 const MB = 1024 * 1024; // log rotation size, bytes
 const CANARY = "S4-CANARY";
 function notesFixture(h) {
@@ -779,16 +756,16 @@ test("notes-context: an unannotated file -> no output, outcome no-notes", () => 
   assert.equal(notesLog(f)[0].outcome, "no-notes");
 }));
 
-test("notes-context: past the 9,500-char cap the rest is listed as cut, and the row says truncated", () => withHome((h) => {
+test("notes-context: past the 8,500-char cap the rest is listed as cut, and the row says truncated", () => withHome((h) => {
   const f = notesFixture(h);
   // 40 symbols x 400 chars: 16 000 chars, well past the cap
   h.write(INDEX, { "@code/src/Canary.java": Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`@code/src/Canary.java#Canary.m${i}`, `${CANARY} ${"x".repeat(400)}`])) });
   const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
   const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
-  assert.ok(text.length <= CAP, String(text.length));
+  assert.ok(text.slice(text.indexOf("\n") + 1).length <= CAP, String(text.length)); // the cap bounds the notes, not the one-line note header
   assert.match(text, /--- @code\/src\/Canary\.java#Canary\.m0\n/);
   assert.doesNotMatch(text, /--- @code\/src\/Canary\.java#Canary\.m39\n/);
-  assert.match(text, /Not shown, over the 9500-char cap: .*@code\/src\/Canary\.java#Canary\.m39/);
+  assert.match(text, /Not shown, over the 8500-char cap: .*@code\/src\/Canary\.java#Canary\.m39/);
   assert.equal(notesLog(f)[0].outcome, "truncated");
 }));
 

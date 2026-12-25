@@ -8,6 +8,7 @@ import path from "node:path";
 import { NAME } from "../../lib/paths.ts";
 import { PLUGIN } from "../harness.mjs";
 import { at, cases, CORE, exists, FRESH_RULES, normal, NT, omitKeys, PERSONAL_HEAD, readRule, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
+import { HOOKS as HANDLER_TABLE } from "../../lib/hook-handlers.ts";
 
 const run = (h, platform, mode, more = [], opt) => h.run([mode, "--platform", platform, ...more], opt);
 const applyOn = (platform) => (h, choice = "import", more = [], opt) => run(h, platform, "apply", ["--choice", choice, ...more], opt);
@@ -210,8 +211,7 @@ cases("Codex", {
 
 // ---- dispatcher hooks
 
-const hooksJson = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks/hooks.json"), "utf8"));
-const TIMEOUTS = Object.values(hooksJson.hooks).flat().flatMap((g) => g.hooks).flatMap((x) => x.timeout ?? []);
+const TIMEOUTS = Object.values(HANDLER_TABLE).flat().flatMap((g) => g.hooks.map((x) => x.timeoutS));
 const TIMEOUT = Math.max(...TIMEOUTS) + Math.min(...TIMEOUTS);  // the longest entry + the shortest as the margin for the dispatcher's start
 const command = (h, event, platform) => ({ type: "command", command: `node "${slash(h.p(STATE))}/launch.mjs" hook ${event} --platform ${platform}`, timeout: TIMEOUT });
 const foreign = (name, more = {}) => ({ ...more, hooks: [{ type: "command", command: name }] });

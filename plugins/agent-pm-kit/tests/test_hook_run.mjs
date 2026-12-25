@@ -6,12 +6,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PLUGIN, SID, hook, rows, withHome } from "./harness.mjs";
-import { loadHooksConfig, outerTimeoutSec, platformEntries, runEntry, selectEntries, translateToolMatcher } from "../lib/hook-run.ts";
+import { HOOKS } from "../lib/hook-handlers.ts";
+import { runEntries, selectEntries, translateToolMatcher } from "../lib/hook-run.ts";
 import { rulesSha } from "../lib/rules.ts";
 import { adapter as antigravityAdapter, tools as agyTools } from "../lib/platform/antigravity.ts";
 import { adapter as codexAdapter, tools as codexTools } from "../lib/platform/codex.ts";
-import { tools as claudeTools } from "../lib/platform/claude.ts";
+import * as claudeAdapter from "../lib/platform/claude.ts";
 
+const claudeTools = claudeAdapter.tools;
 const SID_A = SID.replace(/.{8}$/, "aaaa1111");
 const TURN_1 = SID.replace(/.{8}$/, "00000001");
 const TURN_2 = SID.replace(/.{8}$/, "00000002");
@@ -71,40 +73,11 @@ test("translateToolMatcher maps Claude names through ToolKind to codex.tools and
   );
 });
 
-test("Codex entry list equals hooks.json minus kinds Codex lacks, and outerTimeoutSec equals max hooks.json timeout", () => {
-  const config = loadHooksConfig(PLUGIN);
-  const actual = platformEntries(config, "codex");
-
-  // Independently derive expected entries from hooks.json: every entry except tool-event groups whose kinds are all empty in codex.tools.
-  const nameToKind = new Map(Object.entries(claudeTools).flatMap(([k, ns]) => ns.map((n) => [n, k])));
-  const expected = {};
-  let expectedMaxTimeout = 0;
-  for (const [event, groups] of Object.entries(config.hooks)) {
-    const kept = [];
-    for (const g of groups) {
-      for (const h of g.hooks) {
-        if (typeof h.timeout === "number" && h.timeout > expectedMaxTimeout) expectedMaxTimeout = h.timeout;
-      }
-      if ((event === "PreToolUse" || event === "PostToolUse") && g.matcher) {
-        const hasAny = g.matcher.split("|").some((name) => (codexTools[nameToKind.get(name)] ?? []).length > 0);
-        if (!hasAny) continue;
-      }
-      kept.push(...g.hooks);
-    }
-    expected[event] = kept;
-  }
-
-  assert.deepEqual(actual, expected);
-  // PostToolUse keeps pace.mjs, notes-context.mjs (Claude Read -> Bash), dispatch-log.mjs, and state-note.mjs (Claude Edit|Write|MultiEdit -> apply_patch).
-  assert.deepEqual(
-    actual.PostToolUse.map((h) => path.basename(h.args[0])),
-    ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs", "state-note.mjs"],
-  );
-  assert.equal(outerTimeoutSec(config), expectedMaxTimeout);
-});
+// The entries of one platform event, as hook-run selects them.
+const select = (adapter, event, payload, only) => { const raw = JSON.stringify(payload), mapped = adapter.eventOf(event, payload); return selectEntries(mapped, payload, raw, adapter, only); };
+const names = (entries) => entries.map((e) => e.name);
 
 test("selectEntries defers SessionStart(startup) to first prompt with dedup and keeps non-startup SessionStart", () => withHome(({ home, write }) => {
-  const config = loadHooksConfig(PLUGIN);
   const rollout = write(ROLLOUT_NAME, jsonl(
     { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
     { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
@@ -112,47 +85,45 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
 
   // SessionStart(startup) is deferred -> [].
   const ssStartup = sessionStartPayload(home, rollout, "startup");
-  assert.deepEqual(selectEntries(config, "SessionStart", ssStartup, JSON.stringify(ssStartup), codexAdapter, "codex", PLUGIN), []);
+  assert.deepEqual(select(codexAdapter, "SessionStart", ssStartup), []);
 
   // SessionStart(resume) runs at SessionStart (skips role-rules which only matches startup|clear|compact).
   const ssResume = sessionStartPayload(home, rollout, "resume");
-  const resumeEntries = selectEntries(config, "SessionStart", ssResume, JSON.stringify(ssResume), codexAdapter, "codex", PLUGIN);
+  const resumeEntries = select(codexAdapter, "SessionStart", ssResume);
   assert.deepEqual(
-    resumeEntries.map((e) => e.label),
-    ["bootstrap.mjs", "session-acct.mjs", "session-note.mjs", "language-note.mjs", "config-links.mjs", "project-state.mjs"],
+    names(resumeEntries),
+    ["bootstrap", "session-acct", "session-note", "language-note", "config-links", "project-state"],
   );
 
   // First UserPromptSubmit runs SessionStart(startup) entries (rewritten payload) + UPS own entries deduped by entry+args.
   const row1 = upsPayload(home, rollout, WORKER_BRIEF, TURN_1);
-  const firstEntries = selectEntries(config, "UserPromptSubmit", row1, JSON.stringify(row1), codexAdapter, "codex", PLUGIN);
+  const firstEntries = select(codexAdapter, "UserPromptSubmit", row1);
   assert.deepEqual(
-    firstEntries.map((e) => [e.label, e.args[1]]),
+    firstEntries.map((e) => [e.name, ...e.args]),
     [
-      ["bootstrap.mjs", "--platform"],
-      ["session-acct.mjs", "--platform"],
-      ["session-note.mjs", "--platform"],
-      ["language-note.mjs", "--platform"],
-      ["config-links.mjs", "session-start"],
-      ["role-rules.mjs", "--platform"],
-      ["project-rules.mjs", "--platform"],
-      ["project-state.mjs", "session-start"],
-      ["intake.mjs", "--platform"],
-      ["pace.mjs", "prompt"],
-      ["project-state.mjs", "prompt"],
-      ["dispatch-log.mjs", "prompt"],
-      ["notes-stop.mjs", "prompt"],
+      ["bootstrap"],
+      ["session-acct"],
+      ["session-note"],
+      ["language-note"],
+      ["config-links", "session-start"],
+      ["role-rules"],
+      ["project-rules"],
+      ["project-state", "session-start"],
+      ["intake"],
+      ["pace", "prompt"],
+      ["project-state", "prompt"],
+      ["dispatch-log", "prompt"],
+      ["notes-stop", "prompt"],
     ],
   );
-  // First 9 carry rewritten SessionStart(startup) stdin; last 3 carry original UserPromptSubmit stdin; all target --platform codex.
+  // First 9 carry rewritten SessionStart(startup) stdin; last 3 carry original UserPromptSubmit stdin.
   for (const e of firstEntries.slice(0, 9)) {
     const p = JSON.parse(e.stdin);
     assert.equal(p.hook_event_name, "SessionStart");
     assert.equal(p.source, "startup");
-    assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
   }
   for (const e of firstEntries.slice(9)) {
     assert.equal(JSON.parse(e.stdin).hook_event_name, "UserPromptSubmit");
-    assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
   }
 
   // Second UserPromptSubmit (rollout now holds UserMessage) runs only the 5 UPS entries.
@@ -161,27 +132,27 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
     { timestamp: "2026-12-13T11:46:03.500Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "m1", content: [{ type: "text", text: WORKER_BRIEF }] } } },
   ));
   const row2 = upsPayload(home, rollout, FOLLOWUP_PROMPT, TURN_2);
-  const secondEntries = selectEntries(config, "UserPromptSubmit", row2, JSON.stringify(row2), codexAdapter, "codex", PLUGIN);
+  const secondEntries = select(codexAdapter, "UserPromptSubmit", row2);
   assert.deepEqual(
-    secondEntries.map((e) => e.label),
-    ["language-note.mjs", "pace.mjs", "project-state.mjs", "dispatch-log.mjs", "notes-stop.mjs", "intake.mjs"],
+    names(secondEntries),
+    ["language-note", "pace", "project-state", "dispatch-log", "notes-stop", "intake"],
   );
 
   // Tool event matching after translation: PreToolUse(apply_patch) matches notes-context; PreToolUse(delegate_task) matches dispatch-log; PreToolUse(Bash) matches nothing.
   const prePatch = toolPayload("PreToolUse", home, rollout, "apply_patch");
-  assert.deepEqual(selectEntries(config, "PreToolUse", prePatch, JSON.stringify(prePatch), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["notes-context.mjs"]);
+  assert.deepEqual(names(select(codexAdapter, "PreToolUse", prePatch)), ["notes-context"]);
   const preDelegate = toolPayload("PreToolUse", home, rollout, "mcp__t3_code_direct__delegate_task");
-  assert.deepEqual(selectEntries(config, "PreToolUse", preDelegate, JSON.stringify(preDelegate), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["dispatch-log.mjs"]);
+  assert.deepEqual(names(select(codexAdapter, "PreToolUse", preDelegate)), ["dispatch-log"]);
   const preBash = toolPayload("PreToolUse", home, rollout, "Bash");
-  assert.deepEqual(selectEntries(config, "PreToolUse", preBash, JSON.stringify(preBash), codexAdapter, "codex", PLUGIN), []);
+  assert.deepEqual(select(codexAdapter, "PreToolUse", preBash), []);
 
   // PostToolUse(mcp__t3_code_direct__delegate_task) matches pace + dispatch-log; PostToolUse(Bash) matches pace + notes-context; PostToolUse(Read) matches pace only (no Codex tool named Read).
   const postDelegate = toolPayload("PostToolUse", home, rollout, "mcp__t3_code_direct__delegate_task");
-  assert.deepEqual(selectEntries(config, "PostToolUse", postDelegate, JSON.stringify(postDelegate), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs", "dispatch-log.mjs"]);
+  assert.deepEqual(names(select(codexAdapter, "PostToolUse", postDelegate)), ["pace", "dispatch-log"]);
   const postBash = toolPayload("PostToolUse", home, rollout, "Bash");
-  assert.deepEqual(selectEntries(config, "PostToolUse", postBash, JSON.stringify(postBash), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
+  assert.deepEqual(names(select(codexAdapter, "PostToolUse", postBash)), ["pace", "notes-context"]);
   const postRead = toolPayload("PostToolUse", home, rollout, "Read");
-  assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs"]);
+  assert.deepEqual(names(select(codexAdapter, "PostToolUse", postRead)), ["pace"]);
 }));
 
 // Launcher + root pointer in the temp state dir; Codex imported (setup.json platforms.codex) and a worker rule file, so role-rules emits the worker's rules.
@@ -310,40 +281,106 @@ test("end-to-end launch.mjs hook --platform codex: the largest PM start note (ev
   assert.ok(tokens <= limit, `start note ${tokens} tokens > additionalContextLimit ${limit}`);
 }));
 
-test("runEntry enforces per-entry timeout and logs failing children without throwing", async () => {
+// Handlers of one event with a fake start: name -> what it does. Timer and join are the real ones.
+async function withFakes(platform, event, payload, fakes, limitS = 5) {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hooks-")));
-  const state = path.join(home, ".agent-pm-kit");
-  const prevHome = process.env.HOME;
-  const prevProfile = process.env.USERPROFILE;
-  process.env.HOME = home;
-  process.env.USERPROFILE = home;
+  const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
   try {
-    const slow = path.join(home, "slow.mjs");
-    const fail = path.join(home, "fail.mjs");
-    const ok = path.join(home, "ok.mjs");
-    fs.writeFileSync(slow, "setTimeout(() => { process.stdout.write('late'); }, 10000);\n");
-    fs.writeFileSync(fail, "process.exit(2);\n");
-    fs.writeFileSync(ok, "process.stdout.write('ok-out');\n");
-
-    const [slowOut, failOut, okOut] = await Promise.all([
-      runEntry({ key: "slow", label: "slow.mjs", command: process.execPath, args: [slow], stdin: "{}", timeoutMs: 150 }),
-      runEntry({ key: "fail", label: "fail.mjs", command: process.execPath, args: [fail], stdin: "{}", timeoutMs: 5000 }),
-      runEntry({ key: "ok", label: "ok.mjs", command: process.execPath, args: [ok], stdin: "{}", timeoutMs: 5000 }),
-    ]);
-
-    assert.equal(slowOut, "");
-    assert.equal(failOut, "");
-    assert.equal(okOut, "ok-out");
-
-    const errs = rows(path.join(state, "hook-errors.log"));
-    assert.equal(errs.length, 2);
-    assert.ok(errs.some((r) => /slow\.mjs timed out/.test(r.msg)));
-    assert.ok(errs.some((r) => /fail\.mjs exited 2/.test(r.msg)));
+    const entries = Object.keys(fakes).map((name) => ({ name, args: [], timeoutS: limitS, stdin: "{}" }));
+    const r = await runEntries(entries, platform, { event, payload }, async (e) => fakes[e.name]());
+    const log = path.join(home, ".agent-pm-kit", "hook-errors.log");
+    return { ...r, errors: fs.existsSync(log) ? rows(log).map((x) => x.msg) : [] };
   } finally {
-    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
-    if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
+    for (const [k, v] of Object.entries(prev)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     fs.rmSync(home, { recursive: true, force: true });
   }
+}
+const context = (event, additionalContext) => JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext } });
+
+test("a throwing and a hanging handler each cost their own output and one hook-errors row; the join keeps entry order, not finish order", async () => {
+  const r = await withFakes("claude", "UserPromptSubmit", {}, {
+    "language-note": () => new Promise((ok) => setTimeout(ok, 50, context("UserPromptSubmit", "first"))),
+    pace: () => { throw new Error("broken"); },
+    "dispatch-log": () => new Promise(() => {}),
+    intake: () => context("UserPromptSubmit", "last"),
+  }, 0.3);
+  assert.deepEqual(JSON.parse(r.out), { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "first\n\nlast" } });
+  assert.deepEqual(r.errors.sort(), ["dispatch-log: timed out after 0.3s", "pace: broken"]);
+});
+
+test("the join keeps a deny beside another handler's context, and both reasons of two blocks, on every platform", async () => {
+  for (const platform of ["claude", "codex"]) {
+    const deny = await withFakes(platform, "PreToolUse", {}, {
+      "dispatch-log": () => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "busy" } }),
+      "notes-context": () => context("PreToolUse", "note"),
+    });
+    assert.deepEqual(JSON.parse(deny.out).hookSpecificOutput, { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "busy", additionalContext: "note" }, platform);
+    const block = await withFakes(platform, "Stop", {}, { "notes-stop": () => '{"decision":"block","reason":"one"}', "last-stop": () => "", "lang-check": () => '{"decision":"block","reason":"two"}' });
+    assert.deepEqual(JSON.parse(block.out), { decision: "block", reason: "one\n\ntwo" }, platform);
+  }
+  const agy = await withFakes("antigravity", "Stop", {}, { "notes-stop": () => '{"decision":"continue","reason":"one"}', "lang-check": () => '{"decision":"continue","reason":"two"}' });
+  assert.deepEqual(JSON.parse(agy.out), { decision: "continue", reason: "one\n\ntwo" });
+  const denied = await withFakes("antigravity", "PreToolUse", {}, { "dispatch-log": () => '{"decision":"deny","reason":"busy"}', pace: () => "" });
+  assert.deepEqual(JSON.parse(denied.out), { decision: "deny", reason: "busy" });
+});
+
+test("a handler's delivered step runs only when the caller has written the output", async () => {
+  let marked = 0;
+  const r = await withFakes("claude", "SessionStart", {}, { bootstrap: () => ({ out: context("SessionStart", "notice"), delivered: () => { marked += 1; } }) });
+  assert.equal(marked, 0);
+  r.delivered();
+  assert.equal(marked, 1);
+});
+
+test("a handler that blocks its thread is ended at its limit in a real worker", async () => {
+  const { runInWorker } = await import("../lib/run-tool-core.ts");
+  const t = performance.now();
+  const r = await runInWorker("lib/lockfile.ts", "pause", [60_000], 500); // pause = Atomics.wait: no timer of its own thread could fire
+  assert.equal(r.ok, false);
+  assert.equal(r.failure, "timeout");
+  assert.ok(performance.now() - t < 60_000);
+});
+
+test("one node process per event: hooks.json starts run.mjs once, with a second process only for an entry whose own text fills Claude Code's limit; the launcher adds none", () => withHome(({ home, state, run, write }) => {
+  const preload = write("count.cjs", 'if (require("node:worker_threads").isMainThread) require("node:fs").appendFileSync(process.env.COUNT_FILE, "x\\n");\n');
+  const count = path.join(home, "count.log");
+  const extraEnv = { COUNT_FILE: count, NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"` };
+  const started = (fn) => { fs.writeFileSync(count, ""); const r = fn(); assert.equal(r.rc, 0, r.err); return fs.readFileSync(count, "utf8").split("\n").filter(Boolean).length; };
+  const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
+  const payload = (event) => ({ session_id: SID_A, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: event, prompt: "hi", source: "resume", tool_name: "Edit", tool_input: { file_path: path.join(home, "a.py") }, last_assistant_message: "ok" });
+  for (const event of ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]) {
+    assert.equal(hooks[event].flatMap((g) => g.hooks).length, 1, event);
+    assert.equal(started(() => run(hook("run.mjs"), [event], { input: payload(event), cwd: home, extraEnv })), 1, event);
+  }
+  const launcher = installCodexLauncher(home, state);
+  assert.equal(started(() => run(launcher, ["hook", "Stop", "--platform", "codex"], { input: payload("Stop"), cwd: home, platform: null, extraEnv })), 1, "codex launcher");
+}));
+
+test("hooks.json agrees with HOOKS: every entry runs exactly once on Claude Code, under a limit above its handlers', and tool matchers cover the same tools", () => {
+  const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
+  const MARGIN_S = 10; // node and the dispatcher start inside the outer limit
+  for (const [event, groups] of Object.entries(HOOKS)) {
+    const all = groups.flatMap((g) => g.hooks), starts = hooks[event].flatMap((g) => g.hooks.map((x) => ({ matcher: g.matcher, only: x.args[2] === "--platform" ? undefined : x.args[2], args: x.args, timeout: x.timeout })));
+    const covered = starts.flatMap((x) => {
+      assert.deepEqual(x.args.slice(0, 2), ["${CLAUDE_PLUGIN_ROOT}/hooks/run.mjs", event]);
+      const mine = all.filter((e) => (x.only === undefined ? !e.alone : e.name === x.only));
+      assert.equal(x.timeout, Math.max(...mine.map((e) => e.timeoutS)) + MARGIN_S, `${event} ${x.only}`);
+      if (x.only) assert.equal(x.matcher, groups.find((g) => g.hooks.some((e) => e.name === x.only)).matcher);
+      return mine;
+    });
+    assert.deepEqual(covered.map((e) => e.name).sort(), all.map((e) => e.name).sort(), event);
+    const tools = groups.every((g) => g.matcher) && event !== "SessionStart" ? [...new Set(groups.flatMap((g) => g.matcher.split("|")))].sort() : undefined;
+    if (!starts[0].only && starts.length === 1) assert.deepEqual(starts[0].matcher?.split("|").sort(), tools, event);
+  }
+});
+
+test("Claude Code: an entry marked alone runs only when named, the rest only when none is", () => {
+  const payload = { hook_event_name: "SessionStart", source: "startup", session_id: SID_A, cwd: "." };
+  assert.deepEqual(names(select(claudeAdapter, "SessionStart", payload)), ["bootstrap", "session-acct", "session-note", "language-note", "config-links", "project-rules", "intake"]);
+  assert.deepEqual(names(select(claudeAdapter, "SessionStart", payload, "role-rules")), ["role-rules"]);
+  assert.deepEqual(names(select(claudeAdapter, "SessionStart", { ...payload, source: "resume" }, "role-rules")), []);
+  assert.deepEqual(names(select(claudeAdapter, "SubagentStart", { hook_event_name: "SubagentStart", agent_type: "agent-pm-kit:tester" }, "intake")), ["intake"]);
 });
 
 test("hooks/run.mjs logs one hook error and exits 0 on invalid event, non-dispatched platform, or bad JSON", () => {
@@ -351,7 +388,7 @@ test("hooks/run.mjs logs one hook error and exits 0 on invalid event, non-dispat
     [["--platform", "codex"], "{}", /missing hook event/],
     [["BogusEvent", "--platform", "codex"], "{}", /unknown hook event/],
     [["BogusEvent", "--platform", "antigravity"], "{}", /unknown hook event/],
-    [["UserPromptSubmit", "--platform", "claude"], "{}", /does not use the hook dispatcher/],
+    [["BogusEvent", "--platform", "claude"], "{}", /unknown hook event/],
     [["UserPromptSubmit", "--platform", "codex"], "{bad", /JSON/i],
   ]) {
     withHome(({ home, state, run }) => {
@@ -381,42 +418,38 @@ function installAgyLauncher(home, state, pluginDir = PLUGIN) {
   return launcher;
 }
 
-test("Antigravity selectEntries and platformEntries map PreInvocation and relocate edit group to PostToolUse", () => withHome(({ home, write }) => {
-  const config = loadHooksConfig(PLUGIN);
+test("Antigravity selectEntries maps PreInvocation and relocates the edit group to PostToolUse", () => withHome(({ home, write }) => {
   const tp = write(`brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`, jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${AGY_WORKER_BRIEF}\n</USER_REQUEST>` }));
   const base = { conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, transcriptPath: tp, lastUserInput: AGY_WORKER_BRIEF, modelName: "gemini-4-neon-low" };
 
   // PreInvocation: invocationNum 0 runs UPS entries; invocationNum 1 and PostInvocation run nothing.
   const pi0 = { ...base, hookEventName: "PreInvocation", invocationNum: 0 };
   assert.deepEqual(
-    selectEntries(config, "PreInvocation", pi0, JSON.stringify(pi0), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label),
-    ["language-note.mjs", "pace.mjs", "project-state.mjs", "dispatch-log.mjs", "notes-stop.mjs", "intake.mjs"],
+    names(select(antigravityAdapter, "PreInvocation", pi0)),
+    ["language-note", "pace", "project-state", "dispatch-log", "notes-stop", "intake"],
   );
   const pi1 = { ...base, hookEventName: "PreInvocation", invocationNum: 1 };
-  assert.deepEqual(selectEntries(config, "PreInvocation", pi1, JSON.stringify(pi1), antigravityAdapter, "antigravity", PLUGIN), []);
+  assert.deepEqual(select(antigravityAdapter, "PreInvocation", pi1), []);
   const postInv = { ...base, hookEventName: "PostInvocation", invocationNum: 0 };
-  assert.deepEqual(selectEntries(config, "PostInvocation", postInv, JSON.stringify(postInv), antigravityAdapter, "antigravity", PLUGIN), []);
+  assert.deepEqual(select(antigravityAdapter, "PostInvocation", postInv), []);
 
   // Edit group relocated from PreToolUse to PostToolUse.
   const preEdit = { ...base, hookEventName: "PreToolUse", toolCall: { id: "c1", name: "edit_file", args: { Path: path.join(home, "a.ts") } } };
-  assert.deepEqual(selectEntries(config, "PreToolUse", preEdit, JSON.stringify(preEdit), antigravityAdapter, "antigravity", PLUGIN), []);
+  assert.deepEqual(select(antigravityAdapter, "PreToolUse", preEdit), []);
   const preDispatch = { ...base, hookEventName: "PreToolUse", toolCall: { id: "c2", name: "mcp_t3-code_delegate_task", args: {} } };
-  assert.deepEqual(selectEntries(config, "PreToolUse", preDispatch, JSON.stringify(preDispatch), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["dispatch-log.mjs"]);
+  assert.deepEqual(names(select(antigravityAdapter, "PreToolUse", preDispatch)), ["dispatch-log"]);
 
   const postEdit = { ...base, hookEventName: "PostToolUse", result: "Edited file.", toolCall: { id: "c3", name: "edit_file", args: { Path: path.join(home, "a.ts") } } };
-  assert.deepEqual(selectEntries(config, "PostToolUse", postEdit, JSON.stringify(postEdit), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "state-note.mjs", "notes-context.mjs"]);
+  assert.deepEqual(names(select(antigravityAdapter, "PostToolUse", postEdit)), ["pace", "state-note", "notes-context"]);
   const postWrite = { ...base, hookEventName: "PostToolUse", result: "Created file.", toolCall: { id: "c4", name: "write_file", args: { Path: path.join(home, "b.ts") } } };
-  assert.deepEqual(selectEntries(config, "PostToolUse", postWrite, JSON.stringify(postWrite), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "state-note.mjs", "notes-context.mjs"]);
+  assert.deepEqual(names(select(antigravityAdapter, "PostToolUse", postWrite)), ["pace", "state-note", "notes-context"]);
   const postRead = { ...base, hookEventName: "PostToolUse", result: "contents", toolCall: { id: "c5", name: "read_file", args: { Path: path.join(home, "a.ts") } } };
-  assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), antigravityAdapter, "antigravity", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
+  assert.deepEqual(names(select(antigravityAdapter, "PostToolUse", postRead)), ["pace", "notes-context"]);
 
-  const entries = platformEntries(config, "antigravity");
-  assert.deepEqual(entries.PreToolUse.map((h) => path.basename(h.args[0])), ["dispatch-log.mjs"]);
-  assert.deepEqual(entries.PostToolUse.map((h) => path.basename(h.args[0])), ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs", "state-note.mjs", "notes-context.mjs"]);
   assert.ok(agyTools.edit.includes("edit_file") && agyTools.edit.includes("write_file"));
 }));
 
-test("end-to-end launch.mjs hook --platform antigravity: SessionStart worker rules, PreInvocation(1) empty, and single-hook PostToolUse preserves original result", () => withHome(({ home, state, run, write }) => {
+test("end-to-end launch.mjs hook --platform antigravity: SessionStart worker rules, PreInvocation(1) empty", () => withHome(({ home, state, run, write }) => {
   const launcher = installAgyLauncher(home, state);
   const tp = write(`brain/${AGY_CONV}/.system_generated/logs/transcript_full.jsonl`, jsonl({ step_index: 0, type: "USER_INPUT", content: `<USER_REQUEST>\n${AGY_WORKER_BRIEF}\n</USER_REQUEST>` }));
   const base = { conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, transcriptPath: tp, lastUserInput: AGY_WORKER_BRIEF, modelName: "gemini-4-neon-low" };
@@ -443,25 +476,9 @@ test("end-to-end launch.mjs hook --platform antigravity: SessionStart worker rul
   assert.equal(pi1.rc, 0, pi1.err);
   assert.equal(pi1.out, "");
   assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
-
-  // Single-hook PostToolUse routes through adapter.merge(outputs, event, payload), so overwriteResult = original result + note, never the note alone.
-  const fakePlugin = path.join(home, "fake-plugin");
-  write("fake-plugin/.claude-plugin/plugin.json", "{}");
-  const singleHook = write("fake-plugin/hooks/single-note.mjs", 'process.stdout.write(JSON.stringify({ overwriteResult: "SINGLE-HOOK-NOTE" }));\n');
-  write("fake-plugin/hooks/hooks.json", JSON.stringify({
-    hooks: {
-      PostToolUse: [{ hooks: [{ type: "command", command: "node", args: [singleHook, "--platform", "claude"], timeout: 10 }] }],
-    },
-  }));
-  // Copy hooks/run.mjs (and point fakePlugin's run.mjs to real lib/hook-run.ts) via a thin wrapper so launch.mjs invokes the real dispatcher against fakePlugin's hooks.json.
-  write("fake-plugin/hooks/run.mjs", `import { main } from ${JSON.stringify(new URL("../lib/hook-run.ts", import.meta.url).href)};\nimport { platformOf } from ${JSON.stringify(new URL("../lib/platform/index.ts", import.meta.url).href)};\nconst p = platformOf(process.argv);\nawait main(p, process.argv.slice(2), ${JSON.stringify(fakePlugin)});\n`);
-  const fakeLauncher = installAgyLauncher(home, state, fakePlugin);
-
-  const post = run(fakeLauncher, ["hook", "PostToolUse", "--platform", "antigravity"], {
-    input: { ...base, hookEventName: "PostToolUse", result: "ORIGINAL-TOOL-OUTPUT", error: "", toolCall: { id: "c1", name: "read_file", args: { Path: path.join(home, "a.ts") } } },
-    cwd: home,
-    platform: null,
-  });
-  assert.equal(post.rc, 0, post.err);
-  assert.deepEqual(JSON.parse(post.out), { overwriteResult: "ORIGINAL-TOOL-OUTPUT\n\nSINGLE-HOOK-NOTE" });
 }));
+
+test("Antigravity PostToolUse: one handler's note follows the original tool result, never replaces it", async () => {
+  const r = await withFakes("antigravity", "PostToolUse", { result: "ORIGINAL-TOOL-OUTPUT" }, { pace: () => JSON.stringify({ overwriteResult: "NOTE" }) });
+  assert.deepEqual(JSON.parse(r.out), { overwriteResult: "ORIGINAL-TOOL-OUTPUT\n\nNOTE" });
+});

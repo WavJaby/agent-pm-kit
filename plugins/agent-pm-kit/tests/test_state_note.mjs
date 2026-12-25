@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { loadHooksConfig, outerTimeoutSec } from "../lib/hook-run.ts";
+import { HOOKS } from "../lib/hook-handlers.ts";
 import { stateNotePath } from "../lib/paths.ts";
 import { isValidTask, mirrorStateNote, stateNoteTarget } from "../lib/state-note.ts";
 import { PLUGIN, SID, hook, rows, withHome } from "./harness.mjs";
@@ -274,6 +274,6 @@ test("Stop (Claude + Codex) and SubagentStop (Claude native Agent): mirror shell
   assert.equal(fs.readFileSync(stateNotePath(main, "subagent-task", state), "utf8"), "from subagent\n");
 }));
 
-test("hooks.json timeout invariant: outerTimeoutSec stays 130 s", () => {
-  assert.equal(outerTimeoutSec(loadHooksConfig(PLUGIN)), 130);
+test("the longest handler limit stays 130 s: setup writes it into hook definitions Codex trusts by their text", () => {
+  assert.equal(Math.max(...Object.values(HOOKS).flat().flatMap((g) => g.hooks.map((h) => h.timeoutS))), 130);
 });

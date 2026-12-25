@@ -2,7 +2,7 @@
 // Hook dispatcher of every platform: one process per event. Selects the event's entries from HOOKS, translates tool matchers via ToolKind, runs the handlers together, each under its own guard and time limit, and joins their outputs through the platform adapter.
 import { hookError } from "./hook-errors.ts";
 import { HANDLERS, HOOKS, runHandler, type Handler, type HandlerName, type HookEntry, type HookGroup } from "./hook-handlers.ts";
-import { callEvent, platformAdapter, platformTools, readHookStdin } from "./platform/index.ts";
+import { callEvent, platformAdapter, platformOf, platformTools, readHookStdin } from "./platform/index.ts";
 import type { HookCall, HookEvent, HookEventName, HookResult, MappedHookEvent, Platform, PlatformName, ToolKind } from "./platform/types.ts";
 import { runInWorker } from "./run-tool-core.ts";
 
@@ -182,10 +182,10 @@ export async function main(platform: PlatformName, argv: string[] = []): Promise
   }
 }
 
-/** Entry body of the one-handler files hooks/<name>.mjs: that handler in this process, its output unjoined; argv = its arguments. */
-export async function single(name: HandlerName, platform: PlatformName, argv: string[]): Promise<void> {
+/** Entry body of the one-handler files hooks/<name>.mjs: that handler in this process, its output unjoined; argv = process.argv. */
+export async function single(name: HandlerName, argv: string[]): Promise<void> {
   try {
-    const r = await runHandler(name, { platform, stdin: readHookStdin(), args: argv });
+    const r = await runHandler(name, { platform: platformOf(argv), stdin: readHookStdin(), args: argv.slice(2) });
     if (typeof r === "string") process.stdout.write(r);
     else process.stdout.write(r.out, r.delivered);
   } catch (e) {

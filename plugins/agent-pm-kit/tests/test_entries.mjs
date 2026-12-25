@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } from "./harness.mjs";
 import { configDir, readEvent, render, replyIsRead, ruleFiles, tools as claudeTools, transcriptAt } from "../lib/platform/claude.ts";
 import { PM, WORKER, role } from "../lib/sticky.ts";
+import { HANDLERS, HOOKS } from "../lib/hook-handlers.ts";
 
 test("hook stdin is read by platform adapters", () => {
   const dirs = ["lib", "hooks", "skills"];
@@ -104,10 +105,9 @@ test("Claude hook input accepts empty stdin and rejects malformed events", () =>
   }
 });
 
-test("hooks.json tool matchers match claude.tools and readEvent classifies every tool", () => {
-  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")).hooks;
+test("tool matchers of HOOKS match claude.tools and readEvent classifies every tool", () => {
   const matcherNames = ["PreToolUse", "PostToolUse"]
-    .flatMap((event) => hooks[event] ?? [])
+    .flatMap((event) => HOOKS[event])
     .flatMap((group) => (group.matcher ? group.matcher.split("|") : []));
   const tableNames = Object.values(claudeTools).flat();
   assert.deepEqual([...new Set(matcherNames)].sort(), [...tableNames].sort());
@@ -133,13 +133,16 @@ const ENTRIES = new Set((() => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
   const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
   const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]);
-  return [...fromHooks, ...launch, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
+  // one file per handler: sessions that loaded a hooks.json naming them still start them
+  const single = Object.keys(HANDLERS).map((n) => `${n.startsWith("notes-") ? "skills/project-docs/hooks" : "hooks"}/${n}.mjs`);
+  return [...fromHooks, ...launch, ...single, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "lib/transcripts.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "tools/worktree_set.mjs", "tools/migrate.mjs", "tools/project_rules.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
 })());
 
 // Computed `import(<expression>)` sites: file -> the one plugin file its expression names (notes-stop test: the core by its CORE constant).
 // null: the caller names the module (runInWorker: a library .ts, held to that by tools/build_plugin.ts).
 const COMPUTED_IMPORTS = new Map([
   ["lib/run-tool-core.ts", null],
+  ["lib/launch.mjs", null], // the entry its own table names, under the root it reads
   ["tests/test_plugin_root.mjs", "lib/plugin-root.ts"],
   ["tests/test_run_tool.mjs", "lib/run-tool.mjs"],
   ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.ts"],
