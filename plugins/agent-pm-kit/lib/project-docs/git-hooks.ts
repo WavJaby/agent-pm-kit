@@ -47,21 +47,24 @@ async function gitPath(repo: string, ...args: string[]): Promise<string> {
 }
 
 type Hooks = { target: string; chained: string };
-async function hooksOf(repo: string): Promise<Hooks> {
+export async function hooksOf(repo: string): Promise<Hooks> {
   const dir = await gitPath(repo, "--git-path", "hooks"); // resolves core.hooksPath of any config scope, and worktrees
   return { target: path.join(dir, "pre-commit"), chained: path.join(dir, GATE_CHAINED) };
 }
 
 /** Is the corpus kept out of git? A committed notes tree is the leak the gate exists for. Probes a file under it: a rule for a subdirectory does not cover it. */
-async function corpusIgnored(repo: string): Promise<boolean> {
+export async function corpusIgnored(repo: string): Promise<boolean> {
   const r = await gitRun(repo, ["check-ignore", "-q", `${CORPUS}/x`]).catch(() => null); // not git(): check-ignore refuses its --literal-pathspecs
   return r?.rc === 0;
 }
 
+/** The ignore file every worktree of repo shares. */
+export const excludeFile = async (repo: string): Promise<string> => path.join(await gitPath(repo, "--git-common-dir"), "info", "exclude");
+
 /** Adds the corpus to info/exclude unless a rule already covers it -> what changed. Not .gitignore: no tracked file changes, and every worktree shares it. */
-async function ignoreCorpus(repo: string): Promise<string | null> {
+export async function ignoreCorpus(repo: string): Promise<string | null> {
   if (await corpusIgnored(repo)) return null;
-  const file = path.join(await gitPath(repo, "--git-common-dir"), "info", "exclude");
+  const file = await excludeFile(repo);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const had = read(file) ?? "";
   write(file, `${had}${had && !had.endsWith("\n") ? "\n" : ""}# Private project-docs corpus (agent-facing): never shipped.\n/${CORPUS}/\n`);
@@ -110,8 +113,11 @@ function compose(target: string, pre: string | null, folded: string | null): { t
   return { text, notes: [...notes, `${target}: block ${text === base ? "already current" : "rewritten"}`] };
 }
 
+/** What install would change; throws its refusal. */
+export const planned = ({ target, chained }: Hooks): string[] => compose(target, read(target), read(chained)).notes;
+
 /** Adds or updates the gate -> what changed. A failed write or check is undone. */
-function install({ target, chained }: Hooks): string[] {
+export function install({ target, chained }: Hooks): string[] {
   const pre = read(target), folded = read(chained);
   const { text, notes } = compose(target, pre, folded);
   if (text === pre && folded === null) return notes;

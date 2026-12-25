@@ -4,6 +4,7 @@ import { DOCS_TABLE } from "../paths.ts";
 import { ownSession, readHookStdin } from "../platform/index.ts";
 import { exitCode, parseCommand, say, UsageError, type Command } from "./cli.ts";
 import { build, lookup } from "./graph.ts";
+import { init } from "./init.ts";
 import { gitRunner, requireRoot, SEAT_UNKNOWN } from "./project.ts";
 import { record, refusal } from "./record.ts";
 import { CAPS, cleanReasons, contextProblem, isItem, MAX_CHARS, more, NAMES, NEXT_PER_PLAN, sectionNear, show, type Group } from "./state.ts";
@@ -16,6 +17,7 @@ The state of the project: manager requests, item states, commits and away decisi
   show --clean --session ID                                       is this a clean point to compact: \`clean\`, exit 0; or the reasons, exit 1
   context [--work ID] [ID...]                                     the ids of a brief's \`Nodes:\` line that name nothing, one \`<id>: <why>\` line each, \`work <id>: <why>\` for the first; no line when all resolve
   rec                                                             records what a turn decided: one call per turn, before the reply, JSON on stdin
+  init [--gate] [--layout off]                                    starts project state here, or switches the layout; only after the manager's yes
 
 Groups, in print order:
   anomaly    \`! <text>\`: an open state on a landed commit and not rewritten since; a \`state\` or \`away\` row that names no item, or a state outside the grammar; a recorded commit git does not have;
@@ -59,8 +61,12 @@ rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or 
 Texts are one line. Any error: exit 2, all of them listed, nothing written. Printed: a line per change, \`?\` for requests near a new one, what a landing leaves owed, anomalies of the touched nodes.
 A finished \`migration: incremental\` loses its line in docs/${DOCS_TABLE.OPT_IN}.
 
+init makes docs/${DOCS_TABLE.PRIVATE} with its own repository, the marker docs/${DOCS_TABLE.OPT_IN} and the ledger's \`optin\` row, and keeps the directory out of the project's git through info/exclude. A second run changes nothing it finds done.
+On a dispatch-only project it turns the full layout on; \`docs\` is added to .external-roots, so your own docs stay read-only to the tools. Ledger, requests and states carry over.
+Refused, nothing written: an old layout, a private-only name in public docs/, --gate without a git work tree or on a hook that is no shell script, --layout off with --gate or over live docs. A step that fails restores what the run changed.
+
 Reads: docs/, the ledger, git of the code root, the routing log and state notes under ~/.agent-pm-kit; rec and --clean also local session transcripts
-Writes: rec: the ledger, a decision line in a section, the finished \`migration:\` line, a closed routing attempt and its state note
+Writes: rec: the ledger, a decision line in a section, the finished \`migration:\` line, a closed routing attempt and its state note; init: docs/${DOCS_TABLE.PRIVATE}, info/exclude, with --gate the pre-commit hook
 Default: mutating
 
   --filter GROUP  only this group, uncapped; repeatable
@@ -68,6 +74,8 @@ Default: mutating
   --max-chars N   output bound, default ${MAX_CHARS}; 0 = none
   --json          {groups: {group: [line]}, hidden: {group: N}, git_runner}
   --session ID    the full id of the calling PM session
+  --gate          also install the pre-commit gate (git_hooks.mjs --init)
+  --layout off    dispatch-only: requests, item states and the Stop gate; no docs corpus, drift or hidden notes
   --work ID       the item a brief works on: must be an id'd section or a request
 `;
 
@@ -75,6 +83,7 @@ const flag = { type: "boolean" } as const, text = { type: "string" } as const;
 const COMMANDS = {
   show: { usage: "docs_state.mjs show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] | --clean --session ID", options: { filter: { type: "string", multiple: true }, plan: text, "max-chars": text, json: flag, clean: flag, session: text } },
   context: { usage: "docs_state.mjs context [--work ID] [ID...]", args: [0, Infinity], options: { work: text } },
+  init: { usage: "docs_state.mjs init [--gate] [--layout off]", options: { gate: flag, layout: text } },
   rec: { usage: "docs_state.mjs rec < input.json" },
 } satisfies Record<string, Command>;
 
@@ -96,6 +105,11 @@ export const main = (argv: readonly string[]): Promise<number> => exitCode(async
   if (command === "rec") {
     say((await record(requireRoot(), readInput())).join("\n"));
     if (ownSession() === null) process.stderr.write(`${SEAT_UNKNOWN}\n`);
+    return 0;
+  }
+  if (command === "init") {
+    if (v.layout !== undefined && v.layout !== "off") throw new UsageError(`--layout ${v.layout}: only \`off\`; without it the full layout`);
+    say((await init(requireRoot(), { gate: v.gate === true, off: v.layout === "off" })).join("\n"));
     return 0;
   }
   if (command === "context") {

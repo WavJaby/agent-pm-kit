@@ -622,6 +622,15 @@ cases("docs_state init", {
     assert.deepEqual([files(r, "fail"), r.read("fail/.gitignore"), r.read(exclude("fail"))], [[".gitignore", "docs", PRIVATE], "build/\r\n", excluded]);
   },
 
+  "a baseline commit that fails removes the corpus repository, its read-only objects included": async (r) => {
+    await r.repo("repo");
+    const excluded = r.read(exclude("repo")), [cmd, ...pre] = tool("docs_state");
+    const p = await r.exec(cmd, [...pre, "init"], { cwd: "repo", extraEnv: { GIT_COMMITTER_DATE: "no date" } });
+    assert.equal(p.rc, 2, p.all);
+    has(p.err, "restored, nothing changed");
+    assert.deepEqual([files(r, "repo"), r.read(exclude("repo"))], [[], excluded]);
+  },
+
   "--layout off is dispatch-only and refuses --gate; init turns it full; off again only once no live doc is left": async (r) => {
     const priv = `repo/${PRIVATE}`;
     const marker = () => r.read(`${priv}/.project-docs`);
