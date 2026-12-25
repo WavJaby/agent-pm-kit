@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, safeConfigState } from "../lib/pace.ts";
+import { RANGE_PRESETS } from "../lib/quota/report/data.ts";
 import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey, valid } from "../lib/config.ts";
 import { PLUGIN, SOURCE_PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 
@@ -195,8 +196,7 @@ test("shipped route values: each ladder kind in one rung and known to route_log;
 });
 
 test("report.default_range's choices are the report's presets", () => {
-  const presets = /^RANGE_PRESETS = .*$/m.exec(SCRIPT("quota_report.py"))[0];
-  assert.deepEqual(D["report.default_range"].choices, [...presets.matchAll(/\["(\w+)",/g)].map((m) => m[1]));
+  assert.deepEqual(D["report.default_range"].choices, RANGE_PRESETS.map(([k]) => k));
 });
 
 // Unit each numeric key's suffix declares -> how that number would be written in prose. A numeric key without a known suffix fails: it has to declare its unit.

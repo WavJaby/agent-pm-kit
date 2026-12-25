@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { loadedMs, PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, loadedMs, PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = fs.readFileSync(path.join(PLUGIN, "skills", "quota-report", "SKILL.md"), "utf8");
 
@@ -22,7 +22,7 @@ function usageLog() {
   return Array.from({ length: 25 }, (_, i) => JSON.stringify({ t: t0 + i * 900, acct: "aaaa00000001", used5: i * 2, reset5: t0 + 6 * 3600 + 3600, used7: 10 + Math.floor(i / 4), reset: now + 3 * 86400 })).join("\n") + "\n";
 }
 
-/** BROWSER = a script that records the URL it was asked to open (Python's webbrowser runs it first); -> [env, marker file]. */
+/** BROWSER = a script that records the URL it was asked to open (--open runs it first); -> [env, marker file]. */
 function browserProbe(home) {
   const marker = path.join(home, "browser-opened");
   const win = process.platform === "win32";
@@ -31,11 +31,11 @@ function browserProbe(home) {
   return [{ BROWSER: script }, marker];
 }
 
-test("quota-report skill: the command has no --open, no --lang and runs uv on the shipped quota_report.py", () => {
+test("quota-report skill: the command has no --open, no --lang and runs the shipped quota_report.mjs on Node", () => {
   const argv = skillArgv();
-  assert.deepEqual(argv.slice(0, 4), ["uv", "run", "--no-project", "--quiet"]); // as every skill command line: no project pyproject, no uv progress in the reply
-  assert.equal(fs.existsSync(argv[4]), true, argv[4]);
-  assert.deepEqual(argv.slice(5), []);
+  assert.equal(argv[0], "node");
+  assert.equal(fs.existsSync(argv[1]), true, argv[1]);
+  assert.deepEqual(argv.slice(2), []);
   assert.doesNotMatch(SKILL, /\$\{user_config/);
 });
 
@@ -63,5 +63,6 @@ test("quota-report skill: prints only the report path, the page in the reply_lan
   }
   // the probe responds: the same command with --open does reach the browser script
   assert.equal(exec(cmd, [...args, "--open"], { extraEnv: env }).rc, 0);
+  for (const end = Date.now() + CHILD_WAIT_MS; !fs.existsSync(marker) && Date.now() < end;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); // the tool does not wait for the browser
   assert.equal(fs.existsSync(marker), true, "BROWSER probe never ran: the no-browser assertions above prove nothing");
 }));

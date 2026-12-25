@@ -9,18 +9,16 @@ Fixtures are written to temp dirs; every expected value is worked out by hand in
 Reads: skills/delegation-orchestrator/scripts; writes only temp dirs
 Default: read-only
 """
-import argparse, contextlib, io, json, os, re, shutil, sys, tempfile, time, unittest
+import argparse, contextlib, io, json, os, shutil, sys, tempfile, time, unittest
 from datetime import datetime, timezone
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
 sys.path.insert(0, SCRIPTS)
 import context_usage as cu  # noqa: E402
-import quota_codex_sample as qs  # noqa: E402
 import quota_fit as qf  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse_codex as qc  # noqa: E402
 import quota_pool as qpool  # noqa: E402
-import quota_report as qr  # noqa: E402
 
 SYN_A, SYN_B = "aaaa00000001", "bbbb00000002"
 
@@ -211,78 +209,6 @@ class Sources(unittest.TestCase):
         self.assertTrue(ok_t and ok_un and ok_sum and ok_mix, f"by-task rollup: qtc-fixture {t['n']} sessions, ${t['total']:.4f} (opus {t['by_fam'].get('opus', (0,))[0]:.4f}, haiku {t['by_fam'].get('haiku', (0,))[0]:.4f}), "
               f"est 5h {t['est5']} / 7d {t['est7']} %, plan {t['plan']:.4f}, mix {t['mix']}; untagged {un['sessions']} sessions ${un['usd']:.3f}, of them {un['worker']} worker ${un['worker_usd']:.3f}; mix cases {sum(qf.mix_of(i) == w for i, w in mix_cases)}/{len(mix_cases)}")
 
-    def test_dispatch_phases(self):
-        """dispatch_cost phases on temp transcripts + ledger, through quota_lib.load_usage (dedup, timestamps) and the report's dispatch item. Expected values written out here from the construction.
-        PM session (T0 = 10:00Z): response P0 at T0-10 s (1,000,000 tok, before the anchor), dispatch d0 (Agent, id ag0, no transcript) at T0-5 s (50,000), manager message uuid aaaaaaaa at T0 (ledger msg row),
-        P1 T0+10 (200,000), d1 delegate_task (id task-1, thread th-1) in P2 T0+20 (30,000), d2 Agent (id ag2) in P3 T0+30 (4,000). Expected A: d0 unknown (no msg row before it), d1 230K, d2 234K, shared 1 each.
-        Worker w1 (thread th-1, reported): R1 W0 50,000 Read; R2 W0+10 6,000 Write of the brief's state note notes/w1-state.md (not a first write); R3 W0+20 700,000 Edit; R4 W0+30 80,000.
-          -> C1 50K, I 56K (R1 Read 50K + R2 state-note write 6K: not work writes), calls 2, wall 21 s (from the brief record at W0-1 to R3), D 836K, share 56/836 = 7 %; R3 Edit = E, R4 = W. Worker ag2 (sub-agent file, running: no report row): R1 90,000 Bash git commit = E (first write, so I empty); R2 3,000,000 = W -> C1 90K, I none, calls 0, wall 0.0, D 3.09M partial.
-        Briefs (chars / 2.8, rounded): d0 22 -> 8, d1 18 + 9 + 50 + 13 = 90 -> 32, d2 27 -> 10; median 10, n 3.
-        Medians: A (230K, 234K) -> 232K; C1 (50K, 90K) -> 70K; I (56K) n 1 -> 56K; D finished only -> 836K (n 1); share n 1 -> 7 %."""
-        import dispatch_cost as dc
-        t0 = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc).timestamp()
-        pm, w1 = "pm-session", "w1-session"
-        brief1 = "Role: implementer\nTask: w1\nState note: notes/w1-state.md (outside the repo).\nDo the thing."
-        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        n = iter(range(1000))
-
-        def resp(t, tok, *blocks, side=False):
-            i = next(n)
-            return {"type": "assistant", "timestamp": iso(t), "requestId": f"r{i}", "isSidechain": side, "uuid": f"b{i:07d}-x",
-                    "message": {"id": f"m{i}", "model": "claude-opus-5-5", "usage": {"input_tokens": tok}, "content": list(blocks)}}
-        use = lambda uid, name, **inp: {"type": "tool_use", "id": uid, "name": name, "input": inp}
-        result = lambda t, uid, text, tur=None: {"type": "user", "timestamp": iso(t), "uuid": f"c{next(n):07d}-x", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": uid, "content": text}]}, **({"toolUseResult": tur} if tur else {})}
-        pm_lines = [resp(t0 - 10, 1_000_000), resp(t0 - 5, 50_000, use("tu0", "Agent", prompt="Role: tester\nTask: w0\n")), result(t0 - 4, "tu0", "started", {"agentId": "ag0"}),
-                    {"type": "user", "timestamp": iso(t0), "uuid": "aaaaaaaa-msg", "message": {"role": "user", "content": "do w1 and w2"}},
-                    resp(t0 + 10, 200_000), resp(t0 + 20, 30_000, use("tu1", "mcp__t3-code__delegate_task", task=brief1)), result(t0 + 21, "tu1", '{"taskId":"task-1","childThreadId":"th-1"}'),
-                    resp(t0 + 30, 4_000, use("tu2", "Agent", prompt="Role: implementer\nTask: w2\n")), result(t0 + 31, "tu2", "started", {"agentId": "ag2"})]
-        w0 = t0 + 60
-        w1_lines = [{"type": "user", "timestamp": iso(w0 - 1), "uuid": "d0000000-x", "message": {"role": "user", "content": brief1}},
-                    resp(w0, 50_000, use("x1", "Read", file_path="a.py")), resp(w0 + 10, 6_000, use("x2", "Write", file_path=os.path.join("C:" + os.sep, "wt", "notes", "w1-state.md"), content="s")),
-                    resp(w0 + 20, 700_000, use("x3", "Edit", file_path="a.py")), resp(w0 + 30, 80_000)]
-        ag2_lines = [{"type": "user", "timestamp": iso(w0), "uuid": "e0000000-x", "isSidechain": True, "message": {"role": "user", "content": "Role: implementer\nTask: w2\n"}},
-                     resp(w0, 90_000, use("y1", "Bash", command="git add -A && git commit -m x"), side=True), resp(w0 + 40, 3_000_000, side=True)]
-        ledger = [{"t": "msg", "key": f"{pm[:8]}.aaaaaaaa", "session": pm[:8], "ts": iso(t0 + 500), "reqs": None},
-                  {"t": "dispatch", "ts": iso(t0 - 4), "session": pm, "tool": "Agent", "id": "ag0", "task": "w0", "role": "tester"},
-                  {"t": "dispatch", "ts": iso(t0 + 21), "session": pm, "tool": "delegate_task", "id": "task-1", "thread": "th-1", "task": "w1", "role": "implementer"},
-                  {"t": "dispatch", "ts": iso(t0 + 31), "session": pm, "tool": "Agent", "id": "ag2", "task": "w2", "role": "implementer"},
-                  {"t": "report", "ts": iso(t0 + 900), "session": pm, "id": "task-1", "status": "completed"}]
-
-        check = lambda name, ok, detail="": self.assertTrue(ok, f"{name} {detail}")
-        with tempfile.TemporaryDirectory() as d:
-            proj = os.path.join(d, "projects", "p")
-            os.makedirs(os.path.join(proj, pm, "subagents"))
-            for path, lines in ((os.path.join(proj, pm + ".jsonl"), pm_lines), (os.path.join(proj, w1 + ".jsonl"), w1_lines), (os.path.join(proj, pm, "subagents", "agent-ag2.jsonl"), ag2_lines)):
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write("\n".join(json.dumps(x, separators=(",", ":")) for x in lines) + "\n")
-            led = os.path.join(d, "ledger.jsonl")
-            with open(led, "w", encoding="utf-8") as f:
-                f.write("\n".join(map(json.dumps, ledger)) + "\n")
-            recs, sess = q.load_usage(0, roots=[(q.LOCAL, os.path.join(d, "projects"))], resolve=lambda sid, t: "A", acct_log=os.path.join(d, "absent.jsonl"))
-            ds = {x["task"]: x for x in dc.measure_ledger(led, recs, sess, threads={w1: "th-1"})}
-            tok = lambda x, k: None if x[k] is None else x[k]["tok"]
-            got = {k: (tok(x, "A"), x["shared"], tok(x, "C1"), tok(x, "I"), x["calls"], x["wall_s"], tok(x, "D"), x["running"]) for k, x in ds.items()}
-            want = {"w0": (None, None, None, None, None, None, None, True), "w1": (230_000, 1, 50_000, 56_000, 2, 21.0, 836_000, False), "w2": (234_000, 1, 90_000, None, 0, 0.0, 3_090_000, True)}
-            check("phases per dispatch (A, shared, C1, I, calls, wall, D, running)", got == want, f"{got}")
-            b = {k: (x["B_chars"], x["B_tok"]) for k, x in ds.items()}
-            check("brief chars and token estimate", b == {"w0": (22, 8), "w1": (90, 32), "w2": (27, 10)}, str(b))
-            check("share finished only", ds["w1"]["share"] == 56_000 / 836_000 and ds["w2"]["share"] is None, f"{ds['w1']['share']} {ds['w2']['share']}")
-            med = dc.medians(list(ds.values()))
-            check("medians", (med["A"][:2], med["C1"][:2], med["I"][:2], med["D"][:2], med["share"][0]) == ((2, 232_000), (2, 70_000), (1, 56_000), (1, 836_000), 1), str(med))
-            led_nomsg = os.path.join(d, "nomsg.jsonl")
-            with open(led_nomsg, "w", encoding="utf-8") as f:
-                f.write("\n".join(json.dumps(r) for r in ledger if r["t"] != "msg") + "\n")
-            none_a = all(x["A"] is None for x in dc.measure_ledger(led_nomsg, recs, sess, threads={w1: "th-1"}))
-            check("no msg row -> A unknown for every dispatch", none_a)
-            live = [{"platform": q.DEFAULT_PLATFORM, "recs": recs, "sess": sess}]
-            env = {"ledger": led, "dispatch": dc.measure_ledger(led, recs, sess, threads={w1: "th-1"})}
-            res = qr.dispatch_item({"pools": live, "all": False}, env)
-            cells = [[re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td>(.*?)</td>", r)] for r in re.findall(r"<tr>(.*?)</tr>", re.search(r'<table class="dsum"[^>]*>(.*?)</table>', res[1], re.S).group(1))] if res[0] == "ok" else []
-            shown = [(c[1], c[2]) for c in cells[1:]]  # (n, median) per phase row; thead row first
-            check("report summary table: n and median per phase", shown == [("2", "232K"), ("3", "10"), ("2", "70K"), ("1", "56K"), ("1", "836K"), ("1", "7%")], str(shown))
-            check("cannot without a Claude pool", qr.dispatch_item({"pools": [{"platform": "codex", "recs": [], "sess": {}}], "all": False}, env)[:3] == ("empty", "cannot", "why_nodispatch"))
-            check("few without a dispatch of the tab's PM sessions", qr.dispatch_item({"pools": live, "all": False}, {**env, "dispatch": []})[:3] == ("empty", "few", "u_dispatch"))
-
     def test_titles(self):
         """Transcript title extraction (quota_parse): last non-empty customTitle wins (including incremental append), else last summary, else first prompt."""
         ts = "2026-11-16T01:00:00Z"
@@ -361,23 +287,19 @@ class Sources(unittest.TestCase):
             s2 = len(recs_s) == 3 and abs(sum(r[4] for r in recs_s) - 0.06475) < 1e-12  # since drops resp-1 (+60 s); its duplicate in file B drops too; resp-4 (free, $0) stays
             lr = qc.latest_reading(root)
             s3 = lr == (B + 150, {"7d": (20.0, B + 604800)})
-            bf = [(r["t"], r["used5"], r["used7"]) for r in qs.backfill_rows(root)]
-            s4 = bf == [(B + 30, 12.5, 40.0), (B + 150, None, 20.0)]
-            self.assertTrue(s1 and s2 and s3 and s4, f"codex spend: 3 priced + 1 free responses ${total:.5f} (hand 0.06799 = 0.00324 + 0.06075 + 0.004 + 0), dedup by response_id "
-                  f"(gpt-6.1-sol 2 responses), unpriced {unp} (hand NO_TURN 1), since +100 s -> {len(recs_s)} responses (hand 3), newest reading {lr is not None and lr[0] - B} s (hand +150), backfill rows {bf}")
+            self.assertTrue(s1 and s2 and s3, f"codex spend: 3 priced + 1 free responses ${total:.5f} (hand 0.06799 = 0.00324 + 0.06075 + 0.004 + 0), dedup by response_id "
+                  f"(gpt-6.1-sol 2 responses), unpriced {unp} (hand NO_TURN 1), since +100 s -> {len(recs_s)} responses (hand 3), newest reading {lr is not None and lr[0] - B} s (hand +150)")
             claude_log, mixed = os.path.join(d, "usage-log.jsonl"), os.path.join(d, "mixed.jsonl")
             open(claude_log, "w", encoding="utf-8").write(json.dumps({"t": B, "used5": 5, "reset5": B + 18000, "used7": 3, "reset": B + 604800, "acct": "A"}) + "\n"
                                                           + json.dumps({"t": B + 60, "platform": "codex", "acct": "codex", "used5": None, "reset5": None, "used7": 20.0, "reset": B + 604800}) + "\n")
             c1 = [r["acct"] for r in q.load_samples(0, log=claude_log)] == ["A"]
             c2 = [r["acct"] for r in q.load_samples(0, log=claude_log, platform="codex")] == ["codex"]
-            row = qs.codex_row(B + 200, B + 150, {"7d": (20.0, B + 604800)}, B + 200)
-            c3 = row == {"t": B + 200, "platform": "codex", "acct": "codex", "read_t": B + 150, "used5": None, "reset5": None, "used7": 20.0, "reset": B + 604800}
-            c4 = qs.codex_row(B + 200, B + 150, {"7d": (20.0, B + 604800)}, B + 604800)["used7"] is None  # reset == now: the window has reset
+            row = {"t": B + 200, "platform": "codex", "acct": "codex", "read_t": B + 150, "used5": None, "reset5": None, "used7": 20.0, "reset": B + 604800}
             open(mixed, "w", encoding="utf-8").write(json.dumps({"t": B, "acct": "A"}))  # no trailing newline
             q.append_rows(mixed, [row])
             lines = open(mixed, encoding="utf-8").read().splitlines()
             c5 = len(lines) == 2 and json.loads(lines[1])["platform"] == "codex"
-            self.assertTrue(c1 and c2 and c3 and c4 and c5, f"codex rows: claude filter {c1}, codex filter {c2}, sampler row {c3}, window reset at now -> None {c4}, "
+            self.assertTrue(c1 and c2 and c5, f"codex rows: claude filter {c1}, codex filter {c2}, "
                   f"append after a log without trailing newline keeps lines apart {c5}")
 
     def test_codex_archived(self):

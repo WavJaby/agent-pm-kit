@@ -317,7 +317,7 @@ async function runHookErrors(ctx: Ctx): Promise<Outcome> {
 type SelftestSpec = { label: string; id: string; script?: string; args?: string[]; nodeTests?: boolean; fakePath?: string };
 
 const SHIPPED_SELFTESTS: SelftestSpec[] = [
-  { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.py", args: ["--selftest"] },
+  { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.mjs", args: ["--selftest"] },
   { label: "test_parity", id: "test-parity", script: "tests/test_parity.py" },
   { label: "node tests", id: "node-tests", nodeTests: true },
 ];
@@ -331,7 +331,7 @@ function selftestCheck(spec: SelftestSpec): Check {
     symptoms: [],
     fix: SELFTEST_FIX,
     run: async (ctx) => {
-      if (!ctx.uv) return { status: "not tested", reason: "uv not found" };
+      if (!ctx.uv && !spec.script?.endsWith(".mjs")) return { status: "not tested", reason: "uv not found" };
       let argv: string[];
       if (spec.fakePath) argv = [process.execPath, spec.fakePath];
       else if (spec.nodeTests) {
@@ -342,7 +342,7 @@ function selftestCheck(spec: SelftestSpec): Check {
         argv = [process.execPath, "--test", ...tests];
       } else {
         const script = path.join(ctx.root, spec.script!);
-        argv = toolArgv(script, spec.args ?? []);
+        argv = script.endsWith(".mjs") ? [process.execPath, script, ...(spec.args ?? [])] : toolArgv(script, spec.args ?? []);
       }
       const result = await runBounded(argv, { cwd: os.tmpdir(), timeoutMs: SELFTEST_TIMEOUT_MS, signal: ctx.signal });
       const rc: number | "timeout" | "error" = result.timedOut ? "timeout" : result.status ?? "error";
