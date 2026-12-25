@@ -23,7 +23,7 @@ const lf = (s) => s.replaceAll("\r\n", "\n");
 
 /** Runs fn in a temp home; every path helper is relative to it. forced: the tools --impl applies to (default all); the others run as shipped. */
 export async function withRepos(fn, { forced } = {}) {
-  const words = (name) => tool(name, forced && !forced.includes(name) ? { impl: null } : {});
+  const words = (name, command) => tool(name, { command, ...(forced && !forced.includes(name) ? { impl: null } : {}) });
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repos-")));
   const env = {
     ...process.env, ...UV, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
@@ -53,13 +53,13 @@ export async function withRepos(fn, { forced } = {}) {
     return r.out;
   };
   /** tool("notes", "proj", "extract", "--write") */
-  const run = (name, cwd, ...args) => { const [cmd, ...pre] = words(name); return exec(cmd, [...pre, ...args], { cwd }); };
+  const run = (name, cwd, ...args) => { const [cmd, ...pre] = words(name, args[0]); return exec(cmd, [...pre, ...args], { cwd }); };
   /** As run, value as JSON on stdin. */
-  const feed = (name, cwd, value, ...args) => { const [cmd, ...pre] = words(name); return exec(cmd, [...pre, ...args], { cwd, input: JSON.stringify(value) }); };
+  const feed = (name, cwd, value, ...args) => { const [cmd, ...pre] = words(name, args[0]); return exec(cmd, [...pre, ...args], { cwd, input: JSON.stringify(value) }); };
   /** As run -> r + gits: argv of every git process the tool started itself, as git recorded it (GIT_TRACE2_EVENT, one file per process; a git started by git has a `/` in its sid). */
   const traced = async (name, cwd, ...args) => {
     const dir = fs.mkdtempSync(at("trace-"));
-    const [cmd, ...pre] = words(name);
+    const [cmd, ...pre] = words(name, args[0]);
     const r = await exec(cmd, [...pre, ...args], { cwd, extraEnv: { GIT_TRACE2_EVENT: dir } });
     const starts = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8").split("\n").find((l) => l.includes('"event":"start"'))).filter(Boolean).map((l) => JSON.parse(l));
     return { ...r, gits: starts.filter((e) => !e.sid.includes("/")).map((e) => e.argv) };

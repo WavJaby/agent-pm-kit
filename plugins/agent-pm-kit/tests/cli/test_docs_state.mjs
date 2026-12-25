@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// docs_state show (groups, caps, --clean), rec (commits, close, landings), init, and git run inside a WSL distro. Black-box through tests/tool.mjs.
-// Judged elsewhere: archive candidates (test_docs_state.py), manager messages and the Stop gate (test_project_state.mjs), requests (test_docs_requests.mjs).
+// docs_state show (groups, caps, archive candidates, private worktree members, --clean), context, rec (commits, close, landings), init, and git run inside a WSL distro. Black-box through tests/tool.mjs.
+// Judged elsewhere: manager messages and the Stop gate (test_project_state.mjs), requests (test_docs_requests.mjs).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -54,7 +54,7 @@ if argv[0] == "sh" and fault != "live":
     if fault == "hang":
         time.sleep(600)
     sys.exit()
-wrap = r"""git() { [ "$1" = -C ] && { d=$(cygpath -m "$2"); shift 2; set -- -C "$d" "$@"; }; MSYS_NO_PATHCONV=1 command git "$@" | sed -E 's#^worktree ([A-Z]):/#worktree /\L\1/#'; return "$PIPESTATUS"; }; export -f git; "$@" """
+wrap = r"""git() { [ "$1" = -C ] && { d=$(cygpath -m "$2"); shift 2; set -- -C "$d" "$@"; }; MSYS_NO_PATHCONV=1 command git "$@" | sed -E 's#(^|\x00)worktree ([A-Z]):/#\1worktree /\L\2/#g'; return "$PIPESTATUS"; }; export -f git; "$@" """
 sys.exit(subprocess.call([os.environ["FAKE_SH"], "-c", wrap, "sh", *argv]))
 `;
 const SHARE = (distro, posix, host = "wsl.localhost") => `\\\\${host}\\${distro}${posix.replaceAll("/", "\\")}`;
@@ -94,7 +94,7 @@ const onWindows = {
     for (const [got, why] of [[closed, "output closed"], [header, "bad header "], [short, "short frame (3 of 10 bytes)"], [hang, "no frame in 10 s"]]) {
       assert.deepEqual(got.out, want(), why);
       assert.equal(lines(got.err).length, 1, got.err);
-      has(got.err, `git coprocess wsl:Fake stopped (${why}`, "later git calls start one wsl.exe each");
+      has(got.err, `wsl:Fake stopped (${why}`, "later git calls start one wsl.exe each");
       assert.equal(got.started.filter((x) => x === "sh").length, 1);
       assert.ok(got.started.filter((x) => x === "git").length > 1, got.started.join());
     }
@@ -286,6 +286,74 @@ cases("docs_state", {
     assert.deepEqual(again, [candidate]);
     has(drift.out, `${N}: candidate`);
     lacks(drift.out, "old.md");
+  },
+
+  "archive candidates: a README is held by every live doc below it, a doc by its `parent:` descendants, an open request anchored at it and a running dispatch; dead docs hold nothing, of a parent cycle one edge is dropped": async (r) => {
+    const doc = (front, ...ids) => `---\nkind: plan\none_line: x\n${front}---\n\n# X\n\n${ids.map((id) => `## ${id} Item\nbody\n`).join("\n")}`, plain = (...ids) => doc("", ...ids), under = (to, ...ids) => doc(`parent: ${to}\n`, ...ids);
+    const files = {
+      "a/README.md": plain(), "a/sub/child.md": under("../../elsewhere.md", "S1"), "elsewhere.md": plain(), "done.md": plain("S1"), // held up both ways; done: dropped
+      "b/README.md": plain(), "b/old.md": doc("status: superseded\n", "S1"), "b/landed.md": plain("S1"),
+      "top.md": plain(), "mid.md": under("top.md"), "leaf.md": under("mid.md", "S1"), "rev/parent.md": plain(), "rev/child.md": under("parent.md", "S1"),
+      "p/README.md": plain(), "p/doc.md": plain("P4"), "q/doc.md": plain("S1"), "r/doc.md": plain(),
+      "d/README.md": plain(), "d/child.md": plain("S1"), "c1.md": under("c2.md", "S1"), "c2.md": under("c1.md"),
+    };
+    const N = ".agent/plan", req = (n, at) => ({ t: "req", id: `req:${n}`, text: "x", msg: "a1b2c3d4.00000001", at: `${N}/${at}` });
+    await project(r, "proj", [], { ...Object.fromEntries(Object.entries(files).map(([f, text]) => [`plan/${f}`, text])), "archive/plan/b/arch.md": under("../../../plan/b/README.md", "S1") });
+    const base = await head(r, "proj");
+    await r.git("proj", "checkout", "-qb", "feat");
+    const feat = await commit(r, "proj", "feat");
+    await r.git("proj", "checkout", "-q", "main");
+    r.append("proj", OPTIN, state(`${N}/a/sub/child.md#S1`, "queued"), state(`${N}/done.md#S1`, "dropped 2026-12-01 superseded"), state(`${N}/b/old.md#S1`, "queued"), state(".agent/archive/plan/b/arch.md#S1", "queued"),
+      state(`${N}/leaf.md#S1`, "held waiting"), state(`${N}/c1.md#S1`, "queued"), { t: "commit", node: `${N}/b/landed.md#S1`, sha: base }, { t: "commit", node: `${N}/rev/child.md#S1`, sha: feat },
+      req(1, "p/doc.md#P4"), req(2, "q/doc.md#S1"), { t: "close", node: "req:2", reason: "answered" }, req(3, "r/doc.md#missing"), { t: "dispatch", id: "d1", ts: "2026-12-18T00:00:00Z", role: "researcher", nodes: [`${N}/d/child.md#S1`] });
+    const candidates = async () => starting(await show(r, "proj", "--filter", "owed"), "archive? ").map((l) => /^archive\? \.agent\/plan\/(.*): /.exec(l)[1]);
+    assert.deepEqual(await candidates(), ["b/README.md", "b/landed.md", "c2.md", "done.md", "q/doc.md"]);
+    r.append("proj", report("d1"));
+    assert.deepEqual(await candidates(), ["b/README.md", "b/landed.md", "c2.md", "d/README.md", "d/child.md", "done.md", "q/doc.md"]);
+  },
+
+  "git group: a worktree set is judged with its private members, unlanded private branches are listed; a nested repository with a remote is no member; a headless dispatch holds its worktree until any report": async (r) => {
+    await r.repo("main", { ".gitignore": "/docs/.agent/\n/.agents/\n/vendor/\n" }, { commit: true });
+    const nested = { "docs/.agent": "master", ".agents": "rules", vendor: "main" };
+    for (const [rel, base] of Object.entries(nested)) {
+      await r.repo(`main/${rel}`, { "README.md": "baseline\n" }, { commit: true });
+      if (base !== "main") await r.git(`main/${rel}`, "branch", "-m", base);
+    }
+    await r.git("main/vendor", "remote", "add", "origin", "https://example.invalid/vendor.git");
+    await r.git("main", "worktree", "add", "-qb", "worker", r.at("wt"));
+    for (const rel of Object.keys(nested)) await r.git(`main/${rel}`, "worktree", "add", "-qb", "worker", r.at(`wt/${rel}`));
+    await r.git("main", "config", "status.showUntrackedFiles", "no");
+    const wt = r.at("wt").replaceAll("\\", "/"), git = async () => lines(await show(r, "main", "--filter", "git", "--max-chars", "0")), outer = (verdict) => `git worktree worker ${wt} ${verdict}`;
+    const member = (rel, verdict) => `git member ${rel} worker ${wt}/${rel} ${verdict}`;
+    r.put("wt/untracked.txt", "outer work\n");
+    assert.ok((await git()).includes(outer("dirty")));
+    fs.rmSync(r.at("wt/untracked.txt"));
+    r.put("wt/.agents/README.md", "new rules\n");
+    assert.deepEqual((await git()).filter((l) => /dirty/.test(l)), [outer("dirty"), member(".agents", "dirty")]);
+    await r.git("wt/.agents", "commit", "-qam", "update rules");
+    await r.git("main/.agents", "branch", "saved", "worker");
+    assert.deepEqual((await git()).sort(), [outer("unmerged"), member(".agents", "unmerged"), member("docs/.agent", "landed"), "git unlanded member .agents saved", "git unlanded member .agents worker"].sort());
+    await r.git("main/.agents", "merge", "-q", "--ff-only", "worker");
+    assert.deepEqual((await git()).filter((l) => !l.startsWith("git member")), [outer("removable")]);
+    for (const status of ["completed", "failed", "cancelled", "closed"]) {
+      r.put(`main/${PRIVATE}/.ledger.jsonl`, jsonl([{ t: "dispatch", tool: "headless", id: "worker", task: "example", worktrees: [{ path: r.at("wt") }] }]));
+      assert.ok((await git()).includes(outer("in use")));
+      r.append("main", report("worker", status));
+      assert.ok((await git()).includes(outer("removable")), status);
+    }
+  },
+
+  "context: one line per id that names nothing, judged by its form, with close section ids; a word is not judged; no line and exit 0 when all resolve": async (r) => {
+    await r.repo("proj", { "src/m.mjs": "export function run() {}\n" }, { commit: true });
+    r.put(`proj/${PRIVATE}/plan/p.md`, planDoc(["S10 One", "S2 Two"]));
+    r.append("proj", { t: "req", id: "req:1", text: "x", msg: "a1b2c3d4.00000001" });
+    const context = (...args) => r.ok("docs_state", "proj", "context", ...args).then(lines);
+    const [good, bad] = await Promise.all([context("--work", "plan/p.md#S2", "req:1", "plan/p.md", "src/m.mjs#run", "src", "word"), context("--work", "plan/p.md#S11", "plan/p.md#S100", "plan/none.md#S1", "req:9", "src/gone.mjs", "src/m.mjs#runs")]);
+    assert.deepEqual(good, []);
+    assert.deepEqual(bad.slice(0, 5), ["work plan/p.md#S11: names no id'd section or request; did you mean plan/p.md#S10", "plan/p.md#S100: names no id'd section or request; did you mean plan/p.md#S10",
+      "plan/none.md#S1: names no id'd section or request", "req:9: names no id'd section or request", "src/gone.mjs: names no file of the code root"]);
+    assert.equal(bad.length, 6);
+    has(bad[5], "src/m.mjs#runs: ", "did you mean run");
   },
 
   "landing from commit rows: judged at the merge time against the state row's write; worktrees of running dispatches are in use, through a directory link and unrecorded ones too": async (r) => {

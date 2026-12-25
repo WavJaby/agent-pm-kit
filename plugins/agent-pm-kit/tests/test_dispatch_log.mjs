@@ -22,11 +22,6 @@ const TASK_ID = "node:delegated-task:command%3Amcp%3Ae8c2a3b2-8a72-490d-a77e-203
 const THREAD_ID = TASK_ID.replace("node:", "thread:");
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-test("docs state tracks headless worktrees and ended workers", () => withHome((h) => {
-  const result = h.exec("python", [fileURLToPath(new URL("./test_headless_state.py", import.meta.url))]);
-  assert.equal(result.rc, 0, result.err);
-}));
-
 test("headless record shares dispatch rows and enforces the event lifecycle", () => withHome((h) => {
   const p = project(h);
   const script = h.write("record-test.mjs", `
