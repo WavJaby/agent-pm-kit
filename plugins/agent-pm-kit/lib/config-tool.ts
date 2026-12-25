@@ -174,9 +174,11 @@ export function setTemp(given: string, value: unknown, until: number, skill: str
   say(`${addr} = ${dumps(value)} until ${localWhen(until, now)}; then ${dumps(sub === null ? after : after[sub])}`);
 }
 
-/** A permanent value; null or the default itself -> the key leaves the user file. */
+const UNSET = Symbol("unset");
+
+/** A permanent value; UNSET or the default itself -> the key leaves the user file. */
 function store(u: Record<string, any>, key: string, value: unknown, e: any): void {
-  if (value === null || isDeepStrictEqual(value, e.value)) delete u[key];
+  if (value === UNSET || isDeepStrictEqual(value, e.value)) delete u[key];
   else u[key] = value;
 }
 
@@ -202,7 +204,7 @@ export function finishTempSub(addr: string, keep: unknown, skill: string | undef
   say(`${addr}: ${keep !== null ? `kept as ${dumps(current)}` : `temporary entry removed; now ${dumps(current)}`}`);
 }
 
-/** Permanent value of KEY or KEY.SUB; null = back to the default. */
+/** Permanent value of KEY or KEY.SUB; UNSET = back to the default. */
 function set(addr: string, given: unknown, skill: string | undefined, now: number): void {
   const { s, key, sub } = resolve(addr, skill),
     e = defaults(s)[key];
@@ -210,13 +212,14 @@ function set(addr: string, given: unknown, skill: string | undefined, now: numbe
     let value = given;
     if (sub !== null) {
       // one entry of a dict: the others keep their permanent values, read under the lock
-      const whole = { ...permanent(s)[key] };
-      if (given !== null) whole[sub] = given;
+      const cur = permanent(s)[key];
+      const whole = { ...(isDict(cur) ? cur : e.value) };
+      if (given !== UNSET) whole[sub] = given;
       else if (Object.hasOwn(e.value, sub)) whole[sub] = e.value[sub];
       else delete whole[sub];
       value = whole;
     }
-    if (value !== null && !valid(e, value)) throw new UsageError(typeError(key, value, e) + (e.choices?.length ? ` or is not one of ${e.choices.join(", ")}` : ""));
+    if (value !== UNSET && !valid(e, value)) throw new UsageError(typeError(key, value, e) + (e.choices?.length ? ` or is not one of ${e.choices.join(", ")}` : ""));
     dropTemps(u, key, now);
     store(u, key, value, e);
     return key in u;
@@ -412,11 +415,11 @@ function run(cmd: string, words: string[], v: Record<string, string | undefined>
   const expiry: Expiry = v.until ? parseWhen(v.until, now) : v.for ? parseFor(v.for, now) : v.until === "" || v.for === "" ? "" : null;
   if (skill && !skills().includes(skill)) throw new UsageError(`no config in skill ${repr(skill)}; skills with config: ${skills().join(", ")}`);
   if (cmd === "show") return show(skill, doc, now);
-  if (cmd === "unset") return set(key, null, skill, now);
+  if (cmd === "unset") return set(key, UNSET, skill, now);
   if (cmd === "get") {
     const { s, key: k, sub } = resolve(key, skill),
       value = effective(s)[k];
-    if (sub !== null && !Object.hasOwn(value, sub)) throw new UsageError(`${k} has no entry ${repr(sub)}`);
+    if (sub !== null && (!isDict(value) || !Object.hasOwn(value, sub))) throw new UsageError(`${k} has no entry ${repr(sub)}`);
     return say(dumps(sub === null ? value : value[sub]));
   }
   if (cmd === "set") {

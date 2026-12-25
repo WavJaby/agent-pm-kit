@@ -4,6 +4,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+- A PM that has made 4 edits over 2 or more source files by itself is told once, with the model and account to hand the rest to. `pace.own_edits` changes the limit or turns it off.
+
 ### Changed
 - A PM hands decided changes to a worker without being asked, once they take 4 edits over 2 or more source files; below that, and for docs, landing and one-off scripts, it does the work itself.
 - After a compaction the PM is told to load a skill again only when its text is no longer in context.

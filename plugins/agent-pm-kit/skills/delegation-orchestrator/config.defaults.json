@@ -46,6 +46,11 @@
     "value": 60,
     "doc": "pace hook (PostToolUse) throttle, seconds: quota readings land once a minute (usage-sample task), so a faster check sees nothing new. Also the worker wrap-up check's: one context read per interval, so a reminder lands at most one interval of calls late (measured growth ~3.7K tokens per worker call)."
   },
+  "pace.own_edits": {
+    "allow_null": true,
+    "value": { "calls": 4, "files": 2 },
+    "doc": "pace hook (PostToolUse) own-edit nudge limit: {calls, files} of tracked source edits by the PM in one stretch since the last Manager message or dispatch; null turns the nudge off. Derivation (2026-12-26 14-day PM transcript survey, E1): 4 edits over 2 or more files covers 19 stretches (56 % of PM source edits, 107 after the nudge); 5 misses step-by-step 4-edit stretches, 3 adds small fixes, and 2 files drops short single-file edits."
+  },
   "keepalive.max_idle_wakes": {
     "value": 11,
     "doc": "lib/keepalive.mjs: consecutive idle wakes (no turn ended but each wake's own) before the registration disarms itself. Break-even (references/measurements.md Cache TTL): a wake pays while the wakes cost less than one cold restart, ~11-12 wakes at the measured mean (~$0.20 per wake at 300K), i.e. ~10 h at one wake per ~55 idle min; past that a forgotten arm only spends quota. A re-arm restarts the count."

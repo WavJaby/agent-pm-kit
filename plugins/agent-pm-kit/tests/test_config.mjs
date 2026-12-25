@@ -343,3 +343,23 @@ test("forFamily: native entry over family entry over default, sub-keys merged; o
   ];
   for (const [fam, runtime, want] of rows) assert.deepEqual(forFamily(v, fam, runtime), want, `${fam} ${runtime}`);
 });
+
+test("pace.own_edits: accepts {calls, files} and null (off), rejects other types", () =>
+  withHome(({ home, write }) => {
+    const entry = D["pace.own_edits"];
+    assert.deepEqual(entry.value, { calls: 4, files: 2 });
+    for (const [value, ok] of [
+      [{ calls: 4, files: 2 }, true],
+      [{ calls: 6 }, true],
+      [null, true],
+      ["off", false],
+      [4, false],
+      [{ calls: "4" }, false],
+    ]) {
+      assert.equal(valid(entry, value), ok, JSON.stringify(value));
+    }
+    write(`.agent-pm-kit/${SKILL}/config.json`, { "pace.own_edits": null });
+    assert.equal(inHome(home, () => effective(SKILL))["pace.own_edits"], null);
+    write(`.agent-pm-kit/${SKILL}/config.json`, { "pace.own_edits": { calls: 6 } });
+    assert.deepEqual(inHome(home, () => effective(SKILL))["pace.own_edits"], { calls: 6, files: 2 });
+  }));

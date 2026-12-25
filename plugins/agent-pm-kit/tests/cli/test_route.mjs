@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { OPTIONAL, SHIPPED } from "../../lib/routing/bench.ts";
-import { SOURCE_PLUGIN, withHome } from "../harness.mjs";
+import { PLUGIN, SOURCE_PLUGIN, withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
 const H = 3600,
@@ -862,4 +862,30 @@ test("rank: a failed scheduled fit is named beside the age of fits.json, until a
     h.write(`${ST}/cache/quota-sample/fit.log`, { t: nowS() - 60, rc: 1, msg: "rc 1; broken" });
     assert.match(line(160), /^fits\.json written 160 h ago \(older than fit\.refresh_h\); the last scheduled fit failed .*: rc 1; broken: repair: /);
     assert.equal(line(0), null);
+  }));
+
+test("rankNow appends one pick row, matches CLI output byte-identically, and never refreshes agy", () =>
+  withRoute((h) => {
+    h.config();
+    h.bench();
+    h.fits();
+    accounts(h, { a1: { plan: "max5x", used7: 20, used5: 10, left_h: 84 } });
+    // Stale agy cache: rankNow must not refresh it even if stale.
+    const staleAgy = { fetched: nowS() - 10 * H, models: [] };
+    h.write(AGY, staleAgy);
+    const cliOut = h.ok("rank", "bounded");
+    const afterCli = h.rows().filter((r) => r.type === "pick").length;
+    assert.equal(afterCli, 1);
+    const routeUrl = pathToFileURL(path.join(SOURCE_PLUGIN, "lib", "routing", "route.ts")).href;
+    const driver = h.write(
+      "call-rank-now.mjs",
+      `import { rankNow, rankText } from ${JSON.stringify(routeUrl)};
+const r = await rankNow("bounded", null);
+process.stdout.write(rankText(r).join("\\n") + "\\n");`,
+    );
+    const got = h.exec(process.execPath, [driver], { extraEnv: h.env, cwd: h.repo });
+    assert.equal(got.rc, 0, got.err);
+    assert.equal(got.out.replaceAll("\r\n", "\n"), cliOut.replaceAll(PLUGIN, SOURCE_PLUGIN));
+    assert.equal(h.rows().filter((r) => r.type === "pick").length, 2);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(h.home, AGY), "utf8")), staleAgy);
   }));
