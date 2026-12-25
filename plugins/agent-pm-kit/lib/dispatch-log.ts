@@ -38,7 +38,7 @@ import { hookError } from "./hook-errors.ts";
 import { acquire, release, writeFileAtomic } from "./lockfile.ts";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, nodeRun, pluginTools, projectRoot, stateOn, uvRun } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
-import type { ConsultRow, DispatchRow, ReportRow } from "./project-docs/ledger.ts";
+import { closedByPm, type ConsultRow, type DispatchRow, type ReportRow } from "./project-docs/ledger.ts";
 import { readLedger, runningDispatches } from "./project-docs/project.ts";
 import { costBlock, workerCost, type Cost } from "./quota/dispatch-cost.ts";
 import { budgetTargets } from "./quota/lib.ts";
@@ -355,7 +355,7 @@ const key = (r: any): string => `${r.id} ${r.status}`;
 export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date().toISOString(), completions: readonly Completion[] = p.transcript?.completions() ?? []): ReportRow[] {
   const seen = new Set(ledgerRows.filter((r) => r.t === "report").map(key)); // the ledger's reports, then the rows this call adds (two resumed tasks of one attempt: one row)
   const dispatched = new Set(ledgerRows.filter((r) => r.t === "dispatch").map((r) => r.id));
-  const closed = new Set(ledgerRows.filter((r) => r.t === "report" && r.status === "closed").map((r) => r.id)); // the PM ended it: a completion read later adds nothing
+  const closed = closedByPm(ledgerRows);
   const out: any[] = [];
   for (const c of completions) {
     if (c.consult) continue;

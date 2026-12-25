@@ -26,8 +26,8 @@ export function trunkOf(code: string): Promise<Trunk | null> {
 
 /** landed: on the default branch; review: elsewhere only; gone: no commit of the repository. */
 export type Landing = "landed" | "review" | "gone";
-/** ledger: its rows; landings: node -> state of its recorded commit, none where no default branch judges it. */
-export type State = { ledger: LedgerRow[]; landings: Map<string, Landing> };
+/** ledger: its rows; commits: node -> recorded commit; landings: node -> state of its recorded commit, none where no default branch judges it. */
+export type State = { ledger: LedgerRow[]; commits: Map<string, string>; landings: Map<string, Landing> };
 
 /** Three git calls however many commits: one existence check, the default branch, one walk of its history (a `merge-base` per commit cost seconds of process starts). */
 async function landings(code: string, commits: ReadonlyMap<string, string>): Promise<Map<string, Landing>> {
@@ -38,11 +38,17 @@ async function landings(code: string, commits: ReadonlyMap<string, string>): Pro
   return new Map([...commits].flatMap(([node, sha]): [string, Landing][] => (!present.has(sha) ? [[node, "gone"]] : trunk ? [[node, trunk.commits.has(sha) ? "landed" : "review"]] : [])));
 }
 
-/** The state of g's corpus. Closes the open requests of g whose recorded commit has landed, unless a dispatch of one still runs. */
-export async function loadState(g: Graph): Promise<State> {
+const states = new WeakMap<Graph, Promise<State>>();
+/** The state of g's corpus, read once per graph. Closes the open requests of g whose recorded commit has landed, unless a dispatch of one still runs. */
+export function loadState(g: Graph): Promise<State> {
+  let state = states.get(g);
+  if (!state) states.set(g, state = readState(g));
+  return state;
+}
+async function readState(g: Graph): Promise<State> {
   const ledger = readLedger(docsPaths(g.root).ledger);
   const commits = commitsOf(ledger);
-  const state = { ledger, landings: await landings(g.code, commits) };
+  const state = { ledger, commits, landings: await landings(g.code, commits) };
   const running = new Set(runningDispatches(ledger).flatMap((r) => dispatchNodes(r).slice(0, 1)).map((id) => lookup(g, id) ?? id));
   for (const [id, landing] of state.landings) {
     const n = g.nodes.get(id);

@@ -150,7 +150,7 @@ function shared(a: string, b: string): number {
 
 const CLOSE = 0.6, CLOSEST = 3; // difflib.get_close_matches' own defaults, which the graph's did-you-mean uses too
 /** The names most like word, best first. */
-function closest(word: string, names: Iterable<string>): string[] {
+export function closest(word: string, names: Iterable<string>): string[] {
   const like = (n: string, common: number): number => (2 * common) / (n.length + word.length || 1);
   return [...names].filter((n) => like(n, Math.min(n.length, word.length)) >= CLOSE).map((n) => ({ n, score: like(n, shared(n, word)) })).filter(({ score }) => score >= CLOSE)
     .sort((x, y) => y.score - x.score || (x.n < y.n ? 1 : -1)).slice(0, CLOSEST).map(({ n }) => n);

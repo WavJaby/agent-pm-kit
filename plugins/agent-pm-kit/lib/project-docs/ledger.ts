@@ -35,10 +35,17 @@ export const rowsOf = <K extends Row["t"]>(rows: readonly LedgerRow[], kind: K):
 
 export const running = (rows: readonly LedgerRow[]): DispatchRow[] => runningDispatches(rows) as DispatchRow[];
 
-/** Report statuses that end a dispatch without handing work back: a T3 cancel, a native stop, a close by hand. */
-const ENDED: readonly unknown[] = ["cancelled", "killed", "closed"];
-/** Ids of the dispatches that handed work back. */
-export const handedBack = (rows: readonly LedgerRow[]): Set<string> => new Set(rowsOf(rows, "report").filter((r) => !ENDED.includes(r.status)).map((r) => r.id));
+/** Ids of the dispatches the PM closed by hand. Final: a completion that arrives later hands nothing back. */
+export const closedByPm = (rows: readonly LedgerRow[]): Set<string> => new Set(rowsOf(rows, "report").filter((r) => r.status === "closed").map((r) => r.id));
+/** Ids of the dispatches that handed work back. A cancel, a native stop and a close end one without. */
+export function handedBack(rows: readonly LedgerRow[]): Set<string> {
+  const back = new Set<string>(), closed = new Set<string>();
+  for (const { id, status } of rowsOf(rows, "report")) {
+    if (status === "closed") closed.add(id);
+    else if (status !== "cancelled" && status !== "killed" && !closed.has(id)) back.add(id); // handed back before the close: still judged
+  }
+  return back;
+}
 
 /** Ids of the dispatches a reader no longer judges. */
 export const resolved = (rows: readonly LedgerRow[]): Set<string> => new Set(rowsOf(rows, "resolve").map((r) => r.id));
