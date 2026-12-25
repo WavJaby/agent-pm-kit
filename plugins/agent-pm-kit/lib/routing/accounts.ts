@@ -15,7 +15,7 @@ import { cellKey, taskCosts, type Listed } from "./bench.ts";
 import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Candidate, type Row } from "./log.ts";
 
 export const PLATFORMS = ["claude", "codex", "antigravity"] as const;
-const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
+export const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
 /** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, the others 5: quota_sample.py PLATFORMS) + 2, at least 5. */
 const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7 };
 const FREE_POLICIES = ["burn", "unlimited"]; // filled first
@@ -79,7 +79,7 @@ export function buildAccounts(meters: Meters, now: number, fits: Fits, spend: Sp
 
 /** % of the account's whole week and of its 5 h window that its open dispatches still need; fable = the Fable ones' part of run7. */
 export type Running = { run7: number; run5: number; fable: number };
-const NO_RUN: Running = { run7: 0, run5: 0, fable: 0 };
+export const NO_RUN: Running = { run7: 0, run5: 0, fable: 0 };
 
 export type Done = { task: string; kind: string; model: string; effort: string };
 /** Done attempts of the current versions, by the kind of their dispatch. */
