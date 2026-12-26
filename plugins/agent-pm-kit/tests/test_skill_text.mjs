@@ -84,3 +84,10 @@ test("the state directory spelled out in shell and JSON is NAME's", () => {
     assert.ok(read(PLUGIN, file).includes(text), `${file}: ${text}`);
   }
 });
+
+test("every agent frontmatter description is double-quoted", () => {
+  const dir = path.join(PLUGIN, "agents"),
+    files = fs.readdirSync(dir).filter((f) => f.endsWith(".md"));
+  assert.ok(files.length > 0);
+  for (const f of files) assert.match(read(dir, f), /^description:\s*"[^"]+"\r?$/m, f);
+});
