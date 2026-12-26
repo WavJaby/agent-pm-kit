@@ -7,18 +7,22 @@ import { parseArgs } from "node:util";
 import { stopBudget } from "../config-tool.ts";
 import { effective, localDate, readJson } from "../config.ts";
 import { startDetached } from "../detach-core.ts";
+import { filesUnder } from "../files-under.ts";
 import { alive, locked, writeFileAtomic } from "../lockfile.ts";
 import { accountsFile, stateRoot, usageLog } from "../paths.ts";
+import { antigravityDbs } from "../platform/antigravity-usage.ts";
+import { rollouts } from "../platform/codex-usage.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { runToFiles } from "../run-tool-core.ts";
 import { findExecutable } from "../which.ts";
-import { bankRows, endAtEvenRate, endAtWindowReset, latest7d, logRows, nameOf, rowPlatform, stopEven, windowBound, type Platform, type Policies, type Sample } from "./lib.ts";
+import { bankRows, endAtEvenRate, endAtWindowReset, latest7d, logRows, nameOf, rowPlatform, stopEven, usageRoots, windowBound, type Platform, type Policies, type Sample } from "./lib.ts";
 import { isObj } from "./parse.ts";
 import { SWEEP_EVERY_S, sweep } from "./store.ts";
 import { run as antigravity } from "./sample-antigravity.ts";
 import { run as claude } from "./sample-claude.ts";
 import { run as codex } from "./sample-codex.ts";
-import { writeLiveData } from "./report/live-data.ts";
+import { writeHistoryFiles } from "./report/history-data.ts";
+import { readDataGen, reportDataDir, writeLiveData } from "./report/live-data.ts";
 
 const SCRIPTS = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts");
 const ENTRY = path.join(SCRIPTS, "quota_sample.mjs");
@@ -51,6 +55,8 @@ export const LOCK_STALE_S = 600; // > the 3 min schedule limit: a lock this old 
 export const OVERRUN_KEEP = 100; // ~100 B a row; a run killed every minute fills it in 100 min, the newest rows hold the current streak
 const FIT_REASON_CHARS = 200; // it lands in a one-line note in the PM's context
 export const FIT_TIMEOUT_S = 340; // 2 x a cold fit (167 s, 7 GB of transcripts beside two other full parses): a timeout a cold run hits never writes fits.json. ! below LOCK_STALE_S, else a live fit loses its lock
+export const HISTORY_EVERY_S = 3600; // hourly detached history.js + conv*.js refresh
+export const HISTORY_TIMEOUT_S = 340; // same cold full-parse budget as FIT_TIMEOUT_S; lock stale window outlives timeoutS
 export const LIVE_SKIP_S = 45; // skip live.js when samplers already consumed most of the 60 s slot; next minute catches up
 
 const HELP = `usage: quota_sample [--write] [--platform P]... [--log FILE] [--state-dir DIR]
@@ -71,8 +77,8 @@ Options:
   --write          run the due samplers (default: print what is due, run nothing)
   --platform P     only this platform (repeatable): ${Object.keys(SAMPLERS).join(", ")}
   --log FILE       usage log the samplers append to and due is read from (default <state>/usage-log.jsonl)
-  --state-dir DIR  lock, attempts, overruns.jsonl, fit.lock, fit.log (default <state>/cache/quota-sample)
-Internal: --sampler P ARGS = one platform's sampler, as its child process; --fit-job = the detached fit
+  --state-dir DIR  lock, attempts, overruns.jsonl, fit.lock, fit.log, history.lock, history.log (default <state>/cache/quota-sample)
+Internal: --sampler P ARGS = one platform's sampler, as its child process; --fit-job = the detached fit; --history-job = the detached history build; --write-history = run writeHistoryFiles once
 Reads: the usage log, the state directory, <state>/{accounts,setup,tools}.json, <state>/routing/fits.json
 Writes: with --write the above; default nothing
 Default: dry-run
@@ -86,7 +92,7 @@ type Say = (line: string) => void;
 
 // ---- state: epoch s of each platform's last attempt and of the last fit start; ended = {budget: the end date it was stopped for}
 
-type State = { fit?: number; ended?: Record<string, string> } & Partial<Record<string, unknown>>;
+type State = { fit?: number; history?: number; ended?: Record<string, string> } & Partial<Record<string, unknown>>;
 const stateFile = (dir: string): string => path.join(dir, "state.json");
 const writeJson = (file: string, v: object): void => writeFileAtomic(file, `${JSON.stringify(v, null, 2)}\n`);
 const updateState = (dir: string, change: State): void => writeJson(stateFile(dir), { ...readJson(stateFile(dir)), ...change });
@@ -113,8 +119,15 @@ const ageText = (age: number | null): string => (age === null ? "never" : `${age
 // ---- lock
 
 type Held = { pid?: unknown; t?: unknown; due?: unknown };
-/** held = this process has the lock now. prev = the record of a stale lock it replaced (dead pid, or older than LOCK_STALE_S): a run that never reached its end. due = what this run does, kept in the record. */
-export function takeLock(file: string, now: number, due: readonly string[]): { held: boolean; prev: Held | null } {
+/** True when `file` holds a live pid younger than `staleS`. */
+export function lockHeld(file: string, now: number, staleS = LOCK_STALE_S): boolean {
+  if (!fs.existsSync(file)) return false;
+  const rec: Held = readJson(file),
+    pid = time(rec.pid);
+  return pid > 0 && alive(pid) && now - time(rec.t) < staleS;
+}
+/** held = this process has the lock now. prev = the record of a stale lock it replaced (dead pid, or older than staleS): a run that never reached its end. due = what this run does, kept in the record. */
+export function takeLock(file: string, now: number, due: readonly string[], staleS = LOCK_STALE_S): { held: boolean; prev: Held | null } {
   let prev: Held | null = null;
   for (let i = 0; i < 2; i++) {
     try {
@@ -125,7 +138,7 @@ export function takeLock(file: string, now: number, due: readonly string[]): { h
     }
     const rec: Held = readJson(file),
       pid = time(rec.pid); // {} = half-written by a killed run
-    if (pid > 0 && alive(pid) && now - time(rec.t) < LOCK_STALE_S) return { held: false, prev: null };
+    if (pid > 0 && alive(pid) && now - time(rec.t) < staleS) return { held: false, prev: null };
     prev = rec;
     fs.rmSync(file, { force: true });
   }
@@ -192,18 +205,31 @@ export function stopEnded(dir: string, now: number, out: Say): void {
   }
 }
 
-// ---- fit
+// ---- detached jobs (fit and hourly history)
 
 const fitsFile = (): string => path.join(stateRoot(), "routing", "fits.json");
-const fitDetached = (dir: string): void => {
-  startDetached(process.execPath, [ENTRY, "--fit-job", "--state-dir", path.resolve(dir)]);
+const startJob = (flag: "--fit-job" | "--history-job", dir: string): void => {
+  startDetached(process.execPath, [ENTRY, flag, "--state-dir", path.resolve(dir)]);
+};
+const fitDetached = (dir: string): void => startJob("--fit-job", dir);
+const historyDetached = (dir: string): void => startJob("--history-job", dir);
+
+export type DetachedJobOptions = {
+  name: string;
+  argv: string[];
+  now?: number;
+  timeoutS: number;
+  /** Another lock filename in `dir` whose live holder defers this job (e.g. fit.lock). */
+  yieldTo?: string;
 };
 
-/** One quota_fit --write-fits under fit.lock (a live holder -> 0, nothing run) and FIT_TIMEOUT_S; its result -> fit.log {t, rc, msg}, overwritten per run (reader: routing/accounts.ts fitNote). */
-export async function fitJob(dir: string, { now = nowS(), argv = [process.execPath, path.join(SCRIPTS, "quota_fit.mjs"), "--write-fits"], timeoutS = FIT_TIMEOUT_S }: { now?: number; argv?: string[]; timeoutS?: number } = {}): Promise<number> {
+/** Runs one detached job under `<name>.lock` (stale window outlives `timeoutS`), records `<name>.log` `{t, rc, msg}`. Live holder or live `yieldTo` -> 0, nothing run. */
+export async function detachedJob(dir: string, { name, argv, now = nowS(), timeoutS, yieldTo }: DetachedJobOptions): Promise<number> {
   fs.mkdirSync(dir, { recursive: true });
-  const lock = path.join(dir, "fit.lock"),
-    { held, prev } = takeLock(lock, now, ["fit"]);
+  const staleS = Math.max(LOCK_STALE_S, timeoutS + 60);
+  if (yieldTo && lockHeld(path.join(dir, yieldTo), now, staleS)) return 0;
+  const lock = path.join(dir, `${name}.lock`),
+    { held, prev } = takeLock(lock, now, [name], staleS);
   if (!held) return 0;
   const msgs = prev ? [recordOverrun(dir, prev, now)] : [];
   try {
@@ -212,11 +238,34 @@ export async function fitJob(dir: string, { now = nowS(), argv = [process.execPa
       tail = lastLine(r.stderr);
     msgs.push(r.timedOut ? `timeout after ${timeoutS} s` : r.error ? `start failed: ${r.error}` : `rc ${rc}`);
     if (rc && tail) msgs.push(tail);
-    writeJson(path.join(dir, "fit.log"), { t: Math.trunc(now), rc, msg: msgs.join("; ").slice(0, FIT_REASON_CHARS) });
+    writeJson(path.join(dir, `${name}.log`), { t: Math.trunc(now), rc, msg: msgs.join("; ").slice(0, FIT_REASON_CHARS) });
     return rc;
   } finally {
     fs.rmSync(lock, { force: true });
   }
+}
+
+/** One quota_fit --write-fits under fit.lock (a live holder -> 0, nothing run) and FIT_TIMEOUT_S; its result -> fit.log {t, rc, msg}, overwritten per run (reader: routing/accounts.ts fitNote). */
+export async function fitJob(dir: string, { now = nowS(), argv = [process.execPath, path.join(SCRIPTS, "quota_fit.mjs"), "--write-fits"], timeoutS = FIT_TIMEOUT_S }: { now?: number; argv?: string[]; timeoutS?: number } = {}): Promise<number> {
+  return detachedJob(dir, { name: "fit", argv, now, timeoutS });
+}
+
+/** One history/conv build under history.lock and HISTORY_TIMEOUT_S; skips while fit.lock is live; its result -> history.log {t, rc, msg}. */
+export async function historyJob(dir: string, { now = nowS(), argv = [process.execPath, ENTRY, "--write-history"], timeoutS = HISTORY_TIMEOUT_S }: { now?: number; argv?: string[]; timeoutS?: number } = {}): Promise<number> {
+  return detachedJob(dir, { name: "history", argv, now, timeoutS, yieldTo: "fit.lock" });
+}
+
+/** True when usage-log.jsonl or any platform transcript/rollout/DB moved after `since` (or never built). */
+export async function sourcesMoved(since: number, logFile: string): Promise<boolean> {
+  if (!since) return fs.existsSync(logFile);
+  const logStat = fs.statSync(logFile, { throwIfNoEntry: false });
+  if (logStat && logStat.mtimeMs / 1000 > since) return true;
+  for (const { dir } of usageRoots()) {
+    for (const s of await filesUnder(dir, (n) => n.endsWith(".jsonl"))) if (s.mtime > since) return true;
+  }
+  for (const s of await rollouts()) if (s.mtime > since) return true;
+  for (const d of antigravityDbs()) if (d.mtime > since) return true;
+  return false;
 }
 
 // ---- one pass
@@ -230,10 +279,12 @@ export type Pass = {
   out?: Say;
   samplers?: Readonly<Record<string, Sampler>>;
   startFit?: (dir: string) => void;
+  startHistory?: (dir: string) => void;
+  historyMoved?: (since: number, log: string) => Promise<boolean> | boolean;
   writeLive?: (now: number, log: string) => Promise<void>;
   elapsedS?: () => number;
 };
-/** One pass -> exit code. log null = the default one, passed to the samplers only when given. samplers, startFit, writeLive, elapsedS: injected by tests. The fit and live.js are not in the exit code. */
+/** One pass -> exit code. log null = the default one, passed to the samplers only when given. samplers, startFit, startHistory, historyMoved, writeLive, elapsedS: injected by tests. The fit, history and live.js are not in the exit code. */
 export async function sample({
   platforms,
   log = null,
@@ -245,6 +296,8 @@ export async function sample({
   },
   samplers = SAMPLERS,
   startFit = fitDetached,
+  startHistory = historyDetached,
+  historyMoved = sourcesMoved,
   writeLive = async (t, logFile) => {
     await writeLiveData(t, { log: logFile });
   },
@@ -267,19 +320,39 @@ export async function sample({
   const refreshH: number = effective("delegation-orchestrator")["fit.refresh_h"],
     fit = dueAt(now, Math.max(time(state.fit), time(readJson(fitsFile()).written)), refreshH * 3600);
   out(`fit: ${fit.due ? "due" : "not due"} (age ${ageText(fit.age)}, refresh ${refreshH} h)`);
+  const lastHistory = Math.max(time(state.history), readDataGen(path.join(reportDataDir(), "history.js")) ?? 0),
+    hist = dueAt(now, lastHistory, HISTORY_EVERY_S);
+  out(`history: ${hist.due ? "due" : "not due"} (age ${ageText(hist.age)}, refresh 1 h)`);
   if (!write) {
     out("dry-run: nothing run (add --write)");
     return 0;
   }
   fs.mkdirSync(dir, { recursive: true });
+  let fitStarted = false;
   if (fit.due && fs.existsSync(logFile)) {
     // a new host's first pass has no log: the fit would fail; the next pass starts it
     try {
       updateState(dir, { fit: Math.trunc(now) });
       startFit(dir);
+      fitStarted = true;
       out("fit: started (detached)");
     } catch (e) {
       out(`fit: start failed: ${reason(e)}`);
+    }
+  }
+  if (hist.due && fs.existsSync(logFile)) {
+    if (fitStarted || lockHeld(path.join(dir, "fit.lock"), now)) {
+      out("history: skipped (fit running)");
+    } else if (await historyMoved(lastHistory, logFile)) {
+      try {
+        updateState(dir, { history: Math.trunc(now) });
+        startHistory(dir);
+        out("history: started (detached)");
+      } catch (e) {
+        out(`history: start failed: ${reason(e)}`);
+      }
+    } else {
+      out("history: skipped (no source moved)");
     }
   }
   if (!names.length) return 0;
@@ -348,7 +421,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   let v;
   try {
-    v = parseArgs({ args: [...argv], options: { write: { type: "boolean" }, platform: { type: "string", multiple: true }, log: { type: "string" }, "state-dir": { type: "string" }, "fit-job": { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values;
+    v = parseArgs({ args: [...argv], options: { write: { type: "boolean" }, platform: { type: "string", multiple: true }, log: { type: "string" }, "state-dir": { type: "string" }, "fit-job": { type: "boolean" }, "history-job": { type: "boolean" }, "write-history": { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values;
     const unknown = (v.platform ?? []).filter((p) => !Object.hasOwn(SAMPLERS, p));
     if (unknown.length) throw new Error(`unknown platform ${unknown.join(", ")}; known: ${Object.keys(SAMPLERS).join(", ")}`);
   } catch (e) {
@@ -364,5 +437,17 @@ export async function main(argv: readonly string[]): Promise<number> {
     await fitJob(dir);
     return 0;
   } // fit.log tells a failure; a non-zero exit would add a hook-errors row for the same one
+  if (v["history-job"]) {
+    await historyJob(dir);
+    return 0;
+  }
+  if (v["write-history"]) {
+    await writeHistoryFiles(nowS(), {
+      out: (l) => {
+        process.stdout.write(`${l}\n`);
+      },
+    });
+    return 0;
+  }
   return sample({ ...(v.platform ? { platforms: v.platform } : {}), log: v.log ?? null, dir, write: v.write ?? false });
 }
