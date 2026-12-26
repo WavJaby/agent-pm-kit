@@ -8,6 +8,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The quota report is a live page: open it once and it updates itself, quota and today's spend each minute, history each hour, both written by the sample job. Three layouts of the same figures (board, timeline, table; the page remembers the choice), light and dark, English and Traditional Chinese.
 - An Advanced page answers from your own log: how much quota each model uses compared with another one, for the same spend and for a typical task; at which hours quota lasts longer; whether the plan's limits changed and when; which token types cost quota; how sure these estimates are. A question without enough data says what is missing.
 - History over any range, spend per model, conversations with their share of the quota, and what each stage of a dispatch costs, over the ledgers of all your projects.
+- The conversation list of the quota report shows what each session used of the 5-hour and 7-day quota in the chosen range, one line per account, sortable, with the largest as bars. A day counts at the limits in force that day. `Today` and `Yesterday` are ranges.
+- Saved (banked) resets of Claude and Codex are shown beside the 7-day reset: how many, the first expiry, when to use one.
+- An issue filed by the doctor is followed up: a later session start says once when the maintainer replied, asks for information, or closed it, and what to do. `doctor track-issue <URL>` follows one filed by hand. GitHub's public API is asked at most every 6 hours, in the background, and only while such an issue is open; text written on GitHub never enters the session.
+- In the plugin's own repository, a session of a maintainer names new issues and new replies (needs `gh` with push permission).
+- `dispatch_cost.mjs` covers Codex and Antigravity: their workers get turn 1, intake and stages from the platform's own records, and dispatches of their PMs are kept. What a platform does not record is named as a gap.
 
 ### Changed
 - `quota_report.mjs` installs the page at `~/.agent-pm-kit/reports/quota/index.html`, makes sure its data is fresh and prints the path. `--refresh` recomputes everything.
@@ -22,6 +27,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `quota_report`: `--lang`, `--since`, `--out`, `--ledger`, `--rate`, `--top`, `--window`, `--fetch-icons` (the page holds every range and follows the reply language). `quota_report_check.mjs` and the setting `report.default_range`, which belonged to the old page; a config file that still has the setting loads, with the key ignored.
 
 ### Fixed
+- A worker started in a folder without a project no longer writes an intake error to the hook error log.
 - A Claude CLI that is not signed in is reported as such by the quota sampler, with what to do, instead of `unexpected reply: no rate_limits windows`. The doctor names a missing sign-in as a possible cause when an account has no recent sample.
 - When a kind's fallback model cannot be used on an account, the replacement model runs at the kind's own fallback effort, at most its cap in `route.trust`. It used to run at the cap, `max` as shipped, however simple the work.
 - The descriptions in `agents/*.md` are quoted: older Claude CLIs (seen on 2.1.287) refused them in `claude plugin validate`.
