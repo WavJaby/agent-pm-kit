@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { workerAnalysis } from "../../lib/quota/dispatch-cost.ts";
 import { SOURCE_PLUGIN, withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
@@ -217,3 +219,95 @@ test("cost.test_re: a runner of tests, in Python or Node; reading a test file is
   for (const run of ["uv run tests/test_x.py", "python -m pytest -q", "python3 a.py --selftest", "node --test tests/", "node tools/test_plugin.mjs a.mjs", "cd x && node tests/test_a.mjs"]) assert.ok(re.test(run), run);
   for (const other of ["cat tests/test_x.mjs", "sed -n 1,9p tests/test_x.py", "node tools/build_plugin.ts; cat test_a.mjs"]) assert.ok(!re.test(other), other);
 });
+
+// Codex: a response = its code-mode call, its usage record, the items it ran, its output (the order of a live rollout).
+const ran = (command, chars = 0) => ({ type: "CommandExecution", id: `i${command.length}`, command: ["pwsh", "-Command", command], aggregated_output: "x".repeat(chars) }),
+  changed = (file_path) => ({ type: "FileChange", id: "f", changes: { [file_path]: { type: "update" } } });
+const codexRollout = (responses, brief = BRIEF) => {
+  const rows = [
+    { timestamp: iso(0), type: "session_meta", payload: { id: "cx-w", cwd: "/wt" } },
+    { timestamp: iso(0), type: "turn_context", payload: { turn_id: "turn", model: "gpt-6.2-sol" } },
+    { timestamp: iso(0), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: brief }] } },
+  ];
+  responses.forEach(([tok, items], k) => {
+    const at = iso(10 * (k + 1));
+    rows.push({ timestamp: at, type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: `c${k}`, input: 'text(await tools.exec_command({cmd: "..."}))' } });
+    rows.push({ timestamp: at, type: "token_usage_record", payload: { turn_id: "turn", response_id: `resp${k}`, usage: { input_tokens: tok, cached_input_tokens: 0, output_tokens: 0 } } });
+    for (const item of items) rows.push({ timestamp: at, type: "event_msg", payload: { type: "item_completed", item } });
+    rows.push({ timestamp: at, type: "response_item", payload: { type: "custom_tool_call_output", call_id: `c${k}`, output: [{ type: "input_text", text: "done" }] } });
+  });
+  return jsonl(rows);
+};
+
+test("dispatch_cost: a Codex worker's stages come from its rollout; its reads and output sizes are named gaps", () =>
+  withHome((h) => {
+    const file = h.write(
+      "rollout.jsonl",
+      codexRollout([
+        [1000, [ran("ls", 10)]],
+        [2000, [changed("a.py")]],
+        [3000, [ran(GATE)]],
+        [4000, [ran("git commit -m x")]],
+      ]),
+    );
+    const c = workerAnalysis("codex", file);
+    assert.deepEqual(figures(c), { I: [1, 1000, 1], E: [2, 6000, 2], T: null, G: [1, 3000, 1], W: null });
+    assert.deepEqual([c.platform, c.role, c.total.n, c.total.tok, c.wall_I, c.anoms], ["codex", "implementer", 4, 10_000, 20, []]);
+    assert.ok(Math.abs(c.total.usd - 0.02) < 1e-9); // 10K input tokens at $2 / MTok (gpt-6.2-sol)
+    assert.ok(
+      c.gaps.some((g) => g.startsWith("no Read tool")),
+      c.gaps.join(),
+    );
+  }));
+
+// Antigravity: one gen_metadata row per model call; one PLANNER_RESPONSE per call in the brain transcript.
+const varint = (n) => {
+  let v = BigInt(n);
+  const out = [];
+  do {
+    let b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v) b |= 0x80;
+    out.push(b);
+  } while (v);
+  return Buffer.from(out);
+};
+const pbV = (f, n) => Buffer.concat([varint((f << 3) | 0), varint(n)]);
+const pbB = (f, buf) => {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8");
+  return Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
+};
+const pbGen = (model, [inp, out, cached]) => pbB(1, Buffer.concat([pbB(19, model), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, out), pbV(5, cached), pbV(6, 24)]))]));
+/** A conversation database with the prompt and one model call per tokens triple; steps: the planner steps' tool calls, written as the transcript. */
+function agyConversation(h, id, calls, steps) {
+  const db = path.join(h.home, ".gemini", "antigravity-cli", "conversations", `${id}.db`);
+  fs.mkdirSync(path.dirname(db), { recursive: true });
+  const d = new DatabaseSync(db);
+  d.exec("create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
+  d.prepare("insert into steps values (0, 14, ?, ?, 0)").run(pbB(1, pbV(1, T0 / 1000)), pbB(19, pbB(2, BRIEF)));
+  calls.forEach((tokens, k) => {
+    d.prepare("insert into steps values (?, 5, ?, null, 0)").run(k + 1, pbB(1, pbV(1, T0 / 1000 + 10 * (k + 1))));
+    d.prepare("insert into gen_metadata values (?, ?)").run(k + 1, pbGen("gemini-4-neon", tokens));
+  });
+  d.close();
+  h.write(`.gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript_full.jsonl`, jsonl(steps.map((tool_calls) => ({ type: "PLANNER_RESPONSE", content: "", tool_calls }))));
+  return db;
+}
+
+test("dispatch_cost: an Antigravity worker's stages come from its model calls and planner steps; unaligned steps give none", () =>
+  withHome((h) => {
+    const calls = [
+        [1000, 0, 0],
+        [2000, 0, 0],
+        [3000, 0, 0],
+      ],
+      steps = [[{ name: "run_command", args: { CommandLine: "ls" } }], [{ name: "edit_file", args: { Path: "a.py" } }], [{ name: "run_command", args: { CommandLine: GATE } }]];
+    const c = workerAnalysis("antigravity", agyConversation(h, "conv-a", calls, steps));
+    assert.deepEqual([figures(c), c.total.n, c.total.tok, c.anoms], [{ I: [1, 1000, 1], E: [1, 2000, 1], T: null, G: [1, 3000, 1], W: null }, 3, 6000, []]);
+    assert.ok(
+      c.gaps.some((g) => g.startsWith("tool output sizes")),
+      c.gaps.join(),
+    );
+    const short = workerAnalysis("antigravity", agyConversation(h, "conv-b", calls, steps.slice(0, 2)));
+    assert.deepEqual([short.stages, short.total.n, short.gaps.at(-1).startsWith("transcript not aligned")], [null, 3, true]);
+  }));

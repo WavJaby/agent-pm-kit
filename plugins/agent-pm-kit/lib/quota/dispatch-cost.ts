@@ -221,7 +221,7 @@ const GAPS: Readonly<Record<PlatformName, string[]>> = {
 };
 
 /** A Codex or Antigravity worker's cost from its own record (file = rollout, or conversation database). Antigravity without an aligned transcript: stages null. */
-function workerAnalysis(platform: Exclude<PlatformName, "claude">, file: string, cfg: CostConfig = costConfig()): Cost {
+export function workerAnalysis(platform: Exclude<PlatformName, "claude">, file: string, cfg: CostConfig = costConfig()): Cost {
   if (platform === "codex") {
     const r = codexResponses(file);
     return analyzeWorker("codex", r, briefCore(r.brief), cfg, GAPS.codex);
@@ -492,7 +492,9 @@ Stages of a worker's responses. A work write = an edit tool outside the run's .t
   G  a shell call holding the brief's Gate: command, and the responses right after it that only wait or read under .tmp/
   W  no write, after the last G (none: after the last work write)
   T  no write, before that point, a shell call matching cost.test_re
-Anomalies (thresholds: config keys cost.*): no Gate: line, no gate call, many gate responses, large whole-file reads, re-reads, whole reads where the brief gave a span, large outputs, repeated commands.
+Platforms: Claude, Codex and Antigravity workers get stages from their own records; a record without the tool calls (Antigravity transcript not aligned with its model calls) gives none. gaps = what a record cannot say, never estimated.
+  A and B of a Codex or Antigravity PM's dispatch: null (its dispatch call is read from Claude PMs only); the dispatch keeps its ledger time.
+Anomalies (thresholds: config keys cost.*):no Gate: line, no gate call, many gate responses, large whole-file reads, re-reads, whole reads where the brief gave a span, large outputs, repeated commands.
 Options:
   --cwd DIR   a directory of the project whose ledger is read (default: the working directory)
   --days N    dispatches and transcripts of the last N days (default 7)
