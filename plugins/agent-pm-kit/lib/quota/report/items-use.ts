@@ -5,6 +5,7 @@ import { policyOf } from "../../config.ts";
 import { linearPct, planOf, type Platform, type UsageRecord } from "../lib.ts";
 import { MIN_RATE_SPAN_S, type ForecastStatus } from "../meter.ts";
 import { MIN_DOLLARS, group, spendGroups, type PoolForecast, type SpendGroup, type Term } from "../pool.ts";
+import { SAMPLERS } from "../sample.ts";
 import type { Scope } from "../lib.ts";
 import { ALL_TAB, QUOTA_MIN_PTS, TREND_MIN_PTS, modelHues, perPct, platformName, rateText, tierText, type Tab, type View } from "./data.ts";
 import { NONE, bound, details, isClaude, legend, mega, modelLabel, muted, pooled, share, slotDiv, spendCell, sum, table, timeTag, type Acct, type Cell } from "./html.ts";
@@ -232,5 +233,10 @@ export function forecastItem({ pool: { platform: p, forecasts } }: View, { texts
     const cells = [icon(ownerMarks(p, f.acct)) + esc(f.acct ?? "?"), f.quota, usedText(f.used), rateText(texts, f) || NONE, f.status === "out" ? timeTag(f.out) : NONE, timeTag(f.reset), verdict(texts, f, now)];
     return `<tr class="fc ${warns(f.status) ? "warn" : ""}" data-status="${f.status}" data-platform="${p}" ${data}>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
   });
-  return ok(pooled("fc-table", `<table class="fc" data-class="bounded"><thead><tr>${list.th_fc.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>${muted(t(p === "antigravity" ? "fc_cap_win" : "fc_cap", { r5: rates["5h"] / 3600, r7: rates["7d"] / 3600 }))}`));
+  return ok(
+    pooled(
+      "fc-table",
+      `<table class="fc" data-class="bounded"><thead><tr>${list.th_fc.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>${muted(t(p === "antigravity" ? "fc_cap_win" : "fc_cap", { r5: rates["5h"] / 3600, r7: rates["7d"] / 3600, min: SAMPLERS.antigravity.cadenceS / 60 }))}`,
+    ),
+  );
 }

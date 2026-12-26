@@ -15,11 +15,11 @@ import { accountsFile, home, stateRoot, usageLog } from "../paths.ts";
 import { QUOTA_GROUPS, quotaGroup } from "../platform/antigravity.ts";
 import { transcriptParser, type Transcript } from "../platform/claude-usage.ts";
 import { CODEX_ACCT, configDir as codexHome } from "../platform/codex.ts";
-import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
+import { CODEX_FREE, GUARDIAN, codexCost, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
 import { T3_DELEGATED_PREFIX, isBrief, stripSenderHeader } from "../sticky.ts";
 import * as numeric from "./numeric.ts";
 import type { Interval } from "./numeric.ts";
-import { TOKEN_TYPES, cost, isObj, parseJson, type Tokens } from "./parse.ts";
+import { TOKEN_TYPES, cost, family, isObj, parseJson, type Tokens } from "./parse.ts";
 import { loadTurns } from "./parse-t3.ts";
 import { NUMERIC_VERSION, keptParses, memo, parses } from "./store.ts";
 
@@ -688,7 +688,15 @@ export const T3_PRICE: Readonly<Record<string, Readonly<Tokens>>> = {
   "gemini-3.8-flash": [0.75, 3.75, 0.075, 0, 0], // introductory until 2026-12-31 (from 2027-01-01: 1.5, 7.5, 0.15)
 }; // Carbon, Argon not listed: price change 2026-12-01, not used
 
-/** Antigravity usage since a time: T3's complete turns, acct = quota group; prices: injected by tests, so no check depends on the shipped table. */
+/** $ of one turn: prices (Gemini table, injected by tests) by model, else the Claude price of its family, else the Codex price; null = unpriced. */
+function turnUsd(model: string | null, tokens: Tokens, prices: typeof T3_PRICE): number | null {
+  const price = prices[model ?? NO_TURN];
+  if (price) return tokens.reduce((s, n, i) => s + n * price[i]!, 0) / 1e6;
+  const fam = family(model);
+  return fam ? cost(fam, tokens) : codexCost(model, tokens);
+}
+
+/** Antigravity usage since a time: T3's complete turns, acct = quota group; prices: Gemini table, injected by tests (Claude and GPT turns use parse.ts cost and codexCost). */
 export function t3Usage(since = 0, { db = path.join(home(), ".t3", "userdata", "statev2.sqlite"), prices = T3_PRICE }: { db?: string; prices?: typeof T3_PRICE } = {}): Usage {
   const { turns, threads, unread } = loadTurns(db, "antigravity"),
     out: Usage = { recs: [], sessions: new Map(), left: {}, unread };
@@ -699,9 +707,8 @@ export function t3Usage(since = 0, { db = path.join(home(), ".t3", "userdata", "
       continue;
     }
     const fam = x.model ?? NO_TURN,
-      price = prices[fam],
       th = threads.get(x.thread)!;
-    out.recs.push({ t: x.t, fam, path: x.thread, tokens: x.tokens, usd: price ? x.tokens.reduce((s, n, i) => s + n * price[i]!, 0) / 1e6 : null, acct: quotaGroup(fam) });
+    out.recs.push({ t: x.t, fam, path: x.thread, tokens: x.tokens, usd: turnUsd(x.model, x.tokens, prices), acct: quotaGroup(fam) });
     out.sessions.set(x.thread, session(x.thread.split("%3A").at(-1)!, th.first, th.title, "T3", x.thread.startsWith(T3_DELEGATED_PREFIX) ? "delegated" : "main", null));
   }
   return out;

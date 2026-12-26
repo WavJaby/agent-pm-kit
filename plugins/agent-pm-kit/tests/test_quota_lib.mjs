@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { linesBackward } from "../lib/lines-backward.ts";
 import * as q from "../lib/quota/lib.ts";
-import { contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
+import { codexCost, contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
 import { taskRows } from "../lib/quota/fit.ts";
 import { epoch } from "../lib/quota/parse.ts";
 import { UNPRICED_COL, estimate, fitRatio, resolve, unpricedCheck } from "../lib/quota/pool.ts";
@@ -279,6 +279,36 @@ test("antigravity usage on a Node without node:sqlite: no rows and one reason, n
     } finally {
       process.getBuiltinModule = real;
     }
+  }));
+
+test("Codex price: gpt-6.2-astra standard up to 272k input (inclusive), above-tier rates beyond; unlisted model: null", () => {
+  assert.equal(codexCost("gpt-6.2-astra", [100_000, 10_000, 100_000]), 1.24); // 200k: 0.8 + 0.4 + 0.04
+  assert.equal(codexCost("gpt-6.2-astra", [172_000, 0, 100_000]), 1.416); // 272k exactly: 1.376 + 0.04
+  assert.equal(codexCost("gpt-6.2-astra", [200_000, 10_000, 100_000]), 3.88); // 300k: 3.2 + 0.6 + 0.08
+  assert.equal(codexCost("gpt-9-none", [1, 1, 1]), null);
+});
+
+test("antigravity turns: Claude and GPT models price by Claude family and Codex rates; a Gemini model without a price stays unpriced", () =>
+  withDir(async (d) => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const file = path.join(d, "statev2.sqlite"),
+      db = new DatabaseSync(file),
+      p = "orchestration_v2_projection_";
+    db.exec(`create table ${p}run_attempts (attempt_id, run_id, provider_instance_id); create table ${p}provider_turns (provider_turn_id, thread_id, run_attempt_id, started_at, completed_at, payload_json);
+      create table ${p}runs (run_id, payload_json); create table ${p}threads (thread_id, title); create table ${p}messages (thread_id, role, created_at, payload_json);`);
+    const add = (table, ...v) => db.prepare(`insert into ${p}${table} values (${v.map(() => "?").join(", ")})`).run(...v);
+    // inputTokens 1300 with 300 cached: 1000 input, 70 output, 300 cache read
+    ["claude-sonnet-5-5", "gpt-6.2-astra", "gemini-4-neon-d"].forEach((model, i) => {
+      const at = new Date((T + i) * 1000).toISOString();
+      add("run_attempts", `a${i}`, `r${i}`, "antigravity");
+      add("runs", `r${i}`, JSON.stringify({ modelSelection: { model } }));
+      add("provider_turns", `turn${i}`, `t${i}`, `a${i}`, at, at, JSON.stringify({ turnTokenUsage: { usageStatus: "complete", inputTokens: 1300, outputTokens: 70, cachedInputTokens: 300, cacheCreationTokens: 0 } }));
+    });
+    db.close();
+    const usd = Object.fromEntries(q.t3Usage(0, { db: file }).recs.map((r) => [r.fam, r.usd]));
+    assert.ok(Math.abs(usd["claude-sonnet-5-5"] - 0.00273) < 1e-12); // sonnet: 1000 x 2 + 70 x 10 + 300 x 0.1, per MTok
+    assert.ok(Math.abs(usd["gpt-6.2-astra"] - 0.01092) < 1e-12); // 1000 x 8 + 70 x 40 + 300 x 0.4, per MTok
+    assert.equal(usd["gemini-4-neon-d"], null);
   }));
 
 test("times: ISO with zone, a bare date is local", () => {
