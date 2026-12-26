@@ -1,20 +1,14 @@
 #!/usr/bin/env node
-import "../chunks/chunk-JLRO7XXL.mjs";
+import "../chunks/chunk-ADJ62FA4.mjs";
 import {
   setup
-} from "../chunks/chunk-VPGFNQYZ.mjs";
-import "../chunks/chunk-SWIKJ7MX.mjs";
-import {
-  owed,
-  refuseOld
-} from "../chunks/chunk-OXJ5XQT6.mjs";
-import "../chunks/chunk-VLGYXELY.mjs";
-import "../chunks/chunk-Y7BH2DLB.mjs";
-import "../chunks/chunk-4WNXIOV4.mjs";
+} from "../chunks/chunk-ZSPWZ74I.mjs";
+import "../chunks/chunk-QNY2752L.mjs";
+import "../chunks/chunk-7WNRSTKY.mjs";
 import "../chunks/chunk-ZR7IVQEX.mjs";
 import {
   syncPlatform
-} from "../chunks/chunk-HK35D4SH.mjs";
+} from "../chunks/chunk-T6M2CWKD.mjs";
 import {
   INDEX_HEAD,
   Refusal,
@@ -29,17 +23,16 @@ import {
   sharedDelivered,
   withRecordLock,
   writeIfChanged
-} from "../chunks/chunk-EMJHFLCR.mjs";
+} from "../chunks/chunk-7GVNUOU6.mjs";
 import "../chunks/chunk-E4ME4FE5.mjs";
-import "../chunks/chunk-LO4AW6KX.mjs";
-import "../chunks/chunk-TVPWLB7Q.mjs";
-import "../chunks/chunk-2RD2VYHF.mjs";
-import "../chunks/chunk-SYH6ITXW.mjs";
-import "../chunks/chunk-7AJ4MZHJ.mjs";
-import "../chunks/chunk-BAMRVMWH.mjs";
+import "../chunks/chunk-A3J7NFQV.mjs";
+import "../chunks/chunk-BZ65AQKH.mjs";
+import "../chunks/chunk-BNF2776E.mjs";
+import "../chunks/chunk-I3RYAIOW.mjs";
+import "../chunks/chunk-XSZ73KCW.mjs";
 import "../chunks/chunk-ENPIDIIG.mjs";
-import "../chunks/chunk-2QVKKKRZ.mjs";
-import "../chunks/chunk-6RCMHGIC.mjs";
+import "../chunks/chunk-G4PVGOS6.mjs";
+import "../chunks/chunk-NZAMWIVQ.mjs";
 import "../chunks/chunk-MSMOFQSU.mjs";
 import "../chunks/chunk-5IZVCS4I.mjs";
 import "../chunks/chunk-2PWBDHSI.mjs";
@@ -178,10 +171,6 @@ ${body.trim()}
   fs.unlinkSync(dst);
   return { ok, out: { error: "sync refused, entry removed again", ...out } };
 }
-function refuseOldLayout() {
-  const why = refuseOld(owed(null, { scope: "global" }), null);
-  if (why) throw new Refusal(why);
-}
 function check() {
   const { rows, problems } = load();
   return { ok: !problems.length, out: { entries: rows.length, problems } };
@@ -205,7 +194,6 @@ function run(argv) {
   if (cmd === "import") {
     if (file === void 0 || more.length) throw new UsageError("import takes one FILE");
     if (!v.type || !TYPES.includes(v.type)) throw new UsageError(`import needs --type ${TYPES.join(" | ")}`);
-    refuseOldLayout();
     done = importEntry(file, v.type, v.slug);
   } else {
     if (file !== void 0 || v.type !== void 0 || v.slug !== void 0) throw new UsageError(`${cmd} takes no arguments`);
@@ -217,7 +205,6 @@ function run(argv) {
         done = { ok: true, out: bound(load().rows) };
         break;
       case "sync":
-        refuseOldLayout();
         done = sync();
         break;
       default:

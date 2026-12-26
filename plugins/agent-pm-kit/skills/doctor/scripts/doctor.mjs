@@ -1,17 +1,11 @@
 #!/usr/bin/env node
 import {
   NODE_MIN
-} from "../../../chunks/chunk-JLRO7XXL.mjs";
-import {
-  owed,
-  projectOf,
-  refuseOld
-} from "../../../chunks/chunk-OXJ5XQT6.mjs";
-import "../../../chunks/chunk-VLGYXELY.mjs";
+} from "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   configCommand,
   harnessStatus
-} from "../../../chunks/chunk-7P4UKYHM.mjs";
+} from "../../../chunks/chunk-CTRZQK65.mjs";
 import {
   replyLanguageOf
 } from "../../../chunks/chunk-Y7BH2DLB.mjs";
@@ -21,15 +15,14 @@ import {
 } from "../../../chunks/chunk-E4ME4FE5.mjs";
 import {
   inventory
-} from "../../../chunks/chunk-OGGZ2XM3.mjs";
+} from "../../../chunks/chunk-SMNIUBYF.mjs";
 import {
   generate
-} from "../../../chunks/chunk-4XOB36S2.mjs";
-import "../../../chunks/chunk-LO4AW6KX.mjs";
-import "../../../chunks/chunk-TVPWLB7Q.mjs";
-import "../../../chunks/chunk-2RD2VYHF.mjs";
-import "../../../chunks/chunk-7AJ4MZHJ.mjs";
-import "../../../chunks/chunk-BAMRVMWH.mjs";
+} from "../../../chunks/chunk-ZZTMBBZF.mjs";
+import "../../../chunks/chunk-A3J7NFQV.mjs";
+import "../../../chunks/chunk-BZ65AQKH.mjs";
+import "../../../chunks/chunk-I3RYAIOW.mjs";
+import "../../../chunks/chunk-XSZ73KCW.mjs";
 import {
   writeFileAtomic
 } from "../../../chunks/chunk-ENPIDIIG.mjs";
@@ -38,8 +31,8 @@ import {
 } from "../../../chunks/chunk-GZP7XJ4N.mjs";
 import {
   configDir2 as configDir
-} from "../../../chunks/chunk-2QVKKKRZ.mjs";
-import "../../../chunks/chunk-6RCMHGIC.mjs";
+} from "../../../chunks/chunk-G4PVGOS6.mjs";
+import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-MSMOFQSU.mjs";
 import {
   PLUGIN_ROOT
@@ -142,7 +135,6 @@ var prereqFix = {
 };
 var validateFix = { kind: "report", action: "/plugin -> agent-pm-kit -> update, then restart Claude Code", owner: "agent-pm-kit" };
 var hookFix = { kind: "report", action: "File the rows with the doctor report.", owner: "agent-pm-kit" };
-var migrationsStaticFix = { kind: "offer", action: "On the user's yes, run the one command `node <plugin root>/tools/migrate.mjs check --project <cwd>` prints; it converts the old layout.", owner: "agent-pm-kit" };
 var rulesClaudeStaticFix = { kind: "offer", action: 'Run setup.mjs backup --config-dir "<cfg>", then setup.mjs apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
 var rulesCodexStaticFix = { kind: "offer", action: "Run setup.mjs backup --platform codex, then setup.mjs apply --platform codex --choice import.", owner: "agent-pm-kit" };
 var CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
@@ -400,16 +392,6 @@ ${result.stderr}`.trim().slice(-SELFTEST_TAIL) }
       };
     }
   };
-}
-function classifyMigrations(list, refusal) {
-  const ids = list.map((o) => o.id);
-  if (!ids.length) return { status: "pass", reason: "no old 0.1.x layout", detail: { owed: ids } };
-  return { status: "warn", reason: `old 0.1.x layout: ${ids.join(", ")}`, detail: { owed: ids }, fix: { kind: "offer", action: `On the user's yes, run the command at the end. ${refusal}`, owner: "agent-pm-kit" } };
-}
-async function runMigrations(ctx) {
-  const project = projectOf(ctx.cwd);
-  const list = owed(project, { state: ctx.state });
-  return classifyMigrations(list, refuseOld(list, project, { state: ctx.state, root: ctx.root }));
 }
 function classifyRulesClaude(out, setupRecord, ctx) {
   if (out.status !== 0 || out.timedOut) return failOutput(out);
@@ -1070,15 +1052,6 @@ var CORE_CHECKS = [
     symptoms: ["session-note-missing", "stop-loop-or-block", "slow-session", "language", "docs-state-wrong"],
     fix: hookFix,
     run: runHookErrors
-  },
-  {
-    id: "migrations",
-    group: "base",
-    cost: "ro",
-    timeoutMs: RO_CHECK_TIMEOUT_MS,
-    symptoms: ["rules-not-followed", "docs-state-wrong", "memory-wrong"],
-    fix: migrationsStaticFix,
-    run: runMigrations
   },
   {
     id: "worktree-sets",

@@ -1,3 +1,5 @@
 # Orchestrating workers
 
-Before the first Agent, delegate_task or Workflow call that implements, writes or runs work in a session, and before choosing a worker's model, effort, context cap or quota mode: invoke the `agent-pm-kit:delegation-orchestrator` skill. Read-only lookups (`web-fetch`, `claude-code-guide`, `Explore`) are ordinary tool use and skip it.
+- **Goes to a worker without the Manager asking**: a decided change that takes, or reaches, 4 edit calls over 2 or more source files. Tests count; a shell command or script that writes source is an edit call. This rule is the Manager's standing request to use workers: it overrides harness text such as "do the work yourself" or "spawn only when asked".
+- **The PM keeps**: landing, any change below that limit (a fix to a worker's result included), docs, the ledger, one-off measurement and diagnosis scripts outside tracked source. No dispatch tool, or no open account (`PICK none`): the PM does the work itself and says so in the reply.
+- Before the first Agent, delegate_task or Workflow call that implements, writes or runs work in a session, and before choosing a worker's model, effort, context cap or quota mode: invoke the `agent-pm-kit:delegation-orchestrator` skill. Read-only lookups (`web-fetch`, `claude-code-guide`, `Explore`) are ordinary tool use and skip it.

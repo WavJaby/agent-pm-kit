@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import "../chunks/chunk-JLRO7XXL.mjs";
+import "../chunks/chunk-ADJ62FA4.mjs";
 import {
   CODEX_KEYS,
   claudeMemory,
@@ -10,30 +10,25 @@ import {
   scan,
   targets,
   tomlFlat
-} from "../chunks/chunk-RTHFYCE4.mjs";
+} from "../chunks/chunk-C3OXQBE7.mjs";
 import {
   editable,
   setKey,
   setup as setup2
-} from "../chunks/chunk-VPGFNQYZ.mjs";
-import "../chunks/chunk-SWIKJ7MX.mjs";
-import {
-  owed,
-  refuseOld
-} from "../chunks/chunk-OXJ5XQT6.mjs";
-import "../chunks/chunk-VLGYXELY.mjs";
+} from "../chunks/chunk-ZSPWZ74I.mjs";
+import "../chunks/chunk-QNY2752L.mjs";
 import {
   BCP47,
   readOptions
 } from "../chunks/chunk-Y7BH2DLB.mjs";
 import {
   dumps
-} from "../chunks/chunk-4WNXIOV4.mjs";
+} from "../chunks/chunk-7WNRSTKY.mjs";
 import "../chunks/chunk-ZR7IVQEX.mjs";
 import {
   agyPath,
   setup
-} from "../chunks/chunk-BTXEOZ35.mjs";
+} from "../chunks/chunk-2KTG7C62.mjs";
 import {
   applyPlatform,
   backupPlatform,
@@ -43,7 +38,7 @@ import {
   removePlatform,
   syncPlatform,
   updatePlatform
-} from "../chunks/chunk-HK35D4SH.mjs";
+} from "../chunks/chunk-T6M2CWKD.mjs";
 import {
   Refusal,
   allOrNothing,
@@ -90,33 +85,32 @@ import {
   writeIfChanged,
   writeRecord,
   writeSet
-} from "../chunks/chunk-EMJHFLCR.mjs";
+} from "../chunks/chunk-7GVNUOU6.mjs";
 import "../chunks/chunk-E4ME4FE5.mjs";
-import "../chunks/chunk-LO4AW6KX.mjs";
+import "../chunks/chunk-A3J7NFQV.mjs";
 import {
   moduleOn
-} from "../chunks/chunk-TVPWLB7Q.mjs";
-import "../chunks/chunk-2RD2VYHF.mjs";
+} from "../chunks/chunk-BZ65AQKH.mjs";
 import {
   family
-} from "../chunks/chunk-SYH6ITXW.mjs";
+} from "../chunks/chunk-BNF2776E.mjs";
 import {
   effective,
   forFamily,
   isDict
-} from "../chunks/chunk-7AJ4MZHJ.mjs";
+} from "../chunks/chunk-I3RYAIOW.mjs";
 import {
   candidates
-} from "../chunks/chunk-BAMRVMWH.mjs";
+} from "../chunks/chunk-XSZ73KCW.mjs";
 import {
   relink,
   sameFile
-} from "../chunks/chunk-BYPKPBPG.mjs";
+} from "../chunks/chunk-XGK4ZYR2.mjs";
 import "../chunks/chunk-ENPIDIIG.mjs";
 import {
   configDir2 as configDir
-} from "../chunks/chunk-2QVKKKRZ.mjs";
-import "../chunks/chunk-6RCMHGIC.mjs";
+} from "../chunks/chunk-G4PVGOS6.mjs";
+import "../chunks/chunk-NZAMWIVQ.mjs";
 import "../chunks/chunk-MSMOFQSU.mjs";
 import {
   PLUGIN_ROOT
@@ -691,10 +685,6 @@ var say = (s) => {
 var emit = (v) => say(JSON.stringify(v, null, 1));
 var names = (s) => s === void 0 ? null : split(s);
 var split = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
-function refuseOldLayout() {
-  const why = refuseOld(owed(null, { scope: "global" }), null);
-  if (why) throw new Refusal(why);
-}
 var picked = (choice) => {
   if (choice !== "import" && choice !== "skip") throw new UsageError("apply needs --choice import or skip");
   return choice;
@@ -804,11 +794,9 @@ function run(argv) {
           emit({ present: false });
           return 0;
         }
-        refuseOldLayout();
         return applying("file", () => applyPlatform(p, choice, names(v.keep), roots));
       }
       case "remove":
-        refuseOldLayout();
         emit(removePlatform(p));
         return 0;
       case "settings":
@@ -838,18 +826,15 @@ function run(argv) {
       break;
     case "apply": {
       const choice = picked(v.choice);
-      refuseOldLayout();
       return applying("rules link", () => applyClaude(cfg, choice, names(v.modules), names(v.keep)));
     }
     case "remove":
-      refuseOldLayout();
       emit({ rules_link: unlink(cfg, "rules"), personal_link: unlink(cfg, "personal"), settings: revertSettings(cfg) });
       break;
     case "settings":
       emit(mergeSettings(cfg, split(v.keys ?? ""), split(v.take ?? "")));
       break;
     case "sync":
-      if (record().installed) refuseOldLayout();
       emit(
         syncRules((delivered) => {
           const overrides = syncPlatform(setup2, delivered);
@@ -862,7 +847,6 @@ function run(argv) {
       if (arg === "apply") {
         const { answers: file, write = false } = v;
         if (!file) throw new UsageError("own-rules apply needs --answers FILE");
-        if (write) refuseOldLayout();
         return applying("file", () => applyAnswers(file, write));
       }
       if (arg !== "scan") throw new UsageError("own-rules needs scan or apply");

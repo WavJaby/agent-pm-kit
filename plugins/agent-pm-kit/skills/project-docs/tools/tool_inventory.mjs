@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-import "../../../chunks/chunk-JLRO7XXL.mjs";
-import {
-  exitCode,
-  parseOptions,
-  say
-} from "../../../chunks/chunk-5RCVHQXE.mjs";
+import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   MODULE,
   backendFor,
@@ -14,6 +9,11 @@ import {
   readTree,
   stringValue
 } from "../../../chunks/chunk-VLGYXELY.mjs";
+import {
+  exitCode,
+  parseOptions,
+  say
+} from "../../../chunks/chunk-R5YPHG3R.mjs";
 import {
   ONE_LINE_MAX_WORDS,
   codeFiles,
@@ -25,9 +25,9 @@ import {
   requireRoot,
   walkTree,
   writeDoc
-} from "../../../chunks/chunk-2RD2VYHF.mjs";
+} from "../../../chunks/chunk-GU7OSSWG.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
-import "../../../chunks/chunk-6RCMHGIC.mjs";
+import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import {
   PLUGIN_ROOT
 } from "../../../chunks/chunk-5IZVCS4I.mjs";

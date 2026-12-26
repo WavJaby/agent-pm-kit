@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import "../../../chunks/chunk-JLRO7XXL.mjs";
+import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   UsageError,
   exitCode,
   parseCommand,
   say
-} from "../../../chunks/chunk-5RCVHQXE.mjs";
+} from "../../../chunks/chunk-R5YPHG3R.mjs";
 import {
   cmdArgv,
   findExecutable
@@ -16,9 +16,9 @@ import {
   relPosix,
   requireRoot,
   walkTree
-} from "../../../chunks/chunk-2RD2VYHF.mjs";
+} from "../../../chunks/chunk-GU7OSSWG.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
-import "../../../chunks/chunk-6RCMHGIC.mjs";
+import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import {
   DOCS_TABLE
 } from "../../../chunks/chunk-2PWBDHSI.mjs";

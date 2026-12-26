@@ -1,4 +1,4 @@
-import "../../../chunks/chunk-JLRO7XXL.mjs";
+import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   LANGUAGES,
   MODULE,

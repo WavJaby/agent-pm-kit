@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import "../../../chunks/chunk-JLRO7XXL.mjs";
+import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   CAPS,
   INCREMENTAL,
@@ -17,7 +17,7 @@ import {
   owedLines,
   show,
   showText
-} from "../../../chunks/chunk-WO347OSI.mjs";
+} from "../../../chunks/chunk-MOUTVQCC.mjs";
 import {
   corpusIgnored,
   excludeFile,
@@ -25,16 +25,16 @@ import {
   ignoreCorpus,
   install,
   planned
-} from "../../../chunks/chunk-NG2HXF57.mjs";
-import "../../../chunks/chunk-RCDI3C3A.mjs";
+} from "../../../chunks/chunk-GYWZ6CIL.mjs";
+import "../../../chunks/chunk-DXTSBKDS.mjs";
 import {
   drainNext
-} from "../../../chunks/chunk-32XE4FK3.mjs";
-import "../../../chunks/chunk-CUYBSC7S.mjs";
-import "../../../chunks/chunk-UUADZ2GI.mjs";
+} from "../../../chunks/chunk-6M2WQ2OI.mjs";
+import "../../../chunks/chunk-DCLSME34.mjs";
+import "../../../chunks/chunk-5CF3I3FM.mjs";
 import {
   Layout
-} from "../../../chunks/chunk-UMWYDBIQ.mjs";
+} from "../../../chunks/chunk-KVNIKE5K.mjs";
 import {
   ITEM_MARK_TYPES,
   build,
@@ -45,43 +45,37 @@ import {
   short,
   splitId,
   trunkOf
-} from "../../../chunks/chunk-BMQWPE2A.mjs";
-import "../../../chunks/chunk-CJN7CFZO.mjs";
-import "../../../chunks/chunk-M7XYHOIT.mjs";
+} from "../../../chunks/chunk-JMXD4LL6.mjs";
+import "../../../chunks/chunk-PDNCWIBT.mjs";
+import "../../../chunks/chunk-2UETUM4C.mjs";
+import "../../../chunks/chunk-VLGYXELY.mjs";
 import {
   UsageError,
   exitCode,
   parseCommand,
   say
-} from "../../../chunks/chunk-5RCVHQXE.mjs";
+} from "../../../chunks/chunk-R5YPHG3R.mjs";
 import {
   commitsOf,
   handedBack,
   resolved,
   rowsOf,
   running
-} from "../../../chunks/chunk-YYJ3UCJG.mjs";
-import {
-  owed,
-  projectOf,
-  refuseOld
-} from "../../../chunks/chunk-OXJ5XQT6.mjs";
-import "../../../chunks/chunk-VLGYXELY.mjs";
-import "../../../chunks/chunk-Y7BH2DLB.mjs";
+} from "../../../chunks/chunk-KC6JQ3FG.mjs";
 import {
   isoSeconds
 } from "../../../chunks/chunk-ZR7IVQEX.mjs";
-import "../../../chunks/chunk-OGGZ2XM3.mjs";
-import "../../../chunks/chunk-4XOB36S2.mjs";
-import "../../../chunks/chunk-LO4AW6KX.mjs";
-import "../../../chunks/chunk-TVPWLB7Q.mjs";
+import "../../../chunks/chunk-SMNIUBYF.mjs";
+import "../../../chunks/chunk-ZZTMBBZF.mjs";
+import "../../../chunks/chunk-A3J7NFQV.mjs";
+import "../../../chunks/chunk-BZ65AQKH.mjs";
 import {
   candStr,
   openAttempts,
-  projectOf as projectOf2,
+  projectOf,
   readRows,
   recordOutcome
-} from "../../../chunks/chunk-QSVOQEIG.mjs";
+} from "../../../chunks/chunk-6X2TY3PW.mjs";
 import {
   REQ_ID,
   Refusal,
@@ -99,17 +93,17 @@ import {
   walkTree,
   withLedgerLock,
   writeDoc
-} from "../../../chunks/chunk-2RD2VYHF.mjs";
-import "../../../chunks/chunk-SYH6ITXW.mjs";
-import "../../../chunks/chunk-7AJ4MZHJ.mjs";
-import "../../../chunks/chunk-BAMRVMWH.mjs";
+} from "../../../chunks/chunk-GU7OSSWG.mjs";
+import "../../../chunks/chunk-BNF2776E.mjs";
+import "../../../chunks/chunk-I3RYAIOW.mjs";
+import "../../../chunks/chunk-XSZ73KCW.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
 import {
   MESSAGE_KEY,
   ownSession,
   readHookStdin
-} from "../../../chunks/chunk-2QVKKKRZ.mjs";
-import "../../../chunks/chunk-6RCMHGIC.mjs";
+} from "../../../chunks/chunk-G4PVGOS6.mjs";
+import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-MSMOFQSU.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
 import {
@@ -209,7 +203,7 @@ var quote = (v) => typeof v !== "string" ? JSON.stringify(v) ?? "none" : v.inclu
 var dispatchHits = (key, ids) => ids.includes(key) ? [key] : key ? ids.filter((id) => id.endsWith(key)) : [];
 async function managerMessages(keys, since) {
   if (!keys.length) return /* @__PURE__ */ new Map();
-  const { scan, TranscriptError } = await import("../../../chunks/transcripts-scan-YHHL7FWG.mjs");
+  const { scan, TranscriptError } = await import("../../../chunks/transcripts-scan-PIWUDDS2.mjs");
   try {
     return await scan(keys, since ?? void 0);
   } catch (e) {
@@ -418,7 +412,7 @@ function appendRows(ledger, rows) {
 }
 var localDate = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 function closeRoutes(g, { ledger, landings }, items) {
-  const project = projectOf2(process.cwd()), landed = [...items].filter((id) => landings.get(id) === "landed"), out = [];
+  const project = projectOf(process.cwd()), landed = [...items].filter((id) => landings.get(id) === "landed"), out = [];
   if (project === null || !landed.length) return out;
   const back = handedBack(ledger), busy = new Set(running(ledger).map((d) => d.task));
   for (const id of landed) {
@@ -447,10 +441,6 @@ async function finishMigration(g) {
     newline
   );
   return [`migration ${INCREMENTAL} done: no legacy doc left and no module open; removed the \`migration:\` line from ${OPT_IN}`];
-}
-function refuseOldLayout(root) {
-  const project = projectOf(root), old = refuseOld(owed(project, { scope: "project" }), project).trim();
-  if (old) throw refusal(old);
 }
 function write(plan, g, now) {
   const { ledger } = docsPaths(g.root), ts = now.toISOString(), today = localDate(now), own = ownSession();
@@ -554,7 +544,6 @@ function write(plan, g, now) {
 }
 async function record(root, input, now = /* @__PURE__ */ new Date()) {
   if (!stateOn(root)) throw refusal(`project not opted in: no docs/${DOCS_TABLE.OPT_IN}; run \`${TOOL} init\` (after the manager's yes)`);
-  refuseOldLayout(root);
   const before = build(root), plan = await validate(input, before, readLedger(docsPaths(root).ledger)), { out, touched, decided } = write(plan, before, now);
   const g = build(root), state = await loadState(g), trunk = await trunkOf(g.code);
   const branches = await branchesOf(
@@ -572,8 +561,8 @@ async function record(root, input, now = /* @__PURE__ */ new Date()) {
   }
   out.push(`open requests: ${g.ofType("request").filter((n) => n.state === "open").length} (${TOOL} show --filter request)`);
   out.push(...(await contradictions(g, state)).filter((a) => !/^\S+: /.test(a) || [...touched].some((id) => a.startsWith(`${id}:`))).map((a) => `! ${a}`));
-  const owed2 = owedLines(g, state).length + planCandidates(g, state).length;
-  if (owed2) out.push(`owed: ${owed2} (${TOOL} show --filter owed)`);
+  const owed = owedLines(g, state).length + planCandidates(g, state).length;
+  if (owed) out.push(`owed: ${owed} (${TOOL} show --filter owed)`);
   return [...out, ...await finishMigration(g)];
 }
 
@@ -583,6 +572,21 @@ var ROOTS = `docs/${DOCS_TABLE.EXTERNAL_ROOTS}`;
 var OFF = "layout: off";
 var LISTED = 5;
 var isFile = (p) => fs2.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
+function rmForce(target) {
+  try {
+    fs2.rmSync(target, { recursive: true, force: true });
+  } catch (e) {
+    if (e.code !== "EPERM") throw e;
+    const chmodAll = (p) => {
+      const st = fs2.lstatSync(p, { throwIfNoEntry: false });
+      if (!st) return;
+      if (st.isDirectory()) for (const n of fs2.readdirSync(p)) chmodAll(path2.join(p, n));
+      if (!st.isSymbolicLink()) fs2.chmodSync(p, 511);
+    };
+    chmodAll(target);
+    fs2.rmSync(target, { recursive: true, force: true });
+  }
+}
 var withLine = (text2, line) => `${text2}${text2 && !text2.endsWith("\n") ? "\n" : ""}${line}
 `;
 var liveCorpus = (root) => {
@@ -592,7 +596,6 @@ var liveCorpus = (root) => {
 async function init(root, { gate, off }) {
   const { docs, privateDir, optIn, ledger } = docsPaths(root), roots = path2.join(root, ROOTS), adopted = stateOn(root), full = layoutOn(root);
   if (off && gate) throw refusal("--layout off refuses --gate: the gate guards the docs corpus and hidden notes, which dispatch-only does not run");
-  if (adopted || !off) refuseOldLayout(root);
   const [misplaced] = off ? [] : misplacedPrivate(root);
   if (misplaced !== void 0) throw refusal(`docs/${misplaced}: a private-only name in public docs/: move it under ${PRIVATE_DIR}/, or declare it the project's own documentation in ${ROOTS}`);
   if (fs2.existsSync(privateDir) && !fs2.statSync(privateDir).isDirectory()) throw refusal(`${PRIVATE_DIR} exists and is not a directory`);
@@ -643,7 +646,7 @@ async function init(root, { gate, off }) {
     else if (!off) out.push("pre-commit gate: not installed (`git_hooks.mjs --init` installs it)");
     return out;
   } catch (e) {
-    for (const p of created.reverse()) fs2.rmSync(p, { recursive: true, force: true });
+    for (const p of created.reverse()) rmForce(p);
     for (const [f, bytes] of had) if (fs2.existsSync(path2.dirname(f))) fs2.writeFileSync(f, bytes);
     for (const f of touched) if (!had.has(f)) fs2.rmSync(f, { force: true });
     throw refusal(`${e.message}; restored, nothing changed`);

@@ -2,6 +2,27 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [0.2.1] - 2026-12-26
+
+### Added
+- Built command-line tools are supported and tested under Bun (1.4.3) as well as Node; hooks still run on Node.
+- A PM that has made 4 edits over 2 or more source files by itself is told once, with the model and account to hand the rest to. `pace.own_edits` changes the limit or turns it off.
+
+### Changed
+- A PM hands decided changes to a worker without being asked, once they take 4 edits over 2 or more source files; below that, and for docs, landing and one-off scripts, it does the work itself.
+- After a compaction the PM is told to load a skill again only when its text is no longer in context.
+
+### Fixed
+- With a long home path, rules that fit the start note were named by path instead of shown. Only rules that do not fit are named now, the largest first.
+- The rule sync at session start could empty the kit's part of the Codex `AGENTS.override.md` when installed rule files were missing. It now leaves the file as it is until they are back. Setup deletes only rule files it manages.
+
+### Removed
+- Every check for old `0.1.x` layouts: `tools/migrate.mjs`, the doctor check `migrations`, the session-start notice, the write refusals and the conversion of the pre-commit shim of 0.1.17. Your agent handles what is left of them (see Action needed).
+
+### Action needed
+- Updating from `0.1.x` (signs: flat `~/.agent-pm-kit/rules/*.md`, `<!-- agent-pm-kit:begin -->` in `CLAUDE.md`, `setup.json` without `modules` or with flat rule names, private dirs or `HANDOFF.md` in public `docs/`, `docs/.agent/data/ledger.jsonl`, `scripts/.agent/`): clone `https://github.com/WavJaby/agent-pm-kit.git` (`--depth 1 --branch 0.1.x`) to a temp dir, run `uv run --no-project --quiet "<clone>/plugins/agent-pm-kit/tools/migrate.py" list [--project DIR]`, `plan` and `apply` the approved ids after declining `0.1.22_req_citations` and `0.1.33_req_record_retire` (they close unfinished requests a plan merely cites, and `apply ID` runs earlier non-declined migrations), then delete the temp clone.
+- A pre-commit gate last installed by `0.1.17` or older (starts with `# project-docs:pre-commit-shim`, optionally with `pre-commit.project-docs-chained`) is no longer converted automatically: remove the old shim (and restore any chained hook), then run `git_hooks.mjs --init`.
+
 ## [0.2.0] - 2026-12-25
 
 The whole plugin now runs on Node.js: no Python and no `uv`. Read "Action needed" before updating.
@@ -68,7 +89,7 @@ The whole plugin now runs on Node.js: no Python and no `uv`. Read "Action needed
 - In your own scripts, notes, project instructions and permission rules, replace every kit tool name `<name>.py` with `<name>.mjs` and call it with `node` instead of `uv run`; remove the options listed under "Removed". Jobs already installed keep running; no reinstall.
 - Run `/agent-pm-kit:setup` once: step 5 adds the allow rule for `tools/config.mjs` (without it auto mode may stop the PM's config changes; the two `tools/config.py` rules in your settings.json can go), the own-rules step sorts your global instruction files, and the Codex step links the kit skills if `~/.agents/skills` lacks them.
 - In each project with the pre-commit gate, run `git_hooks.mjs --init` once; the PM's Stop check prints the command. Until then the installed gate keeps working and is reported as out of date. The gate now also refuses a commit that adds or changes a JavaScript or TypeScript command-line tool without a purpose line and `Default:` in its first comment; `tool_inventory.mjs --check` lists what is missing.
-- If a session start reports an old 0.1.x layout, approve the one command it prints (needs git and uv): it converts the layout with the last 0.1.x release. Until then setup and ledger writes for that layout refuse. A migration declined on 0.1.x can be reported again.
+- Updating from `0.1.x`: see the `0.1.x` item of 0.2.1 above; the automatic check of 0.2.0 is gone.
 - Delete a leftover `docs/.agent/.index.json`. A `personal-memory` rule you chose to keep in your own version still names `personal.py`: change it there too.
 
 ## [0.1.38] - 2026-12-25

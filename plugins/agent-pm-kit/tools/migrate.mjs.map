@@ -1,7 +1,0 @@
-{
-  "version": 3,
-  "sources": ["../../../plugins/agent-pm-kit/tools/migrate.mjs"],
-  "sourcesContent": ["#!/usr/bin/env node\nimport \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Lists old layouts this version has no code for.\n// Default: read-only\nimport { main } from \"../lib/legacy-state.ts\";\n\nmain(process.argv.slice(2));\n"],
-  "mappings": ";;;;;;;;;;;;;;;;;;AAMA,KAAK,QAAQ,KAAK,MAAM,CAAC,CAAC;",
-  "names": []
-}

@@ -1,31 +1,31 @@
 #!/usr/bin/env node
-import "../../../chunks/chunk-JLRO7XXL.mjs";
+import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   around
-} from "../../../chunks/chunk-5J7KNUJJ.mjs";
+} from "../../../chunks/chunk-JNTBRB54.mjs";
 import {
   preview,
   writeStubs
-} from "../../../chunks/chunk-32XE4FK3.mjs";
-import "../../../chunks/chunk-CUYBSC7S.mjs";
-import "../../../chunks/chunk-UUADZ2GI.mjs";
-import "../../../chunks/chunk-UMWYDBIQ.mjs";
+} from "../../../chunks/chunk-6M2WQ2OI.mjs";
+import "../../../chunks/chunk-DCLSME34.mjs";
+import "../../../chunks/chunk-5CF3I3FM.mjs";
+import "../../../chunks/chunk-KVNIKE5K.mjs";
 import {
   build,
   judgeAll,
   lookup,
   short
-} from "../../../chunks/chunk-BMQWPE2A.mjs";
-import "../../../chunks/chunk-CJN7CFZO.mjs";
-import "../../../chunks/chunk-M7XYHOIT.mjs";
+} from "../../../chunks/chunk-JMXD4LL6.mjs";
+import "../../../chunks/chunk-PDNCWIBT.mjs";
+import "../../../chunks/chunk-2UETUM4C.mjs";
+import "../../../chunks/chunk-VLGYXELY.mjs";
 import {
   UsageError,
   exitCode,
   parseCommand,
   say
-} from "../../../chunks/chunk-5RCVHQXE.mjs";
-import "../../../chunks/chunk-YYJ3UCJG.mjs";
-import "../../../chunks/chunk-VLGYXELY.mjs";
+} from "../../../chunks/chunk-R5YPHG3R.mjs";
+import "../../../chunks/chunk-KC6JQ3FG.mjs";
 import {
   Refusal,
   git,
@@ -33,9 +33,9 @@ import {
   isArchived,
   isPrivate,
   requireRoot
-} from "../../../chunks/chunk-2RD2VYHF.mjs";
+} from "../../../chunks/chunk-GU7OSSWG.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
-import "../../../chunks/chunk-6RCMHGIC.mjs";
+import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
 import {
   DOCS_TABLE
