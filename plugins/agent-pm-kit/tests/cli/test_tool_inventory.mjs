@@ -203,4 +203,19 @@ cases("tool inventory", {
     const kept = r.read(`proj/${empty}/SKILL.md`);
     has(kept, 'description: "Keep this description"', "<!-- agent-pm-kit:tools:begin -->\n<!-- agent-pm-kit:tools:end -->");
   },
+
+  "--skill keeps the line of a listed script it does not recognise while the file exists, and drops it with the file": async (r) => {
+    const demo = ".agents/skills/mixed",
+      line = `- \`${demo}/spot.ps1\` -- Restart the hotspot.`;
+    await r.repo("proj", {
+      ".gitignore": ".agents/\n",
+      [`${demo}/run.py`]: py("Runs."),
+      [`${demo}/spot.ps1`]: "restart\n",
+      [`${demo}/SKILL.md`]: `---\nname: mixed\n---\n\n<!-- agent-pm-kit:tools:begin -->\n${line}\n- \`${demo}/gone.ps1\` -- Gone.\n<!-- agent-pm-kit:tools:end -->\n`,
+    });
+    await r.ok("tool_inventory", "proj", "--skill", demo);
+    const text = r.read(`proj/${demo}/SKILL.md`);
+    has(text, line, "run: Runs.", "spot: Restart the hotspot.");
+    assert.ok(!text.includes("gone.ps1"));
+  },
 });
