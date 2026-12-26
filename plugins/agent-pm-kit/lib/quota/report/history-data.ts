@@ -5,18 +5,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "../../lockfile.ts";
-import { docsPaths, projectRoot } from "../../paths.ts";
+import { docsPaths } from "../../paths.ts";
 import { antigravityPrices } from "../../platform/antigravity-usage.ts";
 import { CODEX_FREE, CODEX_PRICE, type QuotaKey } from "../../platform/codex-usage.ts";
 import { readLedger } from "../../project-docs/project.ts";
 import { PLATFORMS } from "../../routing/accounts.ts";
-import { STAGES, measure, medianOf, type Dispatched, type Stage } from "../dispatch-cost.ts";
-import { DEFAULT_PLATFORM, LOCAL, fit, nameOf, planOf, policies, sameSpan, type Platform, type Policies, type Sample, type Scope, type UsageRecord } from "../lib.ts";
+import { LEGACY, readRows } from "../../routing/log.ts";
+import { STAGES, measure, medianOf, normPath, type Dispatched, type Stage } from "../dispatch-cost.ts";
+import { DEFAULT_PLATFORM, LOCAL, fit, nameOf, planOf, policies, type Platform, type Policies, type Sample, type Scope, type UsageRecord } from "../lib.ts";
 import type { FlagKind, Weight } from "../numeric.ts";
 import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, PRICE } from "../parse.ts";
 import { COND_MAX, POOL_DEFAULTS, estimate, faultOf, group, loadRun, spendGroups, termsOf, type Excluded, type Pool, type PoolOptions } from "../pool.ts";
 import { platformName, planLabel, poolKey, todData } from "./data.ts";
-import type { Banded, ConvDay, ConvMonth, ConvRecent, ConvRow, DaySpend, Dispatches, Exclusion, History, HistoryAccount, Level, Machine, ModelSpend, ModelWeight, PlanAnalysis, Price, QuotaAnalysis, Reading, Run, Schema, TokenTypes, Unusable } from "./data-files.ts";
+import type { Banded, ConvDay, ConvMonth, ConvRecent, ConvRow, DaySpend, Dispatches, Exclusion, History, HistoryAccount, Level, Machine, ModelSpend, ModelWeight, PlanAnalysis, Price, QuotaAnalysis, Run, Schema, TokenTypes, Unusable } from "./data-files.ts";
 import { LIVE_SCHEMA, accountName, buildRuns, formatDataScript, planDisplay, readConvMonths, readDataGen, reportDataDir } from "./live-data.ts";
 
 export const HISTORY_SCHEMA: Schema = LIVE_SCHEMA;
@@ -59,21 +60,7 @@ function addDays(day: string, n: number): string {
   return `${String(dt.getFullYear()).padStart(4, "0")}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
 }
 const toBanded = ([value, lo, hi]: Weight): Banded => ({ value, lo, hi });
-
-function buildFableRuns(rows: readonly Sample[]): Run[] | null {
-  const groups: Sample[][] = [];
-  for (const r of rows) {
-    if (r.fable7 == null) continue;
-    const run = groups.at(-1);
-    if (run && sameSpan(r, run.at(-1)!, "7d")) run.push(r);
-    else groups.push([r]);
-  }
-  if (!groups.length) return null;
-  return groups.map((run) => ({
-    reset: run.at(-1)!.reset == null ? null : Math.trunc(run.at(-1)!.reset!),
-    readings: run.filter((r, i) => i === 0 || i === run.length - 1 || r.fable7 !== run[i - 1]!.fable7).map((r): Reading => [Math.trunc(r.t), r.fable7!]),
-  }));
-}
+const nonEmpty = (runs: Run[]): Run[] | null => (runs.length ? runs : null);
 
 function modelSpendsOf(recs: readonly UsageRecord[]): ModelSpend[] {
   const byModel = new Map<string, { recs: UsageRecord[]; paid: boolean; tokens: number }>();
@@ -302,13 +289,45 @@ function partOf(d: Dispatched, key: PartKey): Part | null {
 }
 const settled = (ds: readonly Dispatched[], key: PartKey): Part[] => ds.flatMap((d) => (d.running && (key === "total" || isStage(key)) ? [] : (partOf(d, key) ?? [])));
 
-function buildDispatches(pools: readonly Pool[], ledger: string | null): Dispatches | null {
-  if (!ledger) return null;
+/** Existing ledger files of every project root named in the routing log, deduplicated; independent of cwd. */
+export function ledgersFromRoutingLog(routingLogFile?: string): string[] {
+  const seen = new Set<string>(),
+    out: string[] = [];
+  for (const r of readRows(routingLogFile)) {
+    const root = r.project;
+    if (!root || root === LEGACY) continue;
+    const ledger = docsPaths(root).ledger,
+      key = normPath(ledger);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (fs.existsSync(ledger)) out.push(ledger);
+  }
+  return out;
+}
+
+function buildDispatches(pools: readonly Pool[], ledger: string | readonly string[] | null): Dispatches | null {
+  const rawList = ledger === null ? [] : typeof ledger === "string" ? [ledger] : [...ledger];
+  const seenFiles = new Set<string>(),
+    ledgers: string[] = [];
+  for (const f of rawList) {
+    const key = normPath(f);
+    if (seenFiles.has(key) || !fs.existsSync(f)) continue;
+    seenFiles.add(key);
+    ledgers.push(f);
+  }
+  if (!ledgers.length) return null;
   const claude = pools.filter((p) => p.platform === DEFAULT_PLATFORM && (p.rows.length || p.recs.length));
   if (!claude.length) return null;
   const allRecs = claude.flatMap((p) => p.recs),
     files = new Set(allRecs.map((r) => r.path)),
-    ds = measure(readLedger(ledger), { recs: allRecs, sessions: claude[0]!.sessions }).filter((d) => files.has(d.pm));
+    sessions = new Map(claude.flatMap((p) => [...p.sessions])),
+    rows = ledgers.flatMap((f) => readLedger(f)),
+    seenIds = new Set<string>(),
+    ds = measure(rows, { recs: allRecs, sessions }).filter((d) => {
+      if (!files.has(d.pm) || seenIds.has(d.id)) return false;
+      seenIds.add(d.id);
+      return true;
+    });
   if (!ds.length) return null;
   const inStages = sum(STAGES.flatMap((s) => settled(ds, s).map((x) => x.tok)));
   const stages: Dispatches["stages"] = PARTS.map((stage) => {
@@ -320,7 +339,7 @@ function buildDispatches(pools: readonly Pool[], ledger: string | null): Dispatc
       count: m.n,
       median_tokens: "median" in m ? m.median : null,
       median_usd: "median" in u ? u.median : null,
-      token_share: isStage(stage) && inStages ? sum(parts.map((x) => x.tok)) / inStages : null,
+      token_share: isStage(stage) && inStages ? (sum(parts.map((x) => x.tok)) / inStages) * 100 : null,
     };
   });
   return { count: ds.length, stages };
@@ -359,7 +378,7 @@ function buildMachines(pools: readonly Pool[]): Machine[] {
 
 export type HistoryBuildOptions = {
   pol?: Policies;
-  ledger?: string | null;
+  ledger?: string | readonly string[] | null;
   gen?: number;
   aliasOf?: (acct: string) => string | null;
 };
@@ -393,8 +412,13 @@ export function buildHistoryData(pools: readonly Pool[], now: number, opts: Hist
   }
 
   const accounts: HistoryAccount[] = [...acctData.values()]
-    .map(({ platform, id, rows, recs }): HistoryAccount => {
+    .flatMap(({ platform, id, rows, recs }): HistoryAccount[] => {
       rows.sort((a, b) => a.t - b.t);
+      const five = buildRuns(rows, "5h"),
+        week = buildRuns(rows, "7d"),
+        fable = platform === DEFAULT_PLATFORM ? nonEmpty(buildRuns(rows, "7d", "fable7")) : null,
+        hasTokens = recs.some((r) => sum(r.tokens) > 0);
+      if (!five.length && !week.length && !fable && !hasTokens) return [];
       const byDay = new Map<string, UsageRecord[]>();
       for (const r of recs) {
         const day = localDay(r.t);
@@ -404,16 +428,18 @@ export function buildHistoryData(pools: readonly Pool[], now: number, opts: Hist
         else byDay.set(day, [r]);
       }
       const days: DaySpend[] = [...byDay].sort(([a], [b]) => byText(a, b)).map(([day, list]): DaySpend => ({ day, models: modelSpendsOf(list) }));
-      return {
-        id,
-        name: accountName(platform, id, aliasOf(id)),
-        plan: planDisplay(platform, pol, id),
-        platform,
-        five: buildRuns(rows, "5h"),
-        week: buildRuns(rows, "7d"),
-        fable: platform === DEFAULT_PLATFORM ? buildFableRuns(rows) : null,
-        days,
-      };
+      return [
+        {
+          id,
+          name: accountName(platform, id, aliasOf(id)),
+          plan: planDisplay(platform, pol, id),
+          platform,
+          five,
+          week,
+          fable,
+          days,
+        },
+      ];
     })
     .sort((a, b) => PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform) || byText(a.name, b.name) || byText(a.id, b.id));
 
@@ -551,18 +577,12 @@ function readConvMonthPayload(file: string): ConvMonth | null {
   }
 }
 
-function ledgerHere(): string | null {
-  const root = projectRoot(process.cwd()),
-    ledger = root === null ? null : docsPaths(root).ledger;
-  return ledger !== null && fs.existsSync(ledger) ? ledger : null;
-}
-
 export type HistoryWriteOptions = {
   dataDir?: string;
   poolOpts?: PoolOptions;
   pools?: readonly Pool[];
   pol?: Policies;
-  ledger?: string | null;
+  ledger?: string | readonly string[] | null;
   aliasOf?: (acct: string) => string | null;
   out?: (line: string) => void;
 };
@@ -585,7 +605,7 @@ export async function writeHistoryFiles(now: number = Date.now() / 1000, opts: H
     historyFile = path.join(dataDir, "history.js"),
     recentFile = path.join(dataDir, "conv-recent.js"),
     pools = opts.pools ?? (await loadRun(opts.poolOpts ?? POOL_DEFAULTS, now)),
-    ledger = opts.ledger === undefined ? ledgerHere() : opts.ledger;
+    ledger = opts.ledger === undefined ? ledgersFromRoutingLog() : opts.ledger;
 
   // Monotonic gen on the writing day.
   const prevHistoryGen = readDataGen(historyFile),

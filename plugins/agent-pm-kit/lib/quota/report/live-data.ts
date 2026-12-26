@@ -8,7 +8,7 @@ import { replyLanguage } from "../../options.ts";
 import { stateRoot, usageLog } from "../../paths.ts";
 import type { QuotaKey } from "../../platform/codex-usage.ts";
 import { PLATFORMS, STALE_MIN, buildAccounts, readFits, weights5, type Account, type Fits, type Meters, type Spend } from "../../routing/accounts.ts";
-import { QUOTAS, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameSpan, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
+import { QUOTAS, RESET_JITTER_S, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameWindow, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
 import { RATE_S, byAcct, forecast, kValue, liveRows, type LiveRow } from "../meter.ts";
 import { platformName, planLabel } from "./data.ts";
 import type { DataFile, Live, LiveAccount, LiveQuota, ModelSpend, Rate, Reading, Run, Schema, Today } from "./data-files.ts";
@@ -94,20 +94,30 @@ function localHourStart(t: number): number {
   return Math.floor(d.getTime() / 1000);
 }
 
-/** Readings of one account -> runs per quota window, never spanning a reset or an early refill, cut to the step line. */
-export function buildRuns(rows: readonly Sample[], quota: QuotaKey): Run[] {
-  const { used, reset } = QUOTAS[quota],
+/** In-window drop (pts) above this starts a new run. Measured on host log (Claude/Codex/Antigravity): noise drops are <= 7 pts (Codex 5h 1..6, 7d 1..7; Claude 5h 1..5, 7d 1; Antigravity <= 1.8), while real mid-window refills are >= 33 pts (33, 34.25, 97, 100). */
+export const RUN_DROP_PCT = 7;
+
+/** True when a reading reports an unstarted window: used 0 with no reset, or reset a full window length ahead within RESET_JITTER_S (covers +-60 s provider rounding + fetch latency; host max observed offset +34 s). */
+export function windowUnstarted(t: number, used: number | null | undefined, reset: number | null | undefined, quota: QuotaKey): boolean {
+  return used === 0 && (reset == null || Math.abs(reset - t - WINDOW_S[quota]) <= RESET_JITTER_S);
+}
+
+/** Readings of one account -> runs per quota window, never spanning a reset or a drop > RUN_DROP_PCT, cut to the step line. Shared by 5h, 7d and fable7. */
+export function buildRuns(rows: readonly Sample[], quota: QuotaKey, usedField: "used5" | "used7" | "fable7" = QUOTAS[quota].used): Run[] {
+  const { reset } = QUOTAS[quota],
     groups: Sample[][] = [];
   for (const r of rows) {
-    if (r[used] == null) continue;
-    if (r[reset] == null && r[used] === 0) continue; // window not started
-    const run = groups.at(-1);
-    if (run && sameSpan(r, run.at(-1)!, quota)) run.push(r);
+    const u = r[usedField];
+    if (u == null) continue;
+    if (windowUnstarted(r.t, u, r[reset], quota)) continue;
+    const run = groups.at(-1),
+      prev = run?.at(-1);
+    if (run && prev && sameWindow(r[reset], prev[reset]) && u >= prev[usedField]! - RUN_DROP_PCT) run.push(r);
     else groups.push([r]);
   }
   return groups.map((run) => ({
     reset: truncOrNull(run.at(-1)![reset]),
-    readings: run.filter((r, i) => i === 0 || i === run.length - 1 || r[used] !== run[i - 1]![used]).map((r): Reading => [Math.trunc(r.t), r[used]!]),
+    readings: run.filter((r, i) => i === 0 || i === run.length - 1 || r[usedField] !== run[i - 1]![usedField]).map((r): Reading => [Math.trunc(r.t), r[usedField]!]),
   }));
 }
 
@@ -170,16 +180,20 @@ function buildToday(recs: readonly UsageRecord[], plan: string, fits: Fits): Tod
 }
 
 function buildQuota(raw: readonly Sample[], est: readonly LiveRow[], actualEst: readonly LiveRow[], acct: string, quota: QuotaKey, reset: number | null, since: number, now: number): LiveQuota {
-  const { used: usedKey } = QUOTAS[quota],
+  const { used: usedKey, reset: resetKey } = QUOTAS[quota],
     r = est.findLast((x) => x[usedKey] != null),
     rActual = actualEst.findLast((x) => x[usedKey] != null),
-    expired = reset !== null && reset <= now;
-  const used = !r ? null : expired ? (rActual?.[usedKey] ?? r[usedKey]!) : r[usedKey]!;
+    rawUsed = !r ? null : reset !== null && reset <= now ? (rActual?.[usedKey] ?? r[usedKey]!) : r[usedKey]!,
+    actualReset = rActual ? truncOrNull(rActual[resetKey]) : null,
+    unstarted = rActual != null && windowUnstarted(rActual.t, rawUsed, actualReset, quota),
+    effectiveReset = unstarted ? null : reset,
+    expired = effectiveReset !== null && effectiveReset <= now,
+    used = !r ? null : expired ? (rActual?.[usedKey] ?? r[usedKey]!) : r[usedKey]!;
   return {
     used,
-    reset,
+    reset: effectiveReset,
     length: WINDOW_S[quota],
-    rate: rateOf(expired ? actualEst : est, acct, quota, reset),
+    rate: rateOf(expired ? actualEst : est, acct, quota, effectiveReset),
     runs: buildRuns(
       raw.filter((x) => x.t >= since),
       quota,

@@ -181,29 +181,58 @@ export function SpendChart(props: { past: Past; accounts: readonly PastAccount[]
 }
 
 export type BandRow = { name: string; band: Banded; text: string; mark: number };
-/** One line per row on a shared scale from 0: the range, the estimate as a dot, and the value it is held against as an upright mark. */
+/** Shared axis for Bands: cuts an extreme outlier range (> 2x the second-highest bound and all marks) so one wide band does not squeeze the others. */
+export function bandScale(rows: readonly BandRow[]): { low: number; high: number; cut: boolean } {
+  const rawLow = Math.min(0, ...rows.map((r) => r.band.lo)),
+    rawHigh = Math.max(...rows.flatMap((r) => [r.band.hi, r.mark]));
+  if (rows.length < 2 || rawHigh <= rawLow) return { low: rawLow, high: rawHigh || 1, cut: false };
+  const his = rows.map((r) => Math.max(r.band.hi, r.mark)).sort((a, b) => a - b),
+    refHi = Math.max(his[his.length - 2]!, ...rows.map((r) => r.mark)),
+    high = refHi > 0 && rawHigh > refHi * 2 ? refHi * 1.15 : rawHigh;
+  const lows = rows.map((r) => Math.min(0, r.band.lo)).sort((a, b) => a - b),
+    low = rawLow < -high * 0.5 && lows[1]! >= -high * 0.5 ? Math.min(lows[1]!, -high * 0.15) : rawLow;
+  return { low, high, cut: high < rawHigh || low > rawLow };
+}
+
+/** One line per row on a shared scale from 0: the range, the estimate as a dot, and the value it is held against as an upright mark. A cut range extends to the edge with a continuation arrow while its text stays exact. */
 export function Bands(props: { f: string; title: string; rows: readonly BandRow[] }) {
-  const low = () => Math.min(0, ...props.rows.map((r) => r.band.lo)),
-    high = () => Math.max(...props.rows.flatMap((r) => [r.band.hi, r.mark])),
-    x = (v: number): string => (((v - low()) / (high() - low())) * 100).toFixed(2);
+  const scale = () => bandScale(props.rows),
+    x = (v: number): string => {
+      const { low, high } = scale();
+      return (((v - low) / (high - low)) * 100).toFixed(2);
+    };
   return (
     <div data-bands={props.f}>
       <div class="bold">{props.title}</div>
       <For each={props.rows}>
-        {(r) => (
-          <div class="band-row" data-row={r.name}>
-            <span class="title">{r.name}</span>
-            <svg class="chart band" aria-hidden="true" viewBox="0 0 100 10" preserveAspectRatio="none">
-              <path class="rule" d="M0 5H100" />
-              <path class="reset" d={`M${x(r.mark)} 0V10`} />
-              <path class="measured" d={`M${x(r.band.lo)} 5H${x(r.band.hi)}`} />
-              <path class="measured point" d={`M${x(r.band.value)} 5h0`} />
-            </svg>
-            <span class="small-text" data-value>
-              {r.text}
-            </span>
-          </div>
-        )}
+        {(r) => {
+          const cutLo = () => r.band.lo < scale().low,
+            cutHi = () => r.band.hi > scale().high,
+            cut = () => (cutLo() && cutHi() ? "both" : cutHi() ? "hi" : cutLo() ? "lo" : undefined),
+            inRange = () => r.band.value >= scale().low && r.band.value <= scale().high;
+          return (
+            <div class="band-row" data-row={r.name} data-cut={cut()}>
+              <span class="title">{r.name}</span>
+              <svg class="chart band" aria-hidden="true" viewBox="0 0 100 10" preserveAspectRatio="none">
+                <path class="rule" d="M0 5H100" />
+                <path class="reset" d={`M${x(r.mark)} 0V10`} />
+                <path class="measured" d={`M${cutLo() ? "1.5" : x(r.band.lo)} 5H${cutHi() ? "98.5" : x(r.band.hi)}`} />
+                <Show when={cutHi()}>
+                  <path class="measured cut" d="M95.5 2L99.5 5L95.5 8" />
+                </Show>
+                <Show when={cutLo()}>
+                  <path class="measured cut" d="M4.5 2L0.5 5L4.5 8" />
+                </Show>
+                <Show when={inRange()}>
+                  <path class="measured point" d={`M${x(r.band.value)} 5h0`} />
+                </Show>
+              </svg>
+              <span class="small-text" data-value>
+                {r.text}
+              </span>
+            </div>
+          );
+        }}
       </For>
     </div>
   );
