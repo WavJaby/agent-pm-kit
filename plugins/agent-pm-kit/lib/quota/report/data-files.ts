@@ -234,7 +234,7 @@ export type ConvRow = {
 export type ConvDay = ModelSpend & {
   day: string;
   account: string;
-  /** What it is worth of that account's quota, %. Never summed across accounts. null = no usable weight. */
+  /** What it used of that account's quota at the limits of its time, %. Never summed across accounts. null = no usable weight. */
   share_five: number | null;
   share_week: number | null;
 };

@@ -108,6 +108,9 @@ const pointsOf = (ivs: readonly Interval[], { res, flags }: Fit): Point[] =>
 /** Factor in force at t. */
 const factorAt = (levels: readonly Level[], t: number): number => levels.findLast((l) => t >= l.from)?.factor ?? 1;
 
+/** Factor at t against the one in force now: turns a % at today's limits into the % it took of the limits of its time. */
+export const thenPerNow = (levels: readonly Level[], t: number): number => (levels.length ? factorAt(levels, t) / levels.at(-1)!.factor : 1);
+
 /** Spend times the factor of its time: weights fitted on it are those of factor 1, and the rises keep their whole-number rounding. */
 export const normalised = (ivs: readonly Interval[], levels: readonly Level[]): Interval[] =>
   ivs.map(([t0, t1, x, du]) => {

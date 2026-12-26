@@ -170,7 +170,7 @@
   "lv_mtok": "MTok",
   "lv_five_share": "Of 5 hours",
   "lv_no_share": "no estimate",
-  "lv_share_note": "% = estimated share of one account's full 5-hour or 7-day quota (100 % = one full window), so a long range can pass 100 %. ≥ = at least: part of it has no estimate. – = no estimate for the models used. Accounts are never added together.",
+  "lv_share_note": "% = estimated share of one account's full 5-hour or 7-day quota (100 % = one full window, at the limits in force that day), so a long range can pass 100 %. ≥ = at least: part of it has no estimate. – = no estimate for the models used. Accounts are never added together.",
   "lv_bars": "Largest conversations by {by}",
   "lv_bars_five": "share of the 5-hour quota",
   "lv_bars_week": "share of the 7-day quota",

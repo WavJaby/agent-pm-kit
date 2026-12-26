@@ -7,6 +7,7 @@ import path from "node:path";
 import { writeFileAtomic } from "../../lockfile.ts";
 import { docsPaths } from "../../paths.ts";
 import { antigravityPrices } from "../../platform/antigravity-usage.ts";
+import { thenPerNow } from "../level.ts";
 import { CODEX_FREE, CODEX_PRICE, type QuotaKey } from "../../platform/codex-usage.ts";
 import { readLedger } from "../../project-docs/project.ts";
 import { PLATFORMS } from "../../routing/accounts.ts";
@@ -551,15 +552,22 @@ export function buildConvFiles(pools: readonly Pool[], now: number, gen: number 
       }
       const days: ConvDay[] = [...byKey.values()]
         .map((g): ConvDay => {
-          const terms = termsOf(g.recs);
+          const levels = pool.levels.get(g.account) ?? [],
+            byLimit = [...group(g.recs, (r) => thenPerNow(levels, r.t))].map(([ratio, recs]) => ({ ratio, terms: termsOf(recs) }));
+          // what it used then: the weights are of today's limits, a day before a change of the limits had others
+          const share = (quota: QuotaKey): number | null =>
+            byLimit.reduce<number | null>((total, { ratio, terms }) => {
+              const { value } = estimate(pool.ctx, quota, terms);
+              return total === null || value === null ? null : total + value * ratio;
+            }, 0);
           return {
             day: g.day,
             account: g.account,
             model: g.model,
             usd: g.paid ? usdOf(g.recs) : null,
             mtok: g.tokens / 1e6,
-            share_five: estimate(pool.ctx, "5h", terms).value,
-            share_week: estimate(pool.ctx, "7d", terms).value,
+            share_five: share("5h"),
+            share_week: share("7d"),
           };
         })
         .sort((a, b) => byText(a.day, b.day) || byText(a.account, b.account) || byText(a.model, b.model));

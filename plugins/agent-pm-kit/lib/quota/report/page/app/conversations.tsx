@@ -224,14 +224,14 @@ const TOP = 8; // bars drawn
 const TONE: Readonly<Record<Platform, string>> = { claude: "s1", codex: "s2", antigravity: "s0" };
 const PLATFORM_NAME: Readonly<Record<Platform, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
-/** The largest conversations of the list by the sorted measure; the rest is one bar for $ only, as shares of several accounts do not add up. */
+/** The largest conversations of the list by the sorted measure; the rest is one line of text for $ only: as a bar it would dwarf the others, and shares of several accounts do not add up. */
 function Bars(props: { of: readonly Conv[]; by: Measure; name: (id: string) => string }) {
   const value = (c: Conv): number | null => (props.by === "usd" ? c.spend.usd : largest(c.shares, props.by)),
     ranked = createMemo((): Conv[] => props.of.filter((c) => value(c) !== null).sort((a, b) => value(b)! - value(a)! || b.spend.mtok - a.spend.mtok)),
     head = () => ranked().slice(0, TOP),
     rest = () => (props.by === "usd" ? ranked().slice(TOP) : []),
     restUsd = () => rest().reduce((s, c) => s + c.spend.usd, 0),
-    high = () => Math.max(restUsd(), ...head().map((c) => value(c)!)) || 1,
+    high = () => Math.max(...head().map((c) => value(c)!)) || 1,
     shares = (c: Conv): string => c.shares.map((s) => `${c.shares.length > 1 ? `${props.name(s.account)}${t("colon")}` : ""}${t("lv_bar_shares", { five: shareText(s.five), week: shareText(s.week) })}`).join(" · "),
     label = (c: Conv): string => {
       const money = c.spend.usd === 0 && c.spend.unpriced > 0 ? t("ps_unpriced") : usd(c.spend.usd);
@@ -257,7 +257,12 @@ function Bars(props: { of: readonly Conv[]; by: Measure; name: (id: string) => s
         <div class="bold">{t("lv_bars", { by: t(`lv_bars_${props.by}`) })}</div>
         <For each={head()}>{(c) => <Bar id={c.id} name={c.title} value={label(c)} tone={TONE[c.platform]} size={value(c)!} />}</For>
         <Show when={rest().length}>
-          <Bar id="rest" name={t("lv_bars_rest", { n: rest().length })} value={usd(restUsd())} tone="s6" size={restUsd()} />
+          <div class="conv-bar quiet" data-bar="rest">
+            <span class="name">{t("lv_bars_rest", { n: rest().length })}</span>
+            <span class="small-text" data-value>
+              {usd(restUsd())}
+            </span>
+          </div>
         </Show>
         <div class="row wrap">
           <For each={platforms()}>

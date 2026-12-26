@@ -416,6 +416,7 @@ test("history & conversations: frozen synthetic multi-platform inputs match raw 
   }
   const joinedConvs = conversationsOf(conv.recent, conv.months, { from: history.since, to: today });
   assert.equal(joinedConvs.length, rawConvs.size, "joined conversation count matches raw sessions");
+  let rescaled = 0;
   for (const jc of joinedConvs) {
     assert.ok([...jc.title].length <= 80, `title <= 80 chars: ${jc.title}`);
     const raw = rawConvs.get(`${jc.platform}\0${jc.id}`);
@@ -424,7 +425,7 @@ test("history & conversations: frozen synthetic multi-platform inputs match raw 
     const rawMtok = raw.recs.reduce((s, r) => s + r.tokens.reduce((a, b) => a + b, 0), 0) / 1e6;
     near(jc.spend.usd, rawUsd, `conv ${jc.id} usd`);
     near(jc.spend.mtok, rawMtok, `conv ${jc.id} mtok`);
-    // Per-owner 5h and 7d shares match estimate(pool.ctx, q, termsOf(acctRecs))
+    // Per-owner 5h and 7d shares: each response at the limits of its time, the weights being those of the limits now
     const byAcct = new Map();
     for (const r of raw.recs) {
       const a = String(r.acct ?? "");
@@ -437,7 +438,15 @@ test("history & conversations: frozen synthetic multi-platform inputs match raw 
       ["7d", "share_week"],
     ]) {
       for (const [acct, recs] of byAcct) {
-        const want = estimate(raw.pool.ctx, qKey, termsOf(recs)).value;
+        const levels = raw.pool.levels.get(acct) ?? [{ from: -Infinity, factor: 1 }];
+        const parts = levels.map(({ from, factor }, i) => {
+          const until = levels[i + 1]?.from ?? Infinity;
+          const mine = recs.filter((r) => r.t >= from && r.t < until);
+          return { n: mine.length, ratio: factor / levels.at(-1).factor, value: estimate(raw.pool.ctx, qKey, termsOf(mine)).value };
+        });
+        const held = parts.filter((p) => p.n);
+        if (held.some((p) => p.value > 0 && Math.abs(p.ratio - 1) > 0.2)) rescaled++;
+        const want = held.some((p) => p.value === null) ? null : held.reduce((s, p) => s + p.value * p.ratio, 0);
         const acctDays = jc.days.filter((d) => d.account === acct);
         const allKnown = acctDays.every((d) => d[field] !== null);
         const sumShare = allKnown ? acctDays.reduce((s, d) => s + d[field], 0) : null;
@@ -445,6 +454,8 @@ test("history & conversations: frozen synthetic multi-platform inputs match raw 
       }
     }
   }
+
+  assert.ok(rescaled > 0, "a conversation before the limit change is counted at the limits of its time");
 
   // 5. Delegated task_usd: dominant model only
   const opusWeight = claudePlan.five.weights.find((w) => w.model === "opus");
