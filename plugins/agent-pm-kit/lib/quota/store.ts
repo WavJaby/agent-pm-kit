@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Under <state>/cache/quota-report/v3/, one file per key. Derived, so deleting it costs time, never correctness: all but kept/.
 //   <sha256(source path)[:2]>/<sha256(source path)[:32]>.json   parse of one transcript or rollout with its validation stamps
-//   kept/<sha256(source path)[:32]>.json                        the parse of a source its platform deleted (sweep moves it here): the only copy of that usage, never re-parsed
+//   kept/<sha256(source path)[:32]>.json                        the parse of a source its platform deleted (sweep moves it here): the only copy of that usage, never re-parsed; a source restored in part and deleted again replaces it
 //   memo/<key>.json                                             result of a pure fit or band function, or of the analysis of one transcript
 // No lock. The caller's listing is the index of live sources; kept/ is the index of gone ones, read whole by keptParses. An entry is derived from its source alone, so the last of two writers is as right as the first; a torn, missing or foreign entry is a miss.
 import { createHash } from "node:crypto";
@@ -159,7 +159,7 @@ export function* keptParses<T>(since: number, accept: (data: unknown) => data is
   }
 }
 
-/** Removes what no read uses again, and moves kept (not removed) the parses of sources their platform deleted to kept/. Removed: torn or foreign shard entries and kept files, results unused for MEMO_KEEP_S, and the one-file cache of 0.1 (cache.bin, its lock) beside the store once a day old.
+/** Removes what no read uses again, and moves kept (not removed) the parses of sources their platform deleted to kept/. Never removes from kept/: a failed read of the only copy looks like a torn one. Removed: torn or foreign shard entries, results unused for MEMO_KEEP_S, and the one-file cache of 0.1 (cache.bin, its lock) beside the store once a day old.
  *  That age keeps the file of a 0.1 run in progress. A file in use or already gone is left to the next sweep. Returns the files removed; moves are not counted. */
 export function sweep(now = Date.now() / 1000): number {
   let removed = 0;
@@ -191,10 +191,6 @@ export function sweep(now = Date.now() / 1000): number {
           fs.renameSync(file, path.join(kept, path.basename(file)));
         }
       } catch {}
-  for (const name of names(kept, /\.json$/)) {
-    const e = read(path.join(kept, name));
-    if (!isObj(e) || typeof e.path !== "string" || typeof e.parser !== "string" || !isObj(e.data)) drop(path.join(kept, name));
-  }
   each(path.join(store, "memo"), /\.json$/, older(MEMO_KEEP_S));
   each(path.dirname(store), /^cache\.bin(\.lock)?$/, older(SWEEP_EVERY_S));
   return removed;

@@ -291,7 +291,7 @@ test("kept: a deleted source's parse counts with the live ones; a restored sourc
     assert.deepEqual(await sums(), [2, 5]);
   }));
 
-test("kept: a raised parser version keeps its parse; a torn or foreign kept file is left out, a torn one swept", () =>
+test("kept: a raised parser version keeps its parse; a torn or foreign kept file is left out, never removed", () =>
   withHome(async (_, projects) => {
     const gone = put(path.join(projects, "gone.jsonl"), reply(SINCE + 2, "g", 5));
     await claudeUsage(0);
@@ -303,7 +303,7 @@ test("kept: a raised parser version keeps its parse; a torn or foreign kept file
     assert.deepEqual(await outputs(), [5]);
     fs.writeFileSync(path.join(keptDir(), "torn.json"), '{"path":"/x"');
     fs.writeFileSync(path.join(keptDir(), "foreign.json"), JSON.stringify({ path: gone, parser: "transcript-2", size: 1, mtime_ns: "1", data: { recs: "x" } }));
-    assert.equal(sweep(), 1); // the torn file; the foreign one is left out by the reader, not removed
+    assert.equal(sweep(), 0); // the reader leaves both out
     assert.deepEqual(await outputs(), [5]);
   }));
 

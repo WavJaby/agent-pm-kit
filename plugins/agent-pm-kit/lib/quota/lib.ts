@@ -607,7 +607,7 @@ export async function claudeUsage(since = 0, { roots = usageRoots(), resolve = a
   const picked = listed.map((l) => l.filter((s) => s.mtime >= since)),
     live = new Set(picked.flat().map((s) => s.file));
   for (const [i, root] of roots.entries()) for await (const [file, e] of parses(picked[i]!, transcriptParser)) absorb(file, root, e);
-  // Gone sources after the live ones: a source listed live is read live only; a source under no listed root (its account or host was removed) is left out, see CONSULT.
+  // Gone sources after the live ones: a source listed live is read live only; a source under no listed root (its account or host was removed) is left out, as its live files are.
   for (const [file, e] of keptParses(since, isTranscript)) {
     const root = roots.find((r) => within(r.dir, file));
     if (root && !live.has(file)) absorb(file, root, e);
