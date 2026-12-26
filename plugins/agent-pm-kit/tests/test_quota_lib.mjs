@@ -13,7 +13,7 @@ import { antigravityCost } from "../lib/platform/antigravity-usage.ts";
 import { codexCost, contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
 import { taskRows } from "../lib/quota/fit.ts";
 import { epoch } from "../lib/quota/parse.ts";
-import { UNPRICED_COL, estimate, fitRatio, resolve, unpricedCheck } from "../lib/quota/pool.ts";
+import { estimate, fitRatio } from "../lib/quota/pool.ts";
 import { lib } from "./harness.mjs";
 
 const T = 1_800_000_000,
@@ -506,36 +506,10 @@ test("estimate: an unusable own weight falls back to the pooled one, a missing w
       ["derived", "pooled"],
     ],
   );
-  near(resolve({ ...ctx, "7d": quota({}) }, "7d", "A", "opus").row, [0.5 * 0.136, 0.48 * 0.13, 0.52 * 0.14]);
+  near(estimate({ ...ctx, "7d": quota({}) }, "7d", [{ acct: "A", fam: "opus", amount: 1 }]).details[0].row, [0.5 * 0.136, 0.48 * 0.13, 0.52 * 0.14]);
   assert.deepEqual(
     ["5h", "7d"].map((k) => of(k, [{ acct: "A", fam: "sonnet", amount: 1 }]).value),
     [null, null],
   );
   near(fitRatio(five.opus, week.opus), [10, 0.48 / 0.052, 0.52 / 0.048]);
-});
-
-test("unpriced responses count as a fitted column only when it is separable and the priced weights agree with the intervals without them", () => {
-  const run = (n, clean, mixed, mtok) => {
-    // one row per 1800 s: sol at `clean` or `mixed` %/$, the unpriced model at 0.8 %/MTok
-    const rows = [],
-      recs = [];
-    let used5 = 0;
-    for (let k = 0; k <= n; k++) {
-      const m = mtok(k),
-        usd = 4 + (k % 5) * 0.5,
-        t = T + 1800 * k;
-      rows.push({ t, acct: "c", used5, reset5: T + 1e7, used7: 0, reset: T + 1e7 });
-      recs.push({ t: t + 900, fam: "sol", path: "f", tokens: [0, 0, 0, 0, 0], usd, acct: "c" });
-      if (m) recs.push({ t: t + 900, fam: "rev", path: "f", tokens: [m * 1e6, 0, 0, 0, 0], usd: null, acct: "c" });
-      used5 += usd * (m ? mixed : clean) + 0.8 * m;
-    }
-    return unpricedCheck(rows, recs, "5h", 1800, 20);
-  };
-  const odd = (k) => (k % 2 ? ((k >> 1) % 3) + 1 : 0),
-    good = run(80, 0.5, 0.5, odd);
-  assert.deepEqual([good.why, good.n, good.clean.sol.n], [[], 80, 40]);
-  assert.ok(Math.abs(good.fit.sol[0] - 0.5) < 1e-6 && Math.abs(good.fit[UNPRICED_COL][0] - 0.8) < 1e-6, JSON.stringify(good.fit));
-  assert.ok(run(80, 1, 0.3, odd).why.some(([key, model]) => key === "differs" && model === "sol"));
-  assert.ok(run(20, 0.5, 0.5, odd).why.some(([key, n]) => key === "few" && n === 10));
-  assert.ok(run(80, 0.5, 0.5, () => 2).why.length > 0); // never without the unpriced model
 });

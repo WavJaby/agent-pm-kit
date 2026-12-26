@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: MIT
-// Numerical parity gate between the old report path (poolOf/loadRun + viewOf + pageData) and the new data files (live.js + history.js + conv-recent.js + conv/YYYY-MM.js), plus file and privacy rules.
+// History data files (history.js + conv-recent.js + conv/YYYY-MM.js) verified against raw records (sums per account, model, day, conversation), plus file, privacy and S9 rules.
 // All fixtures are synthetic (no real account, project or conversation names).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { CODEX_FREE, CODEX_PRICE } from "../lib/platform/codex-usage.ts";
 import { antigravityPrices } from "../lib/platform/antigravity-usage.ts";
-import { PRICE } from "../lib/quota/parse.ts";
+import { CODEX_FREE, CODEX_PRICE } from "../lib/platform/codex-usage.ts";
 import { fit } from "../lib/quota/lib.ts";
-import { POOL_DEFAULTS, faultOf, loadRun, modelSpend, poolOf, spendGroups } from "../lib/quota/pool.ts";
-import { conversations, lineData, pageData, tabsOf, todData, viewOf } from "../lib/quota/report/data.ts";
-import { BY_HOUR_MIN_DAYS, buildConvFiles, buildHistoryData, ledgersFromRoutingLog, localDay, writeHistoryFiles } from "../lib/quota/report/history-data.ts";
+import { PRICE } from "../lib/quota/parse.ts";
+import { POOL_DEFAULTS, estimate, faultOf, loadRun, poolOf, spendGroups, termsOf } from "../lib/quota/pool.ts";
+import { BY_HOUR_MIN_DAYS, buildConvFiles, buildHistoryData, ledgersFromRoutingLog, localDay, todTrend, writeHistoryFiles } from "../lib/quota/report/history-data.ts";
 import { RUN_DROP_PCT, buildRuns, readConvMonths, readDataGen, windowUnstarted, writeLiveData } from "../lib/quota/report/live-data.ts";
 import { conversationsOf } from "../lib/quota/report/page/app/convs.ts";
 import { pastOf, spendOf, total } from "../lib/quota/report/page/app/past.ts";
-import { textsOf } from "../lib/quota/report/text.ts";
 
 const TOL = 1e-6;
 const H = 3600;
@@ -48,7 +46,7 @@ function parseDataScript(file) {
 
 const tmpDirs = [];
 const SAVED_ENV = { ...process.env };
-const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "parity-home-"));
+const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "history-home-"));
 tmpDirs.push(TEST_HOME);
 for (const k of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTIGRAVITY_HOME"]) delete process.env[k];
 Object.assign(process.env, { HOME: TEST_HOME, USERPROFILE: TEST_HOME });
@@ -177,23 +175,16 @@ function makeSyntheticPools() {
   aRecs.sort((a, b) => a.t - b.t);
 
   const pools = [
-    poolOf({ platform: "claude", plan: "max5x", since: cRows[0].t, rows: cRows, recs: cRecs, sessions: cSessions, unread: null }, POOL_DEFAULTS, pol, now),
-    poolOf({ platform: "codex", plan: "codex", since: xRows[0].t, rows: xRows, recs: xRecs, sessions: xSessions, unread: null }, POOL_DEFAULTS, pol, now),
-    poolOf({ platform: "antigravity", plan: "antigravity", since: aRows[0].t, rows: aRows, recs: aRecs, sessions: aSessions, unread: null }, POOL_DEFAULTS, pol, now),
+    poolOf({ platform: "claude", plan: "max5x", since: cRows[0].t, rows: cRows, recs: cRecs, sessions: cSessions }, POOL_DEFAULTS),
+    poolOf({ platform: "codex", plan: "codex", since: xRows[0].t, rows: xRows, recs: xRecs, sessions: xSessions }, POOL_DEFAULTS),
+    poolOf({ platform: "antigravity", plan: "antigravity", since: aRows[0].t, rows: aRows, recs: aRecs, sessions: aSessions }, POOL_DEFAULTS),
   ];
 
   return { now, midnight, pol, pools };
 }
 
-test("parity: frozen synthetic multi-platform inputs match old path to 1e-6 (edge cases: cross-midnight, limit change, unpriced intervals)", () => {
+test("history & conversations: frozen synthetic multi-platform inputs match raw records to 1e-6 (edge cases: cross-midnight, limit change, unpriced intervals)", () => {
   const { now, midnight, pol, pools } = makeSyntheticPools();
-  const en = textsOf("en");
-
-  // Old path: viewOf + tabsOf + pageData
-  const views = pools.map((p) => viewOf(en, p, now));
-  const tabs = tabsOf(en, views, pol);
-  const oldPage = pageData(en, tabs, now);
-  assert.ok(Object.keys(oldPage.pools).length === 3, "old path has all 3 pools");
 
   // New path: buildHistoryData + buildConvFiles
   const aliasOf = (id) => (id === "acct00000001" ? "main-alias" : id === "acct00000002" ? "leak@example.com" : null);
@@ -280,13 +271,13 @@ test("parity: frozen synthetic multi-platform inputs match old path to 1e-6 (edg
       const oldHoursCount = [...pool.hours[qKey].series.values()].reduce((s, v) => s + v.length, 0);
       assert.equal(qa.hours.length, oldHoursCount, `${pool.platform} ${qKey} hours count`);
 
-      // by_hour parity against todData
+      // by_hour against todTrend
       const unflagged = [];
       for (const [acct, series] of pool.hours[qKey].series) {
         const flagged = pool.hours[qKey].flagged.get(acct) ?? {};
         for (const h of series) if (!flagged[h.t]) unflagged.push({ t: h.t, usd: h.usdNow, du: h.du });
       }
-      const oldTod = todData(unflagged, {}).trend.local;
+      const oldTod = todTrend(unflagged);
       for (const bh of qa.by_hour) {
         assert.equal(bh.needed, BY_HOUR_MIN_DAYS);
         if (bh.days < BY_HOUR_MIN_DAYS || !oldTod) {
@@ -332,86 +323,125 @@ test("parity: frozen synthetic multi-platform inputs match old path to 1e-6 (edg
       }
     }
 
-    // Quota runs parity against lineData (whole-second truncation on timestamps)
+    // Quota runs against buildRuns on each account's rows
     for (const [qKey, field] of [
       ["5h", "five"],
       ["7d", "week"],
     ]) {
-      const oldLine = lineData(en, pool.rows, qKey);
-      for (const ser of oldLine.ser) {
-        const acct = history.accounts.find((a) => a.platform === pool.platform && a.id === ser.a);
-        assert.ok(acct, `account ${ser.a} in history`);
-        assert.equal(acct[field].length, ser.win.length, `${pool.platform} ${ser.a} ${qKey} runs count`);
-        for (let i = 0; i < ser.win.length; i++) {
-          assert.deepEqual(
-            acct[field][i].readings,
-            ser.win[i].map(([t, u]) => [Math.trunc(t), u]),
-            `${pool.platform} ${ser.a} ${qKey} run[${i}]`,
-          );
-        }
+      const accts = [...new Set(pool.rows.map((r) => r.acct).filter(Boolean))];
+      for (const id of accts) {
+        const acct = history.accounts.find((a) => a.platform === pool.platform && a.id === id);
+        assert.ok(acct, `account ${id} in history`);
+        assert.deepEqual(
+          acct[field],
+          buildRuns(
+            pool.rows.filter((r) => r.acct === id),
+            qKey,
+          ),
+          `${pool.platform} ${id} ${qKey} runs`,
+        );
       }
     }
   }
 
-  // 3. Model & owner totals parity (history days < today + today records = full pool totals)
+  // 3. Sums per account, model, and day directly against raw pool.recs
   const today = localDay(now);
   for (const pool of pools) {
-    const oldModels = modelSpend(pool.recs, now);
-    // Combine history.days (< today) with today's recs (>= midnight)
-    const newByModel = new Map();
-    const addM = (m, usd, mtok) => {
-      const cur = newByModel.get(m) ?? { usd: 0, paid: false, mtok: 0 };
+    // Raw sums by (account, day, model) for days < today, and overall by model
+    const rawByAcctDayModel = new Map();
+    const rawByModel = new Map();
+    const addRaw = (map, key, usd, mtok) => {
+      const cur = map.get(key) ?? { usd: 0, paid: false, mtok: 0 };
       if (usd !== null) {
         cur.paid = true;
         cur.usd += usd;
       }
       cur.mtok += mtok;
-      newByModel.set(m, cur);
+      map.set(key, cur);
     };
+    for (const r of pool.recs) {
+      const mtok = r.tokens.reduce((s, n) => s + n, 0) / 1e6;
+      addRaw(rawByModel, r.fam, r.usd, mtok);
+      const day = localDay(r.t);
+      if (day < today) addRaw(rawByAcctDayModel, `${r.acct ?? ""}\0${day}\0${r.fam}`, r.usd, mtok);
+    }
+
+    const histByAcctDayModel = new Map();
+    const histPlusTodayByModel = new Map();
     for (const a of history.accounts.filter((x) => x.platform === pool.platform)) {
       for (const d of a.days) {
         assert.ok(d.day < today, `history day ${d.day} must be before today ${today}`);
-        for (const m of d.models) addM(m.model, m.usd, m.mtok);
+        for (const m of d.models) {
+          addRaw(histByAcctDayModel, `${a.id}\0${d.day}\0${m.model}`, m.usd, m.mtok);
+          addRaw(histPlusTodayByModel, m.model, m.usd, m.mtok);
+        }
       }
     }
     for (const r of pool.recs.filter((x) => x.t >= midnight)) {
-      addM(r.fam, r.usd, r.tokens.reduce((s, n) => s + n, 0) / 1e6);
+      addRaw(histPlusTodayByModel, r.fam, r.usd, r.tokens.reduce((s, n) => s + n, 0) / 1e6);
     }
-    assert.equal(newByModel.size, oldModels.length, `${pool.platform} model count`);
-    for (const om of oldModels) {
-      const nm = newByModel.get(om.model);
-      assert.ok(nm, `${pool.platform} model ${om.model}`);
-      near(nm.paid ? nm.usd : null, om.usd, `${pool.platform} ${om.model} total usd`);
-      near(nm.mtok, om.tok.reduce((s, n) => s + n, 0) / 1e6, `${pool.platform} ${om.model} total mtok`);
+
+    assert.equal(histByAcctDayModel.size, rawByAcctDayModel.size, `${pool.platform} (acct, day, model) count`);
+    for (const [k, raw] of rawByAcctDayModel) {
+      const got = histByAcctDayModel.get(k);
+      assert.ok(got, `${pool.platform} missing ${k}`);
+      near(got.paid ? got.usd : null, raw.paid ? raw.usd : null, `${pool.platform} ${k} usd`);
+      near(got.mtok, raw.mtok, `${pool.platform} ${k} mtok`);
+    }
+    assert.equal(histPlusTodayByModel.size, rawByModel.size, `${pool.platform} model count`);
+    for (const [model, raw] of rawByModel) {
+      const got = histPlusTodayByModel.get(model);
+      assert.ok(got, `${pool.platform} model ${model}`);
+      near(got.paid ? got.usd : null, raw.paid ? raw.usd : null, `${pool.platform} ${model} total usd`);
+      near(got.mtok, raw.mtok, `${pool.platform} ${model} total mtok`);
     }
   }
 
-  // 4. Conversations parity: join conv-recent.js + conv/YYYY-MM.js via page's conversationsOf() and compare against old conversations(pool)
+  // 4. Conversations against raw records: join conv-recent.js + conv/YYYY-MM.js via page's conversationsOf()
   assert.ok(conv.months.length >= 2, `multi-month conversations (got ${conv.months.map((m) => m.month)})`);
   assert.ok(
     conv.months.some((m) => m.month === today.slice(0, 7)),
     "running month included in conv/YYYY-MM.js",
   );
-  const oldConvs = pools.flatMap((p) => conversations(p));
+  const rawConvs = new Map();
+  for (const pool of pools) {
+    for (const r of pool.recs) {
+      const s = pool.sessions.get(r.path);
+      const id = s.id ?? r.path;
+      const key = `${pool.platform}\0${id}`;
+      const cur = rawConvs.get(key) ?? { pool, recs: [] };
+      cur.recs.push(r);
+      rawConvs.set(key, cur);
+    }
+  }
   const joinedConvs = conversationsOf(conv.recent, conv.months, { from: history.since, to: today });
-  assert.equal(joinedConvs.length, oldConvs.length, "joined conversation count matches old path");
-  const oldByTitleKey = new Map(oldConvs.map((c) => [`${c.platform}\0${c.name}\0${c.project}`, c]));
+  assert.equal(joinedConvs.length, rawConvs.size, "joined conversation count matches raw sessions");
   for (const jc of joinedConvs) {
     assert.ok([...jc.title].length <= 80, `title <= 80 chars: ${jc.title}`);
-    const oc = oldByTitleKey.get(`${jc.platform}\0${jc.title}\0${jc.project ?? ""}`);
-    assert.ok(oc, `found old conv for ${jc.id}`);
-    near(jc.spend.usd, oc.usd, `conv ${jc.id} usd`);
-    near(jc.spend.mtok, oc.mtok, `conv ${jc.id} mtok`);
-    // Per-owner 5h and 7d shares match old OwnerShare
+    const raw = rawConvs.get(`${jc.platform}\0${jc.id}`);
+    assert.ok(raw, `found raw conv for ${jc.id}`);
+    const rawUsd = raw.recs.reduce((s, r) => s + (r.usd ?? 0), 0);
+    const rawMtok = raw.recs.reduce((s, r) => s + r.tokens.reduce((a, b) => a + b, 0), 0) / 1e6;
+    near(jc.spend.usd, rawUsd, `conv ${jc.id} usd`);
+    near(jc.spend.mtok, rawMtok, `conv ${jc.id} mtok`);
+    // Per-owner 5h and 7d shares match estimate(pool.ctx, q, termsOf(acctRecs))
+    const byAcct = new Map();
+    for (const r of raw.recs) {
+      const a = String(r.acct ?? "");
+      const list = byAcct.get(a) ?? [];
+      list.push(r);
+      byAcct.set(a, list);
+    }
     for (const [qKey, field] of [
       ["5h", "share_five"],
       ["7d", "share_week"],
     ]) {
-      for (const os of oc.shares[qKey]) {
-        const acctDays = jc.days.filter((d) => d.account === String(os.acct ?? ""));
+      for (const [acct, recs] of byAcct) {
+        const want = estimate(raw.pool.ctx, qKey, termsOf(recs)).value;
+        const acctDays = jc.days.filter((d) => d.account === acct);
         const allKnown = acctDays.every((d) => d[field] !== null);
         const sumShare = allKnown ? acctDays.reduce((s, d) => s + d[field], 0) : null;
-        near(sumShare, os.value, `conv ${jc.id} ${os.acct} ${qKey} share`);
+        near(sumShare, want, `conv ${jc.id} ${acct} ${qKey} share`);
       }
     }
   }
@@ -523,7 +553,7 @@ test("end-to-end: live.js + history.js joined via pastOf matches loadRun on a sy
   fs.writeFileSync(trFile, `${makeRec("r1", midnight - H, 100_000, 20_000)}\n${makeRec("r2", midnight + 2 * H, 200_000, 40_000)}\n`);
 
   const dataDir = path.join(state, "reports", "quota", "data");
-  const oldPools = await loadRun(POOL_DEFAULTS, now);
+  const oldPools = await loadRun(POOL_DEFAULTS);
   const { history } = await writeHistoryFiles(now, { dataDir, ledger: null });
   const { data: live } = await writeLiveData(now, { log: logFile, dataDir });
 
@@ -536,26 +566,22 @@ test("end-to-end: live.js + history.js joined via pastOf matches loadRun on a sy
   near(joinedTotal.mtok, oldTotalMtok, "e2e joined mtok");
 });
 
-test("A.1 listed differences from old lineData: unstarted windows skipped, noise drops <= 7 kept, drops > 7 split, shared with fable7", () => {
-  const en = textsOf("en");
+test("A.1 buildRuns: unstarted windows skipped, noise drops <= 7 kept, drops > 7 split, shared with fable7", () => {
   const t0 = 1_780_000_000,
     reset7 = t0 + 7 * DAY,
     startedReset7 = t0 + 5 * DAY;
 
-  // (a) Unstarted window: used 0 with reset = t + 7d (within RESET_JITTER_S).
-  // Listed difference: old lineData opens a run for it; new buildRuns skips it (0 runs).
+  // (a) Unstarted window: used 0 with reset = t + 7d (within RESET_JITTER_S) is skipped.
   const unstartedRows = [
     { t: t0, acct: "a1", used7: 0, reset: reset7, used5: 0, reset5: t0 + 5 * H },
     { t: t0 + 300, acct: "a1", used7: 0, reset: reset7 + 300, used5: 0, reset5: t0 + 300 + 5 * H - 10 },
   ];
   assert.equal(windowUnstarted(t0, 0, reset7, "7d"), true);
   assert.equal(windowUnstarted(t0, 0, startedReset7, "7d"), false);
-  assert.equal(lineData(en, unstartedRows, "7d").ser[0].win.length, 2, "old lineData opens 2 runs on rolling unstarted reset");
-  assert.deepEqual(buildRuns(unstartedRows, "7d"), [], "new buildRuns skips unstarted 7d readings");
-  assert.deepEqual(buildRuns(unstartedRows, "5h"), [], "new buildRuns skips unstarted 5h readings");
+  assert.deepEqual(buildRuns(unstartedRows, "7d"), [], "buildRuns skips unstarted 7d readings");
+  assert.deepEqual(buildRuns(unstartedRows, "5h"), [], "buildRuns skips unstarted 5h readings");
 
   // (b) Noise drop <= 7 pts with reset unmoved stays in one run; drop > 7 pts splits.
-  // Listed difference: old lineData uses refilled (> 1 pt) so a 5-pt drop splits into 2 runs; new buildRuns keeps 1 run.
   const dropRows = [
     { t: t0, acct: "a1", used7: 40, reset: startedReset7, fable7: 20 },
     { t: t0 + 60, acct: "a1", used7: 33, reset: startedReset7, fable7: 13 }, // drop = 7 (noise, stays)
@@ -564,7 +590,6 @@ test("A.1 listed differences from old lineData: unstarted windows skipped, noise
     { t: t0 + 240, acct: "a1", used7: 42, reset: startedReset7 + 7 * DAY, fable7: 22 }, // reset moved (splits)
   ];
   assert.equal(RUN_DROP_PCT, 7);
-  assert.equal(lineData(en, dropRows, "7d").ser[0].win.length, 2, "old lineData splits only on reset move, not mid-window refill");
   assert.deepEqual(buildRuns(dropRows, "7d"), [
     {
       reset: startedReset7,
@@ -616,11 +641,8 @@ test("A.2 + A.3 + A.4: token_share in 0..100, empty accounts omitted, dispatches
         ["/syn/pm-a.jsonl", { project: "p1", machine: "local", child: false, parent: null, title: "PM A", prompt: "PM A", first: "PM A", delegated: false, scope: "main", id: "pm-sess-a", acct: "activeacct01", task: null, phase: null, task_kind: null }],
         ["/syn/pm-b.jsonl", { project: "p2", machine: "local", child: false, parent: null, title: "PM B", prompt: "PM B", first: "PM B", delegated: false, scope: "main", id: "pm-sess-b", acct: "activeacct01", task: null, phase: null, task_kind: null }],
       ]),
-      unread: null,
     },
     POOL_DEFAULTS,
-    { activeacct01: { plan: "max5x" }, emptyacct000: { plan: "max5x" } },
-    now,
   );
 
   // A.4: two project roots with ledgers + one missing project root; one duplicate dispatch id across ledgers.

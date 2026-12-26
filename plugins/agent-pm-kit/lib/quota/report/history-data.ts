@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Hourly history.js, conv-recent.js and conv/YYYY-MM.js writer for the quota report page.
-// Reuses pool.ts, data.ts, dispatch-cost.ts and live-data.ts directly; no second version of any calculation.
+// Reuses pool.ts, dispatch-cost.ts and live-data.ts directly; no second version of any calculation.
 // Conversation titles live in ConvRow only (conv-recent.js / conv/YYYY-MM.js), never in history.js; no e-mail addresses anywhere.
 import fs from "node:fs";
 import path from "node:path";
@@ -12,19 +12,21 @@ import { readLedger } from "../../project-docs/project.ts";
 import { PLATFORMS } from "../../routing/accounts.ts";
 import { LEGACY, readRows } from "../../routing/log.ts";
 import { STAGES, measure, medianOf, normPath, type Dispatched, type Stage } from "../dispatch-cost.ts";
-import { DEFAULT_PLATFORM, LOCAL, fit, nameOf, planOf, policies, type Platform, type Policies, type Sample, type Scope, type UsageRecord } from "../lib.ts";
-import type { FlagKind, Weight } from "../numeric.ts";
+import { DEFAULT_PLATFORM, LOCAL, bootBand, fit, nameOf, planOf, policies, type Platform, type Policies, type Sample, type Scope, type UsageRecord } from "../lib.ts";
+import { TREND_SPAN_S, type FlagKind, type Weight } from "../numeric.ts";
 import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, PRICE } from "../parse.ts";
 import { COND_MAX, POOL_DEFAULTS, estimate, faultOf, group, loadRun, spendGroups, termsOf, type Excluded, type Pool, type PoolOptions } from "../pool.ts";
-import { platformName, planLabel, poolKey, todData } from "./data.ts";
 import type { Banded, ConvDay, ConvMonth, ConvRecent, ConvRow, DaySpend, Dispatches, Exclusion, History, HistoryAccount, Level, Machine, ModelSpend, ModelWeight, PlanAnalysis, Price, QuotaAnalysis, Run, Schema, TokenTypes, Unusable } from "./data-files.ts";
-import { LIVE_SCHEMA, accountName, buildRuns, formatDataScript, planDisplay, readConvMonths, readDataGen, reportDataDir } from "./live-data.ts";
+import { LIVE_SCHEMA, accountName, buildRuns, formatDataScript, planDisplay, planLabel, platformName, readConvMonths, readDataGen, reportDataDir } from "./live-data.ts";
 
 export const HISTORY_SCHEMA: Schema = LIVE_SCHEMA;
 export const BY_HOUR_MIN_DAYS = 2;
 const RECENT_DAYS = 6; // ConvRecent covers today and the 6 days before it (7 days)
 const TITLE_MAX = 80;
-const TOKEN_MIN = 0.05; // MTok a token-type fit column needs (items-fit.ts)
+const TOKEN_MIN = 0.05; // MTok a token-type fit column needs
+const TREND_MIN_PTS = 3;
+const TOD_GRID = 97; // 0..24 h every 15 min
+const DAY_H = 24;
 const TIERS = ["max20x", "max5x", "pro"];
 const SCOPES: readonly Scope[] = ["main", "subagent", "delegated", "guardian", "probe"];
 const PARTS = ["lookup", "brief", ...STAGES, "total"] as const;
@@ -37,7 +39,41 @@ const sum = (v: Iterable<number>): number => {
   for (const x of v) s += x;
   return s;
 };
-/** Compensated sum matching data.ts#usdOf so float order never drifts. */
+const poolKey = ({ platform, plan }: Pick<Pool, "platform" | "plan">): string => (platform === DEFAULT_PLATFORM ? `${platform}:${plan}` : platform);
+
+type Curve = (number | null)[];
+const rounded = (v: number, digits: number): number => Number(v.toFixed(digits));
+const inverse = (v: number): number => (v > 0 ? 1 / v : Infinity);
+const curve = (v: readonly (number | null)[]): Curve => v.map((x) => (x === null || x === Infinity ? null : rounded(x, 4)));
+
+/** Periodic LOWESS + bootstrap band of $/% folded onto local time of day; null when fewer than TREND_MIN_PTS hours or fewer than two clock hours lie inside the kernel. */
+export function todTrend(hours: readonly { t: number; usd: number; du: number }[]): [grid: Curve, fit: Curve, lo: Curve, hi: Curve] | null {
+  if (hours.length < TREND_MIN_PTS) return null;
+  const grid = Array.from({ length: TOD_GRID }, (_, i) => (DAY_H * i) / (TOD_GRID - 1)),
+    inverted = (v: Curve): Curve => curve(v.map((x) => (x === null ? null : inverse(x))));
+  const at = hours.map((h) => new Date(h.t * 1000).getHours() + 0.5),
+    clock = [...new Set(at)],
+    span = TREND_SPAN_S / 3600;
+  // one clock hour inside the kernel gives no slope: the fit is then pulled towards 0 %/$ away from that hour, a false peak in $/% -> not drawn
+  const drawn = grid.map(
+      (g) =>
+        clock.filter((c) => {
+          const d = Math.abs(c - g) % DAY_H;
+          return Math.min(d, DAY_H - d) < span;
+        }).length >= 2,
+    ),
+    shown = (v: Curve): Curve => inverted(v.map((x, i) => (drawn[i] ? x : null)));
+  const b = bootBand(
+    at,
+    hours.map((h) => h.du / h.usd),
+    hours.map((h) => h.usd),
+    grid,
+    { span, period: DAY_H },
+  );
+  return [curve(grid), shown(b.fit), shown(b.hi), shown(b.lo)];
+}
+
+/** Compensated sum so float order never drifts. */
 function usdOf(recs: readonly UsageRecord[]): number {
   let s = 0,
     lost = 0;
@@ -191,9 +227,8 @@ function buildQuotaAnalysis(pool: Pool, quota: QuotaKey, taskUsd: ReadonlyMap<st
   }
   hours.sort((a, b) => a.t - b.t || byText(a.account, b.account));
 
-  // Periodic LOWESS + bootstrap band smoothed over neighbouring hours via todData; null when days < BY_HOUR_MIN_DAYS or todData gives no band.
-  const tod = todData(unflagged, {}),
-    trend = tod.trend.local;
+  // Periodic LOWESS + bootstrap band smoothed over neighbouring hours via todTrend; null when days < BY_HOUR_MIN_DAYS or todTrend gives no band.
+  const trend = todTrend(unflagged);
   const by_hour: QuotaAnalysis["by_hour"] = [];
   for (let hour = 0; hour < 24; hour++) {
     const days = daysByHour.get(hour)?.size ?? 0;
@@ -366,11 +401,12 @@ function buildPrices(pools: readonly Pool[], now: number): Price[] {
 function buildMachines(pools: readonly Pool[]): Machine[] {
   const merged = new Map<string, { usd: number; responses: number; last: number }>();
   for (const p of pools)
-    for (const [name, m] of p.totals.machine) {
-      const prev = merged.get(name) ?? { usd: 0, responses: 0, last: 0 };
-      prev.usd += m.usd;
-      prev.responses += m.n;
-      prev.last = Math.max(prev.last, m.last);
+    for (const r of p.recs) {
+      const name = p.sessions.get(r.path)!.machine,
+        prev = merged.get(name) ?? { usd: 0, responses: 0, last: 0 };
+      prev.usd += r.usd ?? 0;
+      prev.responses++;
+      prev.last = Math.max(prev.last, r.t);
       merged.set(name, prev);
     }
   return [...merged].map(([name, m]): Machine => ({ name: name === LOCAL ? null : name, usd: m.usd, responses: m.responses, last: m.last ? Math.trunc(m.last) : null })).sort((a, b) => Number(a.name !== null) - Number(b.name !== null) || byText(a.name ?? "", b.name ?? ""));
@@ -604,7 +640,7 @@ export async function writeHistoryFiles(now: number = Date.now() / 1000, opts: H
     convDir = path.join(dataDir, "conv"),
     historyFile = path.join(dataDir, "history.js"),
     recentFile = path.join(dataDir, "conv-recent.js"),
-    pools = opts.pools ?? (await loadRun(opts.poolOpts ?? POOL_DEFAULTS, now)),
+    pools = opts.pools ?? (await loadRun(opts.poolOpts ?? POOL_DEFAULTS)),
     ledger = opts.ledger === undefined ? ledgersFromRoutingLog() : opts.ledger;
 
   // Monotonic gen on the writing day.

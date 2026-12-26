@@ -82,7 +82,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"
-      - run: HOME="$(mktemp -d)" node "$SCRIPTS/quota_report_check.mjs" --selftest # one browser test per chart kind, English and zh-TW pages, pages broken on purpose
+      - run: npm ci --ignore-scripts
+      - run: REQUIRE_BROWSER=1 node tools/test_plugin.mjs plugins/agent-pm-kit/tests/test_quota_report_page.mjs
   version:
     runs-on: ubuntu-latest
     steps:

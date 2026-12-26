@@ -177,13 +177,15 @@ test("show lists ignored user keys with the reason", () =>
     assert.match(show, /route\.bar = \S+  default\n/);
   }));
 
-test("a value outside the key's choices is ignored and listed; set refuses it", () =>
+test("a value outside the key's choices is ignored and listed; set refuses it; removed report.default_range loads without error", () =>
   withConfig(({ ok, fails, get, write }) => {
-    write(`.agent-pm-kit/${SKILL}/config.json`, { "report.default_range": { "5h": "2d" } });
-    assert.deepEqual(get("report.default_range"), def("report.default_range"));
-    assert.ok(ok("show").includes("ignored report.default_range: wrong type"));
-    fails("set", "report.default_range.5h", "2d");
-    ok("set", "report.default_range.5h", "3d");
+    write(`.agent-pm-kit/${SKILL}/config.json`, { "route.trust": { opus: "turbo" }, "report.default_range": { "5h": "24h", "7d": "30d" } });
+    assert.deepEqual(get("route.trust"), def("route.trust"));
+    const shown = ok("show");
+    assert.ok(shown.includes("ignored route.trust: wrong type"), shown);
+    assert.ok(shown.includes("ignored report.default_range: unknown key"), shown);
+    fails("set", "route.trust.opus", "turbo");
+    ok("set", "route.trust.opus", "high");
   }));
 
 test("accounts NAME: stored under the account's key and listed; an empty value removes the field; bad policy, no login, unknown and missing NAME exit 2", () =>

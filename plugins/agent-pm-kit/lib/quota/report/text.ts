@@ -9,7 +9,7 @@ import { fill, type Fields } from "./fill.ts";
 import type english from "./strings/en.json";
 
 export type Table = typeof english;
-/** Keys whose value is one text; the others are column lists and the two maps `reasons` and `kind`. */
+/** Keys whose value is one text. */
 export type TextKey = { [K in keyof Table]: Table[K] extends string ? K : never }[keyof Table];
 /** lang: the page's html lang; fallback: the code asked for when it has no table and the page is English instead, else null; list: the raw table. */
 export type Texts = { lang: string; fallback: string | null; list: Table; t: (key: TextKey, fields?: Fields) => string };
@@ -28,6 +28,3 @@ export function textsOf(code: string | null | undefined): Texts {
   const list = JSON.parse(fs.readFileSync(path.join(REPORT_DIR, "strings", `${name}.json`), "utf8")) as Table;
   return { lang: LANGUAGES[name], fallback: name === "en" && low && low.split("-")[0] !== "en" ? asked : null, list, t: (key, fields) => (fields ? fill(list[key], fields) : list[key]) };
 }
-
-/** English skip reason of lib.ts -> its text; prefix match, as some carry numbers. */
-export const reasonText = ({ list }: Texts, reason: string): string => Object.entries(list.reasons).find(([k]) => reason.startsWith(k))?.[1] ?? reason;

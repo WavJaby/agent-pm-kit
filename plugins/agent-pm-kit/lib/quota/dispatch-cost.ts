@@ -22,14 +22,14 @@ import { TRANSCRIPT_VERSION, memoOfFile, parses } from "./store.ts";
 export const STAGES = ["I", "E", "T", "G", "W"] as const;
 export type Stage = (typeof STAGES)[number];
 /** ctx = prompt tokens of the first and the last response; wall = s between them. */
-export type Sum = { n: number; tok: number; usd: number | null };
-export type StageSum = Sum & { calls: number; ctx: [first: number, last: number]; wall: number };
+type Sum = { n: number; tok: number; usd: number | null };
+type StageSum = Sum & { calls: number; ctx: [first: number, last: number]; wall: number };
 /** Cost of one worker run: the `cost` of its ledger report row, and what costBlock renders. stages null = the platform's record has none; total null = no usage found either. wall_I = s from the first record to the first work write, null = no write. */
 export type Cost = { role: string; model: string | null; platform: PlatformName; total: Sum | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; notes: string[] };
-export type CostConfig = { gate_responses_n: number; read_chars_n: number; repeat_n: number; reread_n: number; repeat_min_n: number; output_max_k: number; top_n: number; test_re: string };
+type CostConfig = { gate_responses_n: number; read_chars_n: number; repeat_n: number; reread_n: number; repeat_min_n: number; output_max_k: number; top_n: number; test_re: string };
 
 const COST_PREFIX = "cost.";
-export const costConfig = (): CostConfig =>
+const costConfig = (): CostConfig =>
   Object.fromEntries(
     Object.entries(effective("delegation-orchestrator"))
       .filter(([k]) => k.startsWith(COST_PREFIX))
@@ -47,7 +47,7 @@ const STATE_NOTE = /state note[\s:*=]*(?:`([^`\n]*[\\/.][^`\n]+)`|([^\s`(),;]*[\
 const GATE_LINE = /^Gate: (?!<)(.+?)[ \t\r]*$/m;
 const NOW_LINE = /^Now: (.+?)\s*$/gm;
 // Median 2.82 over 23 workers' turn-1 content (system, tool schemas, rules, brief / measured prompt tokens); no offline tokenizer.
-export const CHARS_PER_TOKEN = 2.8;
+const CHARS_PER_TOKEN = 2.8;
 
 const short = (name: string): string => name.split("__").at(-1)!;
 const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
@@ -64,7 +64,7 @@ const pathIn = (target: string, paths: ReadonlySet<string>): boolean => {
   const p = normPath(target);
   return [...paths].some((n) => p === n || p.endsWith(path.sep + n));
 };
-export const stateNotes = (brief: string): Set<string> => new Set([...brief.matchAll(STATE_NOTE)].map((m) => normPath((m[1] ?? m[2])!.replace(/\.+$/, ""))));
+const stateNotes = (brief: string): Set<string> => new Set([...brief.matchAll(STATE_NOTE)].map((m) => normPath((m[1] ?? m[2])!.replace(/\.+$/, ""))));
 const relative = (p: string, cwd: string | null): string => (cwd && path.isAbsolute(p) ? path.relative(cwd, p) : path.normalize(p));
 
 const shells = (r: Response): string[] => r.tools.filter((x) => SHELL_TOOLS.has(x.name)).map((x) => String(x.input.command ?? ""));
@@ -124,12 +124,12 @@ function sumOf(rs: readonly Response[]): StageSum | null {
 }
 
 /** Repeat key of a shell command: program + first two non-option words of its first segment that is not cd, export or an assignment. */
-export function commandKey(cmd: string): string | null {
+function commandKey(cmd: string): string | null {
   const [program, ...rest] = words(segments(cmd).find((s) => s.trim() && !/^(cd\s|export\s|\w+=)/.test(s.trim())) ?? "");
   return program === undefined ? null : [program, ...rest.filter((w) => !w.startsWith("-")).slice(0, 2)].join(" ");
 }
 
-export const ktok = (v: number | null | undefined): string => (v == null ? "-" : v < 1e6 ? `${(v / 1e3).toFixed(0)}K` : `${(v / 1e6).toFixed(2)}M`);
+const ktok = (v: number | null | undefined): string => (v == null ? "-" : v < 1e6 ? `${(v / 1e3).toFixed(0)}K` : `${(v / 1e6).toFixed(2)}M`);
 const label = ({ input }: ToolUse): string =>
   input.file_path
     ? path.basename(String(input.file_path))
@@ -168,7 +168,7 @@ function rereads(rs: readonly Response[]): string[] {
 }
 
 /** One Claude worker transcript -> its cost. brief: its Role:, Gate:, State note and Nodes: lines steer the stages and the anomalies. */
-export function analyze(file: string, brief: string, cfg: CostConfig = costConfig()): Cost {
+function analyze(file: string, brief: string, cfg: CostConfig = costConfig()): Cost {
   const { first, responses: rs, chars } = readResponses(file),
     gate = GATE_LINE.exec(brief)?.[1] ?? null,
     { role } = parseBrief(brief);
@@ -407,14 +407,14 @@ export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usa
 }
 
 const METRICS = ["A", "B_tok", "C1", "I", "D", "share"] as const;
-export type Median = { n: number; median: number; min: number; max: number } | { n: 0 };
+type Median = { n: number; median: number; min: number; max: number } | { n: 0 };
 export function medianOf(values: readonly number[]): Median {
   const v = [...values].sort((a, b) => a - b),
     n = v.length;
   return n ? { n, median: (v[(n - 1) >> 1]! + v[n >> 1]!) / 2, min: v[0]!, max: v[n - 1]! } : { n: 0 };
 }
 /** Of the known values; D from finished workers only. */
-export function medians(ds: readonly Dispatched[]): Record<(typeof METRICS)[number], Median> {
+function medians(ds: readonly Dispatched[]): Record<(typeof METRICS)[number], Median> {
   const of = (k: (typeof METRICS)[number]): number[] => ds.flatMap((d) => ((k === "D" && d.running) || d[k] === null ? [] : typeof d[k] === "number" ? d[k] : d[k].tok));
   return Object.fromEntries(METRICS.map((k) => [k, medianOf(of(k))])) as Record<(typeof METRICS)[number], Median>;
 }

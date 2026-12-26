@@ -4,11 +4,22 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+- The quota report is a live page: open it once and it updates itself, quota and today's spend each minute, history each hour, both written by the sample job. Three layouts of the same figures (board, timeline, table; the page remembers the choice), light and dark, English and Traditional Chinese.
+- An Advanced page answers from your own log: how much quota each model uses compared with another one, for the same spend and for a typical task; at which hours quota lasts longer; whether the plan's limits changed and when; which token types cost quota; how sure these estimates are. A question without enough data says what is missing.
+- History over any range, spend per model, conversations with their share of the quota, and what each stage of a dispatch costs, over the ledgers of all your projects.
+
 ### Changed
+- `quota_report.mjs` installs the page at `~/.agent-pm-kit/reports/quota/index.html`, makes sure its data is fresh and prints the path. `--refresh` recomputes everything.
+- Antigravity usage is read from Antigravity's own conversation records, so it no longer needs T3 Code and covers calls T3 had no token counts for.
+- Gemini prices follow their date: Gemini 3.8 Flash costs twice as much from 2027-01-01.
 - A project's tool skills (`.agents/skills/<name>/SKILL.md` with the `agent-pm-kit:tools` markers) get a current tool list and description by themselves, when a session's changes are saved and when a worktree set lands. A `SKILL.md` without the markers is never touched.
 - A generated skill description stays within the 1,536 characters Claude shows, with every tool group named. A script the list generator does not recognise (such as a `.ps1`) keeps its line while the file exists.
 - Agents put a script that other tasks would need into the project's tool skills, or name it when they hand back.
 - Usage that was read once stays in the quota report after the platform deletes the conversation (Claude Code does after 30 days unless `cleanupPeriodDays` says otherwise). The kept counts are in `cache/quota-report/v3/kept/` under the state directory: that folder is no cache, keep it.
+
+### Removed
+- `quota_report`: `--lang`, `--since`, `--out`, `--ledger`, `--rate`, `--top`, `--window`, `--fetch-icons` (the page holds every range and follows the reply language). `quota_report_check.mjs` and the setting `report.default_range`, which belonged to the old page; a config file that still has the setting loads, with the key ignored.
 
 ### Fixed
 - A Claude CLI that is not signed in is reported as such by the quota sampler, with what to do, instead of `unexpected reply: no rate_limits windows`. The doctor names a missing sign-in as a possible cause when an account has no recent sample.

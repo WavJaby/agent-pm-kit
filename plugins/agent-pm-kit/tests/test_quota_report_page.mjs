@@ -9,10 +9,10 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { buildPage } from "../../../tools/build_page.ts";
+import { installed, workingBrowser } from "./browser.mjs";
 import { AMBIENT, lib } from "./harness.mjs";
 import { conversations, dayAgo, history, MARKUP, STATES, writeData, writePast } from "./report-live-fixtures.mjs";
 
-const { installed, workingBrowser } = await import(pathToFileURL(lib("quota/report/check.ts")).href);
 const { addDays, dayOf, pastOf, spanOf, spendOf, total, usedIn, windowsOf } = await import(pathToFileURL(lib("quota/report/page/app/past.ts")).href);
 const { conversationsOf, monthsOf, partsOf } = await import(pathToFileURL(lib("quota/report/page/app/convs.ts")).href);
 const { baseOf, comparedTo, hoursOf, leftOut, levelAt, multiple } = await import(pathToFileURL(lib("quota/report/page/app/plans.ts")).href);
@@ -238,11 +238,23 @@ test("advanced: limits by time; what is counted less is not left out", () => {
 
 const LAYOUTS = ["board", "timeline", "table"];
 
+function requireOrSkipBrowser(result, required) {
+  if (result.exe) return result.exe;
+  const msg = `no working Chrome, Chromium or Edge ${result.tried.join("; ")}`;
+  if (required) throw new Error(msg);
+  return null;
+}
+
+test("REQUIRE_BROWSER guard fails instead of skipping when no browser works", () => {
+  assert.equal(requireOrSkipBrowser({ exe: null, tried: ["fake: exit 1"] }, false), null);
+  assert.throws(() => requireOrSkipBrowser({ exe: null, tried: ["fake: exit 1"] }, true), /no working Chrome, Chromium or Edge fake: exit 1/);
+});
+
 test("report page from file://: every state in every layout, the same figures, updates in place, no network, no error", async (t) => {
-  const { exe, tried } = workingBrowser(installed());
-  if (!exe) return t.skip(`no working Chrome, Chromium or Edge ${tried.join("; ")}`);
+  const exe = requireOrSkipBrowser(workingBrowser(installed()), Boolean(process.env.REQUIRE_BROWSER));
+  if (!exe) return t.skip("no working Chrome, Chromium or Edge");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-page-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); // Windows: the browser's helpers hold the profile for a moment
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })); // Windows: the browser's helpers hold the profile for a moment
   const out = path.join(dir, "out"),
     page = await buildPage(out);
   // every write has a later gen, as the page skips one it has

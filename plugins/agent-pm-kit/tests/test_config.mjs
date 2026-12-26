@@ -6,7 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, safeConfigState } from "../lib/pace.ts";
-import { RANGE_PRESETS } from "../lib/quota/report/data.ts";
 import { activeOverrides, activeTemps, configLine, effective, forFamily, localWhen, policyOf, storedKey, valid } from "../lib/config.ts";
 import { KINDS } from "../lib/routing/log.ts";
 import { PLUGIN, SOURCE_PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
@@ -218,13 +217,6 @@ test("shipped route values: each ladder kind in one rung and known to the routin
   assert.ok(D["route.trust"].allow_off);
   assert.ok(["gemini-4-neon", "gemini-4-hydrogen"].every((m) => m in v("route.trust")));
   assert.deepEqual([...new Set(Object.values(v("route.trust")))], ["max"]);
-});
-
-test("report.default_range's choices are the report's presets", () => {
-  assert.deepEqual(
-    D["report.default_range"].choices,
-    RANGE_PRESETS.map(([k]) => k),
-  );
 });
 
 // Unit each numeric key's suffix declares -> how that number would be written in prose. A numeric key without a known suffix fails: it has to declare its unit.

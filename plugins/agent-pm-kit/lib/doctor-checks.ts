@@ -307,10 +307,7 @@ async function runHookErrors(ctx: Ctx): Promise<Outcome> {
 
 type SelftestSpec = { label: string; id: string; script?: string; args?: string[]; nodeTests?: boolean; fakePath?: string };
 
-const SHIPPED_SELFTESTS: SelftestSpec[] = [
-  { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.mjs", args: ["--selftest"] },
-  { label: "node tests", id: "node-tests", nodeTests: true },
-];
+const SHIPPED_SELFTESTS: SelftestSpec[] = [{ label: "node tests", id: "node-tests", nodeTests: true }];
 
 function selftestCheck(spec: SelftestSpec): Check {
   return {

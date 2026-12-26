@@ -382,61 +382,37 @@ const fitted = ({ res, rms, n: used, flags, sigma }) => ({ res, rms, n: used, fl
 const bare = ({ detail, ...f }) => f,
   obj = (m, f = (v) => v) => Object.fromEntries([...m].map(([k, v]) => [k, f(v)])),
   list = ({ res, rms, n: used }) => [res, rms, used];
-const terms = (v) => v.map((t) => [t.acct, t.fam, t.amount]).sort((a, b) => (`${a[0]} ${a[1]}` < `${b[0]} ${b[1]}` ? -1 : 1)),
-  both = (f) => ({ "5h": f("5h"), "7d": f("7d") });
+const both = (f) => ({ "5h": f("5h"), "7d": f("7d") });
 /** A TypeScript pool in the fixture's shape. */
 function shape(d) {
-  const { fits: f, ctx, totals: t, terms: x } = d,
-    all = pools.termsOf(d.recs),
-    models = [...new Set(d.recs.map((r) => r.fam))].sort();
-  const free = (c) => c && { n: c.n, used: c.used, cond: c.cond, rms: c.rms, w: c.w, rule: c.rule },
-    pair = (p) => [p.pairs, p.rise, p.mtok];
+  const { fits: f, ctx } = d,
+    all = pools.termsOf(d.recs);
+  const free = (c) => c && { n: c.n, used: c.used, cond: c.cond, rms: c.rms, w: c.w, rule: c.rule };
   return {
     key: [d.platform, d.plan],
     since: d.since,
     accts: d.accts,
-    k: d.k,
-    priced: d.priced,
     free: both((q5) => free(d.free[q5])),
-    pairs: d.pairs ? both((k) => ({ A: pair(d.pairs[k].free), O: pair(d.pairs[k].other) })) : {},
-    rules: d.rules,
     ref: ctx.ref,
     ratio: ctx.ratio,
     fitRatio: ctx.fitRatio,
-    unp: both((k) => d.unpriced[k] && { ...d.unpriced[k], clean: obj(Object.entries(d.unpriced[k].clean), (c) => [c.row, c.n]) }),
-    win: both((k) => ({ all: f[k].all, ivs: f[k].ivs, accts: f[k].accts, samples: f[k].samples, fit: fitted(f[k].fit), ls: list(f[k].ls), own: obj(f[k].own, (o) => list(o.fit)) })),
+    win: both((k) => ({ all: f[k].all, ivs: f[k].ivs, accts: f[k].accts, samples: f[k].samples, fit: fitted(f[k].fit), own: obj(f[k].own, (o) => list(o.fit)) })),
     hours: both((k) => {
       const h = d.hours[k];
       return { series: obj(h.series, (v) => v.map((o) => [o.t, o.usd, o.du])), flagged: obj(h.flagged), n: h.n, left: h.left, marked: h.marked.map((m) => [m.t0, m.t1, bare(m.flag), m.acct]) };
     }),
     est: both((k) => {
       const e = pools.estimate(ctx, k, all);
-      return {
-        value: e.value,
-        bases: e.bases,
-        resolved: d.accts.flatMap((ac) =>
-          models.map((m) => {
-            const r = pools.resolve(ctx, k, ac, m);
-            return [r.row, r.basis, r.why];
-          }),
-        ),
-        shares: pools.ownerShares(ctx, k, all).map((o) => [o.acct, o.value, o.why, o.few]),
-      };
+      return { value: e.value, bases: e.bases };
     }),
-    fable: { direct: f.fable.direct, accts: f.fable.accts, rest: f.fable.rest, directFit: fitted(f.fable.directFit), restFit: fitted(f.fable.restFit) },
-    forecasts: d.forecasts,
     excluded: d.excluded.map((e) => {
       const { kind = null, ...info } = e.flag ? bare(e.flag) : {};
       return [e.t0, e.t1, e.usd, e.du, e.tag, e.acct, e.window, kind, e.flag ? info : e.detail];
     }),
-    share: [d.fableShare.n, d.fableShare.off],
-    models: pools.modelSpend(d.recs, NOW),
     groups: obj(
       pools.spendGroups(d.recs, (r) => (r.fam === "sonnet" ? null : r.fam)),
       (g) => ({ n: g.n, usd: g.usd, tok: g.tok, utok: g.unpriced, nf: g.free }),
     ),
-    totals: [obj(t.session, (v) => [v.usd, v.tok]), obj(t.scope, (v) => [v.usd, v.tok]), obj(t.machine, (v) => [v.usd, v.n, v.last])],
-    terms: [obj(x.session, terms), obj(x.hour, terms), obj(x.scope, terms), terms(x.total), terms(x.today), x.todayUsd],
     toks: d.tokens,
   };
 }
@@ -446,8 +422,8 @@ const inOrder = (v) =>
     .sort()
     .map((e) => JSON.parse(e.split("\u0000")[1]));
 
-test("report pools: fits, flags, hours, checks, weights, estimates, forecasts, totals", async () => {
-  const got = plain((await pools.loadRun(pools.POOL_DEFAULTS, NOW)).map(shape));
+test("report pools: fits, flags, hours, checks, weights, estimates", async () => {
+  const got = plain((await pools.loadRun(pools.POOL_DEFAULTS)).map(shape));
   assert.deepEqual(
     got.map((d) => d.key),
     want.pools.map((d) => d.key),
@@ -458,7 +434,7 @@ test("report pools: fits, flags, hours, checks, weights, estimates, forecasts, t
       close(a, b, 1e-8, `${pool.key[0]} ${part}`);
     }
   const [claude, codex] = want.pools; // the fixture reaches the paths it is there for
-  const reached = { fable: claude.fable.direct.length > 5, owners: Object.keys(claude.win["5h"].own).length === 2, free: codex.free["5h"] !== null, unpriced: codex.unp["5h"] !== null, pairs: codex.pairs["5h"].A[0] > 0, excluded: new Set(want.pools.flatMap((d) => d.excluded.map((e) => e[4]))).size >= 5 };
+  const reached = { owners: Object.keys(claude.win["5h"].own).length === 2, free: codex.free["5h"] !== null, excluded: new Set(want.pools.flatMap((d) => d.excluded.map((e) => e[4]))).size >= 5 };
   assert.deepEqual(
     Object.keys(reached).filter((k) => !reached[k]),
     [],

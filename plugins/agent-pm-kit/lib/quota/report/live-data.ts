@@ -10,7 +10,6 @@ import type { QuotaKey } from "../../platform/codex-usage.ts";
 import { PLATFORMS, STALE_MIN, buildAccounts, readFits, weights5, type Account, type Fits, type Meters, type Spend } from "../../routing/accounts.ts";
 import { QUOTAS, RESET_JITTER_S, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameWindow, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
 import { RATE_S, byAcct, forecast, kValue, liveRows, type LiveRow } from "../meter.ts";
-import { platformName, planLabel } from "./data.ts";
 import type { DataFile, Live, LiveAccount, LiveQuota, ModelSpend, Rate, Reading, Run, Schema, Today } from "./data-files.ts";
 import { resolveLang } from "./text.ts";
 
@@ -128,6 +127,15 @@ function rateOf(est: readonly LiveRow[], acct: string, quota: QuotaKey, reset: n
   if (!f || f.rate === null) return null;
   return { per_h: Math.max(0, f.rate), hours: (f.t - f.t0) / 3600 };
 }
+
+const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+const TIER = /^([A-Za-z]+)[\s_-]*(\d+x)$/;
+export const platformName = (p: Platform): string => PLATFORM_NAMES[p];
+export const planLabel = (plan: string): string => {
+  const m = TIER.exec(plan),
+    text = m ? `${m[1]!.toLowerCase()} ${m[2]}` : plan.toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
 
 /** Display plan label: e.g. "Claude Max 5x", "Codex Plus", "Antigravity"; null = unknown plan. */
 export function planDisplay(platform: Platform, pol: Policies, acct: string): string | null {
