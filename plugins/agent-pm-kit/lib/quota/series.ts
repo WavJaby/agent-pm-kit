@@ -64,7 +64,7 @@ function* windowLines(since: number, now: number): Generator<string, void> {
   }
 }
 
-const HELP = `usage: quota_series SINCE [WINDOW] [--platform claude|codex]
+const HELP = `usage: quota_series SINCE [WINDOW] [--platform claude|codex|antigravity]
        quota_series [SINCE] --platform antigravity
 
 Per-interval 5 h quota %/$ of each account (all model families summed) with local and US-Pacific start times, then per-account quartiles.

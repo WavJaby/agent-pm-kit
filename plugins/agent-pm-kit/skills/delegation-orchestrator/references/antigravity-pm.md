@@ -6,7 +6,7 @@ PM models: `gemini-4-neon` and `gemini-4-hydrogen` only.
 
 Skills by path: Antigravity loads no kit skills from `~/.agents/skills`; "load skill `agent-pm-kit:<name>`" means read `<plugin root>/skills/<name>/SKILL.md` (plugin root from `~/.agent-pm-kit/root`, also in the SessionStart note). Never write kit skills, junctions or symlinks into a workspace's `.agents/skills/`.
 
-Sandbox: `run_command` runs sandboxed with no network and no access outside the workspace (plain `uv` and `git` on worktrees whose common dir sits outside the workspace are denied). A command that needs either passes `BypassSandbox: true` on `run_command` (`rules/worker/worker.md` *Reach*); Antigravity's auto mode judges each request. One command per request.
+Sandbox: `run_command` runs sandboxed with no network and no access outside the workspace (plain `uv` and `git` on worktrees whose common dir sits outside the workspace are denied; a script that reads or writes `~/.agent-pm-kit` fails with EPERM). A command that needs any of them passes `BypassSandbox: true` on `run_command` (`rules/worker/worker.md` *Reach*); Antigravity's auto mode judges each request. One command per request.
 
 Writes outside the workspace: judged by auto mode (`write_file` / `edit_file` on paths such as the personal store). When auto mode prompts or denies, keep writes inside the workspace or wait for the manager's approval.
 

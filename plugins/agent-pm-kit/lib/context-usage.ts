@@ -273,19 +273,17 @@ export async function pmContext(w: Where): Promise<Parent | null> {
   return file ? parentOf(w.platform, file) : null;
 }
 
-/** The --state lines (HELP). */
+/** The --state lines (HELP). Child lines only where the reader groups transcripts by project (Claude). */
 export async function stateLines(w: Where): Promise<string[]> {
   const now = Date.now() / 1000,
     platform = w.platform,
     hours = w.hours ?? HOURS,
-    at = await locate(w);
-  if (!contextReaders[platform].projects) {
-    if (!at.file) throw missing(platform, w);
-    return [parentLine(platform, at.file, now)];
-  }
-  const r = recent(platform, at.dirs, hours, now),
-    file = at.session ? at.file : pmOf(r);
-  return [file ? parentLine(platform, file, now) : "parent: no non-worker transcript in the window; pass --session", ...childLines(platform, r, now), ...workerLines(w.cwd, hours, now), ...quotaLines(now)];
+    grouped = Boolean(contextReaders[platform].projects),
+    at = await locate(w),
+    r = recent(platform, at.dirs, hours, now),
+    file = !grouped || at.session ? at.file : pmOf(r);
+  if (!grouped && !file) throw missing(platform, w);
+  return [file ? parentLine(platform, file, now) : "parent: no non-worker transcript in the window; pass --session", ...(grouped ? childLines(platform, r, now) : []), ...workerLines(w.cwd, hours, now), ...quotaLines(now)];
 }
 const missing = (platform: PlatformName, w: Where): Stop => new Stop(`no ${contextReaders[platform].text.transcript} for ${w.transcript || w.session || "the newest session"}`);
 
@@ -352,7 +350,7 @@ Context = the prompt of the last main-thread request (input + cache read + cache
   --agent       native subagent ID of the session: its own transcript
   --warn-tokens verdict threshold (default: config context.warn_k x 1000)
   --active      every session written in the last MIN minutes, largest first
-  --state       the PM's session state; the project half is docs_state.mjs show. Codex and Antigravity: the parent line only
+  --state       the PM's session state; the project half is docs_state.mjs show. Codex and Antigravity: no child lines (Claude only)
     parent <id> ctx <N>K (written <age> ago) band: <rule>    bands = config context.bands_k [scope, land, stop] of the model's family; no band part when off; in a T3 PM session the land and stop rules hold the exact /compact call
     child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>]    worker transcripts of the last --hours (default 12), newest per task; active = written < 10 min ago; ended = its last turn ended; ? = no Task: line
     worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <first> (+N) [<id tail>]    ledger dispatches: running = no report row, always listed; reported within --hours
