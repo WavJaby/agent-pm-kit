@@ -130,7 +130,18 @@ test("pick: most room, free policies first, the fallback without an open cell", 
     fell = run({ cfg: none }).got,
     codex = run({ cfg: none, accounts: [account({ harness: "codex", platform: "codex", plan: "pro" })] }).got;
   assert.deepEqual([fell.pick.cell, fell.pick.replaces, fell.fallback_used, fell.accounts[0].closed], [cell("opus low"), null, true, "no open cell"]);
-  assert.deepEqual([codex.pick.cell, codex.pick.replaces], [cell("gpt-6-luna max"), "opus low claude-code"]);
+  assert.deepEqual([codex.pick.cell, codex.pick.replaces], [cell("gpt-6-luna low"), "opus low claude-code"]);
+  const capped = run({
+    cfg: cfgOf({ "route.bar": 0.99, "route.fallback": { mechanical: "opus xhigh" }, "route.trust": { opus: "max", "gpt-6-luna": "medium" } }),
+    accounts: [account({ harness: "codex", platform: "codex", plan: "pro" })],
+  }).got;
+  assert.deepEqual([capped.pick.cell, capped.pick.replaces], [cell("gpt-6-luna medium"), "opus xhigh claude-code"]);
+  const blocked = run({
+    cfg: cfgOf({ "route.bar": 0.99, "route.fallback": { mechanical: "opus high" }, "route.trust": { opus: "max", "gpt-6-luna": "max" } }),
+    trials: { "gpt-6-luna": { parts: ["mechanical:low", "mechanical:high", "mechanical:xhigh"], closed_parts: ["mechanical:high"] } },
+    accounts: [account({ harness: "codex", platform: "codex", plan: "pro" })],
+  }).got;
+  assert.deepEqual(blocked.pick.cell, cell("gpt-6-luna low"));
   assert.equal(run({ accounts: [account({ policy: "stop" })] }).got.pick, null);
 });
 

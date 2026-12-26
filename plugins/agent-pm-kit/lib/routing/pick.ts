@@ -382,18 +382,27 @@ export type PickInput = { kind: string; cfg: RouteConfig; table: KindTable; spre
 
 /** Whether an account runs a cell: its harness, on Antigravity also the quota group of the model's vendor. */
 export const accountRuns = (a: Pick<Account, "acct" | "harness">, cell: Cell): boolean => a.harness === cell[2] && (a.harness !== HARNESS.antigravity || a.acct === quotaGroup(vendor(cell[0])));
-/** The fallback cell where the harness runs it and it is open to use, else the first trusted model of the harness at its cap. */
+/** The fallback cell where the harness runs it and it is open to use, else the first trusted model of the harness at the fallback effort (at most its cap, or its nearest lower/lowest usable effort). */
 function fallbackFor(harness: string, table: KindTable, cfg: RouteConfig, offer: Offer | null): Cell | null {
   const ended = new Set(table.rows.filter((r) => r.trial_state?.state === "ended").map((r) => r.cell[0])),
     usable = (c: Cell, cap: string): boolean => LEVELS.includes(cap) && LEVELS.indexOf(c[1]) <= LEVELS.indexOf(cap) && c[2] === harness && offered(c[0], offer) && !ended.has(c[0]) && !table.rows.some((r) => r.trial_blocked && cellStr(r.cell) === cellStr(c));
   const trust = trustOf(cfg),
     fb = table.fallback;
   if (usable(fb, trust.get(fb[0]) ?? "")) return fb;
-  return (
-    Object.entries(cfg["route.trust"])
-      .map(([m, cap]): [Cell, string] => [[modelKey(m), cap, harnessOf(modelKey(m))], cap])
-      .find(([c, cap]) => usable(c, cap))?.[0] ?? null
-  );
+  const fbIdx = LEVELS.indexOf(fb[1]);
+  for (const [m, cap] of Object.entries(cfg["route.trust"])) {
+    const capIdx = LEVELS.indexOf(cap);
+    if (capIdx < 0) continue;
+    const model = modelKey(m),
+      cells = LEVELS.slice(0, capIdx + 1)
+        .map((e): Cell => [model, e, harnessOf(model)])
+        .filter((c) => usable(c, cap));
+    if (!cells.length) continue;
+    const maxIdx = fbIdx < 0 ? capIdx : Math.min(fbIdx, capIdx);
+    const below = cells.filter((c) => LEVELS.indexOf(c[1]) <= maxIdx);
+    return below.length ? below.at(-1)! : cells[0]!;
+  }
+  return null;
 }
 
 /** Its cost has no fit for the account's plan. */
