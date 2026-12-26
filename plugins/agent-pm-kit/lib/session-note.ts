@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: Worker -> what to load and follow; PM -> Kit tools command prefixes (every platform). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps. Never fails the session; an error is logged.
+// SessionStart hook: Worker -> what to load and follow; PM -> Kit tools command prefixes (every platform). SubagentStart of a plugin worker agent (agents/<role>.md): workerNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts), + changes of followed GitHub issues (lib/issues.ts). Worker: + its context caps. Never fails the session; an error is logged.
 import { configLine, effective, forFamily } from "./config.ts";
 import { FAMILIES, family } from "./quota/parse.ts";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
 import fs from "node:fs";
 import path from "node:path";
+import { sessionIssues } from "./issues.ts";
 import { claudeImported, moduleOn, platformImported } from "./modules.ts";
 import { NAME, hookErrorLog, layoutOn, nodeRun, pluginTools, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { sessionNotices } from "./routing/route.ts";
@@ -195,6 +196,16 @@ function routingLine(): string {
   }
 }
 
+/** Untold changes of followed GitHub issues; starts their refresh detached when due. A failure is logged and gives no line. */
+function issueLines(cwd: string | null): string {
+  try {
+    return sessionIssues(cwd ?? process.cwd());
+  } catch (e) {
+    hookError("session-note:issues", e);
+    return "";
+  }
+}
+
 export function main(call: HookCall): string {
   const root = PLUGIN_ROOT;
   try {
@@ -218,8 +229,9 @@ export function main(call: HookCall): string {
         const read = ev.event === "SessionStart" && replyIsRead(call.platform);
         const errors = read ? errorLine() : "";
         const routing = read ? routingLine() : "";
+        const issues = read ? issueLines(ev.cwd) : "";
         const compact = ev.source === "compact" ? postCompactLine(ev.cwd) : "";
-        text = [extra, rootLine, tools, compact, routing, errors].filter(Boolean).join("\n");
+        text = [extra, rootLine, tools, compact, routing, issues, errors].filter(Boolean).join("\n");
       }
       if (text) return contextOutput({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
     }
