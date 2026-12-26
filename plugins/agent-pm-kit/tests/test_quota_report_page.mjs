@@ -834,7 +834,7 @@ test("report page from file://: every state in every layout, the same figures, u
         const now = Math.floor(Date.now() / 1000),
           reset7 = now + 3 * 86400,
           reset5 = now + 2 * 3600,
-          acct = "a1b2c3d4e5f6";
+          acct = "aabbccddeeff";
         fs.mkdirSync(path.join(home, ".agent-pm-kit"), { recursive: true });
         fs.writeFileSync(path.join(home, ".agent-pm-kit", "accounts.json"), JSON.stringify({ accounts: { [acct]: { plan: "max5x", policy: "pace" } }, dirs: [] }));
         fs.writeFileSync(
