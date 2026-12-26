@@ -1252,9 +1252,14 @@ test("debug facts: failure text + age, later success, privacy of planted names/p
       fs.writeFileSync(f, typeof data === "string" ? data : JSON.stringify(data));
       return f;
     };
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    Object.assign(process.env, { HOME: home, USERPROFILE: home }); // os.tmpdir() lies inside the real home on Windows only
     try {
       return await fn({ home, state, write });
     } finally {
+      for (const [k, v] of Object.entries(saved))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
       fs.rmSync(home, { recursive: true, force: true });
     }
   };
