@@ -3,6 +3,7 @@
 // Used by the account rows (routing/accounts.ts) and by the report's data model (pool.ts).
 import { QUOTAS, WINDOW_S, lastSpan, refilled, sameSpan, sameWindow, type Platform, type Sample, type UsageRecord } from "./lib.ts";
 import type { QuotaKey } from "../platform/codex-usage.ts";
+import { pctOf } from "./parse.ts";
 
 export const MIN_RATE_SPAN_S = 600; // below 10 min of samples in the current window (just reset) one rounding step dominates the rate: no forecast
 /** Forecast rate windows. 5h: used5 moves ~5-20 %/h under load, so 1 h gathers enough integer steps that +-1 % rounding is <= ~20 % of the rate, and still follows a change of pace.
@@ -35,17 +36,18 @@ function upperBound(v: readonly number[], x: number): number {
 /** A loadMeters row with used5 / used7 estimated at its time, the raw readings in meter5 / meter7 and the error bounds; the row at `now` also has read_t = its newest reading's time. */
 export type LiveRow = Sample & { err5?: number; err7?: number; read_t?: number };
 export type Estimate = [est: number, err: number];
-export type Weights5 = Readonly<Record<string, number>>; // family -> %5h per $
+export type Weights5 = Readonly<Record<string, number>>; // family -> %5h per quota $
 
-/** One account's spend as running sums of 5 h % (weight x $); bad = responses so far whose cost no weight gives (unpriced, or an unfitted family; a $0 one costs nothing). */
+/** One account's spend as running sums of 5 h % (weight x quota $); bad = responses so far whose cost no weight gives (unpriced, or an unfitted family; a $0 one costs nothing). */
 type Burn = { ts: number[]; pct: number[]; bad: number[] };
 function burnOf(recs: readonly UsageRecord[], w5: Weights5): Burn {
   const out: Burn = { ts: [], pct: [0], bad: [0] };
   for (const r of [...recs].sort((a, b) => a.t - b.t)) {
     const w = w5[r.fam],
-      known = r.usd === 0 || (r.usd !== null && w !== undefined);
+      $ = r.quotaUsd,
+      known = $ === 0 || ($ !== null && w !== undefined);
     out.ts.push(r.t);
-    out.pct.push(out.pct.at(-1)! + (known && r.usd ? w! * r.usd : 0));
+    out.pct.push(out.pct.at(-1)! + (known && $ ? pctOf($, w!) : 0));
     out.bad.push(out.bad.at(-1)! + (known ? 0 : 1));
   }
   return out;

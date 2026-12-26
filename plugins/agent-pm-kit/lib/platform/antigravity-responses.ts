@@ -72,7 +72,7 @@ export function antigravityResponses(db: string): Responses & { aligned: boolean
     cwd: conv.cwd || null,
     model: c.model,
     tokens: c.tokens,
-    usd: antigravityCost(c.model, c.tokens, c.t),
+    usd: antigravityCost(c.model, c.tokens, c.t)?.usd ?? null,
     tools: aligned ? steps[k]!.tools : [],
     text: aligned ? steps[k]!.text : [],
   }));

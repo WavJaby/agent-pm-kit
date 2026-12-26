@@ -8,7 +8,7 @@ import path from "node:path";
 import { SENDER_LINE } from "../brief.ts";
 import { filesUnder, type Source } from "../files-under.ts";
 import { linesBackward } from "../lines-backward.ts";
-import { cut, epoch, isObj, parseJson, type Parser, type Tokens } from "../quota/parse.ts";
+import { cut, dollars, epoch, isObj, parseJson, type Dollars, type Parser, type QuotaUsd, type Tokens } from "../quota/parse.ts";
 
 export const CODEX_LIMIT_ID = "codex"; // other ids, e.g. "premium", are another meter
 export type QuotaKey = "5h" | "7d";
@@ -100,20 +100,21 @@ export const rolloutParser: Parser<Rollout> = {
   },
 };
 
-/** One response -> $ at the model's rates; null when unpriced. Total input (cached included) above the tier threshold: the whole response takes the above-tier rates. */
-export function codexCost(model: string | null, [input, output, cached]: Tokens): number | null {
+/** One response -> $ at the model's rates; null when unpriced. Total input (cached included) above the tier threshold: the whole response takes the above-tier rates in money, not in quota $. */
+export function codexCost(model: string | null, [input, output, cached]: Tokens): Dollars | null {
   const rates = CODEX_PRICE[model ?? ""];
   if (!rates) return null;
-  const [i, o, c] = rates[input + cached > CODEX_TIER_TOKENS ? 1 : 0];
-  return (input * i + output * o + cached * c) / 1e6;
+  const at = ([i, o, c]: Rates): number => (input * i + output * o + cached * c) / 1e6;
+  return dollars(at(rates[0]), at(rates[input + cached > CODEX_TIER_TOKENS ? 1 : 0]));
 }
 
-export type RolloutSpend = { id: string | null; t: number; model: string | null; tokens: Tokens; usd: number | null };
-/** Responses in file order; model null = no turn_context for its turn; usd null = unpriced. */
+export type RolloutSpend = { id: string | null; t: number; model: string | null; tokens: Tokens; usd: number | null; quotaUsd: QuotaUsd | null };
+/** Responses in file order; model null = no turn_context for its turn; both $ null = unpriced. */
 export const rolloutSpend = ({ usage, models }: Rollout): RolloutSpend[] =>
   usage.map(([id, t, turn, tokens]) => {
-    const model = models[turn] ?? null;
-    return { id, t, model, tokens, usd: codexCost(model, tokens) };
+    const model = models[turn] ?? null,
+      $ = codexCost(model, tokens);
+    return { id, t, model, tokens, usd: $?.usd ?? null, quotaUsd: $?.quotaUsd ?? null };
   });
 
 const ROLLOUT_DIRS = ["sessions", "archived_sessions"];

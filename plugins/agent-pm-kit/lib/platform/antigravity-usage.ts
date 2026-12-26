@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SENDER_LINE } from "../brief.ts";
 import { home, t3AntigravityInstances } from "../paths.ts";
-import { cost, cut, family, type Tokens } from "../quota/parse.ts";
+import { cost, cut, dollars, type Dollars, type Tokens } from "../quota/parse.ts";
 import { PARSER_VERSION, memoOfFile } from "../quota/store.ts";
 import { unwrapT3 } from "./antigravity-transcript.ts";
 import { codexCost } from "./codex-usage.ts";
@@ -36,15 +36,13 @@ const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/;
 /** Normalize serving-variant model ids to their parent model at read time. */
 export const normalizeModel = (model: string | null): string | null => (model ? (MODEL_ALIAS[model] ?? model) : null);
 
-/** $ of one Antigravity model call at time t: Gemini list price, else Claude family price (handles effort suffixes), else Codex rate (with effort suffix stripped if needed); null = unpriced. */
-export function antigravityCost(model: string | null, tokens: Tokens, t: number): number | null {
+/** $ of one Antigravity model call at time t: Gemini list price, else Claude price (effort suffixes do not matter), else Codex rate (with effort suffix stripped if needed); null = unpriced. */
+export function antigravityCost(model: string | null, tokens: Tokens, t: number): Dollars | null {
   const norm = normalizeModel(model);
   if (!norm) return null;
   const price = antigravityPrices(t)[norm];
-  if (price) return tokens.reduce((s, n, i) => s + n * price[i]!, 0) / 1e6;
-  const fam = family(norm);
-  if (fam) return cost(fam, tokens);
-  return codexCost(norm, tokens) ?? (EFFORT_SUFFIX.test(norm) ? codexCost(norm.replace(EFFORT_SUFFIX, ""), tokens) : null);
+  if (price) return dollars(tokens.reduce((s, n, i) => s + n * price[i]!, 0) / 1e6);
+  return cost(norm, tokens) ?? codexCost(norm, tokens) ?? (EFFORT_SUFFIX.test(norm) ? codexCost(norm.replace(EFFORT_SUFFIX, ""), tokens) : null);
 }
 
 // ---- protobuf wire reader

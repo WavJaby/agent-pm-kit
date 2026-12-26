@@ -118,9 +118,9 @@ function makeSyntheticPools() {
     const inp = 100_000 + (i % 5) * 40_000,
       out = 50_000 + (i % 3) * 30_000,
       cr = 200_000 + (i % 7) * 50_000;
-    cRecs.push({ t: t0 + 600, fam: "opus", path: sessFile, tokens: [inp, out, cr, 10_000, 0], usd: opusUsd, acct });
+    cRecs.push({ t: t0 + 600, fam: "opus", path: sessFile, tokens: [inp, out, cr, 10_000, 0], usd: opusUsd, quotaUsd: opusUsd, acct });
     if (sonnetUsd > 0) {
-      cRecs.push({ t: t0 + 1200, fam: "sonnet", path: sessFile, tokens: [80_000, 20_000, 100_000, 0, 0], usd: sonnetUsd, acct });
+      cRecs.push({ t: t0 + 1200, fam: "sonnet", path: sessFile, tokens: [80_000, 20_000, 100_000, 0, 0], usd: sonnetUsd, quotaUsd: sonnetUsd, acct });
     }
   }
   cRows.sort((a, b) => a.t - b.t);
@@ -140,13 +140,13 @@ function makeSyntheticPools() {
       reset7 = xBase + 7 * DAY;
     xRows.push({ t: t0, platform: "codex", acct: "codex", used5: 10, reset5, used7: 5 + i * 2, reset: reset7 });
     xRows.push({ t: t1, platform: "codex", acct: "codex", used5: 25, reset5, used7: 7 + i * 2, reset: reset7 });
-    xRecs.push({ t: t0 + 600, fam: "gpt-5.4", path: xFile, tokens: [100_000, 50_000, 50_000, 0, 0], usd: 5.0, acct: "codex" });
+    xRecs.push({ t: t0 + 600, fam: "gpt-5.4", path: xFile, tokens: [100_000, 50_000, 50_000, 0, 0], usd: 5.0, quotaUsd: 5.0, acct: "codex" });
     if (i === 2) {
       // Unpriced model in this interval -> splitPriced excludes it!
-      xRecs.push({ t: t0 + 900, fam: "unpriced-codex-model", path: xFile, tokens: [500_000, 100_000, 0, 0, 0], usd: null, acct: "codex" });
+      xRecs.push({ t: t0 + 900, fam: "unpriced-codex-model", path: xFile, tokens: [500_000, 100_000, 0, 0, 0], usd: null, quotaUsd: null, acct: "codex" });
     }
     if (i === 4 && FREE_MODEL) {
-      xRecs.push({ t: t0 + 900, fam: FREE_MODEL, path: xFile, tokens: [300_000, 50_000, 0, 0, 0], usd: 0, acct: "codex" });
+      xRecs.push({ t: t0 + 900, fam: FREE_MODEL, path: xFile, tokens: [300_000, 50_000, 0, 0, 0], usd: 0, quotaUsd: 0, acct: "codex" });
     }
   }
   xRows.sort((a, b) => a.t - b.t);
@@ -166,9 +166,9 @@ function makeSyntheticPools() {
       reset7 = aBase + 7 * DAY;
     aRows.push({ t: t0, platform: "antigravity", acct: "Gemini Models", used5: 10, reset5, used7: 10 + i, reset: reset7 });
     aRows.push({ t: t1, platform: "antigravity", acct: "Gemini Models", used5: 20, reset5, used7: 12 + i, reset: reset7 });
-    aRecs.push({ t: t0 + 600, fam: "gemini-3.1-pro-high", path: aFile, tokens: [200_000, 50_000, 100_000, 0, 0], usd: 4.5, acct: "Gemini Models" });
+    aRecs.push({ t: t0 + 600, fam: "gemini-3.1-pro-high", path: aFile, tokens: [200_000, 50_000, 100_000, 0, 0], usd: 4.5, quotaUsd: 4.5, acct: "Gemini Models" });
     if (i === 1) {
-      aRecs.push({ t: t0 + 900, fam: "unpriced-agy-model", path: aFile, tokens: [400_000, 100_000, 0, 0, 0], usd: null, acct: "Claude / GPT" });
+      aRecs.push({ t: t0 + 900, fam: "unpriced-agy-model", path: aFile, tokens: [400_000, 100_000, 0, 0, 0], usd: null, quotaUsd: null, acct: "Claude / GPT" });
     }
   }
   aRows.sort((a, b) => a.t - b.t);
@@ -468,7 +468,7 @@ test("history & conversations: frozen synthetic multi-platform inputs match raw 
   assert.ok(!historyJson.includes("Prompt for "), "no prompts in history.js");
 
   // 7. Prices & machines
-  assert.equal(history.prices.length, Object.keys(PRICE).length + Object.keys(CODEX_PRICE).length + Object.keys(antigravityPrices(now)).length);
+  assert.equal(history.prices.length, Object.keys(PRICE).length + 5 /* versions with a price of their own */ + Object.keys(CODEX_PRICE).length + Object.keys(antigravityPrices(now)).length);
   assert.equal(history.machines.length, 1);
   assert.equal(history.machines[0].name, null);
 });
@@ -645,8 +645,8 @@ test("A.2 + A.3 + A.4: token_share in 0..100, empty accounts omitted, dispatches
         { t: t0 + 60, acct: "activeacct01", used7: 15, reset: t0 + 5 * DAY, used5: 10, reset5: t0 + 3 * H },
       ],
       recs: [
-        { t: t0 + 60, fam: "opus", path: "/syn/pm-a.jsonl", tokens: [100_000, 50_000, 0, 0, 0], usd: 2.0, acct: "activeacct01" },
-        { t: t0 + 120, fam: "opus", path: "/syn/pm-b.jsonl", tokens: [100_000, 50_000, 0, 0, 0], usd: 2.0, acct: "activeacct01" },
+        { t: t0 + 60, fam: "opus", path: "/syn/pm-a.jsonl", tokens: [100_000, 50_000, 0, 0, 0], usd: 2.0, quotaUsd: 2.0, acct: "activeacct01" },
+        { t: t0 + 120, fam: "opus", path: "/syn/pm-b.jsonl", tokens: [100_000, 50_000, 0, 0, 0], usd: 2.0, quotaUsd: 2.0, acct: "activeacct01" },
       ],
       sessions: new Map([
         ["/syn/pm-a.jsonl", { project: "p1", machine: "local", child: false, parent: null, title: "PM A", prompt: "PM A", first: "PM A", delegated: false, scope: "main", id: "pm-sess-a", acct: "activeacct01", task: null, phase: null, task_kind: null }],

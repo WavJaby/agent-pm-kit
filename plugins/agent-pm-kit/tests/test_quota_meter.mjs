@@ -16,7 +16,7 @@ const near = (got, want, what = "", tol = 1e-6) => assert.ok(typeof got === "num
 const R5 = 20_000,
   R7 = 700_000,
   W5 = { opus: 0.5 };
-const spent = (t, fam, usd, acct = "a1") => ({ t, fam, path: "p", tokens: [0, 0, 0, 0, 0], usd, acct });
+const spent = (t, fam, usd, acct = "a1") => ({ t, fam, path: "p", tokens: [0, 0, 0, 0, 0], usd, quotaUsd: usd, acct });
 const r5 = (t, used5, reset5 = R5, acct = "a1") => ({ t, acct, used5, reset5 });
 const STEP = [r5(960, 39), r5(1020, 40)]; // the meter crossed onto 40 at 990
 const live = (rows, spend, { t = 1050, w5 = W5, k = 1, err = EST_ERR.claude, ...o } = {}) => liveUsed(rows, spend, w5, k, err, t, o);

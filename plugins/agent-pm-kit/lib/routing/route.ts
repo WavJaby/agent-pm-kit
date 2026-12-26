@@ -236,7 +236,7 @@ function board([only]: string[], o: Options): void {
   const line = (c: readonly string[], rest: string): string => `  ${c[0]!.padEnd(28)} ${c[1]!.padEnd(8)} ${c[2]!.padEnd(13)} ${c[3]!.padStart(5)} ${c[4]!.padStart(11)} ${c[5]!.padStart(10)} ${c[6]!.padStart(11)} ${c[7]!.padStart(5)} ${c[8]!.padStart(14)}  ${rest}`;
   for (const t of all) {
     say(`${t.kind} (bar ${t.bar.toFixed(2)}; fallback ${cellStr(t.fallback)})`);
-    say(line(["MODEL", "EFFORT", "HARNESS", "P", "OWN P/F", "BENCH $", "FUSED $", "OWN N", "TIME"], "%7D by plan / scores / prior / state"));
+    say(line(["MODEL", "EFFORT", "HARNESS", "P", "OWN P/F", "BENCH $", "STD $", "OWN N", "TIME"], "%7D by plan / scores / prior / state"));
     for (const r of t.rows) {
       const plans =
           Object.entries(r.costs)

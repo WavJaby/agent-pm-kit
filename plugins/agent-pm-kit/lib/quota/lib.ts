@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Data model of the quota tools: usage-log samples, per-request usage records with $, account and policy facts, usage-log intervals, memoised fits.
+// Data model of the quota tools: usage-log samples, per-request usage records with their two $ (money, quota $), account and policy facts, usage-log intervals, memoised fits.
 // Reads: <state>/usage-log.jsonl (one series per account, interleaved; no platform field = claude), <state>/session-acct.jsonl, <state>/accounts.json, <config dir>/{projects/**/*.jsonl,history.jsonl} of every account, <state>/quota-remote/<host>/ (export_usage output: transcripts with usage only),
 //   $CODEX_HOME rollouts and auth_mode, Antigravity conversations/*.db and conversation_summaries.db. Writes: the store (store.ts); appendRows its file.
 // Accounts: every record carries the acct of its session; samples, intervals and fits are per account; a pooled fit joins accounts of one plan (byPlan), never across plans.
@@ -20,7 +20,7 @@ import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutSpend, rollouts, ty
 import { T3_DELEGATED_PREFIX, isBrief, stripSenderHeader } from "../sticky.ts";
 import * as numeric from "./numeric.ts";
 import type { Interval } from "./numeric.ts";
-import { TOKEN_TYPES, cost, isObj, parseJson, type Tokens } from "./parse.ts";
+import { TOKEN_TYPES, cost, dollars, family, isObj, parseJson, type QuotaUsd, type Tokens } from "./parse.ts";
 import { NUMERIC_VERSION, keptParses, memo, parses } from "./store.ts";
 
 export type Platform = "claude" | "codex" | "antigravity";
@@ -429,7 +429,8 @@ export type Scope = "main" | "subagent" | "delegated" | "guardian" | "probe";
 export type Tags = { task: string | null; phase: string | null; task_kind: string | null };
 /** project = remote:<host>/<dir> for an import; child = a sub-agent's file; delegated = a T3 delegated child; prompt = head of the first prompt; acct = acct of the last record; tags of worker sessions only. */
 export type Session = { project: string; machine: string; child: boolean; parent: string | null; title: string | null; prompt: string | null; first: string | null; delegated: boolean; scope: Scope; id: string; acct: string | null } & Tags;
-export type UsageRecord = { t: number; fam: string; path: string; tokens: Tokens; usd: number | null; acct: string | null };
+/** usd = money, what a person reads as cost; quotaUsd = what a weight takes (parse.ts). Both null = unpriced, both 0 = free. fam: weights are per Claude family, else per model id. */
+export type UsageRecord = { t: number; fam: string; path: string; tokens: Tokens; usd: number | null; quotaUsd: QuotaUsd | null; acct: string | null };
 /** unread: why this host's usage could not be read (in whole or in part), for the caller to show; null = all read. */
 export type Usage = { recs: UsageRecord[]; sessions: Map<string, Session>; unread: string | null };
 
@@ -593,13 +594,15 @@ export async function claudeUsage(since = 0, { roots = usageRoots(), resolve = a
     const s: Session = { project: machine === LOCAL ? rel[0]! : `remote:${machine}/${rel[0]}`, machine, child, parent, title: e.custom_title ?? e.summary, prompt: e.prompt, first: e.first, delegated: false, scope: "main", id, acct: null, ...NO_TASK };
     for (const [k, v] of Object.entries(e.uses)) uses.set(k, v);
     for (const [k, v] of Object.entries(e.results)) results.set(k, v);
-    for (const [msg, request, t, fam, tokens] of e.recs) {
+    for (const [msg, request, t, model, tokens] of e.recs) {
       const key = `${msg} ${request}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (t < since) continue;
+      const fam = family(model),
+        $ = cost(model, tokens);
+      if (t < since || fam === null || $ === null) continue;
       s.acct = resolve(parent ?? id, t);
-      recs.push({ t, fam, path: file, tokens, usd: cost(fam, tokens), acct: s.acct });
+      recs.push({ t, fam, path: file, tokens, ...$, acct: s.acct });
     }
     sessions.set(file, s);
   };
@@ -661,11 +664,12 @@ export async function codexUsage(since = 0, { root = codexHome(), auth = codexAu
     sessions = new Map<string, Session>(),
     seen = new Set<string>();
   const take = (file: string, e: Rollout): void => {
-    for (const { id, t, model, tokens, usd } of rolloutSpend(e)) {
+    for (const { id, t, model, tokens, usd, quotaUsd } of rolloutSpend(e)) {
       if (id !== null && seen.has(id)) continue;
       if (id !== null) seen.add(id);
       if (t < since) continue;
-      recs.push({ t, fam: model ?? NO_TURN, path: file, tokens, usd: isFree(model, t, auth) ? 0 : usd, acct: CODEX_ACCT });
+      const $ = isFree(model, t, auth) ? dollars(0) : { usd, quotaUsd };
+      recs.push({ t, fam: model ?? NO_TURN, path: file, tokens, ...$, acct: CODEX_ACCT });
       if (sessions.has(file)) continue;
       const m = e.meta,
         scope = rolloutScope(e),
@@ -715,8 +719,9 @@ export function antigravityUsage(since = 0, { roots = antigravityUsageRoots() }:
       parent = sum?.parent ?? null;
     for (const c of conv.calls) {
       if (c.t < since) continue;
-      const fam = c.model ?? NO_TURN;
-      out.recs.push({ t: c.t, fam, path: file, tokens: c.tokens, usd: antigravityCost(c.model, c.tokens, c.t), acct: quotaGroup(fam) });
+      const fam = c.model ?? NO_TURN,
+        $ = antigravityCost(c.model, c.tokens, c.t) ?? { usd: null, quotaUsd: null };
+      out.recs.push({ t: c.t, fam, path: file, tokens: c.tokens, ...$, acct: quotaGroup(fam) });
       if (!out.sessions.has(file)) out.sessions.set(file, session(id, conv.first, title, project, scope, parent));
     }
   }
@@ -747,8 +752,8 @@ export function bucket(recs: Iterable<UsageRecord>, add: (r: UsageRecord) => Ite
   return out;
 }
 
-/** $ per family; unpriced records add nothing. */
-export const spendBuckets = (recs: Iterable<UsageRecord>): Buckets => bucket(recs, (r) => (r.usd === null ? [] : [[r.fam, r.usd]]));
+/** Quota $ per family, the $ every interval holds; unpriced records add nothing. */
+export const spendBuckets = (recs: Iterable<UsageRecord>): Buckets => bucket(recs, (r) => (r.quotaUsd === null ? [] : [[r.fam, r.quotaUsd]]));
 /** MTok per token type of one family. */
 export const tokenBuckets = (recs: Iterable<UsageRecord>, fam = "opus"): Buckets => bucket(recs, (r) => (r.fam === fam ? TOKEN_TYPES.map((k, i) => [k, r.tokens[i]! / 1e6] as const) : []));
 

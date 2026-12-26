@@ -3,10 +3,13 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 
-// $/MTok: input, output, cache read (claude-api skill table). Cache write: 5-minute TTL 1.25x input, 1-hour TTL 2x input (skill shared/cost-optimization.md + per-model price lines, e.g. Opus 5.5 $5 / $8).
+// $/MTok of each family's current versions: input, output, cache read (claude-api skill table). Cache write: 5-minute TTL 1.25x input, 1-hour TTL 2x input (skill shared/cost-optimization.md + per-model price lines, e.g. Opus 5.5 $5 / $8).
 // Claude Code writes almost all main/child cache at the 1-hour TTL, so pricing every write at 1.25x under-counts cold starts.
 // Sonnet 5.5 = $2 / $10, cache read $0.10. Haiku 5.5 is tiered on prompt size: $0.10 / $0.50 up to 100K prompt tokens, $0.50 / $2.50 above (skill models.md); the table gives no cache-read price for Haiku, 0.01 = 0.1x input, scaled with the tier.
-export const PRICE: Readonly<Record<string, readonly [input: number, output: number, cacheRead: number]>> = { fable: [8, 40, 0.2], opus: [4, 20, 0.2], sonnet: [2, 10, 0.1], haiku: [0.1, 0.5, 0.01] };
+type Rates = readonly [input: number, output: number, cacheRead: number];
+export const PRICE: Readonly<Record<string, Rates>> = { fable: [8, 40, 0.2], opus: [4, 20, 0.2], sonnet: [2, 10, 0.1], haiku: [0.1, 0.5, 0.01] };
+/** Versions whose list price is not their family's current one (platform.claude.com/docs/en/about-claude/pricing, read 2026-12-26). */
+export const VERSION_PRICE: Readonly<Record<string, Rates>> = { "opus-5": [5, 25, 0.5], "opus-4-8": [5, 25, 0.5], "fable-5": [10, 50, 1], "fable-5-1": [10, 50, 0.25], "sonnet-5": [2, 10, 0.2] };
 /** family -> [prompt-token threshold, multiplier on every component above it]; prompt = input + cache read + cache writes of one request. */
 const PRICE_TIER: Readonly<Record<string, readonly [number, number]>> = { haiku: [100_000, 5] };
 export const CACHE_WRITE_5M_MULT = 1.25;
@@ -33,12 +36,33 @@ export const offeredFamily = (model: string | null): string | null =>
     .join("-") ||
     null);
 
-/** $ of one request of a priced family. */
-export function cost(fam: string, [input, output, read, w5m, w1h]: Tokens): number {
-  const [i, o, cr] = PRICE[fam]!,
-    [limit, mult] = PRICE_TIER[fam] ?? [Infinity, 1];
-  const k = input + read + w5m + w1h > limit ? mult : 1;
-  return (k * (input * i + output * o + read * cr + w5m * i * CACHE_WRITE_5M_MULT + w1h * i * CACHE_WRITE_1H_MULT)) / 1e6;
+declare const STANDARD: unique symbol;
+/** $ at the model's standard rate, no long-prompt tier: the only $ a quota weight (%/$) is fitted on or multiplied with, since the quota does not follow the tier. Never shown as cost. A plain number (money) does not fit where one is asked for. */
+export type QuotaUsd = number & { readonly [STANDARD]: true };
+/** Both $ of one response. usd = money: its list price, long-prompt tier included. */
+export type Dollars = { usd: number; quotaUsd: QuotaUsd };
+/** Standard-rate $ of a response and its tier's multiple of it. */
+export const dollars = (standard: number, listed: number = standard): Dollars => ({ usd: listed, quotaUsd: standard as QuotaUsd });
+/** % of a quota window that $ take at a weight: the one product of the two. */
+export const pctOf = (quotaUsd: QuotaUsd, weight: number): number => quotaUsd * weight;
+export const addQuota = (a: QuotaUsd | undefined, b: QuotaUsd): QuotaUsd => ((a ?? 0) + b) as QuotaUsd;
+
+const VERSION = /(?:fable|opus|sonnet|haiku)-\d+(?:[-.]\d{1,2})?(?!\d)/; // a longer number is a date: claude-opus-5-20260815 -> opus-5
+/** Rates of a model id: its version's own, else its family's current ones; null = no priced family. A bare family name reads as the current price. */
+export function ratesOf(model: string | null): Rates | null {
+  const id = String(model ?? "").toLowerCase(),
+    version = VERSION.exec(id)?.[0].replace(".", "-") ?? "";
+  return VERSION_PRICE[version] ?? PRICE[family(id) ?? ""] ?? null;
+}
+
+/** $ of one request of a Claude model (id, or family alone); null = no priced family. */
+export function cost(model: string | null, [input, output, read, w5m, w1h]: Tokens): Dollars | null {
+  const rates = ratesOf(model);
+  if (!rates) return null;
+  const [i, o, cr] = rates,
+    [limit, mult] = PRICE_TIER[family(model)!] ?? [Infinity, 1],
+    standard = input * i + output * o + read * cr + w5m * i * CACHE_WRITE_5M_MULT + w1h * i * CACHE_WRITE_1H_MULT;
+  return dollars(standard / 1e6, ((input + read + w5m + w1h > limit ? mult : 1) * standard) / 1e6);
 }
 
 export const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);

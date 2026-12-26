@@ -17,6 +17,7 @@ import { DEFAULT_PLATFORM, LOCAL, WINDOW_QUOTAS, byPlan, codexUsage, fit, interv
 import { LEVEL_BOOTS, atNow, levelsOf, type Level } from "./level.ts";
 import { windowRatios, type Ratio } from "./meter.ts";
 import { FLAG_REASON, type Fit, type FlagKind, type Interval, type Weight } from "./numeric.ts";
+import { addQuota, pctOf, type QuotaUsd } from "./parse.ts";
 import { fitRatio, refModel } from "./pool.ts";
 
 const PLATFORMS: readonly Platform[] = ["claude", "codex", "antigravity"];
@@ -38,7 +39,7 @@ function median(v: readonly number[]): number {
 }
 
 export type FitArgs = { since: number; until: number; window: number; exclude: string };
-type Priced = UsageRecord & { usd: number };
+type Priced = UsageRecord & { usd: number; quotaUsd: QuotaUsd };
 
 /** Priced responses up to the minute of `until`: the ones every weight and every task cost counts. */
 const pricedOf = (recs: readonly UsageRecord[], a: FitArgs): Priced[] => recs.filter((r): r is Priced => r.usd !== null && Math.floor(r.t / 60) * 60 < a.until);
@@ -59,8 +60,8 @@ function levelNow(levels: readonly Level[]): LevelNow | null {
 // ---- tasks
 
 export type TaskSession = { label: string; phase: string | null; usd: number; fams: Set<string>; first: number; last: number };
-/** One task name. usd per family in order of first use; plan = share of $ in Phase: plan sessions; kind: "mixed" when its sessions disagree. */
-export type TaskCost = { task: string; kind: string | null; total: number; usd: Record<string, number>; plan: number | null; first: number; last: number; mix: string; sessions: TaskSession[] };
+/** One task name. total and the sessions' usd = money; quota = quota $ per family in order of first use; plan = share of $ in Phase: plan sessions; kind: "mixed" when its sessions disagree. */
+export type TaskCost = { task: string; kind: string | null; total: number; quota: Record<string, QuotaUsd>; plan: number | null; first: number; last: number; mix: string; sessions: TaskSession[] };
 /** $ of sessions without a task: manager sessions, worker sessions whose brief has no Task: line, remote imports (usage only, no prompts). */
 export type Untagged = { sessions: number; usd: number; worker: number; workerUsd: number; remoteUsd: number };
 
@@ -98,28 +99,28 @@ export function taskRows(recs: readonly Priced[], sessions: Map<string, Session>
     }
   }
   const tasks = [...by].map(([task, rs]): TaskCost => {
-    const usd: Record<string, number> = {},
+    const quota: Record<string, QuotaUsd> = {},
       own = new Map<string, TaskSession>(),
       kinds = new Set<string>();
     for (const r of rs) {
       const m = sessions.get(r.path)!,
         s = own.get(r.path) ?? { label: m.parent ? `${m.parent}/${m.id}` : m.id, phase: m.phase, usd: 0, fams: new Set<string>(), first: r.t, last: r.t };
       if (m.task_kind) kinds.add(m.task_kind);
-      usd[r.fam] = (usd[r.fam] ?? 0) + r.usd;
+      quota[r.fam] = addQuota(quota[r.fam], r.quotaUsd);
       s.usd += r.usd;
       s.fams.add(r.fam);
       s.first = Math.min(s.first, r.t);
       s.last = Math.max(s.last, r.t);
       own.set(r.path, s);
     }
-    const total = sum(Object.values(usd)),
+    const total = sum(rs.map((r) => r.usd)),
       list = [...own.values()].sort((a, b) => a.first - b.first),
       planned = (r: Priced): boolean => sessions.get(r.path)!.phase === "plan";
     return {
       task,
       kind: kinds.size > 1 ? "mixed" : ([...kinds][0] ?? null),
       total,
-      usd,
+      quota,
       plan: total ? sum(rs.filter(planned).map((r) => r.usd)) / total : null,
       first: Math.min(...list.map((s) => s.first)),
       last: Math.max(...list.map((s) => s.last)),
@@ -131,11 +132,11 @@ export function taskRows(recs: readonly Priced[], sessions: Map<string, Session>
   return { tasks, untagged: { ...un, sessions: loose.size, worker: nameless.size } };
 }
 
-/** % of a window the $ cost, over the families that have a weight; null when none has. */
-function estimate(usd: Record<string, number>, w: Record<string, number>): number | null {
-  const parts = Object.entries(usd)
+/** % of a window the quota $ cost, over the families that have a weight; null when none has. */
+function estimate(quota: Record<string, QuotaUsd>, w: Record<string, number>): number | null {
+  const parts = Object.entries(quota)
     .filter(([fam]) => w[fam] !== undefined)
-    .map(([fam, v]) => v * w[fam]!);
+    .map(([fam, v]) => pctOf(v, w[fam]!));
   return parts.length ? sum(parts) : null;
 }
 
@@ -145,8 +146,8 @@ function estimate(usd: Record<string, number>, w: Record<string, number>): numbe
 export type FamilyFit = { n: number; w5: number | null; lo5: number | null; hi5: number | null; w7: number | null; lo7: number | null; hi7: number | null; borrowed?: string };
 export type PlanFits = Record<string, FamilyFit>;
 type Stat = { value: number | null; n: number };
-/** level = plans whose limits are not at their usual level now (weights include the factor; absent = 1); est5 = the task at today's weights, whenever it ran; k75 = the 7d/5h ratio; ratio = own median cost / listed benchmark cost; spread = p80 / median task size. */
-export type FitsDoc = { written: number; window: number; plans: Record<string, PlanFits>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; plan: string; usd: Record<string, number>; est5: number | null }[]; ratio: Stat; spread: Stat };
+/** level = plans whose limits are not at their usual level now (weights include the factor; absent = 1); est5 = the task at today's weights, whenever it ran, its usd = quota $ per family, for the routing cost; k75 = the 7d/5h ratio; ratio = own median cost / listed benchmark cost; spread = p80 / median task size. */
+export type FitsDoc = { written: number; window: number; plans: Record<string, PlanFits>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; plan: string; usd: Record<string, QuotaUsd>; est5: number | null }[]; ratio: Stat; spread: Stat };
 
 export const fitsFile = (): string => path.join(stateRoot(), "routing", "fits.json");
 
@@ -203,7 +204,7 @@ export async function fitAll(a: FitArgs): Promise<{ doc: FitsDoc; used: Map<stri
     used = new Map<string, Priced[]>();
   const addTasks = (key: string, recs: Priced[], sessions: Map<string, Session>): void => {
     const w5 = Object.fromEntries(Object.entries(plans[key] ?? {}).flatMap(([fam, w]) => (w.w5 === null ? [] : [[fam, w.w5]])));
-    for (const t of taskRows(recs, sessions).tasks) tasks.push({ task: t.task, kind: t.kind, plan: key, usd: t.usd, est5: estimate(t.usd, w5) });
+    for (const t of taskRows(recs, sessions).tasks) tasks.push({ task: t.task, kind: t.kind, plan: key, usd: t.quota, est5: estimate(t.quota, w5) });
   };
   for (const platform of ["claude", "codex"] as const) {
     const { recs, sessions } = await (platform === "codex" ? codexUsage(a.since, { auth: null }) : loadUsage(a.since)); // auth null: whether a model is free depends on the sign-in, so stored costs leave such models out
@@ -357,9 +358,9 @@ function* taskLines({ tasks, untagged: un }: ReturnType<typeof taskRows>, w5: Re
         .map(([f, v]) => `${f} ${v.toFixed(3)}`)
         .join(", ") || "none",
     pct = (v: number | null): string => (v === null ? "n/a" : v.toFixed(2));
-  const rows = tasks.map((t) => ({ ...t, est5: estimate(t.usd, w5), est7: estimate(t.usd, w7), part: Object.keys(t.usd).some((f) => w5[f] === undefined || w7[f] === undefined) }));
+  const rows = tasks.map((t) => ({ ...t, est5: estimate(t.quota, w5), est7: estimate(t.quota, w7), part: Object.keys(t.quota).some((f) => w5[f] === undefined || w7[f] === undefined) }));
   yield `weights %/$ (pooled, exclude=${a.exclude}, window ${a.window} s): 5h ${weights(w5)}; 7d ${weights(w7)}`;
-  yield "est = $ x weight, in % of the quota window; plan = share of $ in Phase: plan sessions; kind = the brief's Kind: line (mixed = sessions disagree)";
+  yield "est = quota $ (standard rate, no long-prompt tier) x weight, in % of the quota window; $ per model = quota $, every other $ = list price; plan = share of $ in Phase: plan sessions; kind = the brief's Kind: line (mixed = sessions disagree)";
   yield "mix summary, est per task (median / mean):";
   for (const mix of new Set([...MIXES, ...rows.map((t) => t.mix).sort()])) {
     const mine = rows.filter((t) => t.mix === mix),
@@ -377,9 +378,9 @@ function* taskLines({ tasks, untagged: un }: ReturnType<typeof taskRows>, w5: Re
   yield `${"task".padEnd(26)} ${"kind".padEnd(10)} sess    total $   est 5h   est 7d  plan  first..last  ${"mix".padEnd(22)} models [est 5h, est 7d]`;
   const span = (x: { first: number; last: number }): string => `${stamp(x.first)}..${stamp(x.last).slice(6)}`;
   for (const t of rows) {
-    const models = Object.entries(t.usd)
+    const models = Object.entries(t.quota)
       .sort(([x], [y]) => byText(x, y))
-      .map(([f, u]) => `${f} $${u.toFixed(2)} [5h ${pct(w5[f] === undefined ? null : u * w5[f])} 7d ${pct(w7[f] === undefined ? null : u * w7[f])}]`)
+      .map(([f, u]) => `${f} $${u.toFixed(2)} [5h ${pct(w5[f] === undefined ? null : pctOf(u, w5[f]))} 7d ${pct(w7[f] === undefined ? null : pctOf(u, w7[f]))}]`)
       .join("; ");
     yield `${t.task.padEnd(26)} ${(t.kind ?? "-").padEnd(10)} ${String(t.sessions.length).padStart(3)} sess $${t.total.toFixed(2).padStart(8)}  est 5h ${pct(t.est5)}${t.part ? "*" : ""}  7d ${pct(t.est7)}  plan ${(t.plan === null ? "-" : `${(100 * t.plan).toFixed(0)}%`).padStart(4)}  ${span(t)}  ${t.mix.padEnd(22)} ${models}`;
     if (verbose) for (const s of t.sessions) yield `    ${s.label}  phase ${s.phase ?? "-"}  $${s.usd.toFixed(2)}  ${[...s.fams].sort().join("/")}  ${span(s)}`;
@@ -393,7 +394,8 @@ const HELP = `usage: quota_fit [--since T] [--until T] [--window S] [--exclude n
        quota_fit --by-task [--verbose] [--since T] [--until T] [--window S] [--exclude K]
        quota_fit --write-fits [--since T] [--until T] [--window S] [--exclude K]
 
-Quota percent per API-dollar (%/$) per model family, and its inverse: robust (Huber) fit over intervals of the usage log, bootstrap 10-90 % band.
+Quota percent per quota dollar (%/$) per model family, and its inverse. Quota dollar: the tokens at the model's standard API rate, without the long-prompt tier, which the quota does not follow.
+A robust (Huber) fit over intervals of the usage log, bootstrap 10-90 % band.
 A change of the limits (every %/$ of a plan moves by one factor and stays) is found in the 5 h intervals: older history is scaled to it, the weights are those of today, and a line names the factor and its start.
   plain        = each account with enough intervals, then one fit per plan (accounts.json "plan", else the tier the CLI recorded); accounts of different or unknown plans are never pooled. antigravity: each quota group, both windows
   --by-task    = per plan: cost of each task (the Task: line of worker briefs): sessions, $, est 5h / 7d by the plan's weights, plan share, kind, model mix; then per mix the median and mean. Claude only. Not counted: PM review cost

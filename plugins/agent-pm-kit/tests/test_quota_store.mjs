@@ -307,6 +307,30 @@ test("kept: a raised parser version keeps its parse; a torn or foreign kept file
     assert.deepEqual(await outputs(), [5]);
   }));
 
+test("kept: an old entry with the family in the model slot is read at the family's current price; a live source is parsed again with its version's price", () =>
+  withHome(async (_, projects) => {
+    const million = (id, model) => `${JSON.stringify({ type: "assistant", timestamp: iso(SINCE), requestId: id, message: { id, model, usage: { input_tokens: 1e6, output_tokens: 0 } } })}\n`,
+      gone = put(path.join(projects, "gone.jsonl"), million("g", "claude-opus-5")),
+      live = put(path.join(projects, "live.jsonl"), million("l", "claude-opus-5"));
+    const usd = async () => (await claudeUsage(0)).recs.map((r) => [r.fam, r.usd, r.quotaUsd]);
+    assert.deepEqual(await usd(), [
+      ["opus", 5, 5],
+      ["opus", 5, 5],
+    ]);
+    for (const file of [gone, live].map(entryFile)) {
+      const e = JSON.parse(fs.readFileSync(file, "utf8"));
+      assert.equal(e.data.recs[0][3], "claude-opus-5");
+      e.data.recs[0][3] = "opus"; // as parser version 4 wrote it
+      fs.writeFileSync(file, JSON.stringify({ ...e, parser: "transcript-4" }));
+    }
+    fs.rmSync(gone);
+    assert.equal(sweep(), 0);
+    assert.deepEqual(await usd(), [
+      ["opus", 5, 5], // live: parsed again
+      ["opus", 4, 4], // kept: the version is lost, the usage is not
+    ]);
+  }));
+
 test("codex: a rollout moved to archived_sessions/ counts once; its kept parse counts once after both copies are gone", () =>
   withHome(async (home) => {
     const line = (t, type, payload) => `${JSON.stringify({ timestamp: iso(t), type, payload })}\n`;

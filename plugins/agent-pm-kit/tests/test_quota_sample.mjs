@@ -431,6 +431,16 @@ test("history job: hourly when sources moved, never while fit runs, own lock/log
   const whileFit = await pass(okp, { now: at + 1, historyMoved: () => true });
   assert.deepEqual([whileFit.histStarted, whileFit.said.includes("history: skipped (fit running)")], [0, true]);
   fs.rmSync(fitLock);
+  // A due fit waits while the history build is live, and is started by a later pass
+  const histLock = path.join(dir, "history.lock"),
+    dueFit = { now: at + 1000 * 3600, historyMoved: () => false };
+  write(histLock, { pid: process.pid, t: dueFit.now });
+  const waiting = await pass(okp, dueFit);
+  assert.deepEqual([waiting.started, waiting.said.includes("fit: waits (history running)")], [0, true]);
+  fs.rmSync(histLock);
+  const later = await pass(okp, { ...dueFit, now: dueFit.now + 60 });
+  assert.deepEqual([later.started, later.said.includes("fit: started (detached)")], [1, true]);
+  fs.rmSync(path.join(dir, "state.json"));
   // Starts detached when due and moved; not due again within the hour
   const started = await pass(okp, { now: at + 2, historyMoved: () => true });
   assert.deepEqual([started.histStarted, started.said.includes("history: started (detached)")], [1, true]);

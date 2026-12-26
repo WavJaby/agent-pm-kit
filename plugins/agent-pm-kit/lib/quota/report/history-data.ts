@@ -15,7 +15,7 @@ import { LEGACY, readRows } from "../../routing/log.ts";
 import { STAGES, measure, medianOf, normPath, type Dispatched, type Stage } from "../dispatch-cost.ts";
 import { DEFAULT_PLATFORM, LOCAL, bootBand, fit, nameOf, planOf, policies, type Platform, type Policies, type Sample, type Scope, type UsageRecord } from "../lib.ts";
 import { TREND_SPAN_S, type FlagKind, type Weight } from "../numeric.ts";
-import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, PRICE } from "../parse.ts";
+import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, PRICE, VERSION_PRICE } from "../parse.ts";
 import { COND_MAX, POOL_DEFAULTS, estimate, faultOf, group, loadRun, spendGroups, termsOf, type Excluded, type Pool, type PoolOptions } from "../pool.ts";
 import type { Banded, ConvDay, ConvMonth, ConvRecent, ConvRow, DaySpend, Dispatches, Exclusion, History, HistoryAccount, Level, Machine, ModelSpend, ModelWeight, PlanAnalysis, Price, QuotaAnalysis, Run, Schema, TokenTypes, Unusable } from "./data-files.ts";
 import { LIVE_SCHEMA, accountName, buildRuns, formatDataScript, planDisplay, planLabel, platformName, readConvMonths, readDataGen, reportDataDir } from "./live-data.ts";
@@ -74,12 +74,12 @@ export function todTrend(hours: readonly { t: number; usd: number; du: number }[
   return [curve(grid), shown(b.fit), shown(b.hi), shown(b.lo)];
 }
 
-/** Compensated sum so float order never drifts. */
-function usdOf(recs: readonly UsageRecord[]): number {
+/** Compensated sum of one $ of the records, so float order never drifts. */
+function usdOf(recs: readonly UsageRecord[], of: (r: UsageRecord) => number | null = (r) => r.usd): number {
   let s = 0,
     lost = 0;
-  for (const { usd } of recs) {
-    const x = usd ?? 0,
+  for (const r of recs) {
+    const x = of(r) ?? 0,
       next = s + x;
     lost += Math.abs(s) >= Math.abs(x) ? s - next + x : x - next + s;
     s = next;
@@ -131,7 +131,7 @@ function unitPrices(p: Platform, model: string, now: number): Partial<Record<str
   return { input, output, cache_read, ...(p === DEFAULT_PLATFORM ? { cache_write_5m: input * CACHE_WRITE_5M_MULT, cache_write_1h: input * CACHE_WRITE_1H_MULT } : {}) };
 }
 
-/** Per-model median $ of delegated sessions whose dominant priced model is that model (ties by name). */
+/** Per-model median quota $ (it is multiplied with the model's weight) of delegated sessions whose dominant priced model is that model (ties by name). */
 function delegatedTaskUsd(pool: Pool): Map<string, number> {
   const byModel = new Map<string, number[]>();
   for (const [file, rs] of group(pool.recs, (r) => r.path)) {
@@ -147,7 +147,7 @@ function delegatedTaskUsd(pool: Pool): Map<string, number> {
     let topModel: string | null = null,
       topUsd = 0;
     for (const [m, list] of perModel) {
-      const u = usdOf(list);
+      const u = usdOf(list, (r) => r.quotaUsd);
       if (u > topUsd || (u === topUsd && u > 0 && topModel !== null && m < topModel)) {
         topModel = m;
         topUsd = u;
@@ -392,7 +392,7 @@ function buildPrices(pools: readonly Pool[], now: number): Price[] {
   };
   for (const p of PLATFORMS) {
     if (!present.has(p)) continue;
-    if (p === "claude") for (const [m, [i, o, cr]] of Object.entries(PRICE)) add(m, i, o, cr, i * CACHE_WRITE_5M_MULT, i * CACHE_WRITE_1H_MULT);
+    if (p === "claude") for (const [m, [i, o, cr]] of [...Object.entries(PRICE), ...Object.entries(VERSION_PRICE)]) add(m, i, o, cr, i * CACHE_WRITE_5M_MULT, i * CACHE_WRITE_1H_MULT);
     else if (p === "codex") for (const [m, [[i, o, cr]]] of Object.entries(CODEX_PRICE)) add(m, i, o, cr, null, null);
     else for (const [m, [i, o, cr]] of Object.entries(antigravityPrices(now))) add(m, i, o, cr, null, null);
   }

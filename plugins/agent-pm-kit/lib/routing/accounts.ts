@@ -10,7 +10,7 @@ import { unreadReason } from "../platform/antigravity-usage.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan, loadMeters, loadUsage, nameOf, planKey, policies, resetPlan, sameWindow, stamp, type BankPlan, type Platform, type Sample, type UsageRecord } from "../quota/lib.ts";
 import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUsed, projection, windowsAt, type Projection, type Ratio, type Weights5 } from "../quota/meter.ts";
-import { isObj, parseJson } from "../quota/parse.ts";
+import { isObj, parseJson, pctOf, type QuotaUsd } from "../quota/parse.ts";
 import { cellKey, taskCosts, type Listed } from "./bench.ts";
 import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Candidate, type Row } from "./log.ts";
 
@@ -29,7 +29,7 @@ const FABLE = "fable";
 type PlanFit = Record<string, { w5?: number | null; w7?: number | null; w7_band?: [number, number] | null }>;
 /** The level of a plan's limits when it is not the usual one: every %/$ weight of the plan already holds the factor. since null = from the first reading on. */
 export type LevelNow = { factor: number; since: number | null; n: number };
-export type Fits = { written: number | null; plans: Record<string, PlanFit>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; usd?: Record<string, number> }[]; ratio: number | null; spread: number };
+export type Fits = { written: number | null; plans: Record<string, PlanFit>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; usd?: Record<string, QuotaUsd> }[]; ratio: number | null; spread: number };
 /** The fitted weights; every part empty without a file. */
 export function readFits(file = path.join(stateRoot(), "routing", "fits.json")): Fits {
   let doc: any;
@@ -173,17 +173,17 @@ export function fuseLog(prior: number | null, n0: number, logs: readonly number[
   return !logs.length ? prior : Math.exp(((n && n * Math.log(prior!)) + logs.reduce((s, v) => s + v, 0)) / (n + logs.length));
 }
 
-export type Cost = { usd: number | null; usd_src: string | null; own_n: number; benchmark_usd: number | null };
-/** $ of one task of kind on (model, effort): the benchmark's, scaled by fits.ratio, fused with the own done tasks' costs; usd null when neither is known. benchmark_usd = the listed value, unscaled. */
+export type Cost = { usd: QuotaUsd | null; usd_src: string | null; own_n: number; benchmark_usd: number | null };
+/** Quota $ of one task of kind on (model, effort), to be multiplied with a weight: the benchmark's, scaled by fits.ratio, fused with the own done tasks' costs; usd null when neither is known. benchmark_usd = the listed value, unscaled; it names no prompt sizes, so it counts as standard rate. */
 export function costOf(fits: Pick<Fits, "tasks" | "ratio">, bench: Map<string, Listed>, done: readonly Done[]): (kind: string, model: string, effort: string) => Cost {
   return (kind, model, effort) => {
     const tasks = new Set(done.filter((d) => d.kind === kind && d.model === model && d.effort === effort).map((d) => d.task)),
       listed = bench.get(cellKey(model, effort)) ?? null;
-    const own = [...tasks].map((task) => fits.tasks.find((t) => t.task === task && t.kind === kind && t.usd?.[model] !== undefined)?.usd![model]).filter((v): v is number => v !== undefined && v > 0);
+    const own = [...tasks].map((task) => fits.tasks.find((t) => t.task === task && t.kind === kind && t.usd?.[model] !== undefined)?.usd![model]).filter((v): v is QuotaUsd => v !== undefined && v > 0);
     const scaled = (listed?.usd ?? 0) * (fits.ratio ?? 0),
       known = scaled > 0,
       n = own.length;
-    return { usd: fuseLog(known ? scaled : null, N0_COST, own.map(Math.log)), usd_src: known ? (n ? `both ${n}` : listed!.basis === "arena" ? "arena" : "bench") : n ? `own ${n}` : null, own_n: n, benchmark_usd: listed?.usd ?? null };
+    return { usd: fuseLog(known ? scaled : null, N0_COST, own.map(Math.log)) as QuotaUsd | null, usd_src: known ? (n ? `both ${n}` : listed!.basis === "arena" ? "arena" : "bench") : n ? `own ${n}` : null, own_n: n, benchmark_usd: listed?.usd ?? null };
   };
 }
 
@@ -204,7 +204,7 @@ export function running(accounts: readonly Account[], rows: readonly Row[], mete
       const model = modelKey(r.candidate.model),
         { usd } = cost(r.kind, model, r.candidate.effort),
         w = fits.plans[a.plan]?.[model];
-      return usd === null || w?.w5 == null || w.w7 == null ? [] : [{ t: r.t, fable: model === FABLE, c7: usd * w.w7, c5: usd * w.w5 * fits.spread }];
+      return usd === null || w?.w5 == null || w.w7 == null ? [] : [{ t: r.t, fable: model === FABLE, c7: pctOf(usd, w.w7), c5: pctOf(usd, w.w5) * fits.spread }];
     });
     if (!open.length) continue;
     const mine = (meters[a.platform] ?? []).filter((r) => r.acct === a.acct && r.t <= now),

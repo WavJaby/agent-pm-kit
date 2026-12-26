@@ -382,7 +382,7 @@ test("board: the prior by its source; scores, costs and states as printed", () =
     assert.deepEqual([b["fable low"].state, b["haiku high"].state, b["sonnet medium"], b["opus low"].effort_measured, b["opus medium"].effort_measured], ["not open: off", "open", undefined, false, true]);
     const text = h.lines("board", "bounded");
     assert.equal(text[0], "bounded (bar 0.82; fallback opus medium claude-code)");
-    assert.match(text[1], /^ {2}MODEL +EFFORT +HARNESS +P +OWN P\/F +BENCH \$ +FUSED \$ +OWN N +TIME {2}%7D by plan \/ scores \/ prior \/ state$/);
+    assert.match(text[1], /^ {2}MODEL +EFFORT +HARNESS +P +OWN P\/F +BENCH \$ +STD \$ +OWN N +TIME {2}%7D by plan \/ scores \/ prior \/ state$/);
     assert.match(
       text.find((l) => /^ +haiku +high /.test(l)),
       /^ {2}haiku +high +claude-code +0\.85 +1\.0\/0\.0 +\$0\.5500 +\$2\.2000 +1 +- {2}max5x 0\.44; arena-agent-steering 0\.05, epoch-eci 140, benchlm-frontiercode-2 40; benchlm-frontiercode-2~; /,

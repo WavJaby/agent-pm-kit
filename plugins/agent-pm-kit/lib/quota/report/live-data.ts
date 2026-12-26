@@ -10,6 +10,7 @@ import type { QuotaKey } from "../../platform/codex-usage.ts";
 import { PLATFORMS, STALE_MIN, buildAccounts, readFits, weights5, type Account, type Fits, type Meters, type Spend } from "../../routing/accounts.ts";
 import { QUOTAS, RESET_JITTER_S, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameWindow, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
 import { RATE_S, byAcct, forecast, kValue, liveRows, type LiveRow } from "../meter.ts";
+import { pctOf } from "../parse.ts";
 import type { DataFile, Live, LiveAccount, LiveQuota, ModelSpend, Rate, Reading, Run, Schema, Today } from "./data-files.ts";
 import { resolveLang } from "./text.ts";
 
@@ -170,18 +171,14 @@ function buildToday(recs: readonly UsageRecord[], plan: string, fits: Fits): Tod
   let share: number | null = models.length ? 0 : null;
   if (share !== null) {
     const planFit = fits.plans[plan];
-    for (const m of models) {
-      if (m.usd === null) {
+    for (const { fam, quotaUsd } of recs) {
+      if (quotaUsd === 0) continue;
+      const w7 = planFit?.[fam]?.w7;
+      if (quotaUsd === null || w7 == null) {
         share = null;
         break;
       }
-      if (m.usd === 0) continue;
-      const w7 = planFit?.[m.model]?.w7;
-      if (w7 == null) {
-        share = null;
-        break;
-      }
-      share += m.usd * w7;
+      share += pctOf(quotaUsd, w7);
     }
   }
   return { share_week: share, models, hours };

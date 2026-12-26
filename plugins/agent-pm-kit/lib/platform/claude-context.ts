@@ -6,7 +6,7 @@ import { names } from "../files-under.ts";
 import { linesBackward, tail } from "../lines-backward.ts";
 import { projectKey } from "../paths.ts";
 import { LOCAL, usageRoots } from "../quota/lib.ts";
-import { PRICE, epoch, family, isObj, parseJson } from "../quota/parse.ts";
+import { PRICE, epoch, isObj, parseJson, ratesOf } from "../quota/parse.ts";
 import { isCompaction } from "./claude-transcript.ts";
 import type { Compaction, ContextReader, ContextReading, MainThread } from "./types.ts";
 
@@ -48,7 +48,7 @@ function measure(file: string, agent = false): ContextReading | null {
     if (o?.type !== "assistant" || Boolean(o.isSidechain) !== agent || !o.message?.usage) continue;
     const tokens = prompt(o.message.usage),
       model = o.message.model ?? null;
-    return { session: sessionOf(file), model, at: o.timestamp ?? null, tokens, window: WINDOW, readCostUsd: Number(((tokens * PRICE[family(model) ?? "opus"]![2]) / 1e6).toFixed(3)) };
+    return { session: sessionOf(file), model, at: o.timestamp ?? null, tokens, window: WINDOW, readCostUsd: Number(((tokens * (ratesOf(model) ?? PRICE.opus!)[2]) / 1e6).toFixed(3)) };
   }
   return null;
 }

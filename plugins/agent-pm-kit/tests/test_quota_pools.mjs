@@ -64,7 +64,7 @@ put(".claude/projects/C--w-proj/s-main.jsonl", [
   'not json "usage"',
   '{"type":"assistant","usage"',
 ]);
-put(".claude/projects/C--w-proj/s-main/subagents/agent-1.jsonl", [user(BRIEF), reply(T + 30, "m5", "claude-sonnet-5", use(2)), reply(T - 9 * H, "m0", "claude-sonnet-5", use(2))]);
+put(".claude/projects/C--w-proj/s-main/subagents/agent-1.jsonl", [user(BRIEF), reply(T + 30, "m5", "claude-sonnet-5-5", use(2)), reply(T - 9 * H, "m0", "claude-sonnet-5-5", use(2))]);
 put(".claude/projects/C--w-proj/s-resumed.jsonl", [reply(T + 10.123, "m1", "claude-opus-5-5", use(1)), { customTitle: "Mine" }, { type: "summary", summary: "Later" }, reply(T + 5 * H, "m6", "claude-opus-5-5", use(4))]);
 put(".claude/projects/C--w-proj/s-child.jsonl", [user(`Act as the implementation sub-agent for this task.\n\n${BRIEF}`), reply(T + 40, "m7", "claude-opus-5-5", use(2))]);
 put(".claude/projects/C--t-agent-pm-kit-tmp-1/s-probe.jsonl", [user(BRIEF), reply(T + 50, "m8", "claude-opus-5-5", use(1))]);
@@ -136,7 +136,7 @@ const NOW = T + 30 * H,
   load = (from, step, row) => Array.from({ length: Math.floor((30 * H - from) / step) }, (_, i) => row(T + from + i * step, i));
 for (const [acct, models] of [
   ["aaa", ["claude-opus-5-5", "claude-fable-5-2"]],
-  ["bbb", ["claude-opus-5-5", "claude-sonnet-5"]],
+  ["bbb", ["claude-opus-5-5", "claude-sonnet-5-5"]],
 ]) {
   put(
     `.claude/projects/C--w-load/s-load-${acct}.jsonl`,

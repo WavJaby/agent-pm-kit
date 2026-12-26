@@ -208,7 +208,7 @@ function HourBlock(props: { of: QuotaAnalysis; names: ReadonlyMap<string, string
         <Raw f="hours" title={t("adv_raw_hours")} head={[{ text: "adv_th_hour" }, { text: "adv_th_usd", right: true }, { text: "adv_th_range", right: true }, { text: "adv_th_days", right: true }, { text: "adv_th_mean" }]} rows={table} />
       </Show>
       <Show when={props.of.hours.length}>
-        <Raw f="clock" title={t("adv_raw_clock", { n: props.of.hours.length })} head={[{ text: "adv_th_from" }, { text: "lv_account" }, { text: "lv_usd", right: true }, { text: "adv_th_rise", right: true }, { text: "adv_th_why" }]} rows={clock} />
+        <Raw f="clock" title={t("adv_raw_clock", { n: props.of.hours.length })} head={[{ text: "adv_th_from" }, { text: "lv_account" }, { text: "adv_th_std", right: true }, { text: "adv_th_rise", right: true }, { text: "adv_th_why" }]} rows={clock} />
       </Show>
     </Block>
   );
@@ -321,7 +321,7 @@ function SureBlock(props: { of: QuotaAnalysis["fit"]; names: ReadonlyMap<string,
         <p class="quiet">{t("adv_s_note")}</p>
       </Show>
       <Show when={props.of.excluded.length}>
-        <Raw f="excluded" title={t("adv_raw_out", { n: props.of.excluded.length })} head={[{ text: "adv_th_from" }, { text: "adv_th_to" }, { text: "lv_account" }, { text: "lv_usd", right: true }, { text: "adv_th_rise", right: true }, { text: "adv_th_why" }]} rows={table} />
+        <Raw f="excluded" title={t("adv_raw_out", { n: props.of.excluded.length })} head={[{ text: "adv_th_from" }, { text: "adv_th_to" }, { text: "lv_account" }, { text: "adv_th_std", right: true }, { text: "adv_th_rise", right: true }, { text: "adv_th_why" }]} rows={table} />
       </Show>
     </Block>
   );

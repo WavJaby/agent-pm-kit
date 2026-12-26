@@ -92,7 +92,7 @@ test("time of day: a constant rate stays that rate, also beside a clock hour tha
   ); // only 03:00 near: neither line nor band
 });
 
-const rec = (t, fam, file, tok, usd, acct = "A") => ({ t, fam, path: file, tokens: [tok, 0, 0, 0, 0], usd, acct });
+const rec = (t, fam, file, tok, usd, acct = "A") => ({ t, fam, path: file, tokens: [tok, 0, 0, 0, 0], usd, quotaUsd: usd, acct });
 
 function halved() {
   const r = new Random(7),

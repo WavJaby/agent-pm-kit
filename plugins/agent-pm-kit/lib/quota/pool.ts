@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Report data model. Owner = one quota holder (a Claude account, the Codex account, an Antigravity quota group). Pool = the owners of one (platform, plan); a platform without plans is one pool, a Claude account of unknown plan its own pool.
-// Every weight is one of today's limits: past spend is scaled by the level of its time (level.ts), as in fits.json, so an estimate says what the work would cost now. Readings, $ and the hours' own $/% stay as they were.
+// Every weight is one of today's limits: past spend is scaled by the level of its time (level.ts), as in fits.json, so an estimate says what the work would cost now. Readings, $ and the hours' own $/% stay as they were. $ here = quota $ (parse.ts QuotaUsd) except spendGroups, which sums money.
 // Each pool is computed once (poolOf); loadRun reads each source once, from the earliest plan start. No HTML and no page strings: a reason is a key with its numbers.
 // Reads: as lib.ts. Writes: the store, through loadUsage and fit.
 import { effective } from "../config.ts";
@@ -10,7 +10,7 @@ import { LEVEL_BOOTS, atNow, levelsOf, type Level } from "./level.ts";
 import { kValue, windowRatios, type Ratio } from "./meter.ts";
 import { flag, type Fit, type FlagKind, type Flag, type Interval, type Weight } from "./numeric.ts";
 
-export const MIN_DOLLARS = 3; // $ of an interval below which one whole-% step dominates its %/$
+export const MIN_DOLLARS = 3; // quota $ of an interval below which one whole-% step dominates its %/$
 const FREE_COL = "(free MTok)"; // fit column of the free-model check; never a model name
 const WEIGHT_DP = 3; // weights and bands are judged and shown at 3 decimals, so every estimate can be re-derived from the page's own digits
 const EST_BAND_MAX = 2; // a judgement, not measured: a weight whose p90 is more than 2 x its p10 is not used
@@ -44,7 +44,7 @@ type TermKind = "priced" | "free" | "unpriced";
 const termKind = (r: UsageRecord): TermKind => (r.usd === null ? "unpriced" : r.fam in CODEX_FREE ? "free" : "priced");
 const priced = (recs: readonly UsageRecord[]): UsageRecord[] => recs.filter((r) => termKind(r) === "priced");
 
-/** usd = priced $; tok = every token, unpriced = those without a price; free = free responses. */
+/** usd = money; tok = every token, unpriced = those without a price; free = free responses. */
 type SpendGroup = { n: number; usd: number; tok: number; unpriced: number; free: number };
 /** Sums per key; a record whose key is null is left out. */
 export function spendGroups<K>(recs: Iterable<UsageRecord>, key: (r: UsageRecord) => K | null): Map<K, SpendGroup> {
@@ -65,7 +65,7 @@ export function spendGroups<K>(recs: Iterable<UsageRecord>, key: (r: UsageRecord
   return out;
 }
 
-/** What one weight multiplies: amount = $ of priced responses, MTok of free and unpriced ones, of one owner on one model. */
+/** What one weight multiplies: amount = quota $ of priced responses, MTok of free and unpriced ones, of one owner on one model. */
 type Term = { acct: Acct; fam: string; amount: number };
 /** Records -> one term per (owner, model), in order of first appearance. */
 export function termsOf(recs: Iterable<UsageRecord>): Term[] {
@@ -77,7 +77,7 @@ export function termsOf(recs: Iterable<UsageRecord>): Term[] {
       term = out.find((x) => x.fam === r.fam && x.acct === r.acct);
       if (!term) out.push((term = { acct: r.acct, fam: r.fam, amount: 0 }));
     }
-    term.amount += termKind(r) === "priced" ? r.usd! : mtok(r);
+    term.amount += termKind(r) === "priced" ? r.quotaUsd! : mtok(r);
   }
   return out;
 }
@@ -114,7 +114,7 @@ type PoolFits = Per<WindowFits> & { spend: Buckets };
 const holding = (ivs: readonly Interval[], models: readonly string[]): Record<string, number> => Object.fromEntries(models.map((m) => [m, ivs.filter((iv) => (iv[2][m] ?? 0) > 0).length]));
 const byStart = (a: { iv: Interval }, b: { iv: Interval }): number => a.iv[0] - b.iv[0];
 
-/** $ of priced responses of this machine's transcripts: another machine's spend is what the "other" flag finds. */
+/** Quota $ of priced responses of this machine's transcripts: another machine's spend is what the "other" flag finds. */
 const localSpend = (recs: readonly UsageRecord[], sessions: Map<string, Session>): Buckets => spendBuckets(priced(recs).filter((r) => sessions.get(r.path)!.machine === LOCAL));
 
 /** %/$ of one pool, at today's limits (levels). Each owner's intervals are paired with its own spend; a response a rule leaves out spoils its own owner's interval only. */
@@ -201,9 +201,9 @@ export function faultOf(row: Weight): Fault | null {
 }
 const usable = (row: Weight | null | undefined): row is Weight => row != null && faultOf(row) === null;
 
-/** Priced model with the most $ (ties by name): it carries the most information in both fits. null without a priced record. */
+/** Priced model with the most quota $ (ties by name): it carries the most information in both fits. null without a priced record. */
 export function refModel(recs: readonly UsageRecord[]): string | null {
-  const usd = [...group(priced(recs), (r) => r.fam)].map(([fam, rs]) => ({ fam, usd: sum(rs.map((r) => r.usd!)) }));
+  const usd = [...group(priced(recs), (r) => r.fam)].map(([fam, rs]) => ({ fam, usd: sum(rs.map((r) => r.quotaUsd!)) }));
   return usd.sort((a, b) => b.usd - a.usd || (a.fam < b.fam ? -1 : 1))[0]?.fam ?? null;
 }
 
@@ -261,11 +261,11 @@ export function estimate(ctx: WeightContext, quota: QuotaKey, terms: readonly Te
 
 // ---- measured check on free responses
 
-/** Priced $ columns + one more, the MTok of the responses of `kind`. */
+/** Quota $ columns + one more, the MTok of the responses of `kind`. */
 const withColumn = (recs: readonly UsageRecord[], kind: TermKind, column: string): Buckets =>
   bucket(recs, (r) => {
     const k = termKind(r);
-    return k === "priced" ? [[r.fam, r.usd!]] : k === kind ? [[column, mtok(r)]] : [];
+    return k === "priced" ? [[r.fam, r.quotaUsd!]] : k === kind ? [[column, mtok(r)]] : [];
   });
 
 /** w: quota cost of the free responses, %/MTok; rule keep (they cost nothing) only when its band includes 0. */

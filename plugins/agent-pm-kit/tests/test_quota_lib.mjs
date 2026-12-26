@@ -12,8 +12,9 @@ import * as q from "../lib/quota/lib.ts";
 import { antigravityCost } from "../lib/platform/antigravity-usage.ts";
 import { codexCost, contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
 import { taskRows } from "../lib/quota/fit.ts";
-import { epoch } from "../lib/quota/parse.ts";
-import { estimate, fitRatio } from "../lib/quota/pool.ts";
+import { liveUsed } from "../lib/quota/meter.ts";
+import { cost, epoch } from "../lib/quota/parse.ts";
+import { estimate, fitRatio, refModel, termsOf } from "../lib/quota/pool.ts";
 import { lib } from "./harness.mjs";
 
 const T = 1_800_000_000,
@@ -48,9 +49,9 @@ function stderrOf(body) {
 test("an Antigravity call keeps the list price of its own time", () => {
   const million = [1e6, 1e6, 1e6, 0, 0],
     newYear = 1_798_761_600; // 2027-01-01T00:00Z
-  assert.ok(Math.abs(antigravityCost("gemini-3.8-flash", million, newYear - 1) - 4.575) < 1e-9); // 0.75 + 3.75 + 0.075
-  assert.ok(Math.abs(antigravityCost("gemini-3.8-flash", million, newYear) - 9.15) < 1e-9); // 1.5 + 7.5 + 0.15
-  assert.ok(Math.abs(antigravityCost("gemini-4-neon", million, newYear) - 18.15) < 1e-9); // unchanged: 3 + 15 + 0.15
+  assert.ok(Math.abs(antigravityCost("gemini-3.8-flash", million, newYear - 1).usd - 4.575) < 1e-9); // 0.75 + 3.75 + 0.075
+  assert.ok(Math.abs(antigravityCost("gemini-3.8-flash", million, newYear).usd - 9.15) < 1e-9); // 1.5 + 7.5 + 0.15
+  assert.ok(Math.abs(antigravityCost("gemini-4-neon", million, newYear).usd - 18.15) < 1e-9); // unchanged: 3 + 15 + 0.15
 });
 
 test("linesBackward: every line once, newest first, over block borders, a BOM and multi-byte text", () =>
@@ -174,7 +175,7 @@ test("intervals: stretches and clock hours, spend by minute, what gave none", ()
       [1, 2],
       [59, 3],
       [60, 5],
-    ].map(([min, usd]) => ({ t: h0 + min * 60 + 30, fam: "opus", usd, acct: "a" })),
+    ].map(([min, usd]) => ({ t: h0 + min * 60 + 30, fam: "opus", usd, quotaUsd: usd, acct: "a" })),
   );
   const rows = [r(0, 10), r(30, 12), r(60, 15), r(70, 16), r(80, 0, h0 + 20 * H), r(90, 1, h0 + 20 * H)];
   const s = q.intervalsByAcct(rows, spend, { window: 1800 });
@@ -195,7 +196,7 @@ test("intervals: stretches and clock hours, spend by minute, what gave none", ()
     c.skipped.map((x) => x.why),
     ["partial clock hour: cut by quota reset", "partial clock hour: window starts mid-hour (reset)"],
   );
-  const recs = [{ t: h0 + 60, fam: "x", usd: null }];
+  const recs = [{ t: h0 + 60, fam: "x", usd: null, quotaUsd: null }];
   assert.deepEqual(q.splitPriced(s.by.get("a"), recs), { kept: [s.by.get("a")[1]], left: [s.by.get("a")[0]] });
 });
 
@@ -291,10 +292,65 @@ test("antigravity usage on a Node without node:sqlite: no rows and one reason, n
     }
   }));
 
+const near = (got, want) => assert.ok(Math.abs(got - want) < 1e-9, `${got}, want ${want}`);
+const MILLION = [1e6, 1e6, 1e6, 1e6, 1e6]; // input + output + cache read + 1.25 x input (5 min write) + 2 x input (1 h write)
+
+test("Claude price: each version its own, any other id its family's current one; a bare family is the current price", () => {
+  const want = {
+    "claude-opus-5-6": 37.2, // 4 + 20 + 0.2 + 5 + 8
+    "claude-opus-5-5-20261001": 37.2,
+    opus: 37.2,
+    "claude-opus-5": 46.75, // 5 + 25 + 0.5 + 6.25 + 10
+    "claude-opus-5-20260815": 46.75, // a date is no minor version
+    "claude-opus-5[1m]": 46.75,
+    "claude-opus-4-8": 46.75,
+    "claude-opus-9": 37.2,
+    "claude-fable-5-2": 74.2, // 8 + 40 + 0.2 + 10 + 16
+    "claude-fable-5": 93.5, // 10 + 50 + 1 + 12.5 + 20
+    "claude-fable-5-1": 92.75, // cache read 0.25
+    "claude-sonnet-5-6": 18.6, // 2 + 10 + 0.1 + 2.5 + 4
+    "claude-sonnet-5-5-medium": 18.6,
+    "claude-sonnet-5": 18.7, // cache read 0.2
+  };
+  for (const [model, usd] of Object.entries(want)) {
+    const got = cost(model, MILLION);
+    near(got.usd, usd);
+    near(got.quotaUsd, usd);
+  }
+  assert.equal(cost("gpt-6.2-sol", MILLION), null);
+});
+
+test("Haiku above 100k prompt tokens: money 5x the quota $; at the limit both are the standard rate", () => {
+  const at = cost("claude-haiku-5-5", [60_000, 10_000, 40_000, 0, 0]);
+  near(at.usd, 0.0114); // 0.006 + 0.005 + 0.0004
+  near(at.quotaUsd, 0.0114);
+  const above = cost("claude-haiku-5-5", [100_001, 10_000, 0, 0, 0]);
+  near(above.quotaUsd, 0.0150001); // 0.0100001 + 0.005
+  near(above.usd, 0.0750005); // 5 x
+  const used = antigravityCost("claude-haiku-5-5-high", [100_001, 10_000, 0, 0, 0], 0);
+  near(used.quotaUsd, 0.0150001);
+  near(used.usd, 0.0750005);
+});
+
+test("the meter, the spend of an interval and the task estimate take the quota $, the task cost the money", () => {
+  const r = { t: 60, fam: "haiku", path: "p", tokens: [0, 0, 0, 0, 0], usd: 5, quotaUsd: 1, acct: "a" };
+  assert.deepEqual(q.spendBuckets([r]).get("a").get(1), { haiku: 1 });
+  const reading = { t: 0, acct: "a", used5: 0, reset5: 18_000, used7: 0, reset: 604_800 };
+  near(liveUsed([reading], [r], { haiku: 0.3 }, null, 0.25, 120)[0], 0.3); // 0.3 %/$ x $1; the money would give 1.5, cut to 0.5
+  const { tasks } = taskRows([r], new Map([["p", { id: "p", parent: null, machine: q.LOCAL, scope: "delegated", task: "x", phase: null, task_kind: null }]]));
+  assert.deepEqual([tasks[0].total, tasks[0].quota, tasks[0].sessions[0].usd], [5, { haiku: 1 }, 5]);
+  assert.equal(termsOf([r])[0].amount, 1);
+  assert.equal(refModel([r, { ...r, fam: "opus", usd: 2, quotaUsd: 2 }]), "opus"); // most quota $, not most money
+});
+
 test("Codex price: gpt-6.2-astra standard up to 272k input (inclusive), above-tier rates beyond; unlisted model: null", () => {
-  assert.equal(codexCost("gpt-6.2-astra", [100_000, 10_000, 100_000]), 1.24); // 200k: 0.8 + 0.4 + 0.04
-  assert.equal(codexCost("gpt-6.2-astra", [172_000, 0, 100_000]), 1.416); // 272k exactly: 1.376 + 0.04
-  assert.equal(codexCost("gpt-6.2-astra", [200_000, 10_000, 100_000]), 3.88); // 300k: 3.2 + 0.6 + 0.08
+  assert.deepEqual(codexCost("gpt-6.2-astra", [100_000, 10_000, 100_000]), { usd: 1.24, quotaUsd: 1.24 }); // 200k: 0.8 + 0.4 + 0.04
+  assert.deepEqual(codexCost("gpt-6.2-astra", [172_000, 0, 100_000]), { usd: 1.416, quotaUsd: 1.416 }); // 272k exactly: 1.376 + 0.04
+  assert.deepEqual(codexCost("gpt-6.2-astra", [200_000, 10_000, 100_000]), { usd: 3.88, quotaUsd: 2.04 }); // 300k: money 3.2 + 0.6 + 0.08; quota $ at the standard rate 1.6 + 0.4 + 0.04
+  assert.deepEqual(codexCost("gpt-6.1-sol", [400_000, 0, 0]), { usd: 1.6, quotaUsd: 0.8 }); // input 2x: 0.4 x 4, 0.4 x 2
+  const out = codexCost("gpt-6.1-sol", [272_001, 1_000_000, 0]);
+  near(out.usd, 16.088004); // output 1.5x: 1.088004 + 15
+  near(out.quotaUsd, 10.544002); // 0.544002 + 10
   assert.equal(codexCost("gpt-9-none", [1, 1, 1]), null);
 });
 
@@ -433,7 +489,7 @@ test("codex-auto-review is free under a ChatGPT sign-in from 2026-10-06 on; free
   );
   const ivs = [[T, T + 1800, {}, 1]],
     split = (usd, rule) => {
-      const { kept, left } = q.splitPriced(ivs, [{ t: T + 100, fam: free, usd }], rule);
+      const { kept, left } = q.splitPriced(ivs, [{ t: T + 100, fam: free, usd, quotaUsd: usd }], rule);
       return [kept.length, left.length];
     };
   assert.deepEqual(
@@ -454,7 +510,7 @@ test("taskRows: cost, plan share, kind and model mix per task; what has no task,
     items.forEach(([t, fam, usd, phase = null, task_kind = null]) => {
       const path = `${task}-${recs.length}`;
       sessions.set(path, { id: path, parent: null, machine: q.LOCAL, scope: "delegated", task, phase, task_kind, ...o });
-      recs.push({ t, fam, usd, path });
+      recs.push({ t, fam, usd, quotaUsd: usd, path });
     });
   add("planned", [
     [1, "opus", 14, "plan", "bounded"],
@@ -475,7 +531,7 @@ test("taskRows: cost, plan share, kind and model mix per task; what has no task,
   add(null, [[1, "opus", 5]], { scope: "main", machine: "box" });
   const { tasks, untagged } = taskRows(recs, sessions);
   assert.deepEqual(
-    tasks.map((t) => [t.task, t.total, t.usd, t.plan, t.kind, t.mix, t.sessions.length, t.first, t.last]),
+    tasks.map((t) => [t.task, t.total, t.quota, t.plan, t.kind, t.mix, t.sessions.length, t.first, t.last]),
     [
       ["planned", 20, { opus: 14, haiku: 6 }, 0.7, "bounded", "plan+haiku", 3, 1, 9],
       ["climbed", 6, { haiku: 2, opus: 4 }, 0, "mixed", "haiku->opus escalation", 2, 1, 2],

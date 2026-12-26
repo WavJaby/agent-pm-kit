@@ -126,7 +126,7 @@ export type History = Head<"history"> & {
   /** One per plan: the quota estimates of all its accounts together. */
   plans: PlanAnalysis[];
   dispatches: Dispatches | null;
-  /** List prices used, $ per MTok. */
+  /** List prices used, $ per MTok: each Claude family's current one, then each version whose price differs. */
   prices: Price[];
   /** Spend per machine whose records are read; one entry = this machine only. */
   machines: Machine[];
@@ -171,9 +171,9 @@ export type QuotaAnalysis = {
   free: { model: string; per_mtok: Banded | null; unusable: Unusable | null; samples: number; needed: number }[];
   /** By local hour of day, 0..23; hours without a sample left out. */
   by_hour: { hour: number; usd_per_pct: Banded | null; days: number; needed: number }[];
-  /** $ per 1 % over all hours: the mean the hours are judged against. */
+  /** Quota $ per 1 % over all hours: the mean the hours are judged against. */
   usd_per_pct: number | null;
-  /** Clock hours, oldest first: what they cost and how far the meter rose. */
+  /** Clock hours, oldest first: their quota $ and how far the meter rose. */
   hours: { t: number; account: string; usd: number; pct: number; excluded: Exclusion | null }[];
   fit: { intervals: number; rms_pct: number | null; excluded: { from: number; to: number; account: string; usd: number | null; pct: number | null; why: Exclusion }[] };
 };
@@ -182,10 +182,10 @@ export type Exclusion = "other_machine" | "outlier" | "unpriced" | "gap" | "rese
 
 export type ModelWeight = {
   model: string;
-  /** % of the quota per $; null = no usable estimate, `unusable` says why. */
+  /** % of the quota per quota $ (standard rate, no long-prompt tier); null = no usable estimate, `unusable` says why. */
   pct_per_usd: Banded | null;
   unusable: Unusable | null;
-  /** Median $ of one delegated task on this model. */
+  /** Median quota $, not money, of one delegated task on this model. */
   task_usd: number | null;
   samples: number;
   needed: number;

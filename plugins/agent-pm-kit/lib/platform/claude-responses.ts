@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Claude transcript -> its responses with their tool calls and text, and a PM transcript's dispatch calls: what lib/quota/dispatch-cost.ts measures. The usage-only parse the store keeps (claude-usage.ts) holds no tool call.
 import fs from "node:fs";
-import { cost, epoch, family, isObj, parseJson, type Tokens } from "../quota/parse.ts";
+import { cost, epoch, isObj, parseJson, type Tokens } from "../quota/parse.ts";
 
 export type ToolUse = { id: string | null; name: string; input: Record<string, any> };
 /** One request: the records sharing (message id, requestId); usage from the first, content blocks from all. usd null = unpriced (Codex, Antigravity). */
@@ -51,10 +51,11 @@ export function readResponses(file: string): Responses {
     const key = `${msg.id} ${o.requestId}`;
     let r = byKey.get(key);
     if (!r) {
-      const fam = family(msg.model);
-      if (!isObj(msg.usage) || !Object.keys(msg.usage).length || fam === null) continue;
-      const tokens = tokensOf(msg.usage);
-      r = { t, cwd: o.cwd ?? null, model: msg.model, tokens, usd: cost(fam, tokens), tools: [], text: [] };
+      if (!isObj(msg.usage) || !Object.keys(msg.usage).length) continue;
+      const tokens = tokensOf(msg.usage),
+        $ = cost(msg.model, tokens);
+      if (!$) continue;
+      r = { t, cwd: o.cwd ?? null, model: msg.model, tokens, usd: $.usd, tools: [], text: [] };
       byKey.set(key, r);
       out.responses.push(r);
     }

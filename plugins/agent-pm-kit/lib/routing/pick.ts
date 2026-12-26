@@ -7,7 +7,7 @@ import { EFFORTS, cellStr, costTable, group, logitTable, mean, type Cell, type D
 import { HARNESSES, KINDS, currentAttempts, modelKey, type Row } from "./log.ts";
 import { quotaGroup } from "../platform/antigravity.ts";
 import { Refusal } from "../project-docs/project.ts";
-import { FAMILIES, offeredFamily } from "../quota/parse.ts";
+import { FAMILIES, offeredFamily, pctOf } from "../quota/parse.ts";
 
 const VENDOR_HARNESS: Readonly<Record<string, string>> = { claude: HARNESS.claude, gpt: HARNESS.codex, gemini: HARNESS.antigravity };
 const N0_PRIOR = 3; // benchmark prior weight in own results = 4 / tau^2 - 1 at p 0.5, assumed board-to-task logit SD tau 1.0 (unmeasured)
@@ -228,12 +228,12 @@ export function buildTable({ kind, cfg, own = [], bench, fits, done = [], offer 
       own_results = Math.round(pass + fail),
       { usd, usd_src, own_n, benchmark_usd } = cost(kind, model, effort),
       logs = walls.own.get(wallKey(cell, kind)) ?? [];
-    const times = (w: number | null | undefined): number | null => (usd === null || w == null ? null : usd * w);
+    const times = (w: number | null | undefined): number | null => (usd === null || w == null ? null : pctOf(usd, w));
     const costs = Object.fromEntries(
       Object.entries(fits.plans).map(([plan, models]) => {
         const w = models?.[model],
           band = w?.w7_band;
-        return [plan, { usd, usd_src, pct5h: times(w?.w5), pct7d: times(w?.w7), band7: band && usd !== null ? ([usd * band[0], usd * band[1]] as [number, number]) : null, benchmark_usd, own_n }];
+        return [plan, { usd, usd_src, pct5h: times(w?.w5), pct7d: times(w?.w7), band7: band && usd !== null ? ([pctOf(usd, band[0]), pctOf(usd, band[1])] as [number, number]) : null, benchmark_usd, own_n }];
       }),
     );
     const wall_min = walls.prior === null ? null : fuseLog(walls.prior, N0_WALL, logs);

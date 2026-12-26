@@ -8,7 +8,7 @@ import { MIN_DOLLARS } from "./pool.ts";
 
 const PLATFORMS: readonly Platform[] = ["claude", "codex", "antigravity"];
 
-/** ratio = du / usd, null without spend; kind = its flag in the plan's fit. */
+/** usd = quota $ (parse.ts); ratio = du / usd, null without spend; kind = its flag in the plan's fit. */
 export type Row = { t: number; usd: number; du: number; ratio: number | null; acct: string | null; kind: FlagKind | null };
 /** Intervals above MIN_DOLLARS, and every flagged one, in time order; each account's samples paired with its own spend, flags from a fit pooled per plan, never across plans. unpriced: {model: responses left out of $}. */
 export async function series(since: number, window: number, platform: Platform = DEFAULT_PLATFORM): Promise<{ rows: Row[]; unpriced: Record<string, number> }> {
@@ -67,7 +67,7 @@ function* windowLines(since: number, now: number): Generator<string, void> {
 const HELP = `usage: quota_series SINCE [WINDOW] [--platform claude|codex|antigravity]
        quota_series [SINCE] --platform antigravity
 
-Per-interval 5 h quota %/$ of each account (all model families summed) with local and US-Pacific start times, then per-account quartiles.
+Per-interval 5 h quota %/$ of each account (all model families summed; $ at the standard rate, no long-prompt tier) with local and US-Pacific start times, then per-account quartiles.
   SINCE   = epoch seconds, or an ISO date or datetime in local time
   WINDOW  = interval length in seconds (default 3600)
   shown   = intervals above $${MIN_DOLLARS} (below, one whole-% step dominates the ratio) and every flagged one; flags come from a fit pooled per plan, never across plans

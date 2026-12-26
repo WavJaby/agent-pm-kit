@@ -2,8 +2,8 @@
 // Claude transcript -> usage records, titles, first prompt, delegation evidence (transcriptParser, through lib/quota/store.ts).
 import { cut, epoch, family, isObj, parseJson, type Parser, type Tokens } from "../quota/parse.ts";
 
-/** One request: message id and requestId (a resumed transcript repeats messages: the reader drops repeats), epoch s, family, tokens. */
-export type TranscriptRecord = [id: string | null, request: string | null, t: number, fam: string, tokens: Tokens];
+/** One request: message id and requestId (a resumed transcript repeats messages: the reader drops repeats), epoch s, model id, tokens. A parse kept from before the id was stored holds the family there, which reads as that family at its current price. */
+export type TranscriptRecord = [id: string | null, request: string | null, t: number, model: string, tokens: Tokens];
 /** uses: tool_use id -> delegate_task brief; results: tool_use id -> child thread id; prompt = the first prompt's first 90 characters, first = all of it. */
 export type Transcript = { custom_title: string | null; summary: string | null; prompt: string | null; first: string | null; uses: Record<string, string>; results: Record<string, string>; recs: TranscriptRecord[] };
 
@@ -58,10 +58,9 @@ export const transcriptParser: Parser<Transcript> = {
     if (!usage) return;
     const msg = d.message,
       u = isObj(msg) ? msg.usage : null,
-      fam = isObj(msg) ? family(msg.model) : null,
       t = epoch(d.timestamp);
-    if (!isObj(u) || !Object.keys(u).length || fam === null || t === null) return;
+    if (!isObj(u) || !Object.keys(u).length || family(msg.model) === null || t === null) return;
     const w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
-    into.recs.push([msg.id ?? null, d.requestId ?? null, t, fam, [u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, (u.cache_creation_input_tokens ?? 0) - w1h, w1h]]);
+    into.recs.push([msg.id ?? null, d.requestId ?? null, t, msg.model, [u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, (u.cache_creation_input_tokens ?? 0) - w1h, w1h]]);
   },
 };
