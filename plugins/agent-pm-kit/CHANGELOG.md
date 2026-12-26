@@ -2,6 +2,13 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Changed
+- A project's tool skills (`.agents/skills/<name>/SKILL.md` with the `agent-pm-kit:tools` markers) get a current tool list and description by themselves, when a session's changes are saved and when a worktree set lands. A `SKILL.md` without the markers is never touched.
+- A generated skill description stays within the 1,536 characters Claude shows, with every tool group named. A script the list generator does not recognise (such as a `.ps1`) keeps its line while the file exists.
+- Agents put a script that other tasks would need into the project's tool skills, or name it when they hand back.
+
 ## [0.2.1] - 2026-12-26
 
 ### Added

@@ -350,12 +350,17 @@ export async function land(set: string): Promise<Landed> {
   }
   const agents = todo.find(({ p }) => p === ".agents");
   if (agents?.skillsChanged) {
-    const { refreshSkills } = await import("./project-docs/inventory.ts");
-    const clean = !dirty(agents.repo);
-    const written = await refreshSkills(main);
-    if (clean && written.length) {
-      commitDirty(agents.repo, "chore(skills): refresh tool listings");
-      out.landed[".agents"] = git(agents.repo, "rev-parse", "HEAD");
+    // the branch is already on main here: a listing that cannot be refreshed is a note, never a failed landing
+    try {
+      const { refreshSkills } = await import("./project-docs/inventory.ts");
+      const clean = !dirty(agents.repo);
+      const written = await refreshSkills(main);
+      if (clean && written.length) {
+        commitDirty(agents.repo, "chore(skills): refresh tool listings");
+        out.landed[".agents"] = git(agents.repo, "rev-parse", "HEAD");
+      }
+    } catch (e) {
+      console.error(`worktree_set: tool listings of ${main}: ${(e as Error).message}`);
     }
   }
   // after every fast-forward: files written into main's .claude earlier would block its own. A landed .claude can carry outputs older than main's sources.

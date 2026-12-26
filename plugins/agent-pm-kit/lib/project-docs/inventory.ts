@@ -272,7 +272,18 @@ function skillDirs(checkout: string): string[] {
     : [];
 }
 
-const listing = (tools: readonly Tool[]): string => tools.map((t) => `- \`${t.path}\` -- ${t.one_line || stemOf(t.path)}\n`).join("");
+/** What a listing line shows of a tool. */
+type Listed = Pick<Tool, "path" | "one_line">;
+
+/** The dir's tools + the block's own lines for files that still exist but are not recognised as tools (a .ps1, a script reading sys.argv): dropping those would hide them from every agent. */
+function listed(body: string, tools: readonly Tool[], checkout: string): Listed[] {
+  const block = hasMarkers(body) ? body.slice(body.indexOf(BEGIN), body.indexOf(END)) : "",
+    known = new Set(tools.map((t) => t.path));
+  const kept = [...block.matchAll(/^- `([^`]+)`(?: -- (.*))?$/gm)].map((m) => ({ path: m[1]!, one_line: m[2] ?? "" })).filter((t) => !known.has(t.path) && isFile(path.join(checkout, t.path)));
+  return [...tools, ...kept].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+const listing = (tools: readonly Listed[]): string => tools.map((t) => `- \`${t.path}\` -- ${t.one_line || stemOf(t.path)}\n`).join("");
 
 function trimWords(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -282,8 +293,8 @@ function trimWords(text: string, max: number): string {
 }
 
 /** Frontmatter description from the tools' purposes, grouped by the first word of the file stem; a group of 2+ is named by its longest shared words (`ctx_optimum_*`). Over MAX_DESCRIPTION, purposes shorten evenly at word boundaries so every group's label stays visible. */
-export function describe(tools: readonly Tool[]): string {
-  const groups = new Map<string, Tool[]>();
+export function describe(tools: readonly Listed[]): string {
+  const groups = new Map<string, Listed[]>();
   for (const t of tools) {
     const first = stemOf(t.path).split(/[_-]/)[0]!;
     groups.set(first, [...(groups.get(first) ?? []), t]);
@@ -344,7 +355,7 @@ const hasMarkers = (body: string): boolean => {
   return begin >= 0 && end > begin;
 };
 
-function withListing(body: string, tools: readonly Tool[]): string {
+function withListing(body: string, tools: readonly Listed[]): string {
   const block = `${BEGIN}\n${listing(tools)}${END}`,
     begin = body.indexOf(BEGIN),
     end = body.indexOf(END);
@@ -352,8 +363,9 @@ function withListing(body: string, tools: readonly Tool[]): string {
 }
 
 /** Renders SKILL.md with updated listing and description; keeps existing frontmatter when tools yield no listing. */
-function renderSkill(text: string, tools: readonly Tool[]): string {
-  const [front, body] = frontAndBody(text);
+function renderSkill(text: string, found: readonly Tool[], checkout: string): string {
+  const [front, body] = frontAndBody(text),
+    tools = listed(body, found, checkout);
   const nextFront = tools.length ? withDescription(front, describe(tools)) : front;
   const nextBody = withListing(body, tools);
   return nextFront ? `---\n${nextFront}\n---\n${nextBody}` : nextBody;
@@ -365,7 +377,7 @@ async function rewriteSkill(skill: string, checkout: string): Promise<string> {
     name = path.basename(skill);
   const tools = await toolsIn(skillFiles(skill), checkout);
   const { text, newline } = isFile(target) ? readDoc(target) : { text: `---\nname: ${name}\n---\n\n# ${name}\n\nPaths are relative to the project root.\n`, newline: "\n" as const };
-  writeDoc(target, renderSkill(text, tools), newline);
+  writeDoc(target, renderSkill(text, tools, checkout), newline);
   return target;
 }
 
@@ -377,7 +389,7 @@ export async function refreshSkills(checkout: string): Promise<string[]> {
     if (!isFile(target)) continue;
     const { text, newline } = readDoc(target);
     if (!hasMarkers(frontAndBody(text)[1])) continue;
-    const next = renderSkill(text, await toolsIn(skillFiles(skill), checkout));
+    const next = renderSkill(text, await toolsIn(skillFiles(skill), checkout), checkout);
     if (next === text) continue;
     writeDoc(target, next, newline);
     written.push(target);
@@ -410,7 +422,7 @@ async function skillProblems(checkout: string): Promise<string[]> {
       const rest = description.replace(SOURCE_NAME, (n) => (names.has(n) ? "" : n));
       if (names.size >= 2 || (names.size && (rest.match(/[A-Za-z]{3,}/g) ?? []).length < 3)) out.push(`${rel}/SKILL.md: description is a list of file names, not what the skill does`);
     }
-    if (tools.length && withListing(body, tools) !== body) out.push(`${rel}/SKILL.md: tool listing is stale (${fix})`);
+    if (tools.length && withListing(body, listed(body, tools, checkout)) !== body) out.push(`${rel}/SKILL.md: tool listing is stale (${fix})`);
     for (const t of tools) {
       const name = path.posix.basename(t.path);
       const named = body.match(new RegExp(`[\\w./-]*${escaped(name)}(?![\\p{L}\\p{N}_])`, "gu")) ?? [];
