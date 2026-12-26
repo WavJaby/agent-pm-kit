@@ -231,8 +231,8 @@ test("--state: workers by brief or session-acct thread, one child line per task;
     assert.deepEqual([lines("worker").length, lines("worker").at(-1)], [11, "worker (+2 more)"]);
   }));
 
-test("Codex and Antigravity: size, window, active list, parent line only, extension ended by a Codex compaction", () =>
-  scene(({ put, ctx, aged, raw }) => {
+test("Codex and Antigravity: size, window, active list, state with worker and quota lines but no child lines, extension ended by a Codex compaction", () =>
+  scene(({ cwd, put, ctx, aged, raw }) => {
     const count = (t, n) => ({ timestamp: iso(t), type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: n }, model_context_window: 258_400 } } }),
       now = nowS();
     const cx = put(`.codex/sessions/2026/12/13/rollout-2026-12-13T10-00-00-${CX}.jsonl`, [{ timestamp: iso(now - 300), type: "turn_context", payload: { model: "gpt-5.5" } }, count(now - 100, 150_000), { timestamp: iso(now), type: "event_msg", payload: { type: "token_count", info: null } }]);
@@ -243,13 +243,25 @@ test("Codex and Antigravity: size, window, active list, parent line only, extens
     const codex = (...a) => ctx(["--platform", "codex", ...a]),
       agy = (...a) => ctx(["--platform", "antigravity", ...a]);
     assert.match(codex("--session", CX), /context 150,000 \/ 258,400 = 58\.0 %\nverdict: ok/);
-    assert.match(aged(codex("--state", "--transcript", cx), 60), /^parent 11111111 ctx 150K \(written ok ago\) band: normal$/);
+    fs.mkdirSync(path.join(cwd, "docs", ".agent"), { recursive: true });
+    const dispatch = (id, session, age) => ({ t: "dispatch", ts: iso(now - age), session, id, task: "impl", nodes: ["G1"] });
+    fs.writeFileSync(path.join(cwd, "docs", ".agent", ".ledger.jsonl"), jsonl([dispatch("run00001", CX, 125), dispatch("agy00001", AGY, 130)]));
+    const cxState = codex("--state", "--transcript", cx).split("\n");
+    assert.match(aged(cxState[0], 60), /^parent 11111111 ctx 150K \(written ok ago\) band: normal$/);
+    assert.match(cxState[1], /^worker impl running \d+m ago \? acct \? nodes G1 \[run00001\]$/);
+    assert.match(cxState[2], /^worker impl running \d+m ago \? acct \? nodes G1 \[agy00001\]$/);
+    assert.deepEqual(cxState.slice(3), ["quota: no reading"]);
     assert.equal(codex("--active", "60"), "11111111    150,000   58.0%  gpt-5.5");
     codex("--extend", "200", "--session", CX);
     assert.equal(JSON.parse(codex("--json", "--session", CX)).extend, 200);
     fs.appendFileSync(cx, jsonl([{ timestamp: iso(nowS() + 60), type: "compacted", payload: {} }]));
     assert.equal(JSON.parse(codex("--json", "--session", CX)).extend, null);
-    assert.match(agy("--state"), /^parent 44444444 ctx 450K .* band: 333K: stop: [^\n]*$/);
+    const agyState = agy("--state").split("\n");
+    assert.match(agyState[0], /^parent 44444444 ctx 450K .* band: 333K: stop: [^\n]*$/);
+    assert.deepEqual(
+      agyState.slice(1).map((l) => l.split(" ")[0]),
+      ["worker", "worker", "quota:"],
+    );
     const { session, tokens, window, pct, verdict } = JSON.parse(agy("--json", "--session", AGY));
     assert.deepEqual([session, tokens, window, pct, verdict], [AGY, 450_000, null, null, "compact-now"]);
     assert.equal(raw(["--platform", "codex", "--session", "none"]).rc, 1);
