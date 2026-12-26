@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.2.1] - 2026-12-26
 
 ### Added
 - Built command-line tools are supported and tested under Bun (1.4.3) as well as Node; hooks still run on Node.
@@ -14,6 +14,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - With a long home path, rules that fit the start note were named by path instead of shown. Only rules that do not fit are named now, the largest first.
+- The rule sync at session start could empty the kit's part of the Codex `AGENTS.override.md` when installed rule files were missing. It now leaves the file as it is until they are back. Setup deletes only rule files it manages.
 
 ### Removed
 - Every check for old `0.1.x` layouts: `tools/migrate.mjs`, the doctor check `migrations`, the session-start notice, the write refusals and the conversion of the pre-commit shim of 0.1.17. Your agent handles what is left of them (see Action needed).
