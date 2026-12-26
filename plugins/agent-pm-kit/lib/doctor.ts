@@ -11,6 +11,7 @@ import { findExecutable } from "./which.ts";
 import { redactor } from "./redact.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { CHECKS, TAGS, checksForRoot, validateRegistry, type Check, type Ctx, type Fix, type Result, type Row, type Status } from "./doctor-checks.ts";
+import { accountAnonymizer, collectDebugFacts, safeAccounts, type AccountRef } from "./doctor-facts.ts";
 
 export const USAGE = `Usage:
   doctor [--check ID[,ID] | --symptom TAG[,TAG]] [--since ISO] [--full] [--probe-poll] [--md FILE] [--config-dir DIR]
@@ -26,6 +27,7 @@ const CUT_MARKER = "(cut)";
 const MILLISECONDS_PER_SECOND = 1000;
 const SECONDS_DIGITS = 1;
 const FULL_REPORT_LINES = new WeakMap<Row, readonly string[]>();
+const REPORT_REASON = new WeakMap<Row, string>();
 
 class UsageError extends Error {}
 
@@ -64,7 +66,7 @@ function lastNonEmpty(text: string): string {
   );
 }
 
-function rowFor(check: Check, status: Status, reason: string | null, detail: unknown, elapsed: number, fix?: Fix, reportLines?: readonly string[]): Row {
+function rowFor(check: Check, status: Status, reason: string | null, detail: unknown, elapsed: number, fix?: Fix, reportLines?: readonly string[], reportReason?: string): Row {
   const row: Row = {
     id: check.id,
     group: check.group,
@@ -77,6 +79,7 @@ function rowFor(check: Check, status: Status, reason: string | null, detail: unk
     fix: status === "warn" || status === "fail" ? (fix ?? check.fix) : null,
   };
   if (reportLines) FULL_REPORT_LINES.set(row, reportLines);
+  if (reportReason !== undefined) REPORT_REASON.set(row, reportReason);
   return row;
 }
 
@@ -98,7 +101,7 @@ async function runOne(check: Check, ctx: Ctx): Promise<Row> {
     const outcome = await Promise.race([task, timeout]);
     const elapsed = performance.now() - started;
     if ("timedOut" in outcome) return rowFor(check, "fail", `timeout ${secondsLabel(check.timeoutMs / MILLISECONDS_PER_SECOND)}`, null, elapsed);
-    return rowFor(check, outcome.status, outcome.reason ?? null, outcome.detail, elapsed, outcome.fix, outcome.reportLines);
+    return rowFor(check, outcome.status, outcome.reason ?? null, outcome.detail, elapsed, outcome.fix, outcome.reportLines, outcome.reportReason);
   } catch (error) {
     const elapsed = performance.now() - started;
     return rowFor(check, "fail", `check error: ${errorLine(error)}`, null, elapsed);
@@ -192,13 +195,17 @@ function cell(value: unknown, redact: (text: string) => string): string {
     .replace(/[\r\n]+/g, " ");
 }
 
-export function markdownReport(result: Result): string {
+export function markdownReport(result: Result, options: { facts?: readonly string[]; accounts?: readonly AccountRef[] } = {}): string {
   const redact = redactor();
+  const accounts = options.accounts ?? safeAccounts();
+  const anonymize = accountAnonymizer(accounts);
+  const clean = (text: string): string => redact(anonymize(text));
   const prereq = objectValue(result.checks.find((row) => row.id === "prereq")?.detail);
   const otherRow = result.checks.find((row) => row.id === "other-plugins");
   const fullConflictLines = otherRow ? FULL_REPORT_LINES.get(otherRow) : undefined;
   const conflicts = objectValue(otherRow?.detail);
   const conflictLines = fullConflictLines ? [...fullConflictLines] : Array.isArray(conflicts.lines) ? conflicts.lines.map(String) : ["- not checked"];
+  const factLines = options.facts?.length ? [...options.facts] : ["- not collected"];
   const checks = result.checks.filter((row) => row.group !== "selftests");
   const selftests = result.checks.filter((row) => row.group === "selftests");
   const out = [
@@ -210,6 +217,10 @@ export function markdownReport(result: Result): string {
     `- claude: ${String(prereq.claude ?? "missing")}`,
     `- git: ${String(prereq.git ?? "missing")}`,
     "",
+    "## Debug facts",
+    "",
+    ...factLines,
+    "",
     "## Conflicts",
     "",
     ...conflictLines,
@@ -218,7 +229,7 @@ export function markdownReport(result: Result): string {
     "",
     "| id | group | status | s | reason |",
     "|---|---|---|---|---|",
-    ...checks.map((row) => `| ${cell(row.id, redact)} | ${cell(row.group, redact)} | ${cell(row.status, redact)} | ${cell(row.seconds, redact)} | ${cell(row.reason, redact)} |`),
+    ...checks.map((row) => `| ${cell(row.id, clean)} | ${cell(row.group, clean)} | ${cell(row.status, clean)} | ${cell(row.seconds, clean)} | ${cell(REPORT_REASON.get(row) ?? row.reason, clean)} |`),
   ];
   if (selftests.length) {
     out.push("", "## Selftests", "", "| check | rc | s | verdict |", "|---|---|---|---|");
@@ -226,10 +237,10 @@ export function markdownReport(result: Result): string {
       const detail = objectValue(row.detail);
       const label = detail.label ?? row.id.replace(/^selftest:/, "");
       const rc = detail.rc ?? (row.reason?.startsWith("timeout") ? "timeout" : row.status === "fail" ? "error" : row.status);
-      out.push(`| ${cell(label, redact)} | ${cell(rc, redact)} | ${cell(row.seconds, redact)} | ${cell(row.reason, redact)} |`);
+      out.push(`| ${cell(label, clean)} | ${cell(rc, clean)} | ${cell(row.seconds, clean)} | ${cell(row.reason, clean)} |`);
     }
   }
-  return `${redact(`${out.join("\n")}\n`)}`;
+  return `${clean(`${out.join("\n")}\n`)}`;
 }
 
 function repositoryFromManifest(root: string): string | null {
@@ -269,10 +280,12 @@ async function fileReport(root: string, file: string, requestedRepo?: string): P
   process.exitCode = 0;
 }
 
-async function writeMarkdown(file: string, result: Result): Promise<void> {
+async function writeMarkdown(file: string, result: Result, ctx: { state: string; signal?: AbortSignal }): Promise<void> {
   const target = path.resolve(file);
+  const accounts = safeAccounts();
+  const facts = await collectDebugFacts({ state: ctx.state, accounts, signal: ctx.signal });
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await fs.promises.writeFile(target, markdownReport(result), "utf8");
+  await fs.promises.writeFile(target, markdownReport(result, { facts, accounts }), "utf8");
 }
 
 function listChecks(checks: Check[]): void {
@@ -380,7 +393,7 @@ async function runDoctor(args: string[]): Promise<void> {
   } catch (error) {
     process.stderr.write(`doctor: history not written: ${errorLine(error)}\n`);
   }
-  if (typeof values.md === "string") await writeMarkdown(values.md, result);
+  if (typeof values.md === "string") await writeMarkdown(values.md, result, ctx);
   process.stdout.write(`${JSON.stringify(result, null, 1)}\n`);
   process.exitCode = result.counts.fail ? 1 : 0;
 }

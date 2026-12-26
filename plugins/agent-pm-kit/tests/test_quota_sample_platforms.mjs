@@ -343,4 +343,15 @@ cases("antigravity sampler", {
     assert.deepEqual([r.rc, r.errors, h.rows()], [1, ["error: agy did not finish within 3 s"], null]);
     assert.equal(alive(h.seen().pid), false);
   },
+
+  "quota_sample records platform failure in state.json without leaking stderr email": async (h) => {
+    h.write(`${ST}/setup.json`, { antigravity: true });
+    const r = await h.call("quota_sample", ["--write", "--platform", "antigravity"], { mode: "exit", reply: USAGE() });
+    assert.equal(r.rc, 1, r.out + r.err);
+    const st = JSON.parse(fs.readFileSync(h.p(ST, "cache", "quota-sample", "state.json"), "utf8"));
+    assert.equal(st.failed.antigravity.rc, 1);
+    assert.equal(typeof st.failed.antigravity.t, "number");
+    assert.match(st.failed.antigravity.msg, /^error:/);
+    assert.ok(!st.failed.antigravity.msg.includes("example.com"), st.failed.antigravity.msg);
+  },
 });

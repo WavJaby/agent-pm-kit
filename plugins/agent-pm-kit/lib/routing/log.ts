@@ -40,7 +40,7 @@ export type Dispatch = Common & { type: "dispatch"; kind: Kind; chain: Candidate
 export type Report = Common & { type: "report"; id: string };
 type OutcomeRow = Common & { type: "outcome"; outcome: Outcome; first?: true; cause?: Cause };
 type Consult = Common & { type: "consult"; by: (typeof BY)[number] };
-export type Pick = { v: 1; type: "pick"; t: number; kind: Kind; project: string; pick: Candidate | null; P: number | null; room: number | null; surplus?: { basis: (typeof SURPLUS_BASES)[number]; n: number } };
+export type Pick = { v: 1; type: "pick"; t: number; kind: Kind; project: string; pick: Candidate | null; P: number | null; room: number | null; surplus?: { basis: (typeof SURPLUS_BASES)[number]; n: number }; fallback?: true };
 export type Row = Dispatch | Report | OutcomeRow | Consult | Pick;
 /** dispatch = its first; null = an outcome nothing opened. outcome null = open. n = rounds, wall = s from dispatch to report over the reported ones, consults = PM answers. */
 export type Attempt = {
@@ -131,7 +131,7 @@ export function dispatchRow(t: unknown, task: unknown, kind: unknown, cand: unkn
   };
 }
 
-export function pickRow(t: unknown, kind: unknown, project: unknown, pick: unknown, P: unknown, room: unknown, surplus: unknown = null): Pick {
+export function pickRow(t: unknown, kind: unknown, project: unknown, pick: unknown, P: unknown, room: unknown, surplus: unknown = null, fallback?: unknown): Pick {
   if (project == null) throw new Refusal("pick project: want a project root");
   const c = pick == null ? null : candidate(pick),
     p = P == null ? null : finite("P", P),
@@ -145,8 +145,9 @@ export function pickRow(t: unknown, kind: unknown, project: unknown, pick: unkno
     if (!Number.isInteger(n) || n < (basis === "wall" ? 1 : 0)) throw new Refusal(`surplus.n ${show(n)}: want a non-negative int (>= 1 for wall)`);
     s = { basis, n };
   }
+  if (fallback !== undefined && typeof fallback !== "boolean") throw new Refusal(`fallback ${show(fallback)}: want a boolean`);
   if (c === null ? p !== null || r !== null || s : p === null) throw new Refusal("pick and P must be present together; room is optional when quota is unknown");
-  return { v: 1, type: "pick", t: finite("t", t), kind: one("kind", kind, KINDS), project: projectField(project).project!, pick: c, P: p, room: r, ...(s ? { surplus: s } : {}) };
+  return { v: 1, type: "pick", t: finite("t", t), kind: one("kind", kind, KINDS), project: projectField(project).project!, pick: c, P: p, room: r, ...(s ? { surplus: s } : {}), ...(fallback === true ? { fallback: true as const } : {}) };
 }
 
 /** cause belongs to fail, first to done. */
@@ -162,7 +163,7 @@ export const reportRow = (t: unknown, task: unknown, cand: unknown, id: unknown,
 /** One parsed log line -> its row through the constructors (unknown keys dropped); throws when it is no v 1 row. */
 export function checkRow(r: any): Row {
   if (!isObj(r) || r.v !== 1) throw new Refusal("not a v1 routing row");
-  if (r.type === "pick") return pickRow(r.t, r.kind, r.project, r.pick, r.P, r.room, r.surplus);
+  if (r.type === "pick") return pickRow(r.t, r.kind, r.project, r.pick, r.P, r.room, r.surplus, r.fallback);
   if (r.type === "dispatch") {
     if (!Array.isArray(r.chain)) throw new Refusal("dispatch without a chain");
     return dispatchRow(r.t, r.task, r.kind, r.candidate, r);

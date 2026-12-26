@@ -6,6 +6,7 @@ import path from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { UsageError, finishTempSub, setTemp } from "../config-tool.ts";
 import { effective, localDate } from "../config.ts";
+import { writeFileAtomic } from "../lockfile.ts";
 import { nodeRun, stateNotePath, stateRoot } from "../paths.ts";
 import { AgyError } from "../platform/antigravity-cli.ts";
 import { agyPath } from "../platform/antigravity-setup.ts";
@@ -185,7 +186,7 @@ export async function rankNow(kind: string, providers: readonly string[] | null 
     p = r.pick;
   try {
     const cand = p && { model: p.cell![0], effort: p.cell![1], harness: p.cell![2], budget: budgetId(p.budget) };
-    append([pickRow(i.now, kind, callerProject(), cand, p?.P, p && !p.quota_unknown ? (p as PickRow).room : null, r.surplus && { basis: r.surplus.basis, n: r.surplus.wall_n })]);
+    append([pickRow(i.now, kind, callerProject(), cand, p?.P, p && !p.quota_unknown ? (p as PickRow).room : null, r.surplus && { basis: r.surplus.basis, n: r.surplus.wall_n }, r.fallback_used)]);
   } catch (e) {
     onLogError(e as Error);
   }
@@ -326,9 +327,20 @@ async function offer(_: string[], o: Options): Promise<number> {
   return failed ? 1 : 0;
 }
 
+const REFRESH_MSG_CHARS = 200; // bounded weekly refresh result text (matches sample.ts FIT_REASON_CHARS)
+export const refreshLog = (state = stateRoot()): string => path.join(state, "routing", "refresh.log");
+
+function writeRefreshLog(rc: number, errors: readonly string[]): void {
+  const file = refreshLog();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const msg = (rc && errors.length ? `rc ${rc}; ${errors.join("; ")}` : `rc ${rc}`).slice(0, REFRESH_MSG_CHARS);
+  writeFileAtomic(file, `${JSON.stringify({ t: Math.trunc(nowS()), rc, msg }, null, 2)}\n`);
+}
+
 /** The weekly job: no download is started here that setup did not make first. */
 async function refresh(): Promise<number> {
   let rc = 0;
+  const errors: string[] = [];
   if (agyPath() === null) say("offer refresh skipped: agy not found");
   else
     try {
@@ -336,20 +348,25 @@ async function refresh(): Promise<number> {
     } catch (e) {
       if (!(e instanceof AgyError)) throw e;
       complain(`error: antigravity refresh failed, cache unchanged: ${e.message}`);
+      errors.push(`antigravity: ${e.message}`);
       rc = 1;
     }
   if (!fs.existsSync(localPath())) {
     say("benchmark refresh skipped: no benchmark download");
+    writeRefreshLog(rc, errors);
     return rc;
   }
   try {
     const { file, lines } = await refreshBench();
     [...lines, `written ${file}`].forEach(say);
+    writeRefreshLog(rc, errors);
     return rc;
   } catch (e) {
     if (!(e instanceof BenchError) && !(e as NodeJS.ErrnoException).code) throw e;
     complain(`error: ${(e as Error).message}`);
     say("verdict: FAIL (nothing written)");
+    errors.push(`benchmark: ${(e as Error).message}`);
+    writeRefreshLog(1, errors);
     return 1;
   }
 }

@@ -30,7 +30,7 @@ export const skills = (): string[] =>
     .filter((n) => fs.existsSync(path.join(SKILLS, n, DEFAULTS)))
     .sort();
 export const defaults = (skill: string): any => readJson(path.join(SKILLS, skill, DEFAULTS));
-export const userFile = (skill: string): string => path.join(stateRoot(), skill, "config.json");
+export const userFile = (skill: string, state = stateRoot()): string => path.join(state, skill, "config.json");
 
 /** Type class: number | bool | str | ["list", kinds...] | ["dict", kind] (values share one kind, keys free); null otherwise. */
 export function kind(v: any): any {
@@ -83,8 +83,8 @@ export function applyTemp(d: Record<string, any>, eff: Record<string, any>, addr
 }
 
 /** [{addr, value, until}] as stored under _temp (malformed rows skipped). */
-export function temps(skill: string): { addr: string; value: any; until: any }[] {
-  const t = readJson(userFile(skill))[TEMP];
+export function temps(skill: string, state = stateRoot()): { addr: string; value: any; until: any }[] {
+  const t = readJson(userFile(skill, state))[TEMP];
   return isDict(t)
     ? Object.entries(t)
         .filter(([, r]) => isDict(r) && "value" in r)
@@ -93,17 +93,17 @@ export function temps(skill: string): { addr: string; value: any; until: any }[]
 }
 
 /** {key: value} with the user's valid permanent overrides applied (no temporary ones). */
-export function permanent(skill: string): Record<string, any> {
+export function permanent(skill: string, state = stateRoot()): Record<string, any> {
   const d: Record<string, any> = defaults(skill),
-    u: Record<string, any> = readJson(userFile(skill));
+    u: Record<string, any> = readJson(userFile(skill, state));
   return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
 }
 
 /** permanent(), then the live temporary overrides in file order. */
-export function effective(skill: string, now = nowS()): Record<string, any> {
+export function effective(skill: string, now = nowS(), state = stateRoot()): Record<string, any> {
   const d = defaults(skill),
-    eff = permanent(skill);
-  for (const { addr, value, until } of temps(skill)) {
+    eff = permanent(skill, state);
+  for (const { addr, value, until } of temps(skill, state)) {
     const r = live(until, now) ? applyTemp(d, eff, addr, value) : null;
     if (r) eff[r[0]] = r[1];
   }
@@ -134,9 +134,9 @@ export function forFamily(v: Record<string, any>, fam: string | null, runtime?: 
 }
 
 /** [[key, value, default]] of the effective values that differ from the shipped ones. */
-export function changed(skill: string, now = nowS()): [string, any, any][] {
+export function changed(skill: string, now = nowS(), state = stateRoot()): [string, any, any][] {
   const d = defaults(skill),
-    eff = effective(skill, now);
+    eff = effective(skill, now, state);
   return Object.keys(d)
     .filter((k) => JSON.stringify(eff[k]) !== JSON.stringify(d[k].value))
     .map((k): [string, any, any] => [k, eff[k], d[k].value]);

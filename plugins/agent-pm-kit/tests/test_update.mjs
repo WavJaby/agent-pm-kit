@@ -179,3 +179,27 @@ test("bootstrap: a notice that throws costs only itself; the others are emitted 
     const errors = fs.readFileSync(path.join(state, "hook-errors.log"), "utf8");
     assert.ok(errors.includes('"hook":"bootstrap"') && errors.includes("modules.json"), errors);
   }));
+
+test("plugin-version.prev: written on version change with replaced version and timestamp, absent on first install, preserved on same-version start", () =>
+  withHome(({ home, state, run, write }) => {
+    const prevFile = path.join(state, "plugin-version.prev");
+    const v1 = fakePlugin(home, "p1", "0.1.4", FIXTURE);
+    assert.equal(run(v1, [], { input: startPayload(home) }).rc, 0);
+    assert.equal(fs.existsSync(prevFile), false);
+
+    const v2 = fakePlugin(home, "p2", "0.1.5", FIXTURE);
+    assert.equal(run(v2, [], { input: startPayload(home) }).rc, 0);
+    const prev = JSON.parse(fs.readFileSync(prevFile, "utf8"));
+    assert.equal(prev.version, "0.1.4");
+    assert.ok(Number.isFinite(Date.parse(prev.updated_at)), prev.updated_at);
+
+    // Same-version start leaves plugin-version.prev untouched.
+    assert.equal(run(v2, [], { input: startPayload(home, "resume") }).rc, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(prevFile, "utf8")), prev);
+
+    // Next upgrade updates plugin-version.prev to the newly replaced version.
+    write(".agent-pm-kit/plugin-version", "0.1.5\n");
+    const v3 = fakePlugin(home, "p3", "0.1.6", FIXTURE);
+    assert.equal(run(v3, [], { input: startPayload(home) }).rc, 0);
+    assert.equal(JSON.parse(fs.readFileSync(prevFile, "utf8")).version, "0.1.5");
+  }));

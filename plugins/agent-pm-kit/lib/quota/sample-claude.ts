@@ -256,7 +256,9 @@ export async function refresh(cand: Dir, o: Options): Promise<{ rd: Reading; pol
   return { rd, polled };
 }
 
-type Polls = Record<string, { ok?: number; fail?: number }>; // {config dir: last success, last failure (0 after a success)}
+const POLL_ERROR_CHARS = 200; // bounded error text in polls.json (matches sample.ts FIT_REASON_CHARS)
+export type PollEntry = { ok?: number; fail?: number; error?: string; error_at?: number }; // {last success, last failure (0 after a success, drives backoff), last error text + time (kept across later success)}
+type Polls = Record<string, PollEntry>;
 
 /** Every account, polled in parallel: the caller's time limit covers one timeout, not one per dir. */
 export async function refreshAll(o: Options): Promise<{ out: Record<string, object>; rc: number }> {
@@ -277,6 +279,8 @@ export async function refreshAll(o: Options): Promise<{ out: Record<string, obje
     else if ("error" in r) {
       if (c.acct || st.ok) rc = 1;
       st.fail = now;
+      st.error = r.error.slice(0, POLL_ERROR_CHARS);
+      st.error_at = now;
       out[key] = { cfg: c.cfg, error: r.error };
     } else {
       if (r.polled) Object.assign(st, { ok: now, fail: 0 });
