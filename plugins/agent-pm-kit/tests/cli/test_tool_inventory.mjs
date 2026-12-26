@@ -171,4 +171,36 @@ cases("tool inventory", {
     assert.equal((await r.run("tool_inventory", "bare")).rc, 1);
     assert.equal((await r.run("tool_inventory", "bare", "--nope")).rc, 2);
   },
+
+  "--skill caps description at 1,536 chars at word boundaries while keeping every group label; empty tool set keeps existing description": async (r) => {
+    const demo = ".agents/skills/many",
+      files = { ".gitignore": ".agents/\n" };
+    const words = "Processes recorded telemetry packets across staging shards validating checksums before archiving";
+    for (let i = 1; i <= 25; i++) {
+      const id = String(i).padStart(2, "0");
+      files[`${demo}/g${id}_run.py`] = py(`${words} batch${id}.`);
+    }
+    await r.repo("proj", files);
+    await r.ok("tool_inventory", "proj", "--skill", demo);
+    const front = r.read(`proj/${demo}/SKILL.md`).split("\n")[2];
+    const desc = JSON.parse(front.replace(/^description:\s*/, ""));
+    assert.ok(desc.length <= 1536, `length ${desc.length} exceeds 1536`);
+    for (let i = 1; i <= 25; i++) {
+      const label = `g${String(i).padStart(2, "0")}_run`;
+      assert.ok(desc.includes(`${label}:`), `missing label ${label}`);
+    }
+    // Every shortened purpose ends at a word boundary (subset of original words)
+    const allowed = new Set(words.split(" "));
+    for (const part of desc.split(/g\d\d_run:\s*/).slice(1)) {
+      const body = part.replace(/\.\s*$/, "");
+      for (const w of body.split(" ")) assert.ok(allowed.has(w) || /^batch\d\d$/.test(w), `cut mid-word: ${w}`);
+    }
+
+    // Empty tool set keeps existing description instead of writing an empty one
+    const empty = ".agents/skills/empty";
+    r.put(`proj/${empty}/SKILL.md`, '---\nname: empty\ndescription: "Keep this description"\n---\n\n# empty\n\n<!-- agent-pm-kit:tools:begin -->\n- old\n<!-- agent-pm-kit:tools:end -->\n');
+    await r.ok("tool_inventory", "proj", "--skill", empty);
+    const kept = r.read(`proj/${empty}/SKILL.md`);
+    has(kept, 'description: "Keep this description"', "<!-- agent-pm-kit:tools:begin -->\n<!-- agent-pm-kit:tools:end -->");
+  },
 });

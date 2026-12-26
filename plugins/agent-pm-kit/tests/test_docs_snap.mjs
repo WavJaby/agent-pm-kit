@@ -340,3 +340,55 @@ test("non-git host folder: docs/.agent, .agents and .claude snap without parent 
     assert.deepEqual([r2.rc, r2.out, r2.err], [0, "", ""]);
     assert.equal(git(path.join(proj, ".agents"), "rev-list", "--count", "HEAD"), "2");
   }));
+
+test("skill refresh on snap: marked SKILL.md updates in the same commit and copies to .claude; hand-written is byte-identical; unchanged writes and commits nothing", () =>
+  withHome(({ home, write, run, state }) => {
+    const { proj, git } = kit(home, write);
+    const hand = "---\nname: hand\ndescription: Hand-written skill.\n---\nCustom body without markers.\n";
+    const marked = "---\nname: marked\ndescription: stale\n---\n\n# marked\n\n<!-- agent-pm-kit:tools:begin -->\n<!-- agent-pm-kit:tools:end -->\n";
+    const tool = '#!/usr/bin/env python\n"""Checks widget alignment.\n\nDefault: read-only\n"""\nimport argparse\nif __name__ == "__main__":\n    p = argparse.ArgumentParser()\n    p.add_argument("--all")\n    p.parse_args()\n';
+    write("proj/.agents/skills/hand/SKILL.md", hand);
+    write("proj/.agents/skills/hand/extra.py", tool);
+    write("proj/.agents/skills/marked/SKILL.md", marked);
+    write("proj/.agents/skills/marked/check_widget.py", tool);
+    write("proj/.agents/skills/nomd/orphan.py", tool);
+
+    const r = snapRun(run, home, stopPayload(home, { cwd: proj }));
+    assert.deepEqual([r.rc, r.out, r.err], [0, "", ""]);
+    assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+    assert.equal(git(".agents", "rev-list", "--count", "HEAD"), "2");
+    assert.equal(git(".agents", "status", "--porcelain"), "");
+    assert.equal(git(".claude", "status", "--porcelain"), "");
+
+    const refreshed = fs.readFileSync(path.join(proj, ".agents", "skills", "marked", "SKILL.md"), "utf8");
+    assert.match(refreshed, /^description: "check_widget: Checks widget alignment\."$/m);
+    assert.match(refreshed, /- `\.agents\/skills\/marked\/check_widget\.py` -- Checks widget alignment\./);
+    assert.equal(fs.readFileSync(path.join(proj, ".claude", "skills", "marked", "SKILL.md"), "utf8"), refreshed);
+    assert.equal(fs.readFileSync(path.join(proj, ".agents", "skills", "hand", "SKILL.md"), "utf8"), hand);
+    assert.equal(fs.existsSync(path.join(proj, ".agents", "skills", "nomd", "SKILL.md")), false);
+
+    // Unchanged content: touching a non-tool file under skills/ does not rewrite SKILL.md; a Stop with no net change does not commit
+    const skillPath = path.join(proj, ".agents", "skills", "marked", "SKILL.md");
+    const past = new Date(1_700_000_000_000);
+    fs.utimesSync(skillPath, past, past);
+    write("proj/.agents/skills/marked/notes.txt", "note\n");
+    const r2 = snapRun(run, home, stopPayload(home, { cwd: proj }));
+    assert.deepEqual([r2.rc, r2.out, r2.err], [0, "", ""]);
+    assert.equal(fs.statSync(skillPath).mtimeMs, past.getTime(), "unchanged SKILL.md must not be written");
+    assert.equal(git(".agents", "rev-list", "--count", "HEAD"), "3");
+
+    // Clean Stop: no commit
+    const r3 = snapRun(run, home, stopPayload(home, { cwd: proj }));
+    assert.deepEqual([r3.rc, r3.out, r3.err], [0, "", ""]);
+    assert.equal(git(".agents", "rev-list", "--count", "HEAD"), "3");
+    assert.equal(fs.statSync(skillPath).mtimeMs, past.getTime());
+
+    // Hand-editing the generated block back to stale is restored to HEAD with no empty commit and no error
+    write("proj/.agents/skills/marked/SKILL.md", marked);
+    const r4 = snapRun(run, home, stopPayload(home, { cwd: proj }));
+    assert.deepEqual([r4.rc, r4.out, r4.err], [0, "", ""]);
+    assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+    assert.equal(git(".agents", "rev-list", "--count", "HEAD"), "3");
+    assert.equal(git(".agents", "status", "--porcelain"), "");
+    assert.equal(fs.readFileSync(skillPath, "utf8"), refreshed);
+  }));

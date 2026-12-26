@@ -637,6 +637,44 @@ test(
 );
 
 test(
+  "land: a landed .agents branch changing skills/ refreshes marked SKILL.md, commits .agents clean, and copies to .claude; create does not refresh",
+  { timeout: LIMIT },
+  fixture(({ main, put, git, ok, create }) => {
+    put(".claude/.gitignore", "settings.local.json\n");
+    git(main(".claude"), "init", "-q", "-b", "main");
+    git(main(".claude"), "add", "-A");
+    git(main(".claude"), "commit", "-q", "-m", "baseline");
+    put(".gitignore", "/docs/.agent/\n/.agents/\n/.claude/\n/vendored/\n/node_modules/\n");
+    git(main("."), "commit", "-q", "-am", "ignore .claude");
+
+    const stale = "---\nname: demo\ndescription: stale\n---\n\n# demo\n\n<!-- agent-pm-kit:tools:begin -->\n<!-- agent-pm-kit:tools:end -->\n";
+    const hand = "---\nname: hand\ndescription: Hand-written.\n---\nNo markers.\n";
+    const tool = '#!/usr/bin/env python\n"""Summarizes benchmark logs.\n\nDefault: read-only\n"""\nimport argparse\nif __name__ == "__main__":\n    p = argparse.ArgumentParser()\n    p.add_argument("--in")\n    p.parse_args()\n';
+    put(".agents/skills/demo/SKILL.md", stale);
+    put(".agents/skills/hand/SKILL.md", hand);
+    git(main(".agents"), "add", "-A");
+    git(main(".agents"), "commit", "-q", "-m", "skills baseline");
+
+    const wt = create("task-1");
+    assert.equal(fs.readFileSync(path.join(wt, ".agents/skills/demo/SKILL.md"), "utf8"), stale, "create must not refresh skills");
+
+    edit(wt, ".agents/skills/demo/sum_bench.py", tool);
+    edit(wt, ".agents/skills/hand/other.py", tool);
+    ok(["commit", wt, "feat(skills): add sum_bench"]);
+    ok(["land", wt]);
+
+    const refreshed = fs.readFileSync(main(".agents/skills/demo/SKILL.md"), "utf8");
+    assert.match(refreshed, /^description: "sum_bench: Summarizes benchmark logs\."$/m);
+    assert.match(refreshed, /- `\.agents\/skills\/demo\/sum_bench\.py` -- Summarizes benchmark logs\./);
+    assert.equal(fs.readFileSync(main(".agents/skills/hand/SKILL.md"), "utf8"), hand);
+    assert.equal(fs.readFileSync(main(".claude/skills/demo/SKILL.md"), "utf8"), refreshed);
+    assert.equal(git(main(".agents"), "status", "--porcelain"), "");
+    assert.equal(git(main(".claude"), "status", "--porcelain"), "");
+    assert.equal(git(main(".agents"), "log", "-1", "--format=%s"), "chore(skills): refresh tool listings");
+  }),
+);
+
+test(
   "project rules: without a private .claude the set and main stay untouched",
   { timeout: LIMIT },
   fixture(({ main, git, ok, create }) => {

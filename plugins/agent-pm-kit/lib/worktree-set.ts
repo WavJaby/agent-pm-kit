@@ -4,6 +4,7 @@
 // The outer of a set made here stays `git worktree lock`ed for its whole life: removing an outer first destroys uncommitted member edits silently,
 // and only this module unlocks it. A set another tool made (T3) is taken as is by commit, land and remove (no lock to release); only create is for ours.
 // CLI: tools/worktree_set.mjs. Claude native worktrees: hooks/worktree.mjs (hookMain).
+// land: when a landed .agents branch changed skills/, refreshes marked SKILL.md files and commits .agents before regenerating .claude.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -316,7 +317,7 @@ export function commit(set: string, subject: string): Commits {
 const stateFiles = (p: string): string[] => (isPrivateRepo(p) ? [DOCS_TABLE.LEDGER, DOCS_TABLE.LEDGER_LOCK].map((f) => path.posix.relative(DOCS_TABLE.PRIVATE, f)) : []);
 
 /** Lands the private repos of the set: snapshot main's copy, merge it into the member, fast-forward main. Nothing is fast-forwarded unless every member passed. */
-export function land(set: string): Landed {
+export async function land(set: string): Promise<Landed> {
   const { wt, main } = openSet(set);
   const out: Landed = { landed: {}, unchanged: [] };
   const todo = members(main, wt).flatMap((p) => {
@@ -332,7 +333,8 @@ export function land(set: string): Landed {
     const state = stateFiles(p);
     const touched = state.length ? git(dir, "diff", "--name-only", `${base}...${branch}`, "--", ...state) : "";
     if (touched) throw new Error(`${p}: ${branch} changes PM state (${touched.split("\n").join(", ")}), which only main writes; restore it from the merge base`);
-    return [{ p, dir, repo, branch, base }];
+    const skillsChanged = p === ".agents" && git(dir, "diff", "--name-only", `${base}...${branch}`, "--", "skills") !== "";
+    return [{ p, dir, repo, branch, base, skillsChanged }];
   });
   for (const { p, dir, repo, branch, base } of todo) {
     commitDirty(repo, `docs(snap): land ${branch}`);
@@ -345,6 +347,16 @@ export function land(set: string): Landed {
   for (const { p, repo, branch } of todo) {
     git(repo, "merge", "--ff-only", branch);
     out.landed[p] = git(repo, "rev-parse", "HEAD");
+  }
+  const agents = todo.find(({ p }) => p === ".agents");
+  if (agents?.skillsChanged) {
+    const { refreshSkills } = await import("./project-docs/inventory.ts");
+    const clean = !dirty(agents.repo);
+    const written = await refreshSkills(main);
+    if (clean && written.length) {
+      commitDirty(agents.repo, "chore(skills): refresh tool listings");
+      out.landed[".agents"] = git(agents.repo, "rev-parse", "HEAD");
+    }
   }
   // after every fast-forward: files written into main's .claude earlier would block its own. A landed .claude can carry outputs older than main's sources.
   if (todo.some(({ p }) => RULE_REPOS.includes(p))) {
@@ -479,7 +491,7 @@ function projectMain(dir: string): string {
 }
 
 /** worktree_set.mjs CLI entry. */
-export function main(argv: string[]): void {
+export async function main(argv: string[]): Promise<void> {
   try {
     const { values, positionals } = parseArgs({
       args: argv,
@@ -506,7 +518,7 @@ export function main(argv: string[]): void {
         break;
       }
       case "land":
-        print(land(args[0]!));
+        print(await land(args[0]!));
         break;
       case "remove":
         console.log(`removed ${remove(args[0]!)}`);

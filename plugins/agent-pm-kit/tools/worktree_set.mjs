@@ -4,4 +4,4 @@
 // Default: read-only
 import { main } from "../lib/worktree-set.ts";
 
-main(process.argv.slice(2));
+await main(process.argv.slice(2));

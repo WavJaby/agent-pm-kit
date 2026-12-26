@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Stop, PreCompact: commits each private repo of the main checkout when `status --porcelain` is non-empty: docs/.agent (the corpus), .agents, .claude.
 // Repos: the corpus always (as before); .agents and .claude only when privateRepos lists them. An absent repo is skipped silently.
+// Before an .agents commit whose status names skills/: refreshes marked SKILL.md files (lib/project-docs/inventory.ts, loaded lazily) so the updated listings go into the same commit.
 // After an .agents commit: project_rules (S4) regenerates main's .claude outputs; the .claude pass that follows commits them in the same snap.
 // Subject "docs(snap): <session id> <changed first-level names>", no trailer.
 // No repo (a clone, an unmigrated project) = no-op, no output.
@@ -89,8 +90,35 @@ function snapRepos(main: string, deadline: number): string[] {
   }
 }
 
+// Refreshes marked .agents/skills/*/SKILL.md within the turn's BUDGET_MS deadline; loaded lazily so Stops without skill changes pay nothing.
+async function refreshAgentSkills(main: string, deadline: number): Promise<boolean> {
+  const left = deadline - Date.now();
+  if (left <= 0) {
+    hookError("docs-snap", new Error(`budget ${BUDGET_MS} ms spent: skill refresh skipped`));
+    return false;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const { refreshSkills } = await import("./project-docs/inventory.ts");
+    const written = await Promise.race([
+      refreshSkills(main),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`budget ${BUDGET_MS} ms spent: skill refresh timed out`)), left);
+        timer.unref();
+      }),
+    ]);
+    return written.length > 0;
+  } catch (e) {
+    hookError("docs-snap", e);
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // -> true when this call committed. A held lock or a refusal returns false; the other repos of the turn still run.
-function snapRepo(dir: string, ev: HookEvent, deadline: number): boolean {
+async function snapRepo(main: string, p: string, ev: HookEvent, deadline: number): Promise<boolean> {
+  const dir = join(main, p);
   const lock = join(dir, ".git", "index.lock");
   if (existsSync(lock)) {
     staleLock(lock, ev);
@@ -107,11 +135,14 @@ function snapRepo(dir: string, ev: HookEvent, deadline: number): boolean {
     .filter(Boolean)
     .map((e) => e.slice(3).split("/")[0]);
   if (!names.length) return false;
+  const refreshed = p === AGENTS && names.includes("skills") ? await refreshAgentSkills(main, deadline) : false;
   const add = git(dir, ["add", "-A"], deadline);
   if (failed(add)) {
     fail(add, "add", dir, ev);
     return false;
   }
+  // A refresh can restore a hand-edited SKILL.md back to HEAD, leaving nothing staged.
+  if (refreshed && git(dir, ["diff", "--cached", "--quiet"], deadline).status === 0) return false;
   const subject = `docs(snap): ${ev.sessionId || "unknown-session"} ${[...new Set(names)].sort().join(", ")}`;
   const commit = git(dir, ["commit", "-q", "-m", subject], deadline);
   if (failed(commit)) {
@@ -130,7 +161,7 @@ function regenerateRules(main: string): void {
   }
 }
 
-function snap(ev: HookEvent): void {
+async function snap(ev: HookEvent): Promise<void> {
   const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return;
   const main = projectStateRoot(root); // the main checkout: the ledger and the kit's repos are written there from any checkout
@@ -141,14 +172,14 @@ function snap(ev: HookEvent): void {
       hookError("docs-snap", new Error(`budget ${BUDGET_MS} ms spent: ${p} and later repos not snapped this turn`));
       return;
     }
-    const committed = snapRepo(join(main, p), ev, deadline);
+    const committed = await snapRepo(main, p, ev, deadline);
     if (committed && p === AGENTS && repos.includes(CLAUDE)) regenerateRules(main);
   }
 }
 
-export function main(call: HookCall): string {
+export async function main(call: HookCall): Promise<string> {
   try {
-    snap(callEvent(call));
+    await snap(callEvent(call));
   } catch (e) {
     hookError("docs-snap", e); // malformed payload or unexpected throw: logged, the turn is never blocked
   }

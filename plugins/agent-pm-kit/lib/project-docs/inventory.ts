@@ -35,7 +35,7 @@ options:
   --flags      also list every option of every tool
   --check      exit 1 on anything a human still has to declare, and on a flag the instruction file names that no tool has
   --staged     with --check, only tools staged for commit
-  --skill DIR  rewrite DIR/SKILL.md (a \`.agents/skills/<name>\` dir): the listing between the tools markers and the frontmatter description, from the dir's tools
+  --skill DIR  create or rewrite DIR/SKILL.md (a \`.agents/skills/<name>\` dir): the listing between the tools markers and the frontmatter description, from the dir's tools; existing marked SKILL.md files also refresh automatically on snap and land
 
 Default: read-only
 `;
@@ -253,8 +253,10 @@ async function toolsIn(files: Iterable<string>, checkout: string): Promise<Tool[
   return out.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-// --- skills: SKILL.md of a `.agents/skills/<name>/` dir is derived from its tools (listing between the markers + frontmatter description) ---
+// --- skills: SKILL.md of a `.agents/skills/<name>/` dir is derived from its tools (listing between the markers + frontmatter description); marked files refresh automatically on snap and land ---
 const [BEGIN, END] = ["<!-- agent-pm-kit:tools:begin -->", "<!-- agent-pm-kit:tools:end -->"];
+// Claude Code truncates each skill's frontmatter description at 1,536 chars in the list shown to agents.
+export const MAX_DESCRIPTION = 1536;
 
 const skillFiles = (skill: string): string[] => walkTree(skill, SUFFIXES).files.filter((f) => path.basename(f) !== "__init__.py");
 
@@ -272,24 +274,47 @@ function skillDirs(checkout: string): string[] {
 
 const listing = (tools: readonly Tool[]): string => tools.map((t) => `- \`${t.path}\` -- ${t.one_line || stemOf(t.path)}\n`).join("");
 
-/** Frontmatter description from the tools' purposes, grouped by the first word of the file stem; a group of 2+ is named by its longest shared words (`ctx_optimum_*`). */
-function describe(tools: readonly Tool[]): string {
+function trimWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max + 1),
+    space = cut.lastIndexOf(" ");
+  return space > 0 ? cut.slice(0, space).replace(/[\s,;:-]+$/, "") : "";
+}
+
+/** Frontmatter description from the tools' purposes, grouped by the first word of the file stem; a group of 2+ is named by its longest shared words (`ctx_optimum_*`). Over MAX_DESCRIPTION, purposes shorten evenly at word boundaries so every group's label stays visible. */
+export function describe(tools: readonly Tool[]): string {
   const groups = new Map<string, Tool[]>();
   for (const t of tools) {
     const first = stemOf(t.path).split(/[_-]/)[0]!;
     groups.set(first, [...(groups.get(first) ?? []), t]);
   }
-  return [...groups.values()]
-    .map((group) => {
-      const stems = group.map((t) => stemOf(t.path)),
-        split = stems.map((s) => s.split(/[_-]/));
-      let shared = 0;
-      while (split.every((s) => shared < s.length && s[shared] === split[0]![shared])) shared++;
-      const prefix = split[0]!.slice(0, shared).join("_").length;
-      const label = group.length > 1 ? `${stems[0]!.slice(0, prefix)}${stems.map((s) => s[prefix]).find(Boolean) ?? "_"}*` : stems[0]!;
-      return `${label}: ${group.map((t) => t.one_line.replace(/\.+$/, "") || stemOf(t.path)).join(" / ")}.`;
-    })
-    .join(" ");
+  const entries = [...groups.values()].map((group) => {
+    const stems = group.map((t) => stemOf(t.path)),
+      split = stems.map((s) => s.split(/[_-]/));
+    let shared = 0;
+    while (split.every((s) => shared < s.length && s[shared] === split[0]![shared])) shared++;
+    const prefix = split[0]!.slice(0, shared).join("_").length;
+    const label = group.length > 1 ? `${stems[0]!.slice(0, prefix)}${stems.map((s) => s[prefix]).find(Boolean) ?? "_"}*` : stems[0]!;
+    return { label, purposes: group.map((t) => t.one_line.replace(/\.+$/, "") || stemOf(t.path)) };
+  });
+  const format = (cap?: number): string =>
+    entries
+      .map(({ label, purposes }) => {
+        const parts = cap === undefined ? purposes : purposes.map((p) => trimWords(p, cap)).filter(Boolean);
+        return parts.length ? `${label}: ${parts.join(" / ")}.` : `${label}.`;
+      })
+      .join(" ");
+  const full = format();
+  if (full.length <= MAX_DESCRIPTION) return full;
+  let lo = 0,
+    hi = Math.max(0, ...entries.flatMap((e) => e.purposes.map((p) => p.length)));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (format(mid).length <= MAX_DESCRIPTION) lo = mid;
+    else hi = mid - 1;
+  }
+  const fitted = format(lo);
+  return fitted.length <= MAX_DESCRIPTION ? fitted : fitted.slice(0, MAX_DESCRIPTION);
 }
 
 /** [frontmatter block, body]; ["", text] when there is none. */
@@ -313,11 +338,25 @@ function withDescription(front: string, description: string): string {
   return `${kept && `${kept}\n`}description: ${JSON.stringify(description)}`;
 }
 
+const hasMarkers = (body: string): boolean => {
+  const begin = body.indexOf(BEGIN),
+    end = body.indexOf(END);
+  return begin >= 0 && end > begin;
+};
+
 function withListing(body: string, tools: readonly Tool[]): string {
   const block = `${BEGIN}\n${listing(tools)}${END}`,
     begin = body.indexOf(BEGIN),
     end = body.indexOf(END);
   return begin >= 0 && end > begin ? body.slice(0, begin) + block + body.slice(end + END.length) : `${body.replace(/\n+$/, "")}\n\n${block}\n`;
+}
+
+/** Renders SKILL.md with updated listing and description; keeps existing frontmatter when tools yield no listing. */
+function renderSkill(text: string, tools: readonly Tool[]): string {
+  const [front, body] = frontAndBody(text);
+  const nextFront = tools.length ? withDescription(front, describe(tools)) : front;
+  const nextBody = withListing(body, tools);
+  return nextFront ? `---\n${nextFront}\n---\n${nextBody}` : nextBody;
 }
 
 /** Regenerates skill/SKILL.md -> its path; a missing one is created, named after the dir. */
@@ -326,9 +365,24 @@ async function rewriteSkill(skill: string, checkout: string): Promise<string> {
     name = path.basename(skill);
   const tools = await toolsIn(skillFiles(skill), checkout);
   const { text, newline } = isFile(target) ? readDoc(target) : { text: `---\nname: ${name}\n---\n\n# ${name}\n\nPaths are relative to the project root.\n`, newline: "\n" as const };
-  const [front, body] = frontAndBody(text);
-  writeDoc(target, `---\n${withDescription(front, describe(tools))}\n---\n${withListing(body, tools)}`, newline);
+  writeDoc(target, renderSkill(text, tools), newline);
   return target;
+}
+
+/** Refreshes every marked SKILL.md under checkout's .agents/skills -> paths written. Unmarked (hand-written) and missing files are left alone; unchanged files are not written. */
+export async function refreshSkills(checkout: string): Promise<string[]> {
+  const written: string[] = [];
+  for (const skill of skillDirs(checkout)) {
+    const target = path.join(skill, "SKILL.md");
+    if (!isFile(target)) continue;
+    const { text, newline } = readDoc(target);
+    if (!hasMarkers(frontAndBody(text)[1])) continue;
+    const next = renderSkill(text, await toolsIn(skillFiles(skill), checkout));
+    if (next === text) continue;
+    writeDoc(target, next, newline);
+    written.push(target);
+  }
+  return written;
 }
 
 const SOURCE_NAME = /[\w./-]+\.(?:py|[cm]?[jt]s)\b/g;
