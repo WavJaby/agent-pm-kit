@@ -3,9 +3,10 @@
 import { Button, Field, Icon, Progress, Tab, Tabs } from "solid-beer";
 import { createEffect, For, type JSX, on, Show } from "solid-js";
 import type { TextKey } from "../../text.ts";
+import { model } from "./feed.ts";
 import type { AccountState, AccountView, QuotaView } from "./model.ts";
 import { isUnpriced, type Spend } from "./past.ts";
-import { pct, stateText, t, usd } from "./text.ts";
+import { pct, stateText, t, usd, when } from "./text.ts";
 
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const FLASH_MS = 2400;
@@ -84,6 +85,19 @@ export const Name = (props: { of: AccountView }) => (
 export const Unpriced = (props: { of: AccountView }) => (
   <Show when={props.of.unpriced > 0}>
     <div class="quiet">{t("lv_unpriced", { mt: props.of.unpriced })}</div>
+  </Show>
+);
+
+/** Banked resets beside the 7 d reset: how many, the earliest expiry, when to use one. */
+export const Bank = (props: { of: AccountView }) => (
+  <Show when={props.of.bank}>
+    {(bank) => (
+      <div class="small-text" data-f="bank">
+        <div>{t("lv_bank", { n: bank().count })}</div>
+        <div class="quiet">{t("lv_bank_expires", { when: when(bank().expires) })}</div>
+        <div class="bold">{bank().redeem <= model().now ? t("lv_bank_now") : t("lv_bank_use", { when: when(bank().redeem) })}</div>
+      </div>
+    )}
   </Show>
 );
 

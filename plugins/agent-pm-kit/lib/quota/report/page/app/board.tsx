@@ -5,7 +5,7 @@ import { createSignal, For, Show } from "solid-js";
 import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
-import { EVERYONE, Meter, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
+import { Bank, EVERYONE, Meter, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
 import { firstEstimate, pct, readAt, resets, share, t, until, usd, verdict, when } from "./text.ts";
 import { Views } from "./views.tsx";
 
@@ -70,6 +70,9 @@ const Quota = (props: { of: AccountView; q: QuotaView; f: string; label: string;
     <div data-f={`${props.f}.verdict`}>{verdict(props.of, props.q)}</div>
     <div class="quiet">{firstEstimate(props.q)}</div>
     <div class="quiet">{resets(props.q)}</div>
+    <Show when={props.f === "week"}>
+      <Bank of={props.of} />
+    </Show>
   </div>
 );
 

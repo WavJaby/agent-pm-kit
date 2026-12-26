@@ -68,6 +68,16 @@ export type LiveAccount = AccountHead & {
   five: LiveQuota;
   week: LiveQuota;
   today: Today;
+  /** Banked resets that count in the running 7 d window; null = none, or the platform offers none. */
+  bank: LiveBank | null;
+};
+
+export type LiveBank = {
+  count: number;
+  /** Earliest expiry. */
+  expires: number;
+  /** When to redeem one; at or before `gen` = now. */
+  redeem: number;
 };
 
 export type LiveQuota = {

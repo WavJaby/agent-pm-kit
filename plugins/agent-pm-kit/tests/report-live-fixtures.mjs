@@ -21,7 +21,7 @@ function quota(now, kind, { used, gone, rate = used / gone, hours = Math.min(gon
 const idle = (kind) => ({ used: 0, reset: null, length: LENGTH[kind], rate: null, runs: [] });
 
 function account(now, id, name, plan, platform, five, week, spend = {}) {
-  const { usd = 0, share = null, read = now - 20, stopped = false, unpriced = 0 } = spend,
+  const { usd = 0, share = null, read = now - 20, stopped = false, unpriced = 0, bank = null } = spend,
     day = new Date(now * 1000).setHours(0, 0, 0, 0) / 1000,
     count = Math.floor((now - day) / H) + 1;
   const models = usd
@@ -31,7 +31,7 @@ function account(now, id, name, plan, platform, five, week, spend = {}) {
       ]
     : [];
   if (unpriced) models.push({ model: "model-free", usd: null, mtok: unpriced });
-  return { id, name, plan, platform, stopped, read, stale_after: platform === "claude" ? 300 : 420, five, week, today: { share_week: share, models, hours: usd ? Array.from({ length: count }, (_, i) => [day + i * H, (usd / count) * (1 + 0.6 * Math.sin(i * 1.7))]) : [] } };
+  return { id, name, plan, platform, stopped, bank, read, stale_after: platform === "claude" ? 300 : 420, five, week, today: { share_week: share, models, hours: usd ? Array.from({ length: count }, (_, i) => [day + i * H, (usd / count) * (1 + 0.6 * Math.sin(i * 1.7))]) : [] } };
 }
 
 const live = (now, accounts, lang = "en", more = {}) => ({ schema: 1, kind: "live", gen: Math.floor(now), lang, history_gen: null, conv_months: [], day_start: new Date(now * 1000).setHours(0, 0, 0, 0) / 1000, accounts, ...more });
@@ -40,8 +40,8 @@ function every(now) {
   const q = (kind, v) => quota(now, kind, v),
     old = now - 1020;
   return [
-    account(now, "a-ok", "main", "Claude Max 5x", "claude", q("five", { used: 27, gone: 4.1, rate: 7, earlier: 18 }), q("week", { used: 19, gone: 34, rate: 0.53, earlier: 97 }), { usd: 296.61, share: 11 }),
-    account(now, "a-out", "second", "Claude Pro", "claude", q("five", { used: 46, gone: 4.5, rate: 4 }), q("week", { used: 33, gone: 66, rate: 0.9, earlier: 92 }), { usd: 119.13, share: 21 }),
+    account(now, "a-ok", "main", "Claude Max 5x", "claude", q("five", { used: 27, gone: 4.1, rate: 7, earlier: 18 }), q("week", { used: 19, gone: 34, rate: 0.53, earlier: 97 }), { usd: 296.61, bank: { count: 2, expires: now + 9 * 86400, redeem: now + 30 * H }, share: 11 }),
+    account(now, "a-out", "second", "Claude Pro", "claude", q("five", { used: 46, gone: 4.5, rate: 4 }), q("week", { used: 33, gone: 66, rate: 0.9, earlier: 92 }), { usd: 119.13, bank: { count: 1, expires: now + 2 * 86400, redeem: now }, share: 21 }),
     account(now, "a-old", "Codex", "ChatGPT Plus", "codex", q("five", { used: 15, gone: 1.8, read: old }), q("week", { used: 2, gone: 2, earlier: 84, read: old }), { usd: 3.92, read: old, unpriced: 4.2 }),
     account(now, "a-left", "Group one", "Antigravity", "antigravity", q("five", { used: 19, gone: 4.2, rate: 0 }), q("week", { used: 25, gone: 147, rate: 0.86, earlier: 83 }), { usd: 5.99, share: 7, read: now - 130 }),
     account(now, "a-idle", "Group two", "Antigravity", "antigravity", idle("five"), idle("week"), { read: now - 130 }),
@@ -199,7 +199,7 @@ export function conversations(now, bulk = 0) {
   const gen = Math.floor(now),
     d = (ago, account, model, usd, mtok, share = null) => ({ day: dayAgo(now, ago), account, model, usd, mtok, share_five: share === null ? null : share * 6, share_week: share });
   const rows = [
-    { id: "c-1", platform: "claude", kind: "main", project: "alpha", title: MARKUP, days: [d(0, "a-ok", "model-large", 10, 12, 0.5), d(6, "a-ok", "model-large", 5, 6, 0.25), d(7, "a-ok", "model-large", 3, 4, 0.04)] },
+    { id: "c-1", platform: "claude", kind: "main", project: "alpha", title: MARKUP, days: [d(0, "a-ok", "model-large", 10, 12, 0.5), d(6, "a-ok", "model-large", 5, 6, 0.25), d(7, "a-ok", "model-large", 3, 4)] },
     { id: "c-2", platform: "claude", kind: "subagent", project: "beta", title: "Second conversation", days: [d(1, "a-out", "model-large", 4, 5, 0.7), d(1, "a-ok", "model-small", 3, 7, 0.1)] },
     { id: "c-3", platform: "codex", kind: null, project: null, title: "No price, no project", days: [d(2, "a-old", "model-free", null, 3)] },
     { id: "c-4", platform: "claude", kind: "delegated", project: "alpha", title: "Forty days ago", days: [d(40, "a-ok", "model-large", 20, 25, 1)] },

@@ -4,7 +4,7 @@ import { Card } from "solid-beer";
 import { createSignal, For, type JSX, onCleanup, Show } from "solid-js";
 import { model } from "./feed.ts";
 import { type AccountView, compare, type QuotaView } from "./model.ts";
-import { Meter, SmallButton, SortHead, State, Unpriced, Value } from "./parts.tsx";
+import { Bank, Meter, SmallButton, SortHead, State, Unpriced, Value } from "./parts.tsx";
 import { ago, dur, firstEstimate, NONE, pct, readAt, resets, share, shortWhen, t, until, usd, verdict } from "./text.ts";
 import type { TextKey } from "../../text.ts";
 import { Views } from "./views.tsx";
@@ -36,7 +36,16 @@ const COLUMNS: readonly Column[] = [
   { key: "lv_account", by: (a) => a.name, cell: (a, pick) => <Two a={pick()} b={a.plan ?? a.platform} /> },
   { key: "lv_t_state", by: (a) => a.state, cell: (a) => <State of={a} /> },
   { key: "lv_t_left7", by: (a) => a.week.left, cell: (a) => <Gauge of={a} q={a.week} f="week" label={t("nm7")} /> },
-  { key: "lv_t_reset7", by: (a) => a.week.reset, cell: (a) => resetCell(a.week) },
+  {
+    key: "lv_t_reset7",
+    by: (a) => a.week.reset,
+    cell: (a) => (
+      <>
+        {resetCell(a.week)}
+        <Bank of={a} />
+      </>
+    ),
+  },
   { key: "lv_t_end", by: (a) => a.week.forecast?.left ?? null, cell: atReset },
   { key: "lv_t_pace", right: true, by: (a) => (a.stale ? null : a.week.pace), cell: (a) => (a.stale || a.week.pace === null ? NONE : a.week.pace.toFixed(2)) },
   { key: "lv_t_left5", by: (a) => a.five.left, cell: (a) => <Gauge of={a} q={a.five} f="five" label={t("nm5")} /> },
@@ -109,6 +118,7 @@ export function Table() {
                   </div>
                   <div data-f="week.verdict">{verdict(a, a.week)}</div>
                   <div class="quiet">{resets(a.week)}</div>
+                  <Bank of={a} />
                   <div>
                     {t("lv_day")} <Value f="usd" text={usd(a.usd)} class="bold" /> <span class="quiet">{share(a)}</span>
                   </div>

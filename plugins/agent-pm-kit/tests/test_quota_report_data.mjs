@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/quota/report/{text,fill,history-data}.ts: texts, shipped string tables, time-of-day trend and level scaling.
+// lib/quota/report/{text,fill,history-data,live-data}.ts: texts, shipped string tables, time-of-day trend, level scaling, banked resets.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import { Random } from "../lib/quota/numeric.ts";
 import { POOL_DEFAULTS, poolOf } from "../lib/quota/pool.ts";
 import { fill, plain } from "../lib/quota/report/fill.ts";
+import { buildLiveData } from "../lib/quota/report/live-data.ts";
 import { todTrend } from "../lib/quota/report/history-data.ts";
 import { textsOf } from "../lib/quota/report/text.ts";
 import { PLUGIN, SOURCE_PLUGIN } from "./harness.mjs";
@@ -131,4 +132,31 @@ test("limits halved: weights of today, $ of past hours scaled for the time of da
     flat.hours["5h"].series.get("A").map((h) => h.usdNow),
     hours.map((h) => h.usd),
   );
+});
+
+test("live data: banked resets per account, as quota_status plans them; null without one and on a platform without them", async () => {
+  const now = Math.floor(Date.now() / 1000),
+    D = 24 * H,
+    reset = now + 3 * D,
+    state = path.join(home, ".agent-pm-kit"),
+    log = path.join(state, "usage-log.jsonl"),
+    [held, full, none, early] = ["aabbccddeeff", "used-up", "no-bank", "codex"];
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, "accounts.json"), JSON.stringify({ accounts: {}, dirs: [] }));
+  const claude = (acct, used7, banked) => ({ t: now - 60, acct, used7, reset, used5: 1, reset5: now + H, ...(banked && { banked, banked_at: now - 60 }) });
+  const rows = [
+    claude(held, 20, [now + 2 * D, now + D, now - D]), // the passed one does not count
+    claude(full, 100, [now + D]),
+    claude(none, 20, []),
+    { t: now - 60, platform: "codex", acct: early, used7: 10, reset, used5: 10, reset5: now + H, plan: "plus", banked: [now + D], banked_at: now - 60 },
+    { t: now - 60, platform: "antigravity", group: "Gemini Models", window: "weekly", used_pct: 12, reset_t: reset },
+  ];
+  fs.writeFileSync(log, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  const live = await buildLiveData(now, { log, dataDir: path.join(home, "data") });
+  const banks = Object.fromEntries(live.accounts.map((a) => [a.id, a.bank]));
+  // 80 % left, two banks: the pace that uses both and ends at 0 at the reset is max(80/24, 180/48, 280/72) %/h, so the 80 % last 72 h x 80 / 280
+  assert.deepEqual(banks[held], { count: 2, expires: now + D, redeem: now + Math.trunc((80 * 72 * 3600) / 280) });
+  assert.deepEqual(banks[full], { count: 1, expires: now + D, redeem: now }, "nothing left: now");
+  assert.deepEqual(banks[early], { count: 1, expires: now + D, redeem: now + D }, "Codex: a redeem restarts the window, so at the expiry");
+  assert.deepEqual([banks[none], banks["Gemini Models"]], [null, null]);
 });

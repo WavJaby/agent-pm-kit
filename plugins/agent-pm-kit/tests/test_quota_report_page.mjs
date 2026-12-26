@@ -13,7 +13,7 @@ import { installed, workingBrowser } from "./browser.mjs";
 import { AMBIENT } from "./harness.mjs";
 import { conversations, dayAgo, history, MARKUP, STATES, writeData, writePast } from "./report-live-fixtures.mjs";
 import { addDays, dayOf, pastOf, spanOf, spendOf, total, usedIn, windowsOf } from "../lib/quota/report/page/app/past.ts";
-import { conversationsOf, monthsOf, partsOf } from "../lib/quota/report/page/app/convs.ts";
+import { conversationsOf, largest, monthsOf, partsOf } from "../lib/quota/report/page/app/convs.ts";
 import { baseOf, comparedTo, hoursOf, leftOut, levelAt, multiple } from "../lib/quota/report/page/app/plans.ts";
 import { writeLiveData } from "../lib/quota/report/live-data.ts";
 
@@ -170,13 +170,28 @@ test("conversations: joined by id, days from one file each, months only where ne
     need = (from, to) => monthsOf(recent, listed, { from, to });
   assert.deepEqual([need(D(10), D(16)), need(D(9), D(16)), need("2030-02-20", D(16)), need("2030-02-20", "2030-04-02")], [[], ["2030-05"], listed, ["2030-04", "2030-02"]]);
   assert.deepEqual(
-    partsOf([day(1, 1), day(2, 2), day(3, 4, "b"), day(4, 1, "b", null)]).map((p) => [p.account, p.spend.usd, p.week]),
+    partsOf([day(1, 1), day(2, 2), day(3, 4, "b"), day(4, 1, "b", null), day(5, 1, "c", null)]).map((p) => [p.account, p.spend.usd, p.week.value, p.week.partial]),
     [
-      ["b", 5, null],
-      ["a", 3, 2],
+      ["b", 5, 1, true],
+      ["a", 3, 2, false],
+      ["c", 1, null, false],
     ],
-    "shares per account; one unknown day leaves it unknown",
+    "shares per account; a day without one leaves a lower bound, none leaves it unknown",
   );
+});
+
+test("conversations: shares by account over recent and month files, never added across accounts", () => {
+  const day = (n, account, share_five, share_week) => ({ day: D(n), account, model: "m", usd: 1, mtok: 1, share_five, share_week });
+  const row = (id, ...days) => ({ id, platform: "claude", kind: "main", project: null, title: id, days });
+  const recent = { from: D(10), rows: [row("x", day(12, "a", 3, 1), day(11, "b", 2, 5)), row("y", day(11, "a", null, null))] },
+    may = { month: "2030-05", rows: [row("x", day(9, "a", 4, 2), day(8, "b", null, 1))] };
+  const [x, y] = conversationsOf(recent, [may], { from: D(1), to: D(12) });
+  assert.deepEqual(x.shares, [
+    { account: "b", five: { value: 2, partial: true }, week: { value: 6, partial: false } },
+    { account: "a", five: { value: 7, partial: false }, week: { value: 3, partial: false } },
+  ]);
+  assert.deepEqual([largest(x.shares, "five"), largest(x.shares, "week"), largest(y.shares, "week")], [7, 6, null]);
+  assert.deepEqual(y.shares[0].week, { value: null, partial: false });
 });
 
 const band = (value, lo, hi) => ({ value, lo, hi });
@@ -509,6 +524,65 @@ test("report page from file://: every state in every layout, the same figures, u
       await set("#conv-search", "nothing like it", "input");
       await state("nomatch");
       await set("#conv-search", "", "input");
+    });
+
+    await t.test("conversations: quota shares per account in the row, sortable, with bars", async () => {
+      const cells = (id) => value(`[...document.querySelectorAll('[data-conv="${id}"] > td')].slice(1, 3).map((c) => c.textContent)`);
+      await click('[data-range="90"]');
+      await reads('[data-f="conv.count"]', "4 conversations, $45.00");
+      // c-1 spans conv-recent.js and a month file; its 7-day-old day has no share
+      assert.deepEqual(await cells("c-1"), ["≥4.5%", "≥0.8%"]);
+      // two accounts: one line each, the larger one first, nothing added
+      assert.deepEqual(await cells("c-2"), ["second 4.2%main 0.6%", "second 0.7%main 0.1%"]);
+      assert.deepEqual(await cells("c-3"), ["–no estimate", "–no estimate"]);
+      assert.match(await text('[data-f="conv.note"]'), /100 % = one full window.*never added/);
+      const bars = () => value(`[...document.querySelectorAll("[data-bar]")].map((b) => b.dataset.bar).join()`),
+        by = () => value(`document.querySelector("[data-bars]").dataset.bars`);
+      assert.deepEqual([await by(), await bars()], ["usd", "c-4,c-1,c-2,c-3"]);
+      assert.match(await text('[data-bar="c-2"] [data-value]'), /^\$7\.00 · second: 5 h 4\.2%, 7 d 0\.7% · main: 5 h 0\.6%, 7 d 0\.1%$/);
+      await click('[data-conversations] [data-sort="lv_five_share"]');
+      await until("sorted by 5 h", async () => (await value(`[...document.querySelectorAll("[data-conv]")].map((r) => r.dataset.conv).join()`)) === "c-4,c-1,c-2,c-3");
+      assert.deepEqual([await by(), await bars()], ["five", "c-4,c-1,c-2"], "a conversation without a share draws no bar");
+      await click('[data-conversations] [data-sort="lv_five_share"]');
+      await until("ascending, unknown still last", async () => (await value(`[...document.querySelectorAll("[data-conv]")].map((r) => r.dataset.conv).join()`)) === "c-2,c-1,c-4,c-3");
+      await click('[data-conversations] [data-sort="lv_t_share"]');
+      assert.deepEqual([await by(), await bars()], ["week", "c-4,c-1,c-2"]);
+      // one account: only its part, so no account name in the cell
+      await set("#conv-account", '"a-ok"', "change");
+      await reads('[data-f="conv.count"]', "3 conversations, $41.00");
+      assert.deepEqual(await cells("c-2"), ["0.6%", "0.1%"]);
+      await set("#conv-account", "", "change");
+      await click('[data-conversations] [data-sort="lv_usd"]');
+      // today and yesterday
+      await click('[data-range="1"]');
+      await reads('[data-f="conv.count"]', "1 conversations, $10.00");
+      await click('[data-range="yesterday"]');
+      await reads('[data-f="conv.count"]', "1 conversations, $7.00");
+      assert.equal(await has('[data-range="yesterday"][aria-pressed="true"]'), true);
+      assert.equal(await has('[data-range="dates"][aria-pressed="true"]'), false);
+      await click('[data-range="90"]');
+    });
+
+    await t.test("banked resets beside the 7 d reset, in every layout", async () => {
+      put("every");
+      const banks = () => value(`Object.fromEntries([...document.querySelectorAll("[data-account]")].map((el) => [el.dataset.account, el.querySelector('[data-f="bank"]')?.textContent ?? ""]))`);
+      for (const width of [1440, 390]) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+        for (const layout of LAYOUTS) {
+          await choose(layout);
+          await until(`${layout} bank`, async () => /Saved resets: 2/.test((await banks())["a-ok"]));
+          const got = await banks();
+          assert.match(got["a-ok"], /^Saved resets: 2first expires .+use one (today|tomorrow|[A-Z]).+$/, `${layout} ${width}`);
+          assert.match(got["a-out"], /^Saved resets: 1first expires .+use one now$/, `${layout} ${width}`);
+          assert.deepEqual([got["a-old"], got["a-left"]], ["", ""], "none held, and a platform without them");
+          assert.ok((await value("document.documentElement.scrollWidth")) <= width, `${layout} ${width}: no sideways scroll`);
+        }
+      }
+      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+      // the live.js of this test announces no history: the tests after it need it back
+      announce({ ...writePast(out, now), history_gen: 4 });
+      await choose("table");
+      await click('[data-tab="conversations"]');
     });
 
     await t.test("conversations: a month that cannot be read is named and can be retried", async () => {

@@ -80,3 +80,20 @@ ul.inside { list-style-position: inside; padding: 0; }
 td.nest { max-inline-size: 0; }
 .title { overflow-wrap: anywhere; }
 td.top, tr.top > td { vertical-align: top; }
+
+/* one line per bar, name left and figures right, wrapping where they do not both fit */
+.conv-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1rem; margin-block-start: .375rem; }
+.conv-bar .name { flex: 1 1 12rem; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-bar .chart { flex-basis: 100%; block-size: .375rem; }
+
+/* Conversations: the columns do not fit a narrow place (phone, side panel), so each row stacks its figures under the title, each with its column's name; the headings become a row of sort buttons. */
+.convs { container-type: inline-size; }
+@container (max-width: 40rem) {
+  table[data-conversations], table[data-conversations] > thead, table[data-conversations] > tbody { display: block; }
+  table[data-conversations] > thead > tr { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
+  table[data-conversations] > thead th { border: 0; padding: .25rem 0; }
+  table[data-conversations] > tbody > tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 .75rem; border-radius: 0; border-block-end: .0625rem solid var(--outline-variant); padding-block: .5rem; }
+  table[data-conversations] > tbody > tr > td { border: 0; padding: .125rem 0; text-align: start; }
+  table[data-conversations] > tbody > tr > td.title, table[data-conversations] > tbody > tr > td.nest { grid-column: 1 / -1; max-inline-size: none; }
+  table[data-conversations] td[data-label]::before { content: attr(data-label); display: block; color: var(--on-surface-variant); font-size: .75rem; }
+}

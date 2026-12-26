@@ -15,11 +15,12 @@ export const addDays = (day: Day, n: number): Day => named(dateOf(day, n));
 export const startOf = (day: Day): number => dateOf(day).getTime() / 1000;
 
 /** A number = that many days up to today. */
-export type Range = number | "all" | { from: Day; to: Day };
+export type Range = number | "yesterday" | "all" | { from: Day; to: Day };
 export type Span = { from: Day; to: Day };
 /** Cut to the recorded days; from > to = none of them is in the range. */
 export function spanOf(range: Range, first: Day, today: Day): Span {
-  const [from, to] = typeof range === "object" ? [range.from, range.to].sort() : [range === "all" ? first : addDays(today, 1 - range), today];
+  const yesterday = addDays(today, -1),
+    [from, to] = typeof range === "object" ? [range.from, range.to].sort() : range === "yesterday" ? [yesterday, yesterday] : [range === "all" ? first : addDays(today, 1 - range), today];
   return { from: from! < first ? first : from!, to: to! > today ? today : to! };
 }
 export function daysOf({ from, to }: Span): Day[] {

@@ -284,6 +284,7 @@ export async function buildLiveData(now: number = Date.now() / 1000, opts: LiveO
         five: buildQuota(raw, est, actualEst, a.acct, "5h", truncOrNull(r5?.reset5), since5h, now),
         week: buildQuota(raw, est, actualEst, a.acct, "7d", truncOrNull(a.week.reset), since7d, now),
         today: buildToday(spendBy.get(a.acct) ?? [], a.plan, fits),
+        bank: a.bank && { count: a.bank.n, expires: Math.trunc(a.bank.expires), redeem: Math.trunc(a.bank.now ? now : a.bank.reset_at) },
       });
     }
   }

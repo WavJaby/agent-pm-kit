@@ -5,7 +5,7 @@ import { createSignal, For, Show } from "solid-js";
 import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
-import { Axis, EVERYONE, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
+import { Axis, Bank, EVERYONE, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
 import { day, firstEstimate, pct, readAt, share, shortWhen, t, until, usd, verdict } from "./text.ts";
 import { Views } from "./views.tsx";
 
@@ -149,12 +149,21 @@ export function Timeline() {
                     </div>
                     <div class="quiet">{readAt(a)}</div>
                   </div>
-                  <Show when={charts()} fallback={<div class="s12 m12 l8 middle-align quiet">{verdict(a, a.week)}</div>}>
+                  <Show
+                    when={charts()}
+                    fallback={
+                      <div class="s12 m12 l8 middle-align quiet">
+                        {verdict(a, a.week)}
+                        <Bank of={a} />
+                      </div>
+                    }
+                  >
                     <div class="s6 m6 l4">
                       <Chart of={a} q={a.five} label={t("nm5")} />
                     </div>
                     <div class="s6 m6 l4">
                       <Chart of={a} q={a.week} label={t("nm7")} />
+                      <Bank of={a} />
                     </div>
                   </Show>
                   <div class="s12 m12 l2">

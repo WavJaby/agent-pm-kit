@@ -33,6 +33,8 @@ export function RangePicker() {
     <>
       <div class="row wrap small-space">
         <span class="quiet">{t("lv_range")}</span>
+        <Pick name="1" text={t("lv_day")} on={range() === 1} to={() => 1} />
+        <Pick name="yesterday" text={t("lv_yesterday")} on={range() === "yesterday"} to={() => "yesterday"} />
         <For each={[7, 30, 90]}>{(n) => <Pick name={String(n)} text={t("lv_days", { n })} on={range() === n} to={() => n} />}</For>
         <Pick name="all" text={t("lv_whole")} on={range() === "all"} to={() => "all"} />
         <Pick name="dates" text={t("lv_dates")} on={!!dates()} to={() => dates() ?? { from: addDays(today(), -29), to: today() }} />

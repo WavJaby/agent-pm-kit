@@ -2,23 +2,30 @@
 // Conversations of the range: searched, filtered and sorted over all rows, drawn a page at a time so some thousand stay fast.
 import { Field } from "solid-beer";
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
-import type { ConvMonth, SessionKind } from "../../data-files.ts";
+import type { ConvMonth, Platform, SessionKind } from "../../data-files.ts";
 import type { TextKey } from "../../text.ts";
-import { type Conv, conversationsOf, type Filter, matches, monthsOf, partsOf } from "./convs.ts";
+import { type Conv, conversationsOf, type Filter, largest, matches, monthsOf, partsOf, type Share } from "./convs.ts";
 import { file, fileState, type LazyFile, live, retry, want } from "./feed.ts";
 import { compare } from "./model.ts";
 import { type Span, spanOf, total } from "./past.ts";
 import { Cost, Pick, SmallButton, SortHead } from "./parts.tsx";
 import { range, today } from "./range.tsx";
-import { dayName, fine, kindText, t, usd } from "./text.ts";
+import { dayName, fine, kindText, NONE, t, usd } from "./text.ts";
 
 const PAGE = 100; // rows drawn at once
-const COLUMNS: readonly { key: TextKey; right?: boolean; by: (c: Conv) => string | number }[] = [
+type Column = { key: TextKey; right?: boolean; by: (c: Conv) => string | number | null };
+const COLUMNS: readonly Column[] = [
   { key: "lv_conv", by: (c) => c.title },
-  { key: "lv_lastday", by: (c) => c.last },
+  { key: "lv_five_share", right: true, by: (c) => largest(c.shares, "five") },
+  { key: "lv_t_share", right: true, by: (c) => largest(c.shares, "week") },
   { key: "lv_usd", right: true, by: (c) => c.spend.usd },
   { key: "lv_mtok", right: true, by: (c) => c.spend.mtok },
+  { key: "lv_lastday", right: true, by: (c) => c.last },
 ];
+type Measure = "five" | "week" | "usd";
+const MEASURES: Partial<Record<TextKey, Measure>> = { lv_five_share: "five", lv_t_share: "week" };
+
+const shareText = ({ value, partial }: Share): string => (value === null ? NONE : partial ? `≥${value.toFixed(1)}%` : fine(value));
 
 export function Conversations(props: { only?: string }) {
   const [text, setText] = createSignal(""),
@@ -121,47 +128,63 @@ export function Conversations(props: { only?: string }) {
           <span data-f="conv.count">{t("lv_count", { n: found().length, usd: usd(sum().usd) })}</span>
         </div>
         <Show when={found().length} fallback={<p data-state="nomatch">{t("lv_nomatch")}</p>}>
-          <table class="border" data-conversations>
-            <thead>
-              <tr>
-                <For each={COLUMNS}>{(c) => <SortHead text={c.key} right={c.right} dir={sort().key === c.key ? sort().dir : undefined} onSort={() => setSort({ key: c.key, dir: sort().key === c.key && sort().dir === -1 ? 1 : -1 })} />}</For>
-              </tr>
-            </thead>
-            <tbody>
-              {/* ids, not objects: a reload keeps the rows and the focus */}
-              <For each={ids().slice(0, limit())}>
-                {(id) => {
-                  let last = byId().get(id)!; // a row on its way out still draws once
-                  const c = (): Conv => (last = byId().get(id) ?? last),
-                    isOpen = () => opened() === id;
-                  return (
-                    <>
-                      <tr class="top" data-conv={id}>
-                        <td class="title">
-                          <button type="button" class="link" aria-expanded={isOpen()} onClick={() => setOpened(isOpen() ? undefined : id)}>
-                            {c().title}
-                          </button>
-                          <div class="quiet">{[c().project ?? t("lv_noproject"), kindText(c().kind), ...(props.only ? [] : [...new Set(c().days.map((d) => name(d.account)))])].join(" · ")}</div>
-                        </td>
-                        <td>{dayName(c().last)}</td>
-                        <td class="right-align">
-                          <Cost of={c().spend} />
-                        </td>
-                        <td class="right-align">{c().spend.mtok.toFixed(1)}</td>
-                      </tr>
-                      <Show when={isOpen()}>
-                        <tr>
-                          <td class="nest" colspan={COLUMNS.length}>
-                            <Parts of={c()} name={name} />
+          <p class="quiet small-text" data-f="conv.note">
+            {t("lv_share_note")}
+          </p>
+          <Bars of={found()} by={MEASURES[sort().key] ?? "usd"} name={name} />
+          <div class="convs">
+            <table class="border" data-conversations>
+              <thead>
+                <tr>
+                  <For each={COLUMNS}>{(c) => <SortHead text={c.key} right={c.right} dir={sort().key === c.key ? sort().dir : undefined} onSort={() => setSort({ key: c.key, dir: sort().key === c.key && sort().dir === -1 ? 1 : -1 })} />}</For>
+                </tr>
+              </thead>
+              <tbody>
+                {/* ids, not objects: a reload keeps the rows and the focus */}
+                <For each={ids().slice(0, limit())}>
+                  {(id) => {
+                    let last = byId().get(id)!; // a row on its way out still draws once
+                    const c = (): Conv => (last = byId().get(id) ?? last),
+                      isOpen = () => opened() === id;
+                    return (
+                      <>
+                        <tr class="top" data-conv={id}>
+                          <td class="title">
+                            <button type="button" class="link" aria-expanded={isOpen()} onClick={() => setOpened(isOpen() ? undefined : id)}>
+                              {c().title}
+                            </button>
+                            <div class="quiet">{[c().project ?? t("lv_noproject"), kindText(c().kind), ...(props.only ? [] : [...new Set(c().days.map((d) => name(d.account)))])].join(" · ")}</div>
+                          </td>
+                          <td class="right-align" data-label={t("lv_five_share")}>
+                            <Shares of={c()} quota="five" name={name} />
+                          </td>
+                          <td class="right-align" data-label={t("lv_t_share")}>
+                            <Shares of={c()} quota="week" name={name} />
+                          </td>
+                          <td class="right-align" data-label={t("lv_usd")}>
+                            <Cost of={c().spend} />
+                          </td>
+                          <td class="right-align" data-label={t("lv_mtok")}>
+                            {c().spend.mtok.toFixed(1)}
+                          </td>
+                          <td class="right-align" data-label={t("lv_lastday")}>
+                            {dayName(c().last)}
                           </td>
                         </tr>
-                      </Show>
-                    </>
-                  );
-                }}
-              </For>
-            </tbody>
-          </table>
+                        <Show when={isOpen()}>
+                          <tr>
+                            <td class="nest" colspan={COLUMNS.length}>
+                              <Parts of={c()} name={name} />
+                            </td>
+                          </tr>
+                        </Show>
+                      </>
+                    );
+                  }}
+                </For>
+              </tbody>
+            </table>
+          </div>
           <Show when={found().length > limit()}>
             <SmallButton data-more onClick={() => setLimit(limit() + PAGE)}>
               {t("lv_more", { n: Math.min(PAGE, found().length - limit()) })}
@@ -170,6 +193,86 @@ export function Conversations(props: { only?: string }) {
         </Show>
       </Show>
     </>
+  );
+}
+
+/** One line per account: shares of different accounts are never added. Several accounts name each. */
+const Shares = (props: { of: Conv; quota: "five" | "week"; name: (id: string) => string }) => (
+  <Show
+    when={largest(props.of.shares, props.quota) !== null}
+    fallback={
+      <>
+        <div>{NONE}</div>
+        <div class="quiet small-text">{t("lv_no_share")}</div>
+      </>
+    }
+  >
+    <For each={props.of.shares}>
+      {(s) => (
+        <div data-share={s.account}>
+          <Show when={props.of.shares.length > 1}>
+            <span class="quiet small-text">{props.name(s.account)} </span>
+          </Show>
+          <span class="bold keep">{shareText(s[props.quota])}</span>
+        </div>
+      )}
+    </For>
+  </Show>
+);
+
+const TOP = 8; // bars drawn
+const TONE: Readonly<Record<Platform, string>> = { claude: "s1", codex: "s2", antigravity: "s0" };
+const PLATFORM_NAME: Readonly<Record<Platform, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+
+/** The largest conversations of the list by the sorted measure; the rest is one bar for $ only, as shares of several accounts do not add up. */
+function Bars(props: { of: readonly Conv[]; by: Measure; name: (id: string) => string }) {
+  const value = (c: Conv): number | null => (props.by === "usd" ? c.spend.usd : largest(c.shares, props.by)),
+    ranked = createMemo((): Conv[] => props.of.filter((c) => value(c) !== null).sort((a, b) => value(b)! - value(a)! || b.spend.mtok - a.spend.mtok)),
+    head = () => ranked().slice(0, TOP),
+    rest = () => (props.by === "usd" ? ranked().slice(TOP) : []),
+    restUsd = () => rest().reduce((s, c) => s + c.spend.usd, 0),
+    high = () => Math.max(restUsd(), ...head().map((c) => value(c)!)) || 1,
+    shares = (c: Conv): string => c.shares.map((s) => `${c.shares.length > 1 ? `${props.name(s.account)}${t("colon")}` : ""}${t("lv_bar_shares", { five: shareText(s.five), week: shareText(s.week) })}`).join(" · "),
+    label = (c: Conv): string => {
+      const money = c.spend.usd === 0 && c.spend.unpriced > 0 ? t("ps_unpriced") : usd(c.spend.usd);
+      return (props.by === "usd" ? [money, shares(c)] : [shares(c), money]).join(" · ");
+    },
+    platforms = () => [...new Set(head().map((c) => c.platform))];
+  const Bar = (bar: { id: string; name: string; value: string; tone: string; size: number }) => (
+    <div class="conv-bar" data-bar={bar.id}>
+      <span class="name" title={bar.name}>
+        {bar.name}
+      </span>
+      <span class="small-text" data-value>
+        {bar.value}
+      </span>
+      <svg class="chart" aria-hidden="true" viewBox="0 0 100 10" preserveAspectRatio="none">
+        <rect class={bar.tone} width={(bar.size / high()) * 100} height="10" />
+      </svg>
+    </div>
+  );
+  return (
+    <Show when={head().length}>
+      <div data-bars={props.by}>
+        <div class="bold">{t("lv_bars", { by: t(`lv_bars_${props.by}`) })}</div>
+        <For each={head()}>{(c) => <Bar id={c.id} name={c.title} value={label(c)} tone={TONE[c.platform]} size={value(c)!} />}</For>
+        <Show when={rest().length}>
+          <Bar id="rest" name={t("lv_bars_rest", { n: rest().length })} value={usd(restUsd())} tone="s6" size={restUsd()} />
+        </Show>
+        <div class="row wrap">
+          <For each={platforms()}>
+            {(p) => (
+              <span class="state small-text">
+                <svg class="chart key" viewBox="0 0 28 12" aria-hidden="true">
+                  <rect class={TONE[p]} x="14" width="12" height="12" rx="2" />
+                </svg>
+                {PLATFORM_NAME[p]}
+              </span>
+            )}
+          </For>
+        </div>
+      </div>
+    </Show>
   );
 }
 
@@ -193,8 +296,8 @@ const Parts = (props: { of: Conv; name: (id: string) => string }) => (
                 <Cost of={p.spend} />
               </td>
               <td class="right-align">{p.spend.mtok.toFixed(1)}</td>
-              <td class="right-align">{fine(p.five)}</td>
-              <td class="right-align">{fine(p.week)}</td>
+              <td class="right-align">{shareText(p.five)}</td>
+              <td class="right-align">{shareText(p.week)}</td>
             </tr>
           )}
         </For>

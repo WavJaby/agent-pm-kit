@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // What the first view says, computed once from live.js for every layout: state, forecast, run-out, "use now". Pure.
-import type { Live, LiveAccount, LiveQuota, ModelSpend, Platform, Rate, Run } from "../../data-files.ts";
+import type { Live, LiveAccount, LiveBank, LiveQuota, ModelSpend, Platform, Rate, Run } from "../../data-files.ts";
 
 const LATE_S = 180; // three missed minute runs
 const FIRST_SHARE = 0.05; // readings covering less of the time to the reset than this give a first estimate only
@@ -44,6 +44,7 @@ export type AccountView = {
   models: ModelSpend[];
   /** $ per hour of the local day. */
   hours: number[];
+  bank: LiveBank | null;
 };
 export type Model = {
   accounts: AccountView[];
@@ -112,6 +113,8 @@ function accountView(a: LiveAccount, gen: number, now: number): AccountView {
     share: share_week,
     models: [...models].sort((x, y) => (y.usd ?? -1) - (x.usd ?? -1) || y.mtok - x.mtok),
     hours,
+    // a live.js written before the field, or a bank that has run out since it was written
+    bank: a.bank && a.bank.expires > now ? a.bank : null,
   };
 }
 
