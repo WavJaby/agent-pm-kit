@@ -983,7 +983,7 @@ test("sampler-rows: warns on account missing recent sample, handles darwin prefi
 
   const warn = classifySamplerRows(jsonl, accounts, { nowSec, platform: "linux", scheduleWarn: false, ctx: FAKE_CTX });
   assert.equal(warn.status, "warn");
-  assert.equal(warn.reason, "no sample in 15 min: secondary");
+  assert.equal(warn.reason, "no sample in 15 min (signed out or sampler failing): secondary");
   assert.ok(!warn.reason.includes(acctB), "acct hash must not appear in reason");
   assert.equal(warn.fix.kind, "report");
   assert.equal(warn.fix.owner, "user");

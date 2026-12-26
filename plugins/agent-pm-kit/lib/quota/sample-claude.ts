@@ -82,8 +82,15 @@ const window = (w: any): Window | null => (isObj(w) && Object.keys(w).length ? {
 
 /** control_response message -> reading; throws when it holds no rate limits (the request is undocumented: any other shape is a failed poll, never an empty reading). */
 export function reading(reply: any, now: number): Reading {
-  const rl = reply?.response?.response?.rate_limits;
-  if (!isObj(rl) || !("five_hour" in rl || "seven_day" in rl)) throw new Error("unexpected reply: no rate_limits windows");
+  const res = reply?.response?.response;
+  const rl = res?.rate_limits;
+  if (!isObj(rl) || !("five_hour" in rl || "seven_day" in rl)) {
+    if (res?.rate_limits_available === false) {
+      if (res.subscription_type === null) throw new Error("Claude CLI is not signed in: run claude in this config dir, then /login");
+      throw new Error("Claude CLI reports no rate limits for this account");
+    }
+    throw new Error("unexpected reply: no rate_limits windows");
+  }
   const list = (v: unknown): any[] => (Array.isArray(v) ? v.filter(isObj) : []);
   try {
     // model_scoped and weekly_scoped_shares have no shared key: kept as two lists, paired by order

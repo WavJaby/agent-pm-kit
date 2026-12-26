@@ -198,6 +198,13 @@ test("usage-now.json: the shared fixture is what a reply gives, and is fresh by 
     );
 });
 
+test("reading: signed-out, no-limits-subscribed, and unknown replies", () => {
+  const wrap = (response) => ({ response: { response } });
+  assert.throws(() => c.reading(wrap({ rate_limits_available: false, subscription_type: null }), 1), /Claude CLI is not signed in/);
+  assert.throws(() => c.reading(wrap({ rate_limits_available: false, subscription_type: "max" }), 1), /Claude CLI reports no rate limits for this account/);
+  assert.throws(() => c.reading(wrap({}), 1), /unexpected reply: no rate_limits windows/);
+});
+
 const T = 2_000_000_000,
   grant = (kw) => ({ id: "g", resets_left: 1, usable_now: true, paused: false, ends_at: "2033-05-20T00:00:00Z", ...kw });
 const BODY = {

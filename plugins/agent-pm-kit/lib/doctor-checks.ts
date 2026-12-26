@@ -980,7 +980,7 @@ export function classifySamplerRows(jsonlText: string, accounts: readonly Accoun
     : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
   return {
     status: "warn",
-    reason: `${prefix}no sample in 15 min: ${names.join(", ")}`,
+    reason: options.scheduleWarn ? `${prefix}no sample in 15 min: ${names.join(", ")}` : `${prefix}no sample in 15 min (signed out or sampler failing): ${names.join(", ")}`,
     detail: { missing: names },
     fix,
   };
