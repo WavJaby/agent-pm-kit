@@ -96,7 +96,7 @@ export function workingBrowser(found: readonly string[]): { exe: string | null; 
   }
   return { exe: null, tried };
 }
-const installed = (): string[] => [...BROWSERS.filter((f) => fs.existsSync(f)), ...BROWSER_NAMES.flatMap((n) => findExecutable(n).exe ?? [])];
+export const installed = (): string[] => [...BROWSERS.filter((f) => fs.existsSync(f)), ...BROWSER_NAMES.flatMap((n) => findExecutable(n).exe ?? [])];
 
 const HELP = `usage: quota_report_check [REPORT] [--browser PATH]
        quota_report_check --selftest [--browser PATH]

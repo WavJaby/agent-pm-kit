@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type OutputFile, type Plugin } from "esbuild";
+import { buildPage } from "./build_page.ts";
 import { WASM_PACKAGES } from "../plugins/agent-pm-kit/lib/plugin-root.ts";
 import { runGit } from "./repo_cli.ts";
 import { limitLoad, takeTurn } from "./run_limits.ts";
@@ -22,6 +23,8 @@ const LIBRARIES = ["lib/run-tool-core.ts", "lib/project-docs/lang/index.ts"];
 // B1.10: the one non-entry module that may read import.meta.url (its marker walk holds from any location). Elsewhere the code sits in a chunk, so the URL is the chunk's.
 const ROOT_MODULE = "plugins/agent-pm-kit/lib/plugin-root.ts";
 const WASM_DIR = "vendor/tree-sitter";
+const PAGE_APP = "lib/quota/report/page/app"; // sources of the built page
+const PAGE_OUT = "lib/quota/report/web";
 
 const rel = (p: string): string => path.relative(ROOT, p).split(path.sep).join("/");
 const exists = (p: string): boolean => fs.existsSync(p);
@@ -42,7 +45,7 @@ function entryList(): string[] {
 function keep(src: string): boolean {
   const parts = path.relative(PLUGIN, src).split(path.sep);
   if (parts.includes("__pycache__")) return false; // left on disk by a checkout that ran 0.1
-  if (parts[0] === "tests") return false;
+  if (parts[0] === "tests" || parts.join("/") === PAGE_APP) return false;
   return !/\.(ts|mjs)$/.test(src);
 }
 
@@ -214,6 +217,8 @@ async function main(): Promise<number> {
   fs.rmSync(out, { recursive: true, force: true });
   fs.cpSync(PLUGIN, out, { recursive: true, filter: keep });
   copyWasm(out);
+  const page = await buildPage(path.join(out, PAGE_OUT));
+  console.log(`info ${rel(page)}: ${(fs.statSync(page).size / 1e3).toFixed(0)} KB`);
 
   const common = {
     absWorkingDir: ROOT,
