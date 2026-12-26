@@ -171,6 +171,7 @@ export async function intakeBlock({ root, cwd, nodes, task, maxChars = INTAKE_BO
   };
   const r = await run(cwd || process.cwd(), nodes, timeoutMs);
   if (!r.ok) return failed(r.failure === "timeout" ? `timed out after ${Math.round(timeoutMs / 1000)} s` : r.error.split("\n", 1)[0]!);
+  if ("refused" in r.value && projectRoot(cwd || process.cwd()) === null) return ""; // a folder without a project has no graph: normal there, no error; the brief names the files
   if ("refused" in r.value) return failed(r.value.refused.split("\n", 1)[0]!);
   if (!r.value.text.trim()) return "";
   const more = `More nodes: ${graphAroundCmd(root, "<id...>")}`;
