@@ -26,7 +26,7 @@ import {
   parseAccountsList,
   validateRegistry,
 } from "../lib/doctor-checks.ts";
-import { runChecks } from "../lib/doctor.ts";
+import { fileReport, runChecks } from "../lib/doctor.ts";
 import { PLUGIN, PLUGIN_VERSION, withHome } from "./harness.mjs";
 import { stateRoot } from "../lib/paths.ts";
 import { nameRe } from "../lib/redact.ts";
@@ -294,6 +294,45 @@ test("doctor file-report: empty PATH emits a redacted GitHub URL", () =>
     assert.ok(output.url.startsWith("https://github.com/someone/agent-pm-kit/issues/new?labels=install-report"));
     assert.ok(!output.url.toLowerCase().includes(path.basename(home).toLowerCase()));
     assert.ok(!output.url.includes("y.io"));
+  }));
+
+test("doctor file-report: an issue gh created is recorded for follow-up; a failed gh gives the URL and names track-issue", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "file-report-"));
+  try {
+    const report = path.join(dir, "report.md");
+    const state = path.join(dir, "state");
+    fs.writeFileSync(report, "# report\n", "utf8");
+    const answer = (extra) => ({ status: 0, stdout: "", stderr: "", timedOut: false, error: null, ...extra });
+    const url = "https://github.com/someone/agent-pm-kit/issues/7";
+    const calls = [];
+    const gh = async (args) => {
+      calls.push(args);
+      return answer({ stdout: `${url}\n` });
+    };
+    const file = (options) => fileReport(PLUGIN, report, { repo: "someone/agent-pm-kit", state, ...options });
+    assert.deepEqual(await file({ gh }), { filed: url, followed: true });
+    assert.deepEqual(calls[0].slice(0, 4), ["issue", "create", "--repo", "someone/agent-pm-kit"]);
+    const [row] = JSON.parse(fs.readFileSync(path.join(state, "issues.json"), "utf8")).tracked;
+    assert.deepEqual([row.repo, row.number], ["someone/agent-pm-kit", 7]);
+    assert.ok(Number.isFinite(Date.parse(row.filed_at)));
+    const failed = await file({ gh: async () => answer({ status: 1, stderr: "not logged in\n" }) });
+    assert.deepEqual([failed.filed, failed.reason, failed.followed], [null, "not logged in", false]);
+    assert.match(failed.next, /doctor track-issue <URL/);
+    const blocked = path.join(dir, "a-file"); // the state root cannot be made: the issue still counts as filed
+    fs.writeFileSync(blocked, "");
+    assert.deepEqual(await file({ gh, state: blocked }), { filed: url, followed: false });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor track-issue: records the issue once; any other text exits 2", () =>
+  withHome(({ state, run }) => {
+    const url = "https://github.com/someone/agent-pm-kit/issues/7";
+    assert.deepEqual(JSON.parse(run(ENTRY, ["track-issue", url]).out), { followed: true, already: false });
+    assert.deepEqual(JSON.parse(run(ENTRY, ["track-issue", url]).out), { followed: true, already: true });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(state, "issues.json"), "utf8")).tracked.length, 1);
+    for (const args of [[], ["7"], [`${url}/x`], [url, url]]) assert.equal(run(ENTRY, ["track-issue", ...args]).rc, 2, args.join(" "));
   }));
 
 const FAKE_CTX = { root: "/fake/plugin", state: "/fake/state", cfg: "/fake/cfg", cwd: "/fake/proj" };

@@ -135,7 +135,7 @@ test("seedStateNote copies central state note into .tmp/<task>/state.md when abs
     assert.equal(seedStateNote(repo, "no-such-task"), false);
   }));
 
-test("intakeBlock logs via hookError and emits one-line manual-command warning on an error, a timeout and a refusal", () =>
+test("intakeBlock logs via hookError and emits one-line manual-command warning on an error and a timeout; nothing outside a project", () =>
   withTempHome(async ({ home, state }) => {
     const failMsg = await intakeBlock({
       root: PLUGIN,
@@ -158,10 +158,10 @@ test("intakeBlock logs via hookError and emits one-line manual-command warning o
 
     const bare = path.join(home, "bare");
     fs.mkdirSync(bare);
-    assert.match(await intakeBlock({ root: PLUGIN, cwd: bare, nodes: ["README.md#S1"] }), /^Intake failed \(no project root above the working directory: [^\n]*\)\. Run manually: node /); // the real reader
+    assert.equal(await intakeBlock({ root: PLUGIN, cwd: bare, nodes: ["README.md#S1"] }), ""); // the real reader: no project there -> silent, no error row
 
     const errs = rows(path.join(state, "hook-errors.log"));
-    assert.equal(errs.length, 3);
+    assert.equal(errs.length, 2);
     assert.equal(errs[0].hook, "intake");
     assert.match(errs[0].msg, /boom error/);
     assert.equal(errs[1].hook, "intake");

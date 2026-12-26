@@ -89,3 +89,27 @@ test("hook error: a log that cannot be read does not break session-note; the fai
     assert.doesNotMatch(context(r), /Hook errors/); // no hook-error line: Kit tools block stays intact
     assert.match(r.err, /^session-note:errors hook: E[A-Z]+: .* \(ignored; log not written\)$/m);
   }));
+
+test("issue follow-up: a PM start that a person reads tells a change once; a Worker start, a script run and print mode do not use it up", () =>
+  withHome(({ home, state, run, write }) => {
+    const now = new Date().toISOString(); // a fresh attempt: no refresh starts here
+    write(".agent-pm-kit/issues.json", { attempt: { tracked: now }, tracked: [{ repo: "a/b", number: 7, filed_at: now, state: "open", reason: null, question: false, milestone: null, reply_at: now }] });
+    const note = (input, extraEnv = {}) => context(run(hook("session-note.mjs"), [], { input, extraEnv }));
+    assert.doesNotMatch(note({ ...startPayload(home), agent_id: "a1" }), /follow-up/); // Worker
+    assert.doesNotMatch(note(""), /follow-up/); // script run
+    assert.doesNotMatch(note(startPayload(home), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), /follow-up/); // print mode
+    assert.match(note(startPayload(home)), /^GitHub issue follow-up\. Relay to the Manager once.*\n- Your issue #7: the maintainer replied\. Open the link: https:\/\/github\.com\/a\/b\/issues\/7$/m);
+    assert.doesNotMatch(note(startPayload(home)), /follow-up/);
+    assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+  }));
+
+test("issue follow-up: an unreadable issues.json does not break session-note; the failure is logged", () =>
+  withHome(({ home, state, run, write }) => {
+    write(".agent-pm-kit/issues.json", "{torn");
+    const r = run(hook("session-note.mjs"), [], { input: startPayload(home) });
+    assert.equal(r.rc, 0);
+    assert.match(context(r), /Kit tools:/);
+    const [row] = rows(path.join(state, "hook-errors.log"));
+    assert.equal(row.hook, "session-note:issues");
+    assert.match(row.msg, /issues\.json is not readable/);
+  }));

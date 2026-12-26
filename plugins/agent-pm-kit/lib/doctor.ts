@@ -6,7 +6,8 @@ import { parseArgs } from "node:util";
 import { stateRoot } from "./paths.ts";
 import { configDir as claudeConfigDir } from "./platform/claude.ts";
 import { writeFileAtomic } from "./lockfile.ts";
-import { runBounded } from "./run-tool-core.ts";
+import { parseIssueUrl, refresh, repositoryFromManifest, track } from "./issues.ts";
+import { runBounded, type BoundedResult } from "./run-tool-core.ts";
 import { findExecutable } from "./which.ts";
 import { redactor } from "./redact.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
@@ -15,7 +16,9 @@ import { CHECKS, TAGS, checksForRoot, validateRegistry, type Check, type Ctx, ty
 export const USAGE = `Usage:
   doctor [--check ID[,ID] | --symptom TAG[,TAG]] [--since ISO] [--full] [--probe-poll] [--md FILE] [--config-dir DIR]
   doctor --list-checks
-  doctor file-report FILE [--repo OWNER/NAME]`;
+  doctor file-report FILE [--repo OWNER/NAME]
+  doctor track-issue https://github.com/OWNER/NAME/issues/N
+  doctor refresh-issues [--maintainer]`;
 
 const MAX_CHECKS = 4;
 const MAX_SELFTESTS = 2;
@@ -232,41 +235,49 @@ export function markdownReport(result: Result): string {
   return `${redact(`${out.join("\n")}\n`)}`;
 }
 
-function repositoryFromManifest(root: string): string | null {
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8")) as { repository?: string | { url?: string } };
-  const repository = typeof manifest.repository === "string" ? manifest.repository : manifest.repository?.url;
-  return /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(repository ?? "")?.[1] ?? null;
-}
-
 function issueUrl(repo: string, title: string, body: string): string {
   const query = new URLSearchParams({ labels: "install-report", title, body });
   return `https://github.com/${repo}/issues/new?${query.toString()}`;
 }
 
-async function fileReport(root: string, file: string, requestedRepo?: string): Promise<void> {
+type FiledReport = { filed: string; followed: boolean } | { filed: null; reason: string; url: string; followed: false; next: string };
+type FileReportOptions = { repo?: string | undefined; state?: string; gh?: ((args: string[]) => Promise<BoundedResult>) | null };
+
+/** Follow-up of an issue gh created. Never throws: the issue exists, a failed run would get it filed twice. */
+function follow(url: string, state: string): boolean {
+  const issue = parseIssueUrl(url);
+  try {
+    if (issue) track(issue, state);
+    else process.stderr.write("doctor: issue not followed: gh printed no issue URL\n");
+    return issue !== null;
+  } catch (error) {
+    process.stderr.write(`doctor: issue not followed: ${errorLine(error)}\n`);
+    return false;
+  }
+}
+
+function ghCreate(): NonNullable<FileReportOptions["gh"]> | null {
+  const { exe } = findExecutable("gh");
+  return exe ? (args) => runBounded([exe, ...args], { timeoutMs: 120_000 }) : null;
+}
+
+/** Files the report as an issue through gh and records it for follow-up; without gh, or when it fails, the prefilled URL (its issue number is unknown until submitted). */
+export async function fileReport(root: string, file: string, { repo: requestedRepo, state = stateRoot(), gh = ghCreate() }: FileReportOptions = {}): Promise<FiledReport> {
   const repo = requestedRepo ?? repositoryFromManifest(root);
   if (!repo) throw new UsageError("file-report needs --repo OWNER/NAME (plugin.json has no GitHub repository)");
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new UsageError("--repo must be OWNER/NAME");
   const body = redactor()(await fs.promises.readFile(path.resolve(file), "utf8"));
   const version = (JSON.parse(await fs.promises.readFile(path.join(root, ".claude-plugin", "plugin.json"), "utf8")) as { version: string }).version;
   const title = `install report: ${os.type()} ${version}`;
-  const gh = findExecutable("gh").exe;
-  let issue: { filed: string } | null = null;
   let reason = "gh not found";
   if (gh) {
-    const result = await runBounded([gh, "issue", "create", "--repo", repo, "--label", "install-report", "--title", title, "--body", body], { timeoutMs: 120_000 });
-    if (result.status === 0 && !result.timedOut) issue = { filed: result.stdout.trim() };
-    else reason = lastNonEmpty(result.stderr) || (result.timedOut ? "gh timed out" : result.error || "gh issue create failed");
-  }
-  if (issue) {
-    process.stdout.write(`${JSON.stringify(issue)}\n`);
-    process.exitCode = 0;
-    return;
+    const result = await gh(["issue", "create", "--repo", repo, "--label", "install-report", "--title", title, "--body", body]);
+    if (result.status === 0 && !result.timedOut) return { filed: result.stdout.trim(), followed: follow(lastNonEmpty(result.stdout), state) };
+    reason = lastNonEmpty(result.stderr) || (result.timedOut ? "gh timed out" : result.error || "gh issue create failed");
   }
   let url = issueUrl(repo, title, body);
   if (url.length > ISSUE_URL_MAX) url = issueUrl(repo, title, `${body.slice(0, Math.floor(ISSUE_URL_MAX / 3))}\n\n(cut: paste the rest of the report file here)`);
-  process.stdout.write(`${JSON.stringify({ filed: null, reason, url })}\n`);
-  process.exitCode = 0;
+  return { filed: null, reason, url, followed: false, next: "issue number unknown until it is submitted: then run doctor track-issue <URL of the submitted issue>" };
 }
 
 async function writeMarkdown(file: string, result: Result): Promise<void> {
@@ -390,7 +401,24 @@ async function runFileReport(args: string[]): Promise<void> {
   if (!file) throw new UsageError(USAGE);
   const parsed = parseArgs({ args: rest, options: { repo: { type: "string" } }, allowPositionals: true });
   if (parsed.positionals.length) throw new UsageError(USAGE);
-  await fileReport(PLUGIN_ROOT, file, parsed.values.repo);
+  printResult(await fileReport(PLUGIN_ROOT, file, { repo: parsed.values.repo }));
+}
+
+function runTrackIssue(args: string[]): void {
+  const issue = args.length === 1 ? parseIssueUrl(args[0]!.trim()) : null;
+  if (!issue) throw new UsageError("track-issue takes one URL of the form https://github.com/OWNER/NAME/issues/N");
+  const added = track(issue);
+  printResult({ followed: true, already: !added });
+}
+
+async function runRefreshIssues(args: string[]): Promise<void> {
+  const { values } = parseArgs({ args, options: { maintainer: { type: "boolean" } } });
+  printResult(await refresh({ maintainer: values.maintainer ?? false }));
+}
+
+function printResult(result: object): void {
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+  process.exitCode = 0;
 }
 
 export async function main(argv: string[]): Promise<void> {
@@ -413,6 +441,8 @@ export async function main(argv: string[]): Promise<void> {
   try {
     const [command, ...args] = argv;
     if (command === "file-report") await runFileReport(args);
+    else if (command === "track-issue") runTrackIssue(args);
+    else if (command === "refresh-issues") await runRefreshIssues(args);
     else await runDoctor(argv);
   } catch (error) {
     if (error instanceof UsageError || (error as NodeJS.ErrnoException)?.code?.startsWith("ERR_PARSE_ARGS")) {
