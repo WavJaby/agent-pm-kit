@@ -17,7 +17,7 @@ import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type 
 export const PLATFORMS = ["claude", "codex", "antigravity"] as const;
 export const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
 /** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, the others 5: quota/sample.ts SAMPLERS) + 2, at least 5. */
-const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7 };
+export const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7 };
 const FREE_POLICIES = ["burn", "unlimited"]; // filled first
 const RUN_MAX_H = 3; // an older open dispatch is lost, not running
 const DEFAULT_SPREAD = 1.53; // p80 / median task size while fits.json has none
@@ -41,7 +41,7 @@ export function readFits(file = path.join(stateRoot(), "routing", "fits.json")):
   const value = (v: any): number | null => (isObj(v) ? v.value : v) ?? null;
   return { written: typeof doc?.written === "number" ? doc.written : null, plans: doc?.plans ?? {}, level: doc?.level ?? {}, k75: doc?.k75 ?? {}, tasks: doc?.tasks ?? [], ratio: value(doc?.ratio), spread: value(doc?.spread) || DEFAULT_SPREAD };
 }
-const weights5 = (fits: Fits, plan: string): Weights5 => Object.fromEntries(Object.entries(fits.plans[plan] ?? {}).flatMap(([fam, e]) => (e?.w5 == null ? [] : [[fam, e.w5]])));
+export const weights5 = (fits: Fits, plan: string): Weights5 => Object.fromEntries(Object.entries(fits.plans[plan] ?? {}).flatMap(([fam, e]) => (e?.w5 == null ? [] : [[fam, e.w5]])));
 
 /** The line on a plan whose limits moved. */
 export const levelLine = (plan: string, l: LevelNow): string => `${plan}: %/$ at ${l.factor.toFixed(2)} x its usual level since ${l.since === null ? "the first reading" : stamp(l.since)} (${l.n} intervals): the limits changed, the weights follow`;

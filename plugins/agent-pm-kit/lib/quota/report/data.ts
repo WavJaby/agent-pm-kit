@@ -399,7 +399,7 @@ export const tierText = (plan: string | null): string => {
   const m = TIER.exec(plan ?? "");
   return m ? `${m[1]!.toLowerCase()} ${m[2]}` : (plan ?? "");
 };
-const planLabel = (plan: string): string => {
+export const planLabel = (plan: string): string => {
   const text = TIER.test(plan) ? tierText(plan) : plan.toLowerCase();
   return text.charAt(0).toUpperCase() + text.slice(1);
 };

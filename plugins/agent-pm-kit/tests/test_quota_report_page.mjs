@@ -9,10 +9,11 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { buildPage } from "../../../tools/build_page.ts";
-import { lib } from "./harness.mjs";
+import { AMBIENT, lib } from "./harness.mjs";
 import { STATES, writeData } from "./report-live-fixtures.mjs";
 
 const { installed, workingBrowser } = await import(pathToFileURL(lib("quota/report/check.ts")).href);
+const { writeLiveData } = await import(pathToFileURL(lib("quota/report/live-data.ts")).href);
 const WAIT_MS = 10_000;
 const START_MS = 30_000; // a browser on a busy CI machine
 
@@ -244,6 +245,41 @@ test("report page from file://: every state in every layout, the same figures, u
       const before = polls();
       await delay(500);
       assert.equal(polls(), before);
+    });
+
+    await t.test("real live-data writer: built page renders written live.js with no errors", async () => {
+      const savedEnv = { ...process.env },
+        home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "report-page-real-")));
+      try {
+        for (const k of [...AMBIENT, "CODEX_HOME"]) delete process.env[k];
+        Object.assign(process.env, { HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, ".codex") });
+        const now = Math.floor(Date.now() / 1000),
+          reset7 = now + 3 * 86400,
+          reset5 = now + 2 * 3600,
+          acct = "a1b2c3d4e5f6";
+        fs.mkdirSync(path.join(home, ".agent-pm-kit"), { recursive: true });
+        fs.writeFileSync(path.join(home, ".agent-pm-kit", "accounts.json"), JSON.stringify({ accounts: { [acct]: { plan: "max5x", policy: "pace" } }, dirs: [] }));
+        fs.writeFileSync(
+          path.join(home, ".agent-pm-kit", "usage-log.jsonl"),
+          [
+            { t: now - 3600, acct, used7: 18, reset: reset7, used5: 20, reset5 },
+            { t: now - 60, acct, used7: 20, reset: reset7, used5: 30, reset5 },
+          ]
+            .map((r) => `${JSON.stringify(r)}\n`)
+            .join(""),
+        );
+        const realOut = path.join(dir, "real-out"),
+          realPage = await buildPage(realOut);
+        await writeLiveData(now, { dataDir: path.join(realOut, "data") });
+        await send("Page.navigate", { url: pathToFileURL(realPage).href });
+        await shows(`[data-account="${acct}"]`);
+        assert.equal(await has("[data-banner]"), false);
+        assert.deepEqual([await figure(acct, "five.left"), await figure(acct, "week.left")], ["70%", "80%"]);
+      } finally {
+        for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+        Object.assign(process.env, savedEnv);
+        fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      }
     });
 
     // a file that is not there is one of the states; the browser logs it by itself

@@ -18,6 +18,7 @@ import { SWEEP_EVERY_S, sweep } from "./store.ts";
 import { run as antigravity } from "./sample-antigravity.ts";
 import { run as claude } from "./sample-claude.ts";
 import { run as codex } from "./sample-codex.ts";
+import { writeLiveData } from "./report/live-data.ts";
 
 const SCRIPTS = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts");
 const ENTRY = path.join(SCRIPTS, "quota_sample.mjs");
@@ -50,6 +51,7 @@ export const LOCK_STALE_S = 600; // > the 3 min schedule limit: a lock this old 
 export const OVERRUN_KEEP = 100; // ~100 B a row; a run killed every minute fills it in 100 min, the newest rows hold the current streak
 const FIT_REASON_CHARS = 200; // it lands in a one-line note in the PM's context
 export const FIT_TIMEOUT_S = 340; // 2 x a cold fit (167 s, 7 GB of transcripts beside two other full parses): a timeout a cold run hits never writes fits.json. ! below LOCK_STALE_S, else a live fit loses its lock
+export const LIVE_SKIP_S = 45; // skip live.js when samplers already consumed most of the 60 s slot; next minute catches up
 
 const HELP = `usage: quota_sample [--write] [--platform P]... [--log FILE] [--state-dir DIR]
 
@@ -219,8 +221,19 @@ export async function fitJob(dir: string, { now = nowS(), argv = [process.execPa
 
 // ---- one pass
 
-export type Pass = { platforms?: readonly string[]; log?: string | null; dir: string; write: boolean; now?: number; out?: Say; samplers?: Readonly<Record<string, Sampler>>; startFit?: (dir: string) => void };
-/** One pass -> exit code. log null = the default one, passed to the samplers only when given. samplers, startFit: injected by tests. The fit is not in the exit code. */
+export type Pass = {
+  platforms?: readonly string[];
+  log?: string | null;
+  dir: string;
+  write: boolean;
+  now?: number;
+  out?: Say;
+  samplers?: Readonly<Record<string, Sampler>>;
+  startFit?: (dir: string) => void;
+  writeLive?: (now: number, log: string) => Promise<void>;
+  elapsedS?: () => number;
+};
+/** One pass -> exit code. log null = the default one, passed to the samplers only when given. samplers, startFit, writeLive, elapsedS: injected by tests. The fit and live.js are not in the exit code. */
 export async function sample({
   platforms,
   log = null,
@@ -232,7 +245,13 @@ export async function sample({
   },
   samplers = SAMPLERS,
   startFit = fitDetached,
+  writeLive = async (t, logFile) => {
+    await writeLiveData(t, { log: logFile });
+  },
+  elapsedS,
 }: Pass): Promise<number> {
+  const started = Date.now(),
+    elapsed = elapsedS ?? (() => (Date.now() - started) / 1000);
   const wanted = platforms ?? Object.keys(samplers),
     on = wanted.filter((p) => samplers[p]!.on?.() ?? true),
     logFile = log ?? usageLog();
@@ -297,6 +316,16 @@ export async function sample({
       } catch (e) {
         out(`accounts: ${what} not written: ${reason(e)}`);
         rc = 1;
+      }
+    }
+    const spent = elapsed();
+    if (spent > LIVE_SKIP_S) {
+      out(`live: skipped (run took ${spent.toFixed(0)} s > ${LIVE_SKIP_S} s)`);
+    } else {
+      try {
+        await writeLive(now + spent, logFile);
+      } catch (e) {
+        out(`live: not written: ${reason(e)}`);
       }
     }
     if (now - time(state.sweep) >= SWEEP_EVERY_S) {
