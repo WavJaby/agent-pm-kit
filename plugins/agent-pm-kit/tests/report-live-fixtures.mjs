@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Synthetic data files for the report page: live.js per state of the page, and one history with conversations. All names are invented.
+// Synthetic, invented data files for the report page: live.js per page state, history with conversations.
 // CLI: node report-live-fixtures.mjs <dir> [state] [lang] [conversations]: writes <dir>/data for the present time, with that many conversations besides the named ones.
 // Default: mutating
 import path from "node:path";
