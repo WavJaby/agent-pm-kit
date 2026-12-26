@@ -183,7 +183,7 @@ test("rank: nothing open -> PICK none and an empty pick row; a log that cannot b
     }
   }));
 
-test("rank: no open cell -> the fallback, or the strongest trusted model when its own is off; keys it does not know are ignored", () =>
+test("rank: no open cell -> the fallback, or the first trusted model at the kind's effort when its own is off; keys it does not know are ignored", () =>
   withRoute((h) => {
     h.bench();
     h.fits();
@@ -194,7 +194,7 @@ test("rank: no open cell -> the fallback, or the strongest trusted model when it
     near(design.pick.room, (80 - 2.4) / 50, "room", 0.001);
     near(design.pick.P, 0.9);
     h.config({ "route.trust": { opus: "off", sonnet: "max", haiku: "max" } }); // sonnet has no benchmark $: room without a cost
-    assert.match(h.ok("rank", "design"), /^PICK sonnet max claude-code @a1 \[fallback\] \[opus medium claude-code is off or not trusted: strongest trusted on this account\]: passes 0\.90 \(own 0\.0\/0\.0, bar 0\.82\); most room 1\.60 \(80 % left, 50 % of the week left\); uncosted \(no fit\)$/m);
+    assert.match(h.ok("rank", "design"), /^PICK sonnet medium claude-code @a1 \[fallback\] \[opus medium claude-code is off or not trusted: first trusted model on this account\]: passes 0\.90 \(own 0\.0\/0\.0, bar 0\.82\); most room 1\.60 \(80 % left, 50 % of the week left\); uncosted \(no fit\)$/m);
   }));
 
 test("rank on a host with nothing: the fallback uncosted, each missing input with its repair", () =>
@@ -748,7 +748,7 @@ test("rank: a running trial's cell when an account can run it, the question of a
     assert.deepEqual([tries(never), h.lines("trial")], [true, ["TRIAL sonnet: never; benchmark scores changed"]]);
   }));
 
-test("rank: an ended trial, or one on other parts, keeps the model out of the fallback too", () =>
+test("rank: an ended trial, or one on other parts, keeps the model out of the fallback too; its own parts may serve", () =>
   withRoute((h) => {
     const trust = { opus: "off", haiku: "off", fable: "off", sonnet: "max" };
     h.config({ "route.trust": trust, "route.fallback": { bounded: "sonnet low", test: "sonnet low" } });
@@ -761,7 +761,15 @@ test("rank: an ended trial, or one on other parts, keeps the model out of the fa
     h.write(TRIALS, { models: { sonnet: running({ parts: ["test:medium"] }) } });
     assert.deepEqual(
       h.lines("rank", "test").filter((l) => /^(PICK|TRY|TRIAL)/.test(l)),
-      ["PICK none (test): no open account", "TRIAL sonnet medium claude-code: 0/5 passes, 0 misses; use it for this task"],
+      [
+        "PICK sonnet medium claude-code @a1 [fallback] [sonnet low claude-code is off or not trusted: first trusted model on this account]: passes 0.90 (own 0.0/0.0, bar 0.82); most room 1.60 (80 % left, 50 % of the week left); uncosted (no fit)",
+        "TRIAL sonnet medium claude-code: 0/5 passes, 0 misses; use it for this task",
+      ],
+    );
+    h.write(TRIALS, { models: { sonnet: running({ parts: ["research:medium"] }) } }); // no part of this kind: out at every effort
+    assert.deepEqual(
+      h.lines("rank", "test").filter((l) => l.startsWith("PICK")),
+      ["PICK none (test): no open account"],
     );
   }));
 

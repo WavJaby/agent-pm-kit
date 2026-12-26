@@ -122,7 +122,7 @@ export function rankText(r: Rank): string[] {
     else {
       const a = p as PickRow,
         s = r.surplus,
-        why = `${r.fallback_used ? " [fallback]" : ""}${a.replaces ? ` [${a.replaces} is off or not trusted: strongest trusted on this account]` : ""}`;
+        why = `${r.fallback_used ? " [fallback]" : ""}${a.replaces ? ` [${a.replaces} is off or not trusted: first trusted model on this account]` : ""}`;
       const cost =
         a.c7 === null ? "uncosted (no fit)" : `${s && s.basis !== "no timed cell" ? "fastest there" : "cheapest there"} ${a.c7.toFixed(2)}${a.band7 ? ` (${a.band7.map((v) => v.toFixed(2)).join("-")})` : ""} %7d; 5h ${a.c5_p80 === null ? "-" : [a.used5, a.run5, a.c5_p80].map((v) => fixed(v)).join("+")} of 100`;
       out.push(`PICK ${cell} @${label(a)}${why}: ${passes}; most room ${fixed(a.room, 2)} (${fixed(a.left_pct)} % left, ${fixed(a.time_left_pct)} % of the week left); ${cost}`);
