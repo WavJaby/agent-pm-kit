@@ -3,7 +3,7 @@
 import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
 import type { TextKey } from "../../text.ts";
 import { Conversations } from "./conversations.tsx";
-import { file, fileState, retry, want } from "./feed.ts";
+import { file, fileState, type LazyFile, retry, want } from "./feed.ts";
 import { Dispatches, History, Models } from "./history.tsx";
 import { SmallButton, TabBar } from "./parts.tsx";
 import { RangePicker } from "./range.tsx";
@@ -15,11 +15,30 @@ const TEXT: Readonly<Record<ViewName, TextKey>> = { history: "lv_history", model
 // kept when another account or layout opens the views
 const [view, setView] = createSignal<ViewName>("history");
 
+/** Why a file is not shown yet, with a retry where reading it failed; nothing once it is there. */
+export const FileNote = (props: { of: LazyFile }) => (
+  <Switch>
+    <Match when={fileState(props.of) === "unwritten"}>
+      <p data-state="unwritten">{t("lv_missing")}</p>
+    </Match>
+    <Match when={fileState(props.of) === "loading"}>
+      <p data-state="loading">{t("lv_wait")}</p>
+    </Match>
+    <Match when={fileState(props.of) === "failed"}>
+      <p role="alert" data-state="failed">
+        {t("lv_failed")}{" "}
+        <SmallButton data-retry onClick={() => retry(props.of)}>
+          {t("lv_retry")}
+        </SmallButton>
+      </p>
+    </Match>
+  </Switch>
+);
+
 /** only = id of the one account shown; else all of them. */
 export function Views(props: { only?: string }) {
   const source = () => (view() === "conversations" ? "conv-recent" : "history"),
-    state = () => fileState(source()),
-    ready = () => state() === "ready";
+    ready = () => fileState(source()) === "ready";
   createEffect(() => want(source()));
   return (
     <div data-views={view()}>
@@ -28,22 +47,7 @@ export function Views(props: { only?: string }) {
         <Show when={view() === "history" || view() === "conversations"}>
           <RangePicker />
         </Show>
-        <Switch>
-          <Match when={state() === "unwritten"}>
-            <p data-state="unwritten">{t("lv_missing")}</p>
-          </Match>
-          <Match when={state() === "loading"}>
-            <p data-state="loading">{t("lv_wait")}</p>
-          </Match>
-          <Match when={state() === "failed"}>
-            <p role="alert" data-state="failed">
-              {t("lv_failed")}{" "}
-              <SmallButton data-retry onClick={() => retry(source())}>
-                {t("lv_retry")}
-              </SmallButton>
-            </p>
-          </Match>
-        </Switch>
+        <FileNote of={source()} />
         <Switch>
           {/* today's part comes from live.js, so it shows without history.js too */}
           <Match when={view() === "models"}>

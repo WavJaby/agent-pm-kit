@@ -15,6 +15,7 @@ import { conversations, dayAgo, history, MARKUP, STATES, writeData, writePast } 
 const { installed, workingBrowser } = await import(pathToFileURL(lib("quota/report/check.ts")).href);
 const { addDays, dayOf, pastOf, spanOf, spendOf, total, usedIn, windowsOf } = await import(pathToFileURL(lib("quota/report/page/app/past.ts")).href);
 const { conversationsOf, monthsOf, partsOf } = await import(pathToFileURL(lib("quota/report/page/app/convs.ts")).href);
+const { baseOf, comparedTo, hoursOf, leftOut, levelAt, multiple } = await import(pathToFileURL(lib("quota/report/page/app/plans.ts")).href);
 const { writeLiveData } = await import(pathToFileURL(lib("quota/report/live-data.ts")).href);
 const WAIT_MS = 10_000;
 const START_MS = 30_000; // a browser on a busy CI machine
@@ -176,6 +177,63 @@ test("conversations: joined by id, days from one file each, months only where ne
     ],
     "shares per account; one unknown day leaves it unknown",
   );
+});
+
+const band = (value, lo, hi) => ({ value, lo, hi });
+const close = (got, want, what) =>
+  assert.ok(
+    ["value", "lo", "hi"].every((k) => Math.abs(got[k] - want[k]) < 1e-9),
+    `${what}: ${JSON.stringify(got)}`,
+  );
+
+test("advanced: a multiple takes the outer corners of both ranges; tasks scale it", () => {
+  // 0.25 / 0.1; 0.2 / 0.125; 0.3 / 0.08
+  close(multiple(band(0.25, 0.2, 0.3), band(0.1, 0.08, 0.125)), band(2.5, 1.6, 3.75), "same $");
+  const w = (model, pct_per_usd, samples, task_usd, unusable = null) => ({ model, pct_per_usd, samples, task_usd, unusable, needed: 8 });
+  const all = [w("a", band(0.1, 0.08, 0.125), 40, 4), w("b", band(0.25, 0.2, 0.3), 12, 10), w("c", band(0.05, 0.04, 0.06), 50, null), w("d", null, 90, 1, "wide")];
+  assert.deepEqual([baseOf(all, undefined).model, baseOf(all, "a").model, baseOf(all, "d").model, baseOf([all[3]], "d")], ["c", "a", "c", undefined], "most samples among those with an estimate");
+  const [b, c, ...rest] = comparedTo(all, all[0]);
+  assert.deepEqual([b.model, c.model, c.task, rest], ["b", "c", null, []]);
+  close(b.task, band(6.25, 4, 9.375), "10 $ a task against 4 $"); // x 2.5
+  assert.equal(comparedTo(all, all[2])[0].task, null, "a base without a task");
+});
+
+test("advanced: an hour differs only when its range leaves the mean out; few such hours are a hint", () => {
+  const hours = (n, off) => ({ usd_per_pct: 10, by_hour: Array.from({ length: n }, (_, hour) => ({ hour, days: 9, needed: 5, usd_per_pct: hour < off ? band(12, 10.5, 14) : band(11, 10, 13) })) });
+  const got = (n, off) => {
+    const { judged, hint } = hoursOf(hours(n, off));
+    return [judged.filter((h) => h.side === "more").length, hint];
+  };
+  // chance alone: a fifth of 20 = 4
+  assert.deepEqual(
+    [got(20, 0), got(20, 1), got(20, 4), got(20, 5), got(2, 1)],
+    [
+      [0, true],
+      [1, true],
+      [4, true],
+      [5, false],
+      [1, true],
+    ],
+  );
+  assert.equal(hoursOf({ ...hours(20, 1), usd_per_pct: null }), null);
+  assert.equal(hoursOf({ usd_per_pct: 10, by_hour: [{ hour: 1, usd_per_pct: null, days: 1, needed: 5 }] }), null);
+});
+
+test("advanced: limits by time; what is counted less is not left out", () => {
+  const levels = [
+    { from: null, factor: 1, samples: 9 },
+    { from: 100, factor: 2, samples: 9 },
+  ];
+  assert.deepEqual([levelAt(levels, 99).factor, levelAt(levels, 100).factor], [1, 2]);
+  const x = (why) => ({ why });
+  assert.deepEqual(leftOut([x("gap"), x("outlier"), x("reset"), x("reset")]), {
+    less: 1,
+    out: 3,
+    reasons: [
+      ["reset", 2],
+      ["gap", 1],
+    ],
+  });
 });
 
 const LAYOUTS = ["board", "timeline", "table"];
@@ -503,6 +561,164 @@ test("report page from file://: every state in every layout, the same figures, u
       await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     });
 
+    // ---- the Advanced page
+
+    const answer = (id) => text(`[data-block="${id}"] [data-answer]`),
+      drawn = (f) => value(`Object.fromEntries([...document.querySelectorAll('[data-bands="${f}"] [data-row]')].map((r) => [r.dataset.row, r.querySelector("[data-value]").textContent]))`),
+      items = (f) => value(`[...document.querySelectorAll('[data-f="${f}"] li')].map((e) => e.textContent)`),
+      raw = async (f) => {
+        await value(`document.querySelector('details:has([data-raw="${f}"])') || [...document.querySelectorAll("[data-block] details:not([open])")].forEach((d) => { d.open = true; })`);
+        await shows(`[data-raw="${f}"]`);
+        return value(`[...document.querySelectorAll('[data-raw="${f}"] tbody tr')].map((r) => [...r.children].map((c) => c.textContent).join("|"))`);
+      },
+      plan = async (id) => {
+        await set("#adv-plan", JSON.stringify(id), "change");
+        await until(id, async () => (await text('[data-f="plan"]')).startsWith({ "p-rich": "Claude Max 5x", "p-same": "Claude Pro", "p-few": "ChatGPT Plus", "p-none": "p-none" }[id]));
+      };
+
+    await t.test("advanced: its file not written, failed with retry, no plan", async () => {
+      fs.renameSync(path.join(dataDir, "history.js"), path.join(dataDir, "kept.js"));
+      put("every");
+      await choose("advanced");
+      await send("Page.reload");
+      const note = (name) => until(name, () => has(`[data-advanced] [data-state="${name}"]`));
+      await note("unwritten");
+      announce({ history_gen: 7 });
+      await note("failed");
+      writeData(out, "history", history(now, { plans: [] }));
+      await click("[data-advanced] [data-retry]");
+      await note("empty");
+      fs.renameSync(path.join(dataDir, "kept.js"), path.join(dataDir, "history.js"));
+      announce({ history_gen: 8 });
+      await shows('[data-block="models"]');
+    });
+
+    await t.test("advanced: each block answers from the data", async () => {
+      assert.equal(await text('[data-f="plan"]'), "Claude Max 5x, accounts: main, retired");
+      assert.equal(await value(`document.querySelector("#adv-base").value`), '"model-large"', "the model with most samples");
+      assert.equal(await answer("models"), "For the same $, compared with model-large: more quota for model-huge (2.50×); less quota for model-small (0.50×); no difference shown for model-near.");
+      // corners: 0.2 / 0.125, 0.3 / 0.08; 0.08 / 0.125, 0.15 / 0.08; 0.04 / 0.125, 0.06 / 0.08
+      assert.deepEqual(await drawn("usd"), { "model-huge": "2.50× (1.60× to 3.75×)", "model-near": "1.10× (0.64× to 1.88×)", "model-small": "0.50× (0.32× to 0.75×)" });
+      assert.deepEqual(await drawn("task"), { "model-huge": "6.25× (4.00× to 9.38×)", "model-small": "0.13× (0.08× to 0.19×)" }); // x 10 / 4, x 1 / 4
+      const lacking = await items("lacking");
+      assert.equal(lacking.length, 4);
+      assert.equal(lacking[0], "model-new: 3 of 8 measurements, 5 more needed");
+      assert.match(lacking[3], /^model-free: it has no list price/);
+
+      assert.equal(await answer("hours"), "A hint, not a finding: the quota may last longer at 14:00. With 21 hours compared at once, about one in five looks different by chance alone.");
+      await value(`document.querySelector('[data-plot="hours"]').focus()`);
+      await key("Home");
+      await reads('[data-f="hours"]', "00:00: $10.00 per 1 % ($8.00 to $12.50), 6 days, no difference shown");
+      for (let i = 0; i < 3; i++) await key("ArrowRight");
+      await reads('[data-f="hours"]', "03:00: no estimate, 2 of 5 days");
+      await key("ArrowRight");
+      await reads('[data-f="hours"]', "04:00: no measurement");
+
+      assert.match(await answer("limits"), /^Changes found: 2 \(.+, .+\)\. Since .+, the same \$ takes 1\.25× the usual share of the quota: the limits are tighter\.$/);
+      assert.match(await text('[data-f="levels"]'), /: 1\.25× the usual$/);
+      assert.equal(await answer("types"), "On model-large, 5-hour quota: quota is used by new input, output, input kept in the cache for 1 hour; no use shown for input read from the cache.");
+      assert.match(await text('[data-block="types"]'), /Off that mark: output, input read from the cache\./);
+      assert.deepEqual(await items("free"), ["model-free: no quota use is shown in 14 measurements", "model-gift: uses quota although it is free: 0.2 (0.1 to 0.3) % per MTok"]);
+      assert.equal(await answer("sure"), "The estimates rest on 190 measurements and miss a typical one by 0.42 percentage points of the quota. 50 more were left out.");
+      assert.deepEqual(await value(`[...document.querySelectorAll('[data-block="sure"] [data-row]')].map((r) => [r.dataset.row, r.querySelector("[data-value]").textContent].join())`), ["used,183", "outlier,7", "low_spend,30", "gap,12", "other_machine,5", "reset,3"]);
+
+      const models = await raw("models");
+      assert.equal(models[2], "model-huge|0.25|0.2 to 0.3|$10.00|2.5|2.50× (1.60× to 3.75×)|6.25× (4.00× to 9.38×)|12 / 8");
+      assert.equal(models[4], "model-new|–|–|$2.00|–|–|–|3 / 8", "not known is no 0");
+      assert.equal((await raw("hours"))[3], "03:00|–|–|2 / 5|–");
+      assert.equal((await raw("clock")).length, 100, "a page of the 250 hours");
+      assert.match((await raw("levels"))[0], /^start of the records\|1\.00×\|120$/);
+      assert.equal((await raw("types"))[2], "input read from the cache|0.02|-0.03 to 0.08|0.1");
+      assert.equal((await raw("excluded")).filter((r) => /\|main\|–\|–\|no meter reading/.test(r)).length, 12);
+    });
+
+    await t.test("advanced: another base, the other quota; both stay over an update", async () => {
+      await set("#adv-base", '"model-small"', "change");
+      await until("base", async () => (await answer("models")).includes("compared with model-small"));
+      assert.equal((await drawn("usd"))["model-large"], "2.00× (1.33× to 3.13×)"); // 0.08 / 0.06, 0.125 / 0.04
+      await set("#adv-base", '"model-near"', "change");
+      await until("no task", async () => /^model-near has no delegated task on record/.test(await text('[data-f="tasks"]')));
+      assert.deepEqual(await drawn("task"), {});
+      await set("#adv-base", '"model-small"', "change");
+      await click('[data-quota="five"]');
+      await until("5 h", async () => (await drawn("usd"))["model-large"] === "2.00× (1.25× to 3.00×)"); // 0.5 / 0.4, 0.75 / 0.25
+      assert.equal(
+        await answer("hours"),
+        "The hours differ: the quota may last longer at 00:00, 01:00, 02:00, 03:00, 04:00, 05:00, 06:00; the quota may run out faster at 13:00, 14:00, 15:00, 16:00, 17:00, 18:00. With 24 hours compared at once, about one in five looks different by chance alone, so trust the pattern more than a single hour.",
+      );
+      const before = requests("history");
+      await value(`window.__block = document.querySelector('[data-block="models"]')`);
+      announce({ history_gen: 9 });
+      await until("read again", () => requests("history") > before);
+      await delay(200);
+      assert.deepEqual(await value(`[__block === document.querySelector('[data-block="models"]'), __block.querySelector("details").open, document.querySelector("#adv-base").value]`), [true, true, '"model-small"']);
+      await click('[data-quota="week"]');
+      await set("#adv-base", '"model-large"', "change");
+    });
+
+    await t.test("advanced: nothing differs, too little, nothing at all", async () => {
+      await plan("p-same");
+      assert.equal(await answer("models"), "For the same $, no difference from model-large is shown: every range includes 1×.");
+      assert.equal(await text('[data-f="tasks"]'), "For a typical task, no difference from model-large is shown: every range includes 1×.");
+      assert.equal(await answer("hours"), "No difference between the hours is shown: the range of each of the 24 hours compared includes the mean, $10.00 per 1 %.");
+      assert.match(await answer("limits"), /^No change found in 31 measurements/);
+      assert.match(await answer("types"), /^No result: in the 31 measurements of model-large the token types nearly always rise and fall together/);
+      assert.equal(await has('[data-bands="types"]'), false);
+      assert.equal(await text('[data-f="free"]'), "No free model was used on this plan.");
+      assert.match(await answer("sure"), /^The estimates rest on 31 measurements; too few to say.* 0 more were left out\.$/);
+
+      await plan("p-few");
+      assert.match(await answer("models"), /^Not known yet: no model has a usable estimate/);
+      assert.equal((await items("lacking"))[0], "model-large: 3 of 8 measurements, 5 more needed");
+      assert.equal(await answer("hours"), "Not known yet: an hour of the day needs measurements on 5 days. The closest, 10:00, has 3: 2 more needed.");
+      assert.match(await answer("limits"), /^Not known yet/);
+      assert.equal(await answer("types"), "Not known yet: model-large has 3 of 8 measurements, 5 more needed.");
+      assert.deepEqual(await items("free"), ["model-free: 6 of 8 measurements, 2 more needed"]);
+      assert.match(await answer("sure"), /^Nothing to rest an estimate on yet: no usable measurement, 2 left out/);
+      assert.equal(await value(`document.querySelectorAll("[data-advanced] [data-plot], [data-advanced] [data-bands]").length`), 0, "no chart without an estimate");
+
+      await plan("p-none");
+      for (const id of ["models", "hours", "limits"]) assert.match(await answer(id), /^Not known yet/, id);
+      assert.match(await answer("types"), /^No result: no model with a list price/);
+      assert.match(await answer("sure"), /^Nothing to rest an estimate on yet/);
+    });
+
+    await t.test("advanced: nothing cut off at 390 px in either language, readable in both schemes", async () => {
+      for (const lang of ["en", "zh-TW"]) {
+        announce({ history_gen: 9 }, lang);
+        await until(lang, () => value(`document.documentElement.lang === "${lang}"`));
+        for (const id of ["p-rich", "p-few"]) {
+          await set("#adv-plan", JSON.stringify(id), "change");
+          await raw("models");
+          for (const width of [1440, 390]) {
+            await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+            assert.deepEqual(await value(`[...document.querySelectorAll("[data-advanced] *")].filter((e) => !e.closest("svg, .scroll") && e.getBoundingClientRect().right > innerWidth).map((e) => e.outerHTML.slice(0, 80))`), [], `${lang} ${id} ${width}`);
+          }
+          // contrast of every text against the nearest opaque background
+          for (const scheme of ["dark", "light"]) {
+            await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+            await shows(`body.${scheme}`);
+            const low = await until(
+              "settled colours",
+              async () => {
+                const bad = await value(`(() => {
+                const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+                const rgb = (s) => { c.clearRect(0, 0, 1, 1); c.fillStyle = s; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; };
+                const lum = (p) => p.slice(0, 3).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+                const back = (e) => { for (; e; e = e.parentElement) { const p = rgb(getComputedStyle(e).backgroundColor); if (p[3] === 255) return p; } return [255, 255, 255, 255]; };
+                return [...document.querySelectorAll("[data-advanced] *")].filter((e) => !e.closest("svg") && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).filter((e) => { const [a, b] = [lum(rgb(getComputedStyle(e).color)), lum(back(e))].sort((x, y) => y - x); return (a + 0.05) / (b + 0.05) < 4.5; }).map((e) => e.outerHTML.slice(0, 80));
+              })()`);
+                return bad.length ? null : [];
+              },
+              2000,
+            ).catch((e) => e.message);
+            assert.deepEqual(low, [], `${lang} ${id} ${scheme}`);
+          }
+        }
+      }
+      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    });
+
     await t.test("the views in Chinese", async () => {
       await choose("table");
       await click('[data-tab="conversations"]');
@@ -515,6 +731,8 @@ test("report page from file://: every state in every layout, the same figures, u
       await key("ArrowRight");
       await shows('[data-tab="table"].active');
       assert.equal(await value("document.activeElement.dataset.tab"), "table");
+      await key("ArrowRight");
+      await shows('[data-tab="advanced"].active');
       await key("ArrowRight");
       await shows('[data-tab="board"].active');
     });

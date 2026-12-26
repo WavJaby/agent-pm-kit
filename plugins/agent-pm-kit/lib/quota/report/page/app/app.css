@@ -59,6 +59,14 @@ dialog.panel .grid > * { grid-column: 1 / -1; }
 .chart .s4 { fill: var(--s4); }
 .chart .s5 { fill: var(--s5); }
 .chart .s6 { fill: var(--outline); }
+.chart .hour { stroke: var(--outline); }
+.chart .good .hour { stroke: var(--good); }
+.chart .warn .hour { stroke: var(--warn); }
+.chart .point { stroke-width: 9; stroke-linecap: round; }
+.chart.band { block-size: 1.25rem; }
+ul.inside { list-style-position: inside; padding: 0; }
+.band-row { display: grid; grid-template-columns: 1fr auto; gap: 0 1rem; align-items: center; margin-block-start: .5rem; }
+.band-row > .band { grid-row: 2; grid-column: 1 / -1; }
 .scrub { cursor: crosshair; touch-action: pan-y; }
 .scrub:focus-visible { outline: .125rem solid var(--primary); outline-offset: .25rem; }
 

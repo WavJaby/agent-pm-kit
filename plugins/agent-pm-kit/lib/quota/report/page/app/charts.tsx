@@ -1,27 +1,30 @@
 // SPDX-License-Identifier: MIT
-// Charts over days, as inline SVG: 90 days are at most some thousand steps in one path, and the page's colours, sizes and schemes apply to them directly.
+// Charts over days or hours of the day, and ranges beside each other, as inline SVG: 90 days are at most some thousand steps in one path, and the page's colours, sizes and schemes apply to them directly.
 import { createSignal, For, type JSX, Show } from "solid-js";
-import type { Run } from "../../data-files.ts";
+import type { Banded, Level, QuotaAnalysis, Run } from "../../data-files.ts";
 import { addDays, type Day, isUnpriced, spendOf, type Past, type PastAccount, type Spend, startOf, total, usedIn } from "./past.ts";
+import { levelAt, sideOf } from "./plans.ts";
 import { Axis, Cost } from "./parts.tsx";
-import { dayName, NONE, pct, t, usd } from "./text.ts";
+import { dayName, hourName, NONE, pct, t, times, usd } from "./text.ts";
 
 const COLOURS = 6; // the models after these share one colour
 const WIDE_DAYS = 120; // from here a gap between two bars is thinner than a pixel
 
-/** Drawing with one unit per day and 0..100 down, and a day cursor by pointer or arrow keys; text = what the chart says of a day. */
-function Plot(props: { f: string; title: string; days: readonly Day[]; text: (day: Day) => string; children: JSX.Element }) {
-  const [picked, setPicked] = createSignal<Day>();
-  const last = () => props.days.length - 1,
+/** Marks below a title for days: the first and the last. */
+const ends = (days: readonly Day[]): string[] => (days.length > 1 ? [dayName(days[0]!), "", dayName(days.at(-1)!)] : [dayName(days[0]!)]);
+/** Drawing with one unit per slot (a day, an hour) and 0..100 down, and a cursor by pointer or arrow keys; text = what the chart says of a slot. */
+function Plot(props: { f: string; title: string; slots: readonly string[]; marks: string[]; text: (slot: string) => string; children: JSX.Element }) {
+  const [picked, setPicked] = createSignal<string>();
+  const last = () => props.slots.length - 1,
     at = () => {
-      const i = props.days.indexOf(picked() ?? "");
+      const i = props.slots.indexOf(picked() ?? "");
       return i < 0 ? last() : i;
     },
-    text = () => props.text(props.days[at()]!);
-  const go = (i: number): void => void setPicked(props.days[Math.max(0, Math.min(last(), i))]);
+    text = () => props.text(props.slots[at()]!);
+  const go = (i: number): void => void setPicked(props.slots[Math.max(0, Math.min(last(), i))]);
   const point = (e: PointerEvent & { currentTarget: HTMLElement }): void => {
     const box = e.currentTarget.getBoundingClientRect();
-    go(Math.floor(((e.clientX - box.left) / box.width) * props.days.length));
+    go(Math.floor(((e.clientX - box.left) / box.width) * props.slots.length));
   };
   const key = (e: KeyboardEvent): void => {
     const to = { ArrowLeft: at() - 1, ArrowDown: at() - 1, ArrowRight: at() + 1, ArrowUp: at() + 1, PageDown: at() - 7, PageUp: at() + 7, Home: 0, End: last() }[e.key];
@@ -31,10 +34,10 @@ function Plot(props: { f: string; title: string; days: readonly Day[]; text: (da
   };
   return (
     <div>
-      <Axis title={props.title} marks={props.days.length > 1 ? [dayName(props.days[0]!), "", dayName(props.days.at(-1)!)] : [dayName(props.days[0]!)]} />
+      <Axis title={props.title} marks={props.marks} />
       <div class="scrub" role="slider" tabindex="0" data-plot={props.f} aria-label={props.title} aria-valuemin={0} aria-valuemax={last()} aria-valuenow={at()} aria-valuetext={text()} onPointerMove={point} onPointerDown={point} onKeyDown={key}>
-        <svg class="chart plot" aria-hidden="true" viewBox={`0 0 ${props.days.length} 100`} preserveAspectRatio="none">
-          <path class="rule" d={`M0 0H${props.days.length}M0 50H${props.days.length}M0 100H${props.days.length}`} />
+        <svg class="chart plot" aria-hidden="true" viewBox={`0 0 ${props.slots.length} 100`} preserveAspectRatio="none">
+          <path class="rule" d={`M0 0H${props.slots.length}M0 50H${props.slots.length}M0 100H${props.slots.length}`} />
           {props.children}
           <path class="cursor" d={`M${at() + 0.5} 0V100`} />
         </svg>
@@ -64,7 +67,7 @@ export function UsedChart(props: { runs: readonly Run[]; days: readonly Day[] })
     return used === null ? t("lv_unread_on", { day: dayName(day) }) : t("lv_used_on", { day: dayName(day), p: pct(used) });
   };
   return (
-    <Plot f="used" title={t("lv_used7")} days={props.days} text={text}>
+    <Plot f="used" title={t("lv_used7")} slots={props.days} marks={ends(props.days)} text={text}>
       <path
         class="area"
         d={lines()
@@ -126,7 +129,7 @@ export function SpendChart(props: { past: Past; accounts: readonly PastAccount[]
   const [open, setOpen] = createSignal(false);
   return (
     <div>
-      <Plot f="spend" title={t("lv_usd_day", { usd: usd(top()) })} days={props.days} text={text}>
+      <Plot f="spend" title={t("lv_usd_day", { usd: usd(top()) })} slots={props.days} marks={ends(props.days)} text={text}>
         <For each={bars()}>{(d, i) => <path class={`s${i()}`} d={d} />}</For>
       </Plot>
       <div class="row wrap">
@@ -174,5 +177,84 @@ export function SpendChart(props: { past: Past; accounts: readonly PastAccount[]
         </Show>
       </details>
     </div>
+  );
+}
+
+export type BandRow = { name: string; band: Banded; text: string; mark: number };
+/** One line per row on a shared scale from 0: the range, the estimate as a dot, and the value it is held against as an upright mark. */
+export function Bands(props: { f: string; title: string; rows: readonly BandRow[] }) {
+  const low = () => Math.min(0, ...props.rows.map((r) => r.band.lo)),
+    high = () => Math.max(...props.rows.flatMap((r) => [r.band.hi, r.mark])),
+    x = (v: number): string => (((v - low()) / (high() - low())) * 100).toFixed(2);
+  return (
+    <div data-bands={props.f}>
+      <div class="bold">{props.title}</div>
+      <For each={props.rows}>
+        {(r) => (
+          <div class="band-row" data-row={r.name}>
+            <span class="title">{r.name}</span>
+            <svg class="chart band" aria-hidden="true" viewBox="0 0 100 10" preserveAspectRatio="none">
+              <path class="rule" d="M0 5H100" />
+              <path class="reset" d={`M${x(r.mark)} 0V10`} />
+              <path class="measured" d={`M${x(r.band.lo)} 5H${x(r.band.hi)}`} />
+              <path class="measured point" d={`M${x(r.band.value)} 5h0`} />
+            </svg>
+            <span class="small-text" data-value>
+              {r.text}
+            </span>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
+const HOURS = Array.from({ length: 24 }, (_, h) => String(h));
+const TONE = { more: "good", less: "warn", same: "" } as const;
+/** $ per 1 % by hour of day: the range and the estimate of each hour, the mean as a dashed line. */
+export function HourChart(props: { hours: QuotaAnalysis["by_hour"]; mean: number }) {
+  const top = () => Math.max(props.mean, ...props.hours.map((h) => h.usd_per_pct?.hi ?? 0)),
+    y = (v: number): string => (100 - (v / top()) * 100).toFixed(2);
+  const text = (slot: string): string => {
+    const h = props.hours.find((o) => String(o.hour) === slot),
+      name = hourName(Number(slot));
+    if (!h) return t("adv_o_absent", { h: name });
+    if (!h.usd_per_pct) return t("adv_o_few", { h: name, n: h.days, k: h.needed });
+    const { value, lo, hi } = h.usd_per_pct;
+    return t("adv_o_at", { h: name, v: usd(value), lo: usd(lo), hi: usd(hi), n: h.days, side: t(`adv_o_${sideOf(h.usd_per_pct, props.mean)}`) });
+  };
+  return (
+    <Plot f="hours" title={t("adv_c_hours", { top: usd(top()), m: usd(props.mean) })} slots={HOURS} marks={[hourName(0), hourName(12), hourName(24)]} text={text}>
+      <path class="rate reset" d={`M0 ${y(props.mean)}H24`} />
+      <For each={props.hours}>
+        {(h) => (
+          <Show when={h.usd_per_pct}>
+            {(b) => (
+              <g class={TONE[sideOf(b(), props.mean)]}>
+                <path class="hour" d={`M${h.hour + 0.5} ${y(b().lo)}V${y(b().hi)}`} />
+                <path class="hour point" d={`M${h.hour + 0.5} ${y(b().value)}h0`} />
+              </g>
+            )}
+          </Show>
+        )}
+      </For>
+    </Plot>
+  );
+}
+
+/** What a $ takes of the quota over the days, against the plan's usual limits (dashed). */
+export function LevelChart(props: { levels: readonly Level[]; days: readonly Day[] }) {
+  const from = () => startOf(props.days[0]!),
+    to = () => startOf(addDays(props.days.at(-1)!, 1)),
+    top = () => Math.max(1, ...props.levels.map((l) => l.factor)) * 1.1, // room above the highest line
+    y = (factor: number): string => (100 - (factor / top()) * 100).toFixed(2);
+  const steps = (): string => props.levels.map(({ from: at, factor }, i) => (i ? `H${(((Math.max(at!, from()) - from()) / (to() - from())) * props.days.length).toFixed(3)}V${y(factor)}` : `M0 ${y(factor)}`)).join("") + `H${props.days.length}`;
+  // the limits a day ended with
+  const text = (day: Day): string => t("adv_l_at", { day: dayName(day), x: times(levelAt(props.levels, startOf(addDays(day, 1)) - 1).factor) });
+  return (
+    <Plot f="levels" title={t("adv_c_levels")} slots={props.days} marks={ends(props.days)} text={text}>
+      <path class="rate reset" d={`M0 ${y(1)}H${props.days.length}`} />
+      <path class="measured" d={steps()} />
+    </Plot>
   );
 }
