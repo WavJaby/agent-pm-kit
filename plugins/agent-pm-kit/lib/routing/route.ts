@@ -433,7 +433,7 @@ const HELP = `usage: route rank KIND | board [KIND] | trial [MODEL ANSWER] | off
 Pick a worker model and account, show the model table, record outcomes and audit.
   rank      pick model, effort and account for a kind and append the pick row: PICK, one row per account, at most one TRIAL or TRY line, model notes
               [--providers H...] harnesses this session offers (${HARNESSES.join(", ")}; default all) [--json]
-  board     every offered model and effort with P, cost, quota share per plan and state (default: every kind); read-only: [--json]
+  board     every offered model and effort with P, cost (STD $ = at the standard rate, no long-prompt tier: what the weights take), quota share per plan and state (default: every kind); read-only: [--json]
   trial     list the trials, or record the manager's answer ${ANSWERS.join("|")}; yes starts ${TRIAL_S / 86400} days of temporary trust
               [--cap EFFORT] highest effort for yes (default max) [--part KIND[:EFFORT]]... continue an ended trial on these parts
   offer     the offered models; an agy list older than an hour is read again: [--refresh] read it now [--cached] never run agy

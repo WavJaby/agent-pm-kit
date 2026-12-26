@@ -16,6 +16,7 @@ import { AMBIENT, PLUGIN, loadedMs, rows as jsonl } from "./harness.mjs";
 import { fitNote } from "../lib/routing/accounts.ts";
 import * as c from "../lib/quota/sample-claude.ts";
 import * as s from "../lib/quota/sample.ts";
+import { PARSER_VERSION } from "../lib/quota/store.ts";
 
 const NT = process.platform === "win32",
   HERE = path.dirname(fileURLToPath(import.meta.url)),
@@ -381,10 +382,10 @@ test("fit: due by fit.refresh_h and fits.json, started once, not before the firs
   assert.deepEqual([first.started, first.said.includes("fit: started (detached)")], [1, true]);
   assert.equal((await pass(okp, { now: now() + 2 })).started, 0);
   const at = now() + REFRESH_S;
-  write(".agent-pm-kit/routing/fits.json", { written: at - 1 });
+  write(".agent-pm-kit/routing/fits.json", { written: at - 1, parser: PARSER_VERSION });
   assert.equal((await pass(okp, { now: at + 60 })).started, 0);
   fs.rmSync(path.join(dir, "state.json"));
-  write(".agent-pm-kit/routing/fits.json", { written: at - REFRESH_S });
+  write(".agent-pm-kit/routing/fits.json", { written: at - REFRESH_S, parser: PARSER_VERSION });
   const refused = await pass(okp, {
     now: at,
     startFit: () => {
@@ -417,10 +418,26 @@ test("fit job: result and reason in fit.log, lock released, one at a time; the n
   assert.ok(s.FIT_TIMEOUT_S < s.LOCK_STALE_S); // a running fit keeps its lock
 });
 
+test("fit: a fresh fits.json made by another parser version, or before the stamp, is due at once, then hourly until replaced", async () => {
+  const okp = { okp: fake(appends(OKP)) },
+    at = now(),
+    fits = ".agent-pm-kit/routing/fits.json",
+    started = async (t, historyMoved = () => false) => (await pass(okp, { now: t, historyMoved })).started;
+  write(".agent-pm-kit/usage-log.jsonl", `${JSON.stringify({ t: at - 60, acct: KEY, used7: 10 })}\n`);
+  for (const parser of [undefined, PARSER_VERSION - 1]) {
+    fs.rmSync(path.join(dir, "state.json"), { force: true });
+    write(fits, { written: at - 60, parser });
+    assert.deepEqual([await started(at), await started(at + 60), await started(at + 3600)], [1, 0, 1]);
+  }
+  write(fits, { written: at + 3700, parser: PARSER_VERSION });
+  assert.equal(await started(at + 7300), 0);
+  fs.rmSync(path.join(dir, "state.json"));
+});
+
 test("history job: hourly when sources moved, never while fit runs, own lock/log, lock outlives timeout", async () => {
   const okp = { okp: fake(appends(OKP)) },
     at = now();
-  write(".agent-pm-kit/routing/fits.json", { written: at }); // fit not due
+  write(".agent-pm-kit/routing/fits.json", { written: at, parser: PARSER_VERSION }); // fit not due
   write(".agent-pm-kit/usage-log.jsonl", `${JSON.stringify({ t: at - 60, acct: KEY, used7: 10 })}\n`);
   // Skips when no source moved
   const skipped = await pass(okp, { now: at, historyMoved: () => false });

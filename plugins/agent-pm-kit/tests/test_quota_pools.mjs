@@ -10,6 +10,7 @@ import { fitAll } from "../lib/quota/fit.ts";
 import * as q from "../lib/quota/lib.ts";
 import * as n from "../lib/quota/numeric.ts";
 import * as pools from "../lib/quota/pool.ts";
+import { PARSER_VERSION } from "../lib/quota/store.ts";
 import { PLATFORMS, accountRow, buildAccounts, readFits, running } from "../lib/routing/accounts.ts";
 import { taskCosts } from "../lib/routing/bench.ts";
 import { readRows } from "../lib/routing/log.ts";
@@ -441,11 +442,27 @@ test("report pools: fits, flags, hours, checks, weights, estimates", async () =>
   );
 });
 
+test("a long prompt in the fixture: its money holds the tier, the $ behind the weights do not", async () => {
+  const at = async (platform, t) => (await q.loadUsage(0, platform)).recs.find((r) => r.t === t && !/s-load|rollout-3/.test(r.path)),
+    near = (got, want) => assert.ok(Math.abs(got - want) < 1e-12, `${got}, want ${want}`);
+  // Haiku m2: 13 in, 3000 out, 120000 read, 600 + 2100 written = prompt 122713 > 100000. Standard: 1.3 + 1500 + 1200 + 75 + 420 = 3196.3 uUSD; money 5 x
+  const haiku = await at("claude", T + 20);
+  assert.equal(haiku.fam, "haiku");
+  near(haiku.quotaUsd, 0.0031963);
+  near(haiku.usd, 0.0159815);
+  // Codex x1: 280000 fresh + 20000 cached = 300000 > 272000, 999 out. Standard: 560000 + 2000 + 9990 uUSD; money: 1120000 + 4000 + 14985
+  const sol = await at("codex", T + 5);
+  assert.equal(sol.fam, "gpt-6.2-sol");
+  near(sol.quotaUsd, 0.57199);
+  near(sol.usd, 1.138985);
+});
+
 test("fits.json: weights, bands, k75, task rows, cost ratio and spread, with the limits at one level", async () => {
   const {
-      doc: { written, level, ...got },
+      doc: { written, parser, level, ...got },
     } = await fitAll({ since: 0, until: Infinity, window: 1800, exclude: "other" }),
     weights = want.stored;
+  assert.equal(parser, PARSER_VERSION);
   assert.deepEqual(level, {}); // the fixture's values know no level: only a plan at factor 1 compares
   assert.ok(written && Object.values(weights.plans).some((fams) => Object.values(fams).some((w) => w.w5 > 0 && w.w7 > 0)) && weights.tasks.length);
   close(plain(got), weights, 1e-8, "fits.json");

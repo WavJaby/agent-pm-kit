@@ -19,6 +19,7 @@ import { windowRatios, type Ratio } from "./meter.ts";
 import { FLAG_REASON, type Fit, type FlagKind, type Interval, type Weight } from "./numeric.ts";
 import { addQuota, pctOf, type QuotaUsd } from "./parse.ts";
 import { fitRatio, refModel } from "./pool.ts";
+import { PARSER_VERSION } from "./store.ts";
 
 const PLATFORMS: readonly Platform[] = ["claude", "codex", "antigravity"];
 const WINDOWS: readonly QuotaKey[] = ["5h", "7d"];
@@ -146,8 +147,8 @@ function estimate(quota: Record<string, QuotaUsd>, w: Record<string, number>): n
 export type FamilyFit = { n: number; w5: number | null; lo5: number | null; hi5: number | null; w7: number | null; lo7: number | null; hi7: number | null; borrowed?: string };
 export type PlanFits = Record<string, FamilyFit>;
 type Stat = { value: number | null; n: number };
-/** level = plans whose limits are not at their usual level now (weights include the factor; absent = 1); est5 = the task at today's weights, whenever it ran, its usd = quota $ per family, for the routing cost; k75 = the 7d/5h ratio; ratio = own median cost / listed benchmark cost; spread = p80 / median task size. */
-export type FitsDoc = { written: number; window: number; plans: Record<string, PlanFits>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; plan: string; usd: Record<string, QuotaUsd>; est5: number | null }[]; ratio: Stat; spread: Stat };
+/** parser = the PARSER_VERSION of the $ behind the weights: under another one the sample job fits again at once; level = plans whose limits are not at their usual level now (weights include the factor; absent = 1); est5 = the task at today's weights, whenever it ran, its usd = quota $ per family, for the routing cost; k75 = the 7d/5h ratio; ratio = own median cost / listed benchmark cost; spread = p80 / median task size. */
+export type FitsDoc = { written: number; parser: number; window: number; plans: Record<string, PlanFits>; level: Record<string, LevelNow>; k75: Record<string, Ratio>; tasks: { task: string; kind: string | null; plan: string; usd: Record<string, QuotaUsd>; est5: number | null }[]; ratio: Stat; spread: Stat };
 
 export const fitsFile = (): string => path.join(stateRoot(), "routing", "fits.json");
 
@@ -235,7 +236,7 @@ export async function fitAll(a: FitArgs): Promise<{ doc: FitsDoc; used: Map<stri
     );
   }
   for (const [g, k] of windowRatios(rows).by) k75[g!] = k;
-  return { doc: { written: Math.floor(Date.now() / 1000), window: a.window, plans, level, k75, tasks, ...costStats(tasks) }, used };
+  return { doc: { written: Math.floor(Date.now() / 1000), parser: PARSER_VERSION, window: a.window, plans, level, k75, tasks, ...costStats(tasks) }, used };
 }
 
 type GroupInput = { rows: Sample[]; groups: string[]; paid: Priced[]; spend: Buckets; usage: Usage };

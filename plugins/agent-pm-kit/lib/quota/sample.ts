@@ -18,7 +18,7 @@ import { runToFiles } from "../run-tool-core.ts";
 import { findExecutable } from "../which.ts";
 import { bankRows, endAtEvenRate, endAtWindowReset, latest7d, logRows, nameOf, rowPlatform, stopEven, usageRoots, windowBound, type Platform, type Policies, type Sample } from "./lib.ts";
 import { isObj } from "./parse.ts";
-import { SWEEP_EVERY_S, sweep } from "./store.ts";
+import { PARSER_VERSION, SWEEP_EVERY_S, sweep } from "./store.ts";
 import { run as antigravity } from "./sample-antigravity.ts";
 import { run as claude } from "./sample-claude.ts";
 import { run as codex } from "./sample-codex.ts";
@@ -57,6 +57,7 @@ export const LOCK_STALE_S = 600; // > the 3 min schedule limit: a lock this old 
 export const OVERRUN_KEEP = 100; // ~100 B a row; a run killed every minute fills it in 100 min, the newest rows hold the current streak
 const FIT_REASON_CHARS = 200; // it lands in a one-line note in the PM's context
 export const FIT_TIMEOUT_S = 340; // 2 x a cold fit (167 s, 7 GB of transcripts beside two other full parses): a timeout a cold run hits never writes fits.json. ! below LOCK_STALE_S, else a live fit loses its lock
+const OUTDATED_FIT_RETRY_S = 3600; // a killed cold run resumes from the parses it stored
 export const HISTORY_EVERY_S = 3600; // hourly detached history.js + conv*.js refresh
 export const HISTORY_TIMEOUT_S = 340; // same cold full-parse budget as FIT_TIMEOUT_S; lock stale window outlives timeoutS
 export const LIVE_SKIP_S = 45; // skip live.js when samplers already consumed most of the 60 s slot; next minute catches up
@@ -70,7 +71,7 @@ Rows -> <state>/usage-log.jsonl: t, used7, reset, used5, reset5, acct (12 hex of
 Due: now - max(newest row of the platform in the log, its last attempt) >= cadence - ${DUE_SLACK_S} s. The log survives a lost state file; the attempt keeps a failing sampler at its own cadence.
 Due samplers run in parallel, each with its own timeout (its process tree is killed); one failure never stops the others. Only platform, exit code and last stderr line print: a sampler's stdout carries account keys. Exit 1 if any due sampler failed.
 Overlap: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than ${LOCK_STALE_S} s, is taken over = that run was killed at the task limit or crashed -> one row in overruns.jsonl + a printed line.
-Fit: \`quota_fit.mjs --write-fits\` is due every fit.refresh_h, starts detached, one at a time and not beside the hourly history build, ${FIT_TIMEOUT_S} s limit, never in the exit code. Its result is fit.log; a failed one is shown by route.mjs rank, quota_status and the pace hook.
+Fit: \`quota_fit.mjs --write-fits\` is due every fit.refresh_h, and at once (retried hourly) when fits.json was made by another parser version; starts detached, one at a time and not beside the hourly history build, ${FIT_TIMEOUT_S} s limit, never in the exit code. Its result is fit.log; a failed one is shown by route.mjs rank, quota_status and the pace hook.
 After any sampling, accounts.json is rewritten when an override ended at a budget's 7 d reset or at stop's even rate, and when a subscription's last day (\`config.mjs accounts NAME ends DATE\`) has passed: that budget goes to policy stop, once per date, with one printed line.
 Once a day, after the samplers, it removes from <state>/cache/quota-report/ the parses of deleted transcripts, fits unused for 30 days, and the old cache.bin.
 Scheduled each minute by tools/schedule.mjs: \`node <state>/launch.mjs sample --write\`, 3 min limit, only while the user is logged on (Linux: linger).
@@ -321,8 +322,10 @@ export async function sample({
     return due;
   });
   const refreshH: number = effective("delegation-orchestrator")["fit.refresh_h"],
-    fit = dueAt(now, Math.max(time(state.fit), time(readJson(fitsFile()).written)), refreshH * 3600);
-  out(`fit: ${fit.due ? "due" : "not due"} (age ${ageText(fit.age)}, refresh ${refreshH} h)`);
+    fits = readJson(fitsFile()),
+    outdated = time(fits.written) > 0 && fits.parser !== PARSER_VERSION, // weights on the $ of another version: replaced now, a failed try repeated hourly, not after refreshH
+    fit = outdated ? dueAt(now, time(state.fit), OUTDATED_FIT_RETRY_S) : dueAt(now, Math.max(time(state.fit), time(fits.written)), refreshH * 3600);
+  out(`fit: ${fit.due ? "due" : "not due"} (age ${ageText(fit.age)}, ${outdated ? "fits.json of another version, retry 1 h" : `refresh ${refreshH} h`})`);
   const lastHistory = Math.max(time(state.history), readDataGen(path.join(reportDataDir(), "history.js")) ?? 0),
     hist = dueAt(now, lastHistory, HISTORY_EVERY_S);
   out(`history: ${hist.due ? "due" : "not due"} (age ${ageText(hist.age)}, refresh 1 h)`);
