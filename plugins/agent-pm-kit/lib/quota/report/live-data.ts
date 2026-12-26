@@ -95,7 +95,7 @@ function localHourStart(t: number): number {
 }
 
 /** Readings of one account -> runs per quota window, never spanning a reset or an early refill, cut to the step line. */
-function buildRuns(rows: readonly Sample[], quota: QuotaKey): Run[] {
+export function buildRuns(rows: readonly Sample[], quota: QuotaKey): Run[] {
   const { used, reset } = QUOTAS[quota],
     groups: Sample[][] = [];
   for (const r of rows) {
@@ -120,14 +120,14 @@ function rateOf(est: readonly LiveRow[], acct: string, quota: QuotaKey, reset: n
 }
 
 /** Display plan label: e.g. "Claude Max 5x", "Codex Plus", "Antigravity"; null = unknown plan. */
-function planDisplay(platform: Platform, pol: Policies, acct: string): string | null {
+export function planDisplay(platform: Platform, pol: Policies, acct: string): string | null {
   if (platform === "antigravity") return platformName(platform);
   const p = planOf(pol, acct);
   return p ? `${platformName(platform)} ${planLabel(p)}` : null;
 }
 
 /** Neutral display name: local alias if known, else "Codex" / group name / 12-hex hash; never an e-mail. */
-const accountName = (platform: Platform, acct: string, alias: string | null): string => alias ?? (platform === "codex" ? platformName("codex") : acct);
+export const accountName = (platform: Platform, acct: string, alias: string | null): string => (alias && !alias.includes("@") ? alias : platform === "codex" ? platformName("codex") : acct);
 
 /** Spend since dayStart for one account: per-model totals, hourly priced $, and 7 d quota share %. */
 function buildToday(recs: readonly UsageRecord[], plan: string, fits: Fits): Today {

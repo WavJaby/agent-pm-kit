@@ -149,7 +149,7 @@ export type PlanAnalysis = {
   week: QuotaAnalysis;
   /** Times the plan's limits changed, oldest first; the first entry starts with the period. */
   levels: Level[];
-  /** Which token types cost quota, on 5 h; null = not fitted. */
+  /** Which token types cost quota, on 5 h; `types` is empty while samples < needed; null = no priced model with records. */
   token_types: TokenTypes | null;
   /** Spend per kind of session. */
   kinds: { kind: SessionKind; usd: number; mtok: number; sessions: number }[];
@@ -160,7 +160,7 @@ export type QuotaAnalysis = {
   /** Models without a price that the provider calls free: % of the quota per MTok. */
   free: { model: string; per_mtok: Banded | null; unusable: Unusable | null; samples: number; needed: number }[];
   /** By local hour of day, 0..23; hours without a sample left out. */
-  by_hour: { hour: number; usd_per_pct: Banded | null; days: number }[];
+  by_hour: { hour: number; usd_per_pct: Banded | null; days: number; needed: number }[];
   /** $ per 1 % over all hours: the mean the hours are judged against. */
   usd_per_pct: number | null;
   /** Clock hours, oldest first: what they cost and how far the meter rose. */
@@ -184,6 +184,8 @@ export type ModelWeight = {
 export type Level = { from: number | null; factor: number; samples: number };
 export type TokenTypes = {
   model: string;
+  samples: number;
+  needed: number;
   /** false = the token mix varies too little to tell the types apart: show no result. */
   identified: boolean;
   types: { type: "input" | "output" | "cache_read" | "cache_write_5m" | "cache_write_1h"; pct_per_mtok: Banded; expected: number }[];
