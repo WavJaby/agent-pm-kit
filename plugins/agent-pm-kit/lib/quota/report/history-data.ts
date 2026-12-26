@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "../../lockfile.ts";
 import { docsPaths, projectRoot } from "../../paths.ts";
-import { ANTIGRAVITY_PRICE } from "../../platform/antigravity-usage.ts";
+import { antigravityPrices } from "../../platform/antigravity-usage.ts";
 import { CODEX_FREE, CODEX_PRICE, type QuotaKey } from "../../platform/codex-usage.ts";
 import { readLedger } from "../../project-docs/project.ts";
 import { PLATFORMS } from "../../routing/accounts.ts";
@@ -100,8 +100,8 @@ function mapExclusion(e: Excluded): Exclusion {
   return e.detail?.includes("reset") ? "reset" : "gap";
 }
 
-function unitPrices(p: Platform, model: string): Partial<Record<string, number>> | null {
-  const price = p === DEFAULT_PLATFORM ? PRICE[model] : p === "codex" ? CODEX_PRICE[model]?.[0] : ANTIGRAVITY_PRICE[model];
+function unitPrices(p: Platform, model: string, now: number): Partial<Record<string, number>> | null {
+  const price = p === DEFAULT_PLATFORM ? PRICE[model] : p === "codex" ? CODEX_PRICE[model]?.[0] : antigravityPrices(now)[model];
   if (!price) return null;
   const [input, output, cache_read] = price;
   return { input, output, cache_read, ...(p === DEFAULT_PLATFORM ? { cache_write_5m: input * CACHE_WRITE_5M_MULT, cache_write_1h: input * CACHE_WRITE_1H_MULT } : {}) };
@@ -241,7 +241,7 @@ function buildQuotaAnalysis(pool: Pool, quota: QuotaKey, taskUsd: ReadonlyMap<st
   };
 }
 
-function buildTokenTypes(pool: Pool): TokenTypes | null {
+function buildTokenTypes(pool: Pool, now: number): TokenTypes | null {
   const model = pool.ctx.ref;
   if (!model) return null;
   const entry = pool.tokens[model],
@@ -252,7 +252,7 @@ function buildTokenTypes(pool: Pool): TokenTypes | null {
     rows = Object.entries(res),
     identified = rows.length > 0 && cond !== null && cond < COND_MAX && rows.every(([, w]) => w[1] > 0),
     five = pool.fits["5h"].fit.res[model]?.[0],
-    unit = unitPrices(pool.platform, model);
+    unit = unitPrices(pool.platform, model, now);
   const types: TokenTypes["types"] = [];
   for (const [k, w] of rows) {
     const u = unit?.[k];
@@ -269,7 +269,7 @@ function buildLevels(pool: Pool): Level[] {
   return chosen.map((l): Level => ({ from: l.from === -Infinity ? null : Math.trunc(l.from), factor: l.factor, samples: l.n }));
 }
 
-function buildPlanAnalysis(pool: Pool, pol: Policies): PlanAnalysis {
+function buildPlanAnalysis(pool: Pool, pol: Policies, now: number): PlanAnalysis {
   const UNKNOWN = "unknown-",
     unknown = pool.platform === DEFAULT_PLATFORM && pool.plan.startsWith(UNKNOWN) && planOf(pol, pool.plan.slice(UNKNOWN.length)) === null,
     name = pool.platform === DEFAULT_PLATFORM ? (unknown ? null : `${platformName(DEFAULT_PLATFORM)} ${planLabel(pool.plan)}`) : platformName(pool.platform);
@@ -289,7 +289,7 @@ function buildPlanAnalysis(pool: Pool, pol: Policies): PlanAnalysis {
     five: buildQuotaAnalysis(pool, "5h", taskUsd),
     week: buildQuotaAnalysis(pool, "7d", taskUsd),
     levels: buildLevels(pool),
-    token_types: buildTokenTypes(pool),
+    token_types: buildTokenTypes(pool, now),
     kinds,
   };
 }
@@ -326,7 +326,7 @@ function buildDispatches(pools: readonly Pool[], ledger: string | null): Dispatc
   return { count: ds.length, stages };
 }
 
-function buildPrices(pools: readonly Pool[]): Price[] {
+function buildPrices(pools: readonly Pool[], now: number): Price[] {
   const seen = new Set<string>(),
     out: Price[] = [];
   const present = new Set(pools.filter((p) => p.rows.length || p.recs.length).map((p) => p.platform));
@@ -339,7 +339,7 @@ function buildPrices(pools: readonly Pool[]): Price[] {
     if (!present.has(p)) continue;
     if (p === "claude") for (const [m, [i, o, cr]] of Object.entries(PRICE)) add(m, i, o, cr, i * CACHE_WRITE_5M_MULT, i * CACHE_WRITE_1H_MULT);
     else if (p === "codex") for (const [m, [[i, o, cr]]] of Object.entries(CODEX_PRICE)) add(m, i, o, cr, null, null);
-    else for (const [m, [i, o, cr]] of Object.entries(ANTIGRAVITY_PRICE)) add(m, i, o, cr, null, null);
+    else for (const [m, [i, o, cr]] of Object.entries(antigravityPrices(now))) add(m, i, o, cr, null, null);
   }
   return out;
 }
@@ -429,7 +429,7 @@ export function buildHistoryData(pools: readonly Pool[], now: number, opts: Hist
         bu = b.platform === DEFAULT_PLATFORM && b.plan.startsWith(UNKNOWN) && planOf(pol, b.plan.slice(UNKNOWN.length)) === null;
       return PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform) || Number(au) - Number(bu) || rank(a.plan) - rank(b.plan) || byText(a.plan, b.plan);
     });
-  const plans = livePools.map((p) => buildPlanAnalysis(p, pol));
+  const plans = livePools.map((p) => buildPlanAnalysis(p, pol, now));
 
   return {
     schema: HISTORY_SCHEMA,
@@ -439,7 +439,7 @@ export function buildHistoryData(pools: readonly Pool[], now: number, opts: Hist
     accounts,
     plans,
     dispatches: buildDispatches(pools, opts.ledger ?? null),
-    prices: buildPrices(pools),
+    prices: buildPrices(pools, now),
     machines: buildMachines(pools),
   };
 }

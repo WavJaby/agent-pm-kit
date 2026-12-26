@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { CODEX_FREE, CODEX_PRICE } from "../lib/platform/codex-usage.ts";
-import { ANTIGRAVITY_PRICE } from "../lib/platform/antigravity-usage.ts";
+import { antigravityPrices } from "../lib/platform/antigravity-usage.ts";
 import { PRICE } from "../lib/quota/parse.ts";
 import { fit } from "../lib/quota/lib.ts";
 import { POOL_DEFAULTS, faultOf, loadRun, modelSpend, poolOf, spendGroups } from "../lib/quota/pool.ts";
@@ -427,7 +427,7 @@ test("parity: frozen synthetic multi-platform inputs match old path to 1e-6 (edg
   assert.ok(!historyJson.includes("Prompt for "), "no prompts in history.js");
 
   // 7. Prices & machines
-  assert.equal(history.prices.length, Object.keys(PRICE).length + Object.keys(CODEX_PRICE).length + Object.keys(ANTIGRAVITY_PRICE).length);
+  assert.equal(history.prices.length, Object.keys(PRICE).length + Object.keys(CODEX_PRICE).length + Object.keys(antigravityPrices(now)).length);
   assert.equal(history.machines.length, 1);
   assert.equal(history.machines[0].name, null);
 });
