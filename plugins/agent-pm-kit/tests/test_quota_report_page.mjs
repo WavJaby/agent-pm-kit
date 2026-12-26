@@ -484,9 +484,11 @@ test("report page from file://: every state in every layout, the same figures, u
     await t.test("conversations: months on demand, filters, a title is text", async () => {
       const past = writePast(out, now),
         months = Object.keys(conversations(now)).filter((n) => n.startsWith("conv/"));
+      // the views share the range: 7 days before the view opens, else it may ask for the months of the 30 left by an earlier check first
+      await click('[data-tab="history"]');
+      await click('[data-range="7"]');
       announce({ ...past, history_gen: 4 });
       await click('[data-tab="conversations"]');
-      await click('[data-range="7"]');
       await reads('[data-f="conv.count"]', "3 conversations, $22.00"); // 10 + 5, 4 + 3, no price
       assert.equal(requests("conv/"), 0, "7 days need no month");
       await click('[data-range="30"]');
