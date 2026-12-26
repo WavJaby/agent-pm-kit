@@ -560,3 +560,52 @@ test("subscription end: a stop that has its own end is made permanent when that 
   assert.match((await samplePass()).said, /subscription ended/);
   assert.deepEqual(accounts(), { a: { ends: date(-1), policy: "stop" } });
 });
+
+test("debug state: sampler records state.json failed per platform and keeps it across a later success", async () => {
+  const t1 = now();
+  const longMsg = `boom-${"x".repeat(250)}`;
+  const failSamplers = { codex: fake(node(`process.stderr.write(${JSON.stringify(longMsg)} + "\\n"); process.exit(2);`)) };
+  const r1 = await pass(failSamplers, { now: t1 });
+  assert.equal(r1.rc, 1);
+  const st1 = read(".agent-pm-kit/cache/quota-sample/state.json");
+  assert.equal(st1.failed.codex.t, t1);
+  assert.equal(st1.failed.codex.rc, 2);
+  assert.equal(st1.failed.codex.msg.length, 200);
+  assert.ok(st1.failed.codex.msg.startsWith("boom-"));
+
+  const okSamplers = { codex: fake(node("")) };
+  const r2 = await pass(okSamplers, { now: t1 + 400 });
+  assert.equal(r2.rc, 0);
+  const st2 = read(".agent-pm-kit/cache/quota-sample/state.json");
+  assert.deepEqual(st2.failed.codex, st1.failed.codex);
+});
+
+test("polls.json: stores error and error_at, keeps backoff unchanged, and preserves last error after recovery", async () => {
+  mode(".claude-x", "error");
+  const r1 = await c.refreshAll({ force: true, maxAge: 300, timeout: 10, log, logEvery: 600 });
+  assert.equal(r1.rc, 1);
+  const polls1 = read(".agent-pm-kit/cache/usage-refresh/polls.json");
+  const entry1 = polls1[p(".claude-x")];
+  assert.ok(entry1.fail > 0 && entry1.error_at === entry1.fail);
+  assert.match(entry1.error, /get_usage gave no response/);
+
+  // Within BACKOFF_S, the failing dir is skipped without re-polling.
+  const callsBefore = calls().length;
+  const r2 = await c.refreshAll({ force: true, maxAge: 300, timeout: 10, log, logEvery: 600 });
+  assert.equal(r2.rc, 0);
+  assert.equal(r2.out[KEY_X].error, "poll failed");
+  assert.equal(r2.out[KEY_X].retry_at, Math.trunc(entry1.fail + c.BACKOFF_S));
+  assert.equal(calls().length, callsBefore + 1); // only default was polled
+
+  // After backoff expires and the account recovers, fail resets to 0 while error + error_at remain.
+  polls1[p(".claude-x")].fail = entry1.fail - c.BACKOFF_S - 1;
+  write(".agent-pm-kit/cache/usage-refresh/polls.json", polls1);
+  mode(".claude-x", "reply");
+  const r3 = await c.refreshAll({ force: true, maxAge: 300, timeout: 10, log, logEvery: 600 });
+  assert.equal(r3.rc, 0);
+  const entry3 = read(".agent-pm-kit/cache/usage-refresh/polls.json")[p(".claude-x")];
+  assert.equal(entry3.fail, 0);
+  assert.ok(entry3.ok >= entry1.error_at);
+  assert.equal(entry3.error, entry1.error);
+  assert.equal(entry3.error_at, entry1.error_at);
+});

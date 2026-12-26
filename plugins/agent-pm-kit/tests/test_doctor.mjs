@@ -26,7 +26,8 @@ import {
   parseAccountsList,
   validateRegistry,
 } from "../lib/doctor-checks.ts";
-import { fileReport, runChecks } from "../lib/doctor.ts";
+import { fileReport, markdownReport, runChecks } from "../lib/doctor.ts";
+import { collectDebugFacts } from "../lib/doctor-facts.ts";
 import { PLUGIN, PLUGIN_VERSION, withHome } from "./harness.mjs";
 import { stateRoot } from "../lib/paths.ts";
 import { nameRe } from "../lib/redact.ts";
@@ -1205,3 +1206,155 @@ test("doctor CLI: --since filters hook-errors by timestamp instead of version an
     assert.equal(row.detail.rows.length, 1);
     assert.equal(row.detail.rows[0].t, "2026-12-11T00:00:01Z");
   }));
+
+test("sampler-rows: uses stored polls.json error, gates sign-in fix on sign-in or unknown errors, and anonymizes reportReason", () => {
+  const nowSec = 1_800_000_000;
+  const acctA = "a".repeat(12);
+  const acctB = "b".repeat(12);
+  const accounts = parseAccountsList(`default      ${acctA} /fake/home/.claude\nalice-nick   ${acctB} /fake/home/.claude-alice-nick\n`);
+  const jsonl = `${JSON.stringify({ t: nowSec - 600, acct: acctA })}\n`;
+
+  const nonAuth = classifySamplerRows(jsonl, accounts, {
+    nowSec,
+    platform: "linux",
+    polls: { "/fake/home/.claude-alice-nick": { fail: nowSec - 60, error: "poll failed: get_usage gave no response", error_at: nowSec - 60 } },
+  });
+  assert.equal(nonAuth.status, "warn");
+  assert.equal(nonAuth.reason, "no sample in 15 min: alice-nick (poll failed: get_usage gave no response)");
+  assert.equal(nonAuth.reportReason, "no sample in 15 min: account 2 (poll failed: get_usage gave no response)");
+  assert.doesNotMatch(nonAuth.fix.action, /\/login/);
+
+  const auth = classifySamplerRows(jsonl, accounts, {
+    nowSec,
+    platform: "linux",
+    polls: { "/fake/home/.claude-alice-nick": { fail: nowSec - 60, error: "poll failed: Claude CLI is not signed in: run claude in this config dir, then /login", error_at: nowSec - 60 } },
+  });
+  assert.equal(auth.status, "warn");
+  assert.match(auth.reason, /Claude CLI is not signed in/);
+  assert.match(auth.fix.action, /CLAUDE_CONFIG_DIR="\/fake\/home\/\.claude-alice-nick" claude, then \/login/);
+
+  const recovered = classifySamplerRows(jsonl, accounts, {
+    nowSec,
+    platform: "linux",
+    polls: { "/fake/home/.claude-alice-nick": { ok: nowSec - 30, fail: 0, error: "poll failed: stale error", error_at: nowSec - 600 } },
+  });
+  assert.equal(recovered.reason, "no sample in 15 min (signed out or sampler failing): alice-nick");
+  assert.match(recovered.fix.action, /\/login/);
+});
+
+test("debug facts: failure text + age, later success, privacy of planted names/paths/emails, and resilience to missing or broken sources", async () => {
+  const withAsyncHome = async (fn) => {
+    const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "doctor-facts-")));
+    const state = path.join(home, ".agent-pm-kit");
+    const write = (rel, data) => {
+      const f = path.join(home, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, typeof data === "string" ? data : JSON.stringify(data));
+      return f;
+    };
+    try {
+      return await fn({ home, state, write });
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  };
+
+  await withAsyncHome(async ({ home, state, write }) => {
+    const now = 1_800_000_000;
+    const acct1Dir = path.join(home, ".claude");
+    const acct2Dir = path.join(home, ".claude-alicesecret");
+    const acct2 = "b".repeat(12);
+    const accounts = [
+      { name: "default", dir: acct1Dir, acct: "aabbccddeeff" },
+      { name: "alicesecret", dir: acct2Dir, acct: acct2 },
+    ];
+    write(
+      ".agent-pm-kit/cache/quota-sample/state.json",
+      JSON.stringify({
+        failed: {
+          claude: { t: now - 3600, rc: 1, msg: `poll failed for alice@example.com in ${home}` },
+          codex: { t: now - 120, rc: 1, msg: "codex app-server timed out" },
+        },
+      }),
+    );
+    write(".agent-pm-kit/usage-log.jsonl", `${JSON.stringify({ t: now - 60, acct: "aabbccddeeff", used7: 10, reset: now + 3600, used5: 5, reset5: now + 1800 })}\n`);
+    write(
+      ".agent-pm-kit/cache/usage-refresh/polls.json",
+      JSON.stringify({
+        [acct1Dir]: { ok: now - 60, fail: 0, error: "poll failed: transient 503", error_at: now - 1800 },
+        [acct2Dir]: { fail: now - 300, error: `poll failed in ${acct2Dir} for alicesecret`, error_at: now - 300 },
+      }),
+    );
+    write(".agent-pm-kit/cache/quota-sample/fit.log", JSON.stringify({ t: now - 600, rc: 1, msg: "rc 1; fit exploded" }));
+    write(".agent-pm-kit/cache/quota-sample/history.log", JSON.stringify({ t: now - 900, rc: 0, msg: "rc 0" }));
+    write(".agent-pm-kit/routing/refresh.log", JSON.stringify({ t: now - 7200, rc: 1, msg: "rc 1; benchmark: HTTP 503" }));
+    write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "fit.refresh_h": 12 }));
+    write(".agent-pm-kit/accounts.json", JSON.stringify({ accounts: { aabbccddeeff: { policy: "burn" }, [acct2]: { policy: "pace" }, codex: { policy: "pace" } } }));
+    write(".agent-pm-kit/plugin-version.prev", JSON.stringify({ version: "0.1.9", updated_at: "2026-12-20T00:00:00.000Z" }));
+    const hookRows = Array.from({ length: 12 }, (_, i) => JSON.stringify({ t: `2026-12-26T00:00:${String(i).padStart(2, "0")}Z`, hook: "pace", msg: `err-${String(i).padStart(2, "0")}`, version: "0.2.0" }));
+    write(".agent-pm-kit/hook-errors.log", `${hookRows.join("\n")}\n`);
+    const routeRows = [
+      JSON.stringify({
+        v: 1,
+        type: "dispatch",
+        t: now - 500,
+        task: "secret-task-xyz",
+        kind: "bounded",
+        project: "/secret-proj-xyz",
+        chain: [{ model: "sonnet", effort: "medium", harness: "claude-code", budget: "aabbccddeeff" }],
+        candidate: { model: "sonnet", effort: "medium", harness: "claude-code", budget: "aabbccddeeff" },
+        session: null,
+      }),
+      ...Array.from({ length: 7 }, (_, i) => JSON.stringify({ v: 1, type: "pick", t: now - (7 - i) * 60, kind: "bounded", project: "/secret-proj-xyz", pick: { model: `model-${i}`, effort: "medium", harness: "claude-code", budget: "aabbccddeeff" }, P: 0.9, room: 0.5, fallback: i === 6 })),
+    ];
+    write(".agent-pm-kit/routing/log.jsonl", `${routeRows.join("\n")}\n`);
+
+    const facts = await collectDebugFacts({ state, now, accounts, env: { T3CODE_VERSION: "0.9.42" }, probeVersions: false });
+    const fakeResult = {
+      version: PLUGIN_VERSION,
+      started: "2026-12-27T00:00:00.000Z",
+      seconds: 0.2,
+      host: { os: "Linux", release: "6.0", arch: "x64", node: "22.0.0" },
+      counts: { pass: 0, warn: 1, fail: 0, "not tested": 0 },
+      checks: [{ id: "sampler-rows", group: "quota", status: "warn", reason: "no sample in 15 min: alicesecret (poll failed)", detail: null, seconds: 0.1, cost: "ro", symptoms: ["quota-wrong"], fix: null }],
+    };
+    const md = markdownReport(fakeResult, { facts, accounts });
+
+    assert.ok(md.indexOf("## Debug facts") > md.indexOf("- git:") && md.indexOf("## Debug facts") < md.indexOf("## Conflicts"));
+    assert.match(md, /sampler claude: last failure 1h ago \(rc 1, succeeded after \(1m ago\)\): poll failed for <email> in ~/);
+    assert.match(md, /sampler codex: last failure 2m ago \(rc 1, no success after\): codex app-server timed out/);
+    assert.match(md, /poll account 1: last failure 30m ago \(succeeded after \(1m ago\)\): poll failed: transient 503/);
+    assert.match(md, /poll account 2: last failure 5m ago \(no success after\):/);
+    assert.match(md, /fit\.log: rc 1, 10m ago: rc 1; fit exploded/);
+    assert.match(md, /history\.log: rc 0, 15m ago: rc 0/);
+    assert.match(md, /weekly refresh\.log: rc 1, 2h ago: rc 1; benchmark: HTTP 503/);
+    assert.match(md, /config delegation-orchestrator\.fit\.refresh_h=12 \(default 15\)/);
+    assert.match(md, /account policies: 1 burn, 2 pace/);
+    assert.match(md, /t3: 0\.9\.42/);
+    assert.match(md, /previous plugin version: 0\.1\.9 \(replaced 2026-12-20T00:00:00\.000Z\)/);
+    assert.match(md, /hook-errors\.log \(newest 10\):/);
+    assert.ok(!md.includes("err-00") && !md.includes("err-01") && md.includes("err-02") && md.includes("err-11"));
+    assert.match(md, /routing picks \(last 5\):/);
+    assert.ok(!md.includes("model-0") && !md.includes("model-1") && md.includes("model-2") && md.includes("model-6 medium (fallback)"));
+    assert.match(md, /\| sampler-rows \| quota \| warn \| 0\.1 \| no sample in 15 min: account 2 \(poll failed\) \|/);
+    for (const leaked of ["alicesecret", "alice@example.com", home, "secret-proj-xyz", "secret-task-xyz"]) {
+      assert.ok(!md.toLowerCase().includes(leaked.toLowerCase()), `leaked ${leaked} in report:\n${md}`);
+    }
+  });
+
+  // Missing and broken sources: each yields one short line, report still completes.
+  await withAsyncHome(async ({ state, write }) => {
+    write(".agent-pm-kit/cache/quota-sample/state.json", "{broken");
+    write(".agent-pm-kit/cache/usage-refresh/polls.json", "[]");
+    write(".agent-pm-kit/cache/quota-sample/fit.log", "not-json");
+    write(".agent-pm-kit/accounts.json", "{bad");
+    write(".agent-pm-kit/plugin-version.prev", "{bad");
+    const facts = await collectDebugFacts({ state, now: 1_800_000_000, accounts: [], env: {}, probeVersions: false });
+    const text = facts.join("\n");
+    for (const expected of ["- quota-sample state: unreadable", "- claude polls: unreadable", "- fit.log: unreadable", "- history.log: absent", "- weekly refresh.log: absent", "- account policies: unreadable", "- previous plugin version: unreadable", "- hook-errors.log: absent", "- routing picks: absent"]) {
+      assert.ok(text.includes(expected), `missing ${expected} in:\n${text}`);
+    }
+    const md = markdownReport({ version: PLUGIN_VERSION, started: "2026-12-27T00:00:00.000Z", seconds: 0.1, host: { os: "Linux", release: "6.0", arch: "x64", node: "22.0.0" }, counts: { pass: 0, warn: 0, fail: 0, "not tested": 0 }, checks: [] }, { facts, accounts: [] });
+    assert.match(md, /## Debug facts/);
+  });
+});

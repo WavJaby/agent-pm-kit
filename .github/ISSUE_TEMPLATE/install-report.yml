@@ -30,6 +30,12 @@ body:
     validations:
       required: true
   - type: textarea
+    id: debug-facts
+    attributes:
+      label: Debug facts
+      description: "The `## Debug facts` section: background job failures, changed config, tool versions, recent hook errors and routing picks."
+      render: text
+  - type: textarea
     id: checks
     attributes:
       label: Checks

@@ -153,7 +153,13 @@ function updateNotice(state: string, root: string): Notice | null {
     } catch {} // no CHANGELOG in this copy: nothing to relay
   }
   const text = items.length ? `agent-pm-kit is now ${installed} (was ${recorded}). Action needed for the Manager:\n${items.map((i) => `- ${i}`).join("\n")}\nRelay each item to the Manager once, in this turn's closing message. Do not act on them yourself.` : "";
-  return { text, mark: () => sync(mark, Buffer.from(installed + "\n", "utf8")) };
+  return {
+    text,
+    mark: () => {
+      if (recorded) sync(path.join(state, "plugin-version.prev"), Buffer.from(`${JSON.stringify({ version: recorded, updated_at: new Date().toISOString() })}\n`, "utf8"));
+      sync(mark, Buffer.from(installed + "\n", "utf8"));
+    },
+  };
 }
 
 /** Memory notice for cwd's project when its docs layout is on (layoutOn; dispatch-only has no fact home in docs/.agent), else null. */

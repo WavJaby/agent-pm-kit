@@ -18,7 +18,7 @@ export type Tag = (typeof TAGS)[number];
 export type Status = "pass" | "warn" | "fail" | "not tested";
 export type Group = "base" | "rules" | "links" | "jobs" | "quota" | "routing" | "store" | "conflicts" | "selftests";
 export type Fix = { kind: "offer" | "report"; action: string; owner: string };
-export type Outcome = { status: Status; reason?: string; detail?: unknown; fix?: Fix; reportLines?: readonly string[] };
+export type Outcome = { status: Status; reason?: string; detail?: unknown; fix?: Fix; reportLines?: readonly string[]; reportReason?: string };
 export type Ctx = { root: string; state: string; cfg: string; cwd: string; probePoll: boolean; since: string | null; signal: AbortSignal };
 export type Check = { id: string; group: Group; cost: "ro" | "poll" | "slow"; timeoutMs: number; symptoms: readonly Tag[]; fix: Fix; run(ctx: Ctx): Promise<Outcome> };
 
@@ -963,7 +963,29 @@ export function recentSamplerAccts(jsonlText: string, nowSec: number = Date.now(
   return accts;
 }
 
-export function classifySamplerRows(jsonlText: string, accounts: readonly AccountEntry[], options: { nowSec?: number; platform?: string; scheduleWarn?: boolean; ctx?: FixCtx } = {}): Outcome {
+export type PollStatus = { ok?: number; fail?: number; error?: string; error_at?: number };
+
+const SIGN_IN_ERROR_RE = /not signed in|sign[- ]?in|logged out|\/login|unauthenticated|unauthorized|auth/i;
+
+function pollErrorFor(polls: Readonly<Record<string, PollStatus>> | undefined, dir: string): string | null {
+  if (!polls) return null;
+  let entry = Object.hasOwn(polls, dir) ? polls[dir] : undefined;
+  if (!entry) {
+    const target = process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir);
+    for (const [key, val] of Object.entries(polls)) {
+      const candidate = process.platform === "win32" ? path.resolve(key).toLowerCase() : path.resolve(key);
+      if (candidate === target) {
+        entry = val;
+        break;
+      }
+    }
+  }
+  if (!entry || typeof entry.error !== "string" || !entry.error.trim()) return null;
+  if (typeof entry.ok === "number" && typeof entry.error_at === "number" && entry.ok > entry.error_at) return null;
+  return entry.error.trim().replace(/\s+/g, " ");
+}
+
+export function classifySamplerRows(jsonlText: string, accounts: readonly AccountEntry[], options: { nowSec?: number; platform?: string; scheduleWarn?: boolean; ctx?: FixCtx; polls?: Readonly<Record<string, PollStatus>> } = {}): Outcome {
   const loggedIn = accounts.filter((entry) => entry.acct && entry.acct !== "-");
   const recent = recentSamplerAccts(jsonlText, options.nowSec);
   const missing = loggedIn.filter((entry) => !recent.has(entry.acct));
@@ -971,13 +993,30 @@ export function classifySamplerRows(jsonlText: string, accounts: readonly Accoun
     return { status: "pass", reason: `${loggedIn.length} logged-in account(s) sampled in last 15 min`, detail: { loggedIn: loggedIn.length } };
   }
   const names = missing.map((entry) => entry.name);
+  const anonNames = missing.map((entry) => `account ${accounts.indexOf(entry) + 1}`);
+  const errors = new Map(missing.map((entry) => [entry, pollErrorFor(options.polls, entry.dir)]));
+  const hasStoredError = missing.some((entry) => errors.get(entry) !== null);
   const prefix = (options.platform ?? process.platform) === "darwin" ? "macOS Keychain: " : "";
+  const signInNeeded = missing.filter((entry) => {
+    const err = errors.get(entry) ?? null;
+    return err === null || SIGN_IN_ERROR_RE.test(err);
+  });
   const fix: Fix = options.scheduleWarn
     ? { kind: "offer", action: nodeCmd(options.ctx, "tools/schedule.mjs", ["install", "--job", "sample"]), owner: "agent-pm-kit" }
-    : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
+    : signInNeeded.length
+      ? { kind: "report", action: signInNeeded.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" }
+      : { kind: "report", action: "Check the sampler error above or file the doctor report.", owner: "agent-pm-kit" };
+  const formatMissing = (labelOf: (entry: AccountEntry, index: number) => string): string => {
+    if (options.scheduleWarn) {
+      return hasStoredError ? `${prefix}no sample in 15 min: ${missing.map((entry, i) => (errors.get(entry) ? `${labelOf(entry, i)} (${errors.get(entry)})` : labelOf(entry, i))).join("; ")}` : `${prefix}no sample in 15 min: ${missing.map(labelOf).join(", ")}`;
+    }
+    if (!hasStoredError) return `${prefix}no sample in 15 min (signed out or sampler failing): ${missing.map(labelOf).join(", ")}`;
+    return `${prefix}no sample in 15 min: ${missing.map((entry, i) => `${labelOf(entry, i)} (${errors.get(entry) ?? "signed out or sampler failing"})`).join("; ")}`;
+  };
   return {
     status: "warn",
-    reason: options.scheduleWarn ? `${prefix}no sample in 15 min: ${names.join(", ")}` : `${prefix}no sample in 15 min (signed out or sampler failing): ${names.join(", ")}`,
+    reason: formatMissing((entry) => entry.name),
+    reportReason: formatMissing((_entry, i) => anonNames[i]!),
     detail: { missing: names },
     fix,
   };
@@ -1008,7 +1047,8 @@ async function runSamplerRows(ctx: Ctx): Promise<Outcome> {
       }
     }
   }
-  return classifySamplerRows(text, accounts, { scheduleWarn, ctx });
+  const polls = (readJsonFile(path.join(ctx.state, "cache", "usage-refresh", "polls.json")) ?? undefined) as Readonly<Record<string, PollStatus>> | undefined;
+  return classifySamplerRows(text, accounts, { scheduleWarn, ctx, polls });
 }
 
 function isDirectoryPath(target: string): boolean {

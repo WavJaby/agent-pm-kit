@@ -598,6 +598,10 @@ globalThis.fetch = async (url) => {
 test("refresh: without agy and without a download it skips both", () =>
   withRoute((h) => {
     assert.equal(h.ok("refresh"), "offer refresh skipped: agy not found\nbenchmark refresh skipped: no benchmark download\n");
+    const log = JSON.parse(fs.readFileSync(path.join(h.home, `${ST}/routing/refresh.log`), "utf8"));
+    assert.equal(log.rc, 0);
+    assert.equal(log.msg, "rc 0");
+    assert.equal(typeof log.t, "number");
   }));
 
 test("refresh: agy's list; it fails alone with exit 1", () =>
@@ -605,10 +609,14 @@ test("refresh: agy's list; it fails alone with exit 1", () =>
     fakeAgy(h, AGY_OUT);
     assert.match(h.ok("refresh"), /^antigravity: 5 id\(s\)/);
     assert.equal(cached(h).models.length, 5);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(h.home, `${ST}/routing/refresh.log`), "utf8")).rc, 0);
     fakeAgy(h, "", 1);
     const got = h.run("refresh");
     assert.deepEqual([got.rc, got.out], [1, "benchmark refresh skipped: no benchmark download\n"]);
     assert.match(got.err, /^error: antigravity refresh failed, cache unchanged: agy exit 1/);
+    const failLog = JSON.parse(fs.readFileSync(path.join(h.home, `${ST}/routing/refresh.log`), "utf8"));
+    assert.equal(failLog.rc, 1);
+    assert.match(failLog.msg, /antigravity: agy exit 1/);
   }));
 
 // The network is never asked: fetch is replaced.

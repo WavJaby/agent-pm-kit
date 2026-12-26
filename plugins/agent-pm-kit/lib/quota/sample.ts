@@ -94,7 +94,8 @@ type Say = (line: string) => void;
 
 // ---- state: epoch s of each platform's last attempt and of the last fit start; ended = {budget: the end date it was stopped for}
 
-type State = { fit?: number; history?: number; ended?: Record<string, string> } & Partial<Record<string, unknown>>;
+export type FailedRun = { t: number; rc: number; msg: string };
+type State = { fit?: number; history?: number; ended?: Record<string, string>; failed?: Record<string, FailedRun> } & Partial<Record<string, unknown>>;
 const stateFile = (dir: string): string => path.join(dir, "state.json");
 const writeJson = (file: string, v: object): void => writeFileAtomic(file, `${JSON.stringify(v, null, 2)}\n`);
 const updateState = (dir: string, change: State): void => writeJson(stateFile(dir), { ...readJson(stateFile(dir)), ...change });
@@ -368,6 +369,7 @@ export async function sample({
   try {
     updateState(dir, Object.fromEntries(names.map((p) => [p, Math.trunc(now)]))); // before the run: one the task limit kills still counts as an attempt
     let rc = 0;
+    const failed: Record<string, FailedRun> = {};
     const results = await Promise.all(names.map((p) => runToFiles(samplers[p]!.argv(log), { timeoutMs: samplers[p]!.timeoutS * 1000 })));
     for (const [i, r] of results.entries()) {
       const p = names[i]!,
@@ -375,7 +377,15 @@ export async function sample({
         code = r.status ?? 1;
       const why = r.timedOut ? `timeout after ${samplers[p]!.timeoutS} s${tail ? `: ${tail}` : ""}` : r.error ? `start failed: ${r.error}` : tail;
       out(`${p}: rc ${code}${code && why ? ` (${why})` : ""}`);
-      if (code) rc = 1;
+      if (code) {
+        rc = 1;
+        failed[p] = { t: Math.trunc(now), rc: code, msg: (why || `rc ${code}`).slice(0, FIT_REASON_CHARS) };
+      }
+    }
+    if (Object.keys(failed).length) {
+      const cur = readJson(stateFile(dir));
+      const prevFailed = isObj(cur.failed) ? (cur.failed as Record<string, FailedRun>) : {};
+      updateState(dir, { failed: { ...prevFailed, ...failed } });
     }
     for (const [what, step] of [
       [
