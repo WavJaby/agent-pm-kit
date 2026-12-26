@@ -9,6 +9,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - A generated skill description stays within the 1,536 characters Claude shows, with every tool group named. A script the list generator does not recognise (such as a `.ps1`) keeps its line while the file exists.
 - Agents put a script that other tasks would need into the project's tool skills, or name it when they hand back.
 
+### Fixed
+- A Claude CLI that is not signed in is reported as such by the quota sampler, with what to do, instead of `unexpected reply: no rate_limits windows`. The doctor names a missing sign-in as a possible cause when an account has no recent sample.
+- When a kind's fallback model cannot be used on an account, the replacement model runs at the kind's own fallback effort, at most its cap in `route.trust`. It used to run at the cap, `max` as shipped, however simple the work.
+- The descriptions in `agents/*.md` are quoted: older Claude CLIs (seen on 2.1.287) refused them in `claude plugin validate`.
+
 ## [0.2.1] - 2026-12-26
 
 ### Added
