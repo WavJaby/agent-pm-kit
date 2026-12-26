@@ -8,7 +8,7 @@ import { type Conv, conversationsOf, type Filter, matches, monthsOf, partsOf } f
 import { file, fileState, type LazyFile, live, retry, want } from "./feed.ts";
 import { compare } from "./model.ts";
 import { type Span, spanOf, total } from "./past.ts";
-import { Cost, SmallButton, SortHead } from "./parts.tsx";
+import { Cost, Pick, SmallButton, SortHead } from "./parts.tsx";
 import { range, today } from "./range.tsx";
 import { dayName, fine, kindText, t, usd } from "./text.ts";
 
@@ -19,25 +19,6 @@ const COLUMNS: readonly { key: TextKey; right?: boolean; by: (c: Conv) => string
   { key: "lv_usd", right: true, by: (c) => c.spend.usd },
   { key: "lv_mtok", right: true, by: (c) => c.spend.mtok },
 ];
-
-/** Values of a filter as options; JSON keeps "none" (null) apart from a project of that name. */
-const Pick = <T extends string>(props: { id: string; label: string; values: readonly (T | null)[]; value: T | null | undefined; text: (v: T | null) => string; onPick: (v: T | null | undefined) => void }) => (
-  <Field class="label" border size="small">
-    <select id={props.id} onChange={(e) => props.onPick(e.currentTarget.value ? (JSON.parse(e.currentTarget.value) as T | null) : undefined)}>
-      <option value="">{t("lv_any")}</option>
-      <For each={props.values}>
-        {(v) => (
-          <option value={JSON.stringify(v)} selected={v === props.value}>
-            {props.text(v)}
-          </option>
-        )}
-      </For>
-    </select>
-    <label for={props.id} class="active">
-      {props.label}
-    </label>
-  </Field>
-);
 
 export function Conversations(props: { only?: string }) {
   const [text, setText] = createSignal(""),
@@ -108,10 +89,10 @@ export function Conversations(props: { only?: string }) {
           <label for="conv-search">{t("lv_search")}</label>
         </Field>
         <Show when={!props.only}>
-          <Pick id="conv-account" label={t("lv_account")} values={accounts()} value={account()} text={name} onPick={setAccount} />
+          <Pick any id="conv-account" label={t("lv_account")} values={accounts()} value={account()} text={name} onPick={setAccount} />
         </Show>
-        <Pick id="conv-project" label={t("lv_project")} values={values((c) => c.project, project())} value={project()} text={(v) => v ?? t("lv_noproject")} onPick={setProject} />
-        <Pick id="conv-kind" label={t("lv_kind")} values={values((c) => c.kind, kind())} value={kind()} text={kindText} onPick={setKind} />
+        <Pick any id="conv-project" label={t("lv_project")} values={values((c) => c.project, project())} value={project()} text={(v) => v ?? t("lv_noproject")} onPick={setProject} />
+        <Pick any id="conv-kind" label={t("lv_kind")} values={values((c) => c.kind, kind())} value={kind()} text={kindText} onPick={setKind} />
       </div>
       <Show when={loading()}>
         <p class="quiet" data-state="months">

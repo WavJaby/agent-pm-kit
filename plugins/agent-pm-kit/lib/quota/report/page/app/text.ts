@@ -46,6 +46,12 @@ export const count = (v: number): string => new Intl.NumberFormat("en-US", { not
 export const kindText = (kind: SessionKind | null): string => (kind === null ? t("lv_nokind") : (lang() === "zh-TW" ? zh : en).kind[kind]);
 export const usd = (v: number): string => (v >= 1000 ? `$${Math.round(v).toLocaleString("en-US")}` : `$${v.toFixed(2)}`);
 
+/** A multiple: 2.00×. */
+export const times = (v: number): string => `${v.toFixed(v < 10 ? 2 : 0)}×`;
+/** A value of any size, to three figures. */
+export const figures = (v: number): string => new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3 }).format(v);
+export const hourName = (h: number): string => `${String(h).padStart(2, "0")}:00`;
+
 export const ago = (a: AccountView): string => (a.age === null ? t("lv_noread") : a.age < 60 ? t("lv_justnow") : t("lv_ago", { d: dur(a.age) }));
 export const readAt = (a: AccountView): string => (a.read === null ? t("lv_noread") : t("lv_read", { when: shortWhen(a.read), ago: ago(a) }));
 

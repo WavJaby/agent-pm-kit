@@ -96,6 +96,72 @@ export const dayAgo = (now, ago) => {
 const WEEKDAY = [1, 1.5, 0.5, 1.2, 0.8, 1.6, 0.4];
 const PEAKS = [71, 88, 64, 100, 72, 93, 81, 55, 99, 76, 90, 100, 68, 84];
 
+const band = (value, lo, hi) => ({ value, lo, hi });
+const weight = (model, pct_per_usd, task_usd, samples, unusable = null) => ({ model, pct_per_usd, unusable, task_usd, samples, needed: 8 });
+const NOTHING = { weights: [], free: [], by_hour: [], usd_per_pct: null, hours: [], fit: { intervals: 0, rms_pct: null, excluded: [] } };
+/** One plan per case. p-rich: every figure there, on 7 d one hour off the mean, on 5 h a night and an afternoon. p-same: measured, but nothing differs. p-few: too little of everything. p-none: nothing at all. */
+export function plans(now) {
+  const day = (ago) => now - ago * 24 * H,
+    hourly = (of) => Array.from({ length: 24 }, (_, hour) => ({ hour, usd_per_pct: null, days: 0, needed: 5, ...of(hour) })).filter((h) => h.days);
+  const out = (why, count, usd, pct) => Array.from({ length: count }, (_, i) => ({ from: day(i + 1), to: day(i + 1) + H, account: "a-ok", usd, pct, why }));
+  const week = {
+    weights: [
+      weight("model-large", band(0.1, 0.08, 0.125), 4, 40),
+      weight("model-small", band(0.05, 0.04, 0.06), 1, 22),
+      weight("model-huge", band(0.25, 0.2, 0.3), 10, 12),
+      weight("model-near", band(0.11, 0.08, 0.15), null, 9),
+      weight("model-new", null, 2, 3, "few"),
+      weight("model-wide", null, null, 11, "wide"),
+      weight("model-zero", null, null, 10, "zero"),
+      weight("model-free", null, null, 6, "unpriced"),
+    ],
+    free: [
+      { model: "model-free", per_mtok: null, unusable: "zero", samples: 14, needed: 8 },
+      { model: "model-gift", per_mtok: band(0.2, 0.1, 0.3), unusable: null, samples: 9, needed: 8 },
+    ],
+    by_hour: hourly((h) => (h === 4 || h === 5 ? {} : h === 3 ? { days: 2 } : h === 14 ? { usd_per_pct: band(12, 11, 14), days: 21 } : { usd_per_pct: band(10 + Math.sin(h), 8, 12.5), days: 6 + h })),
+    usd_per_pct: 10,
+    hours: Array.from({ length: 250 }, (_, i) => ({ t: day(0) - (250 - i) * H, account: "a-ok", usd: 10 + (i % 7), pct: 1, excluded: i % 5 ? null : "no_step" })),
+    fit: { intervals: 190, rms_pct: 0.42, excluded: [...out("low_spend", 30, 0.4, 0), ...out("gap", 12, null, null), ...out("outlier", 7, 20, 6), ...out("other_machine", 5, 0, 4), ...out("reset", 3, 9, null)] },
+  };
+  const five = {
+    ...week,
+    weights: [weight("model-large", band(0.6, 0.5, 0.75), 4, 40), weight("model-small", band(0.3, 0.25, 0.4), 1, 22)],
+    by_hour: hourly((h) => ({ usd_per_pct: h < 7 ? band(3, 2.4, 3.6) : h > 12 && h < 19 ? band(1.5, 1.2, 1.8) : band(2, 1.6, 2.5), days: 20 })),
+    usd_per_pct: 2,
+  };
+  const type = (name, value, lo, hi, expected) => ({ type: name, pct_per_mtok: band(value, lo, hi), expected });
+  const same = { ...week, weights: [weight("model-large", band(0.1, 0.08, 0.125), 4, 40), weight("model-near", band(0.11, 0.08, 0.15), 4, 9)], free: [], by_hour: hourly(() => ({ usd_per_pct: band(10, 8, 12), days: 9 })), hours: [], fit: { intervals: 31, rms_pct: null, excluded: [] } };
+  const few = {
+    ...NOTHING,
+    weights: [weight("model-large", null, 4, 3, "few"), weight("model-free", null, null, 6, "unpriced")],
+    free: [{ model: "model-free", per_mtok: null, unusable: "few", samples: 6, needed: 8 }],
+    by_hour: [
+      { hour: 9, usd_per_pct: null, days: 1, needed: 5 },
+      { hour: 10, usd_per_pct: null, days: 3, needed: 5 },
+    ],
+    fit: { intervals: 0, rms_pct: null, excluded: out("low_spend", 2, 0.4, 0) },
+  };
+  const plan = (id, name, accounts, quotas, levels, token_types) => ({ id, name, platform: "claude", accounts, ...quotas, levels, token_types, kinds: [] });
+  return [
+    plan(
+      "p-rich",
+      "Claude Max 5x",
+      ["a-ok", "a-stopped"],
+      { five, week },
+      [
+        { from: null, factor: 1, samples: 120 },
+        { from: day(60), factor: 2, samples: 40 },
+        { from: day(20), factor: 1.25, samples: 30 },
+      ],
+      { model: "model-large", samples: 40, needed: 8, identified: true, types: [type("input", 1.2, 0.8, 1.5, 1), type("output", 9, 7, 11, 5), type("cache_read", 0.02, -0.03, 0.08, 0.1), type("cache_write_1h", 2.1, 1.5, 2.6, 2)] },
+    ),
+    plan("p-same", "Claude Pro", ["a-out"], { five: same, week: same }, [{ from: null, factor: 1, samples: 31 }], { model: "model-large", samples: 31, needed: 8, identified: false, types: [] }),
+    plan("p-few", "ChatGPT Plus", ["a-old"], { five: few, week: few }, [{ from: null, factor: 1, samples: 0 }], { model: "model-large", samples: 3, needed: 8, identified: false, types: [] }),
+    plan("p-none", null, ["a-left"], { five: NOTHING, week: NOTHING }, [], null),
+  ];
+}
+
 /** 100 days before today. Mean $ a day: a-ok 240, a-out 100, a-gone 1 (40 to 60 days ago only); a-old uses 1 MTok a day without a price. */
 export function history(now, more = {}) {
   const start = new Date(now * 1000).setHours(0, 0, 0, 0) / 1000,
@@ -122,7 +188,7 @@ export function history(now, more = {}) {
     count: 42,
     stages: [stage("lookup", 40, 310_000, 0.42, null), stage("brief", 42, 1_900, null, 0.1), stage("I", 42, 820_000, 0.9, 12), stage("E", 38, 5_400_000, 4.1, 58), stage("T", 30, 1_700_000, 1.2, 17), stage("G", 25, 900_000, 0.7, 8), stage("W", 41, 400_000, 0.35, 5), stage("total", 42, 9_600_000, 7.8, 100)],
   };
-  return { schema: 1, kind: "history", gen, since: dayAgo(now, 100), accounts, plans: [], dispatches, prices: [], machines: [], ...more };
+  return { schema: 1, kind: "history", gen, since: dayAgo(now, 100), accounts, plans: plans(gen), dispatches, prices: [], machines: [], ...more };
 }
 
 export const MARKUP = '<img src=x onerror="window.__ran=1"><b>bold</b></script>';

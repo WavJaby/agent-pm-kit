@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Pieces the three layouts share.
-import { Button, Icon, Progress, Tab, Tabs } from "solid-beer";
+import { Button, Field, Icon, Progress, Tab, Tabs } from "solid-beer";
 import { createEffect, For, type JSX, on, Show } from "solid-js";
 import type { TextKey } from "../../text.ts";
 import type { AccountState, AccountView, QuotaView } from "./model.ts";
@@ -158,3 +158,24 @@ export function TabBar<K extends string>(props: { items: readonly TabItem<K>[]; 
 }
 
 export const SmallButton = (props: JSX.ButtonHTMLAttributes<HTMLButtonElement>) => <Button border size="small" type="button" {...props} />;
+
+/** Values to choose from, with "all" first where any is set; JSON keeps "none" (null) apart from a project of that name. */
+export const Pick = <T extends string>(props: { any?: boolean; id: string; label: string; values: readonly (T | null)[]; value: T | null | undefined; text: (v: T | null) => string; onPick: (v: T | null | undefined) => void }) => (
+  <Field class="label" border size="small">
+    <select id={props.id} onChange={(e) => props.onPick(e.currentTarget.value ? (JSON.parse(e.currentTarget.value) as T | null) : undefined)}>
+      <Show when={props.any}>
+        <option value="">{t("lv_any")}</option>
+      </Show>
+      <For each={props.values}>
+        {(v) => (
+          <option value={JSON.stringify(v)} selected={v === props.value}>
+            {props.text(v)}
+          </option>
+        )}
+      </For>
+    </select>
+    <label for={props.id} class="active">
+      {props.label}
+    </label>
+  </Field>
+);

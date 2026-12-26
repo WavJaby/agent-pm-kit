@@ -6,6 +6,7 @@ import "./app.css";
 import { AppBar, Card } from "solid-beer";
 import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
+import { Advanced } from "./advanced.tsx";
 import { Board } from "./board.tsx";
 import { lang, live, mismatch, missing, model, start } from "./feed.ts";
 import { Shape, TabBar } from "./parts.tsx";
@@ -14,7 +15,7 @@ import { dur, hm, longDay, t } from "./text.ts";
 import { Timeline } from "./timeline.tsx";
 
 const LAYOUT_KEY = "quota-report.layout";
-const LAYOUTS = ["board", "timeline", "table"] as const;
+const LAYOUTS = ["board", "timeline", "table", "advanced"] as const;
 type Layout = (typeof LAYOUTS)[number];
 
 // Storage throws when the browser blocks it for file:// pages; the choice is then lost, nothing else.
@@ -101,6 +102,9 @@ function App() {
               </Match>
               <Match when={layout() === "table"}>
                 <Table />
+              </Match>
+              <Match when={layout() === "advanced"}>
+                <Advanced />
               </Match>
             </Switch>
           </Show>
