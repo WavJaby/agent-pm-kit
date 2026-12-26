@@ -5,7 +5,13 @@ import {
 import {
   configCommand,
   harnessStatus
-} from "../../../chunks/chunk-CTRZQK65.mjs";
+} from "../../../chunks/chunk-BGLWGADS.mjs";
+import {
+  parseIssueUrl,
+  refresh,
+  repositoryFromManifest,
+  track
+} from "../../../chunks/chunk-42GDZ2OS.mjs";
 import {
   replyLanguageOf
 } from "../../../chunks/chunk-Y7BH2DLB.mjs";
@@ -15,14 +21,25 @@ import {
 } from "../../../chunks/chunk-E4ME4FE5.mjs";
 import {
   inventory
-} from "../../../chunks/chunk-SMNIUBYF.mjs";
+} from "../../../chunks/chunk-GFM2N2GI.mjs";
 import {
   generate
-} from "../../../chunks/chunk-ZZTMBBZF.mjs";
-import "../../../chunks/chunk-A3J7NFQV.mjs";
-import "../../../chunks/chunk-BZ65AQKH.mjs";
-import "../../../chunks/chunk-I3RYAIOW.mjs";
-import "../../../chunks/chunk-XSZ73KCW.mjs";
+} from "../../../chunks/chunk-QQC43CCD.mjs";
+import "../../../chunks/chunk-IOKLVRTY.mjs";
+import "../../../chunks/chunk-ZI2NHLBN.mjs";
+import "../../../chunks/chunk-XAOGPZ3O.mjs";
+import {
+  logRows,
+  rowPlatform
+} from "../../../chunks/chunk-RQO7BFYG.mjs";
+import {
+  changed,
+  policyOf,
+  skills
+} from "../../../chunks/chunk-QVB5OIDE.mjs";
+import {
+  candidates
+} from "../../../chunks/chunk-4QDT3O73.mjs";
 import {
   writeFileAtomic
 } from "../../../chunks/chunk-ENPIDIIG.mjs";
@@ -31,7 +48,7 @@ import {
 } from "../../../chunks/chunk-GZP7XJ4N.mjs";
 import {
   configDir2 as configDir
-} from "../../../chunks/chunk-G4PVGOS6.mjs";
+} from "../../../chunks/chunk-EYDZAYJN.mjs";
 import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-MSMOFQSU.mjs";
 import {
@@ -39,20 +56,22 @@ import {
 } from "../../../chunks/chunk-5IZVCS4I.mjs";
 import {
   NAME,
+  accountsFile,
   antigravityHomes,
   codexHomes,
   docsPaths,
   findRoot,
   home,
   mainCheckout,
-  stateRoot
+  stateRoot,
+  usageLog
 } from "../../../chunks/chunk-2PWBDHSI.mjs";
 import "../../../chunks/chunk-FLGC65SR.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 import os3 from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 import { parseArgs } from "node:util";
 
 // plugins/agent-pm-kit/lib/redact.ts
@@ -347,10 +366,7 @@ async function runHookErrors(ctx) {
     detail: { rows: recent }
   };
 }
-var SHIPPED_SELFTESTS = [
-  { label: "quota_report_check", id: "quota-report-check", script: "skills/delegation-orchestrator/scripts/quota_report_check.mjs", args: ["--selftest"] },
-  { label: "node tests", id: "node-tests", nodeTests: true }
-];
+var SHIPPED_SELFTESTS = [{ label: "node tests", id: "node-tests", nodeTests: true }];
 function selftestCheck(spec) {
   return {
     id: `selftest:${spec.id}`,
@@ -462,25 +478,25 @@ function classifyRulesCodex(out, ctx) {
       fix: { kind: "report", action: "Merge your AGENTS.override.md into AGENTS.md or move it aside, then rerun setup.", owner: "user" }
     };
   }
-  const changed = homes.filter((home2) => home2?.inputs_changed === true).map((home2) => String(home2.dir ?? "unknown"));
+  const changed2 = homes.filter((home2) => home2?.inputs_changed === true).map((home2) => String(home2.dir ?? "unknown"));
   const absent = homes.filter((home2) => home2?.override === "absent").map((home2) => String(home2.dir ?? "unknown"));
   const olderSame = homes.flatMap((home2) => {
     const list = Array.isArray(home2?.older_pm_kit) ? home2.older_pm_kit : [];
     return list.filter((row) => row?.match === "same").map((row) => ({ dir: String(home2.dir ?? "unknown"), section: String(row.section ?? "") }));
   });
   const links = (Array.isArray(data.skills) ? data.skills : []).filter((row) => row?.recorded === true && ["absent", "foreign", "moved"].includes(String(row.status))), linksAt = (...statuses) => links.filter((row) => statuses.includes(String(row.status))).map((row) => String(row.path ?? "unknown")), aside = linksAt("foreign");
-  if (changed.length || absent.length || olderSame.length || links.length) {
+  if (changed2.length || absent.length || olderSame.length || links.length) {
     const parts = [];
     if (linksAt("absent").length) parts.push(`skill link(s) missing: ${linksAt("absent").join(", ")}`);
     if (linksAt("foreign", "moved").length) parts.push(`skill link(s) not pointing at this plugin's skill: ${linksAt("foreign", "moved").join(", ")}`);
-    if (changed.length) parts.push("AGENTS.override.md inputs changed since it was generated");
+    if (changed2.length) parts.push("AGENTS.override.md inputs changed since it was generated");
     if (absent.length) parts.push("AGENTS.override.md absent");
     if (olderSame.length)
       parts.push(
         `older pm-kit section(s) in AGENTS.md: ${olderSame.slice(0, 3).map((row) => row.section).join(", ")}`
       );
     const action = `${aside.length ? `Move ${aside.join(", ")} aside (not setup's, never replaced), then ` : ""}${nodeCmd(ctx, "tools/setup.mjs", ["backup", "--platform", "codex"])}, then ${nodeCmd(ctx, "tools/setup.mjs", ["apply", "--platform", "codex", "--choice", "import"])}`;
-    return { status: "warn", reason: parts.join("; "), detail: { changed, absent, olderSame: olderSame.slice(0, 10), links: links.map((row) => row.path) }, fix: aside.length ? { kind: "report", action, owner: "user" } : { kind: "offer", action, owner: "agent-pm-kit" } };
+    return { status: "warn", reason: parts.join("; "), detail: { changed: changed2, absent, olderSame: olderSame.slice(0, 10), links: links.map((row) => row.path) }, fix: aside.length ? { kind: "report", action, owner: "user" } : { kind: "offer", action, owner: "agent-pm-kit" } };
   }
   return { status: "pass", reason: "Codex rules up to date", detail: { homes: homes.length } };
 }
@@ -912,6 +928,24 @@ function recentSamplerAccts(jsonlText, nowSec = Date.now() / 1e3) {
   }
   return accts;
 }
+var SIGN_IN_ERROR_RE = /not signed in|sign[- ]?in|logged out|\/login|unauthenticated|unauthorized|auth/i;
+function pollErrorFor(polls, dir) {
+  if (!polls) return null;
+  let entry = Object.hasOwn(polls, dir) ? polls[dir] : void 0;
+  if (!entry) {
+    const target = process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir);
+    for (const [key, val] of Object.entries(polls)) {
+      const candidate = process.platform === "win32" ? path.resolve(key).toLowerCase() : path.resolve(key);
+      if (candidate === target) {
+        entry = val;
+        break;
+      }
+    }
+  }
+  if (!entry || typeof entry.error !== "string" || !entry.error.trim()) return null;
+  if (typeof entry.ok === "number" && typeof entry.error_at === "number" && entry.ok > entry.error_at) return null;
+  return entry.error.trim().replace(/\s+/g, " ");
+}
 function classifySamplerRows(jsonlText, accounts, options = {}) {
   const loggedIn = accounts.filter((entry) => entry.acct && entry.acct !== "-");
   const recent = recentSamplerAccts(jsonlText, options.nowSec);
@@ -920,11 +954,26 @@ function classifySamplerRows(jsonlText, accounts, options = {}) {
     return { status: "pass", reason: `${loggedIn.length} logged-in account(s) sampled in last 15 min`, detail: { loggedIn: loggedIn.length } };
   }
   const names = missing.map((entry) => entry.name);
+  const anonNames = missing.map((entry) => `account ${accounts.indexOf(entry) + 1}`);
+  const errors = new Map(missing.map((entry) => [entry, pollErrorFor(options.polls, entry.dir)]));
+  const hasStoredError = missing.some((entry) => errors.get(entry) !== null);
   const prefix = (options.platform ?? process.platform) === "darwin" ? "macOS Keychain: " : "";
-  const fix = options.scheduleWarn ? { kind: "offer", action: nodeCmd(options.ctx, "tools/schedule.mjs", ["install", "--job", "sample"]), owner: "agent-pm-kit" } : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
+  const signInNeeded = missing.filter((entry) => {
+    const err = errors.get(entry) ?? null;
+    return err === null || SIGN_IN_ERROR_RE.test(err);
+  });
+  const fix = options.scheduleWarn ? { kind: "offer", action: nodeCmd(options.ctx, "tools/schedule.mjs", ["install", "--job", "sample"]), owner: "agent-pm-kit" } : signInNeeded.length ? { kind: "report", action: signInNeeded.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" } : { kind: "report", action: "Check the sampler error above or file the doctor report.", owner: "agent-pm-kit" };
+  const formatMissing = (labelOf) => {
+    if (options.scheduleWarn) {
+      return hasStoredError ? `${prefix}no sample in 15 min: ${missing.map((entry, i) => errors.get(entry) ? `${labelOf(entry, i)} (${errors.get(entry)})` : labelOf(entry, i)).join("; ")}` : `${prefix}no sample in 15 min: ${missing.map(labelOf).join(", ")}`;
+    }
+    if (!hasStoredError) return `${prefix}no sample in 15 min (signed out or sampler failing): ${missing.map(labelOf).join(", ")}`;
+    return `${prefix}no sample in 15 min: ${missing.map((entry, i) => `${labelOf(entry, i)} (${errors.get(entry) ?? "signed out or sampler failing"})`).join("; ")}`;
+  };
   return {
     status: "warn",
-    reason: `${prefix}no sample in 15 min: ${names.join(", ")}`,
+    reason: formatMissing((entry) => entry.name),
+    reportReason: formatMissing((_entry, i) => anonNames[i]),
     detail: { missing: names },
     fix
   };
@@ -954,7 +1003,8 @@ async function runSamplerRows(ctx) {
       }
     }
   }
-  return classifySamplerRows(text, accounts, { scheduleWarn, ctx });
+  const polls = readJsonFile(path.join(ctx.state, "cache", "usage-refresh", "polls.json")) ?? void 0;
+  return classifySamplerRows(text, accounts, { scheduleWarn, ctx, polls });
 }
 function isDirectoryPath(target) {
   try {
@@ -1227,11 +1277,331 @@ function validateRegistry(checks) {
   if (uncovered.length) throw new Error(`uncovered symptom tag(s): ${uncovered.join(", ")}`);
 }
 
+// plugins/agent-pm-kit/lib/doctor-facts.ts
+import fs3 from "node:fs";
+import path2 from "node:path";
+var VERSION_TOOLS = ["codex", "agy", "gh", "bun"];
+var VERSION_TIMEOUT_MS2 = 1e4;
+var HOOK_ERRORS_LIMIT = 10;
+var ROUTING_PICKS_LIMIT = 5;
+var T3_PKG_DEPTH = 3;
+var LOG_TAIL_BYTES = 1 << 20;
+var isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+var oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+var esc2 = (s) => s.replace(/[.*+?^${}()|[\]\\/-]/g, (c) => c === "-" ? "\\x2d" : `\\${c}`);
+var foldPath = (p) => {
+  const resolved = path2.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+};
+function ageText(seconds2) {
+  if (!Number.isFinite(seconds2) || seconds2 < 0) return "0s";
+  if (seconds2 < 60) return `${Math.round(seconds2)}s`;
+  if (seconds2 < 3600) return `${Math.round(seconds2 / 60)}m`;
+  if (seconds2 < 86400 * 2) return `${(seconds2 / 3600).toFixed(1).replace(/\.0$/, "")}h`;
+  return `${(seconds2 / 86400).toFixed(1).replace(/\.0$/, "")}d`;
+}
+function accountAnonymizer(accounts) {
+  const entries = accounts.map((account, index) => ({ name: account.name, label: `account ${index + 1}`, dirLabel: `.claude-account-${index + 1}` })).filter((entry) => entry.name.length >= 2).sort((a, b) => b.name.length - a.name.length);
+  const rules = [];
+  for (const entry of entries) {
+    if (entry.name !== "default") {
+      rules.push([new RegExp(`\\.claude-${esc2(entry.name)}(?![\\p{L}\\p{N}_-])`, "giu"), entry.dirLabel]);
+      rules.push([nameRe(entry.name), entry.label]);
+    }
+  }
+  return (input) => {
+    let text = input;
+    for (const [re, replacement] of rules) text = text.replace(re, () => replacement);
+    return text;
+  };
+}
+function safeAccounts() {
+  try {
+    return candidates().map((c) => ({ name: c.name, dir: c.dir, acct: c.acct }));
+  } catch {
+    return [];
+  }
+}
+function readJsonObject(file) {
+  try {
+    const raw = fs3.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
+    return isObj(parsed) ? { status: "ok", value: parsed } : { status: "unreadable" };
+  } catch (error) {
+    if (error.code === "ENOENT") return { status: "absent" };
+    return { status: "unreadable" };
+  }
+}
+function readTailSync(file, maxBytes = LOG_TAIL_BYTES) {
+  let fd;
+  try {
+    fd = fs3.openSync(file, "r");
+    const { size } = fs3.fstatSync(fd);
+    const length = Math.min(size, maxBytes);
+    const buf = Buffer.alloc(length);
+    fs3.readSync(fd, buf, 0, length, size - length);
+    return { status: "ok", text: buf.toString("utf8") };
+  } catch (error) {
+    if (error.code === "ENOENT") return { status: "absent" };
+    return { status: "unreadable" };
+  } finally {
+    if (fd !== void 0) {
+      try {
+        fs3.closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+function newestPlatformRows(logFile, platforms) {
+  const want = new Set(platforms);
+  const out = {};
+  if (!want.size) return out;
+  try {
+    for (const row of logRows(logFile)) {
+      const platform = rowPlatform(row);
+      if (want.delete(platform)) out[platform] = row.t;
+      if (!want.size) break;
+    }
+  } catch {
+  }
+  return out;
+}
+function formatJobLog(label, file, now) {
+  const res = readJsonObject(file);
+  if (res.status !== "ok") return `- ${label}: ${res.status}`;
+  const { t, rc, msg } = res.value;
+  if (!isNum(t) || !isNum(rc) || typeof msg !== "string") return `- ${label}: unreadable`;
+  return `- ${label}: rc ${rc}, ${ageText(now - t)} ago: ${oneLine(msg)}`;
+}
+function backgroundJobLines(state, now, accounts) {
+  const lines2 = [];
+  const sampleDir = path2.join(state, "cache", "quota-sample");
+  const pollsFile = path2.join(state, "cache", "usage-refresh", "polls.json");
+  const pollsRes = readJsonObject(pollsFile);
+  let maxClaudePollOk = 0;
+  if (pollsRes.status === "ok") {
+    for (const v of Object.values(pollsRes.value)) {
+      if (isObj(v) && isNum(v.ok) && v.ok > maxClaudePollOk) maxClaudePollOk = v.ok;
+    }
+  }
+  const stateRes = readJsonObject(path2.join(sampleDir, "state.json"));
+  if (stateRes.status !== "ok") {
+    lines2.push(`- quota-sample state: ${stateRes.status}`);
+  } else {
+    const failed = isObj(stateRes.value.failed) ? stateRes.value.failed : null;
+    const platforms = failed ? Object.keys(failed).sort() : [];
+    if (!platforms.length) {
+      lines2.push("- quota-sample state: no recorded platform failures");
+    } else {
+      const logFile = state === stateRoot() ? usageLog() : path2.join(state, "usage-log.jsonl");
+      const newest = newestPlatformRows(logFile, platforms);
+      for (const platform of platforms) {
+        const entry = failed[platform];
+        if (!isObj(entry) || !isNum(entry.t) || !isNum(entry.rc) || typeof entry.msg !== "string") {
+          lines2.push(`- sampler ${platform}: unreadable`);
+          continue;
+        }
+        const latestSuccess = Math.max(newest[platform] ?? 0, platform === "claude" ? maxClaudePollOk : 0);
+        const after = latestSuccess > entry.t ? `succeeded after (${ageText(now - latestSuccess)} ago)` : "no success after";
+        lines2.push(`- sampler ${platform}: last failure ${ageText(now - entry.t)} ago (rc ${entry.rc}, ${after}): ${oneLine(entry.msg)}`);
+      }
+    }
+  }
+  if (pollsRes.status !== "ok") {
+    lines2.push(`- claude polls: ${pollsRes.status}`);
+  } else {
+    const dirToLabel = /* @__PURE__ */ new Map();
+    accounts.forEach((account, index) => dirToLabel.set(foldPath(account.dir), `account ${index + 1}`));
+    const pollLines = [];
+    const seen = /* @__PURE__ */ new Set();
+    const pushPoll = (dir, label, raw) => {
+      seen.add(foldPath(dir));
+      if (!isObj(raw)) return;
+      const entry = raw;
+      const errText = typeof entry.error === "string" && entry.error.trim() ? oneLine(entry.error) : null;
+      const errAt = isNum(entry.error_at) ? entry.error_at : isNum(entry.fail) && entry.fail > 0 ? entry.fail : null;
+      if (!errText && errAt === null) return;
+      const age = errAt !== null ? `${ageText(now - errAt)} ago` : "time unknown";
+      const after = isNum(entry.ok) && errAt !== null && entry.ok > errAt ? `succeeded after (${ageText(now - entry.ok)} ago)` : "no success after";
+      pollLines.push(`- poll ${label}: last failure ${age} (${after}): ${errText ?? "poll failed"}`);
+    };
+    const byFolded = new Map(Object.entries(pollsRes.value).map(([d, v]) => [foldPath(d), [d, v]]));
+    accounts.forEach((account, index) => {
+      const hit = byFolded.get(foldPath(account.dir));
+      if (hit) pushPoll(hit[0], `account ${index + 1}`, hit[1]);
+    });
+    for (const [dir, val] of Object.entries(pollsRes.value)) {
+      if (!seen.has(foldPath(dir))) pushPoll(dir, dirToLabel.get(foldPath(dir)) ?? "account (unlisted)", val);
+    }
+    if (pollLines.length) lines2.push(...pollLines);
+    else lines2.push("- claude polls: no recorded failures");
+  }
+  lines2.push(formatJobLog("fit.log", path2.join(sampleDir, "fit.log"), now));
+  lines2.push(formatJobLog("history.log", path2.join(sampleDir, "history.log"), now));
+  lines2.push(formatJobLog("weekly refresh.log", path2.join(state, "routing", "refresh.log"), now));
+  return lines2;
+}
+function configLines(state, now, accounts) {
+  const lines2 = [];
+  try {
+    const diffs = [];
+    for (const skill of skills()) {
+      for (const [key, value, def] of changed(skill, now, state)) {
+        diffs.push(`- config ${skill}.${key}=${JSON.stringify(value)} (default ${JSON.stringify(def)})`);
+      }
+    }
+    if (diffs.length) lines2.push(...diffs);
+    else lines2.push("- config: all defaults");
+  } catch {
+    lines2.push("- config: unreadable");
+  }
+  const acctFile = state === stateRoot() ? accountsFile() : path2.join(state, "accounts.json");
+  const acctRes = readJsonObject(acctFile);
+  if (acctRes.status === "unreadable") {
+    lines2.push("- account policies: unreadable");
+  } else {
+    const stored = acctRes.status === "ok" && isObj(acctRes.value.accounts) ? acctRes.value.accounts : {};
+    const keys = new Set(Object.keys(stored));
+    for (const account of accounts) if (account.acct) keys.add(account.acct);
+    if (!keys.size) {
+      lines2.push("- account policies: none");
+    } else {
+      const counts = /* @__PURE__ */ new Map();
+      for (const key of keys) {
+        const entry = isObj(stored[key]) ? stored[key] : {};
+        const policy = String(policyOf(entry, now).policy ?? "pace");
+        counts.set(policy, (counts.get(policy) ?? 0) + 1);
+      }
+      const summary = [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([policy, count]) => `${count} ${policy}`).join(", ");
+      lines2.push(`- account policies: ${summary}`);
+    }
+  }
+  return lines2;
+}
+function firstNonEmpty(text) {
+  return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+}
+async function probeToolVersion(name, signal) {
+  const { exe, shim } = findExecutable(name, { toolsJson: true });
+  const file = exe ?? shim;
+  if (!file) return null;
+  const argv = cmdArgv(file, ["--version"]);
+  if (!argv) return `- ${name}: found (path not safe for cmd.exe)`;
+  const result = await runBounded(argv, { timeoutMs: VERSION_TIMEOUT_MS2, signal, windowsVerbatimArguments: shim !== null && process.platform === "win32" });
+  if (result.timedOut) return `- ${name}: version timed out`;
+  const line = firstNonEmpty(result.stdout) || firstNonEmpty(result.stderr);
+  return `- ${name}: ${result.status === 0 && line ? line : "version unavailable"}`;
+}
+function t3VersionFromEnv(env) {
+  const direct = env.T3CODE_VERSION?.trim();
+  if (direct) return direct;
+  const cli = env.T3CODE_CLI_PATH?.trim();
+  if (!cli) return null;
+  let dir = path2.dirname(path2.resolve(cli));
+  for (let i = 0; i < T3_PKG_DEPTH; i++) {
+    const pkg = readJsonObject(path2.join(dir, "package.json"));
+    if (pkg.status === "ok" && typeof pkg.value.version === "string" && pkg.value.version.trim() && typeof pkg.value.name === "string" && /t3/i.test(pkg.value.name)) {
+      return pkg.value.version.trim();
+    }
+    const parent = path2.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+async function versionLines(state, env, signal, probeVersions = true) {
+  const lines2 = [];
+  if (probeVersions) {
+    const probed = await Promise.all(VERSION_TOOLS.map((name) => probeToolVersion(name, signal).catch(() => `- ${name}: version unavailable`)));
+    for (const line of probed) if (line) lines2.push(line);
+  }
+  const t3 = t3VersionFromEnv(env);
+  if (t3) lines2.push(`- t3: ${t3}`);
+  const prevRes = readJsonObject(path2.join(state, "plugin-version.prev"));
+  if (prevRes.status === "absent") {
+    lines2.push("- previous plugin version: none recorded");
+  } else if (prevRes.status === "unreadable") {
+    lines2.push("- previous plugin version: unreadable");
+  } else {
+    const version = typeof prevRes.value.version === "string" && prevRes.value.version.trim() ? prevRes.value.version.trim() : null;
+    const updatedAt = typeof prevRes.value.updated_at === "string" && prevRes.value.updated_at.trim() ? prevRes.value.updated_at.trim() : null;
+    lines2.push(version ? `- previous plugin version: ${version}${updatedAt ? ` (replaced ${updatedAt})` : ""}` : "- previous plugin version: unreadable");
+  }
+  return lines2;
+}
+function hookErrorLines(state) {
+  const res = readTailSync(path2.join(state, "hook-errors.log"));
+  if (res.status !== "ok") return [`- hook-errors.log: ${res.status}`];
+  const rows = [];
+  for (const line of res.text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (isObj(parsed) && typeof parsed.t === "string") {
+        rows.push({
+          t: parsed.t,
+          hook: typeof parsed.hook === "string" && parsed.hook ? parsed.hook : "?",
+          version: typeof parsed.version === "string" && parsed.version ? parsed.version : "?",
+          msg: oneLine(parsed.msg)
+        });
+      }
+    } catch {
+    }
+  }
+  if (!rows.length) return ["- hook-errors.log: empty"];
+  const recent = rows.slice(-HOOK_ERRORS_LIMIT);
+  return [`- hook-errors.log (newest ${recent.length}):`, ...recent.map((r) => `  - ${r.t} ${r.hook} (${r.version}): ${r.msg}`)];
+}
+function routingPickLines(state) {
+  const res = readTailSync(path2.join(state, "routing", "log.jsonl"));
+  if (res.status !== "ok") return [`- routing picks: ${res.status}`];
+  const picks = [];
+  for (const line of res.text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (!isObj(parsed) || parsed.type !== "pick" || !isNum(parsed.t) || typeof parsed.kind !== "string") continue;
+      const pick = isObj(parsed.pick) ? parsed.pick : null;
+      const model = pick && typeof pick.model === "string" ? pick.model : "none";
+      const effort = pick && typeof pick.effort === "string" ? pick.effort : "-";
+      const fallback = parsed.fallback === true ? "fallback" : "normal";
+      picks.push({ t: parsed.t, kind: parsed.kind, model, effort, fallback });
+    } catch {
+    }
+  }
+  if (!picks.length) return ["- routing picks: none"];
+  const recent = picks.slice(-ROUTING_PICKS_LIMIT);
+  return [
+    `- routing picks (last ${recent.length}):`,
+    ...recent.map((p) => {
+      const iso = new Date(p.t * 1e3).toISOString().replace(/\.\d{3}Z$/, "Z");
+      return `  - ${iso} ${p.kind} ${p.model} ${p.effort} (${p.fallback})`;
+    })
+  ];
+}
+async function collectDebugFacts(options = {}) {
+  const state = options.state ?? stateRoot();
+  const now = options.now ?? Date.now() / 1e3;
+  const accounts = options.accounts ?? safeAccounts();
+  const env = options.env ?? process.env;
+  const lines2 = [];
+  lines2.push(...backgroundJobLines(state, now, accounts));
+  lines2.push(...configLines(state, now, accounts));
+  lines2.push(...await versionLines(state, env, options.signal, options.probeVersions ?? true));
+  lines2.push(...hookErrorLines(state));
+  lines2.push(...routingPickLines(state));
+  return lines2;
+}
+
 // plugins/agent-pm-kit/lib/doctor.ts
 var USAGE = `Usage:
   doctor [--check ID[,ID] | --symptom TAG[,TAG]] [--since ISO] [--full] [--probe-poll] [--md FILE] [--config-dir DIR]
   doctor --list-checks
-  doctor file-report FILE [--repo OWNER/NAME]`;
+  doctor file-report FILE [--repo OWNER/NAME]
+  doctor track-issue https://github.com/OWNER/NAME/issues/N
+  doctor refresh-issues [--maintainer]`;
 var MAX_CHECKS = 4;
 var MAX_SELFTESTS = 2;
 var VERDICT_MAX = 200;
@@ -1241,6 +1611,7 @@ var CUT_MARKER = "(cut)";
 var MILLISECONDS_PER_SECOND = 1e3;
 var SECONDS_DIGITS = 1;
 var FULL_REPORT_LINES = /* @__PURE__ */ new WeakMap();
+var REPORT_REASON = /* @__PURE__ */ new WeakMap();
 var UsageError = class extends Error {
 };
 function errorLine(error) {
@@ -1267,7 +1638,7 @@ function secondsLabel(value) {
 function lastNonEmpty(text) {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
 }
-function rowFor(check, status, reason, detail, elapsed, fix, reportLines) {
+function rowFor(check, status, reason, detail, elapsed, fix, reportLines, reportReason) {
   const row = {
     id: check.id,
     group: check.group,
@@ -1280,6 +1651,7 @@ function rowFor(check, status, reason, detail, elapsed, fix, reportLines) {
     fix: status === "warn" || status === "fail" ? fix ?? check.fix : null
   };
   if (reportLines) FULL_REPORT_LINES.set(row, reportLines);
+  if (reportReason !== void 0) REPORT_REASON.set(row, reportReason);
   return row;
 }
 async function runOne(check, ctx) {
@@ -1300,7 +1672,7 @@ async function runOne(check, ctx) {
     const outcome = await Promise.race([task, timeout]);
     const elapsed = performance.now() - started;
     if ("timedOut" in outcome) return rowFor(check, "fail", `timeout ${secondsLabel(check.timeoutMs / MILLISECONDS_PER_SECOND)}`, null, elapsed);
-    return rowFor(check, outcome.status, outcome.reason ?? null, outcome.detail, elapsed, outcome.fix, outcome.reportLines);
+    return rowFor(check, outcome.status, outcome.reason ?? null, outcome.detail, elapsed, outcome.fix, outcome.reportLines, outcome.reportReason);
   } catch (error) {
     const elapsed = performance.now() - started;
     return rowFor(check, "fail", `check error: ${errorLine(error)}`, null, elapsed);
@@ -1349,25 +1721,25 @@ function stamp(date) {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.(\d+)Z$/, "$1Z");
 }
 async function recordHistory(result, state) {
-  const dir = path2.join(state, "doctor");
-  await fs3.promises.mkdir(dir, { recursive: true });
-  const jsonFiles = async () => (await fs3.promises.readdir(dir, { withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => entry.name).sort();
+  const dir = path3.join(state, "doctor");
+  await fs4.promises.mkdir(dir, { recursive: true });
+  const jsonFiles = async () => (await fs4.promises.readdir(dir, { withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => entry.name).sort();
   const before = await jsonFiles();
   if (before.length) {
-    const latest = JSON.parse(await fs3.promises.readFile(path2.join(dir, before.at(-1)), "utf8"));
+    const latest = JSON.parse(await fs4.promises.readFile(path3.join(dir, before.at(-1)), "utf8"));
     const old = new Map(latest.checks.map((row) => [row.id, row.status]));
     for (const row of result.checks) {
       const was = old.get(row.id);
       if (was !== void 0 && was !== row.status) row.was = was;
     }
   }
-  const file = path2.join(dir, `${stamp(/* @__PURE__ */ new Date())}-${process.pid}.json`);
+  const file = path3.join(dir, `${stamp(/* @__PURE__ */ new Date())}-${process.pid}.json`);
   writeFileAtomic(file, `${JSON.stringify(result, null, 1)}
 `);
   const after = await jsonFiles();
   for (const old of after.slice(0, Math.max(0, after.length - 10))) {
     try {
-      await fs3.promises.rm(path2.join(dir, old));
+      await fs4.promises.rm(path3.join(dir, old));
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -1379,13 +1751,17 @@ function objectValue(value) {
 function cell(value, redact) {
   return redact(String(value ?? "")).slice(0, VERDICT_MAX).replace(/\|/g, "/").replace(/[\r\n]+/g, " ");
 }
-function markdownReport(result) {
+function markdownReport(result, options = {}) {
   const redact = redactor();
+  const accounts = options.accounts ?? safeAccounts();
+  const anonymize = accountAnonymizer(accounts);
+  const clean = (text) => redact(anonymize(text));
   const prereq = objectValue(result.checks.find((row) => row.id === "prereq")?.detail);
   const otherRow = result.checks.find((row) => row.id === "other-plugins");
   const fullConflictLines = otherRow ? FULL_REPORT_LINES.get(otherRow) : void 0;
   const conflicts = objectValue(otherRow?.detail);
   const conflictLines = fullConflictLines ? [...fullConflictLines] : Array.isArray(conflicts.lines) ? conflicts.lines.map(String) : ["- not checked"];
+  const factLines = options.facts?.length ? [...options.facts] : ["- not collected"];
   const checks = result.checks.filter((row) => row.group !== "selftests");
   const selftests = result.checks.filter((row) => row.group === "selftests");
   const out = [
@@ -1397,6 +1773,10 @@ function markdownReport(result) {
     `- claude: ${String(prereq.claude ?? "missing")}`,
     `- git: ${String(prereq.git ?? "missing")}`,
     "",
+    "## Debug facts",
+    "",
+    ...factLines,
+    "",
     "## Conflicts",
     "",
     ...conflictLines,
@@ -1405,7 +1785,7 @@ function markdownReport(result) {
     "",
     "| id | group | status | s | reason |",
     "|---|---|---|---|---|",
-    ...checks.map((row) => `| ${cell(row.id, redact)} | ${cell(row.group, redact)} | ${cell(row.status, redact)} | ${cell(row.seconds, redact)} | ${cell(row.reason, redact)} |`)
+    ...checks.map((row) => `| ${cell(row.id, clean)} | ${cell(row.group, clean)} | ${cell(row.status, clean)} | ${cell(row.seconds, clean)} | ${cell(REPORT_REASON.get(row) ?? row.reason, clean)} |`)
   ];
   if (selftests.length) {
     out.push("", "## Selftests", "", "| check | rc | s | verdict |", "|---|---|---|---|");
@@ -1413,54 +1793,57 @@ function markdownReport(result) {
       const detail = objectValue(row.detail);
       const label = detail.label ?? row.id.replace(/^selftest:/, "");
       const rc = detail.rc ?? (row.reason?.startsWith("timeout") ? "timeout" : row.status === "fail" ? "error" : row.status);
-      out.push(`| ${cell(label, redact)} | ${cell(rc, redact)} | ${cell(row.seconds, redact)} | ${cell(row.reason, redact)} |`);
+      out.push(`| ${cell(label, clean)} | ${cell(rc, clean)} | ${cell(row.seconds, clean)} | ${cell(row.reason, clean)} |`);
     }
   }
-  return `${redact(`${out.join("\n")}
+  return `${clean(`${out.join("\n")}
 `)}`;
-}
-function repositoryFromManifest(root) {
-  const manifest = JSON.parse(fs3.readFileSync(path2.join(root, ".claude-plugin", "plugin.json"), "utf8"));
-  const repository = typeof manifest.repository === "string" ? manifest.repository : manifest.repository?.url;
-  return /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(repository ?? "")?.[1] ?? null;
 }
 function issueUrl(repo, title, body) {
   const query = new URLSearchParams({ labels: "install-report", title, body });
   return `https://github.com/${repo}/issues/new?${query.toString()}`;
 }
-async function fileReport(root, file, requestedRepo) {
+function follow(url, state) {
+  const issue = parseIssueUrl(url);
+  try {
+    if (issue) track(issue, state);
+    else process.stderr.write("doctor: issue not followed: gh printed no issue URL\n");
+    return issue !== null;
+  } catch (error) {
+    process.stderr.write(`doctor: issue not followed: ${errorLine(error)}
+`);
+    return false;
+  }
+}
+function ghCreate() {
+  const { exe } = findExecutable("gh");
+  return exe ? (args) => runBounded([exe, ...args], { timeoutMs: 12e4 }) : null;
+}
+async function fileReport(root, file, { repo: requestedRepo, state = stateRoot(), gh = ghCreate() } = {}) {
   const repo = requestedRepo ?? repositoryFromManifest(root);
   if (!repo) throw new UsageError("file-report needs --repo OWNER/NAME (plugin.json has no GitHub repository)");
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new UsageError("--repo must be OWNER/NAME");
-  const body = redactor()(await fs3.promises.readFile(path2.resolve(file), "utf8"));
-  const version = JSON.parse(await fs3.promises.readFile(path2.join(root, ".claude-plugin", "plugin.json"), "utf8")).version;
+  const body = redactor()(await fs4.promises.readFile(path3.resolve(file), "utf8"));
+  const version = JSON.parse(await fs4.promises.readFile(path3.join(root, ".claude-plugin", "plugin.json"), "utf8")).version;
   const title = `install report: ${os3.type()} ${version}`;
-  const gh = findExecutable("gh").exe;
-  let issue = null;
   let reason = "gh not found";
   if (gh) {
-    const result = await runBounded([gh, "issue", "create", "--repo", repo, "--label", "install-report", "--title", title, "--body", body], { timeoutMs: 12e4 });
-    if (result.status === 0 && !result.timedOut) issue = { filed: result.stdout.trim() };
-    else reason = lastNonEmpty(result.stderr) || (result.timedOut ? "gh timed out" : result.error || "gh issue create failed");
-  }
-  if (issue) {
-    process.stdout.write(`${JSON.stringify(issue)}
-`);
-    process.exitCode = 0;
-    return;
+    const result = await gh(["issue", "create", "--repo", repo, "--label", "install-report", "--title", title, "--body", body]);
+    if (result.status === 0 && !result.timedOut) return { filed: result.stdout.trim(), followed: follow(lastNonEmpty(result.stdout), state) };
+    reason = lastNonEmpty(result.stderr) || (result.timedOut ? "gh timed out" : result.error || "gh issue create failed");
   }
   let url = issueUrl(repo, title, body);
   if (url.length > ISSUE_URL_MAX) url = issueUrl(repo, title, `${body.slice(0, Math.floor(ISSUE_URL_MAX / 3))}
 
 (cut: paste the rest of the report file here)`);
-  process.stdout.write(`${JSON.stringify({ filed: null, reason, url })}
-`);
-  process.exitCode = 0;
+  return { filed: null, reason, url, followed: false, next: "issue number unknown until it is submitted: then run doctor track-issue <URL of the submitted issue>" };
 }
-async function writeMarkdown(file, result) {
-  const target = path2.resolve(file);
-  await fs3.promises.mkdir(path2.dirname(target), { recursive: true });
-  await fs3.promises.writeFile(target, markdownReport(result), "utf8");
+async function writeMarkdown(file, result, ctx) {
+  const target = path3.resolve(file);
+  const accounts = safeAccounts();
+  const facts = await collectDebugFacts({ state: ctx.state, accounts, signal: ctx.signal });
+  await fs4.promises.mkdir(path3.dirname(target), { recursive: true });
+  await fs4.promises.writeFile(target, markdownReport(result, { facts, accounts }), "utf8");
 }
 function listChecks(checks) {
   const list = checks.map((check) => ({ id: check.id, group: check.group, cost: check.cost, symptoms: check.symptoms, fix: check.fix }));
@@ -1540,11 +1923,11 @@ async function runDoctor(args) {
   } else if (!values.full && !fakes.length) selected = checks.filter((check) => check.group !== "selftests");
   const controller = new AbortController();
   const started = /* @__PURE__ */ new Date();
-  const rootManifest = JSON.parse(await fs3.promises.readFile(path2.join(root, ".claude-plugin", "plugin.json"), "utf8"));
+  const rootManifest = JSON.parse(await fs4.promises.readFile(path3.join(root, ".claude-plugin", "plugin.json"), "utf8"));
   const ctx = {
     root,
     state: stateRoot(),
-    cfg: typeof values["config-dir"] === "string" ? path2.resolve(values["config-dir"]) : configDir(),
+    cfg: typeof values["config-dir"] === "string" ? path3.resolve(values["config-dir"]) : configDir(),
     cwd: process.cwd(),
     probePoll: Boolean(values["probe-poll"]),
     since,
@@ -1566,7 +1949,7 @@ async function runDoctor(args) {
     process.stderr.write(`doctor: history not written: ${errorLine(error)}
 `);
   }
-  if (typeof values.md === "string") await writeMarkdown(values.md, result);
+  if (typeof values.md === "string") await writeMarkdown(values.md, result, ctx);
   process.stdout.write(`${JSON.stringify(result, null, 1)}
 `);
   process.exitCode = result.counts.fail ? 1 : 0;
@@ -1576,7 +1959,22 @@ async function runFileReport(args) {
   if (!file) throw new UsageError(USAGE);
   const parsed = parseArgs({ args: rest, options: { repo: { type: "string" } }, allowPositionals: true });
   if (parsed.positionals.length) throw new UsageError(USAGE);
-  await fileReport(PLUGIN_ROOT, file, parsed.values.repo);
+  printResult(await fileReport(PLUGIN_ROOT, file, { repo: parsed.values.repo }));
+}
+function runTrackIssue(args) {
+  const issue = args.length === 1 ? parseIssueUrl(args[0].trim()) : null;
+  if (!issue) throw new UsageError("track-issue takes one URL of the form https://github.com/OWNER/NAME/issues/N");
+  const added = track(issue);
+  printResult({ followed: true, already: !added });
+}
+async function runRefreshIssues(args) {
+  const { values } = parseArgs({ args, options: { maintainer: { type: "boolean" } } });
+  printResult(await refresh({ maintainer: values.maintainer ?? false }));
+}
+function printResult(result) {
+  process.stdout.write(`${JSON.stringify(result)}
+`);
+  process.exitCode = 0;
 }
 async function main(argv) {
   process.stdout.on("error", (error) => {
@@ -1601,6 +1999,8 @@ async function main(argv) {
   try {
     const [command, ...args] = argv;
     if (command === "file-report") await runFileReport(args);
+    else if (command === "track-issue") runTrackIssue(args);
+    else if (command === "refresh-issues") await runRefreshIssues(args);
     else await runDoctor(argv);
   } catch (error) {
     if (error instanceof UsageError || error?.code?.startsWith("ERR_PARSE_ARGS")) {

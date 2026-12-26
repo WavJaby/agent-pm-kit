@@ -13,7 +13,7 @@ Read only when a threshold is questioned. Each figure: date, scope. All were mea
 
 ## Quota weights
 
-- Per-model weights (% of a window per API-dollar) differ by plan and drift; the current values are whatever `quota_fit.mjs` prints from your log. Do not copy a weight from another account or plan.
+- Per-model weights (% of a window per API-dollar at the standard rate, without the long-prompt tier: Codex above 272k and Haiku above 100k prompt tokens cost more money but no more quota) differ by plan and drift; the current values are whatever `quota_fit.mjs` prints from your log. Do not copy a weight from another account or plan.
 - Sonnet starting point (2026-11-27, few intervals): 5 h %/$ sonnet 1.64 (10-90 % 1.24..11.6) vs opus 0.48 at PRICE sonnet = 1/2 opus per token -> ~1.7x Opus per token; 9 Sonnet tasks that day, 0 failed gates. Too few intervals to route by.
 
 ### Change of the limits (2026-12-25, `lib/quota/level.ts`)

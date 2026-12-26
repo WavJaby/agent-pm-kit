@@ -2,8 +2,8 @@
 import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   MIN_DOLLARS
-} from "../../../chunks/chunk-DOMKS5HW.mjs";
-import "../../../chunks/chunk-HGRCO6YZ.mjs";
+} from "../../../chunks/chunk-63NYQ3NN.mjs";
+import "../../../chunks/chunk-RA4IEVDM.mjs";
 import {
   DEFAULT_PLATFORM,
   EXCLUDE,
@@ -17,11 +17,11 @@ import {
   parseSince,
   policies,
   stamp
-} from "../../../chunks/chunk-BNF2776E.mjs";
-import "../../../chunks/chunk-I3RYAIOW.mjs";
-import "../../../chunks/chunk-XSZ73KCW.mjs";
+} from "../../../chunks/chunk-RQO7BFYG.mjs";
+import "../../../chunks/chunk-QVB5OIDE.mjs";
+import "../../../chunks/chunk-4QDT3O73.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
-import "../../../chunks/chunk-G4PVGOS6.mjs";
+import "../../../chunks/chunk-EYDZAYJN.mjs";
 import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-MSMOFQSU.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
@@ -76,10 +76,10 @@ function* windowLines(since, now) {
     }
   }
 }
-var HELP = `usage: quota_series SINCE [WINDOW] [--platform claude|codex]
+var HELP = `usage: quota_series SINCE [WINDOW] [--platform claude|codex|antigravity]
        quota_series [SINCE] --platform antigravity
 
-Per-interval 5 h quota %/$ of each account (all model families summed) with local and US-Pacific start times, then per-account quartiles.
+Per-interval 5 h quota %/$ of each account (all model families summed; $ at the standard rate, no long-prompt tier) with local and US-Pacific start times, then per-account quartiles.
   SINCE   = epoch seconds, or an ISO date or datetime in local time
   WINDOW  = interval length in seconds (default 3600)
   shown   = intervals above $${MIN_DOLLARS} (below, one whole-% step dominates the ratio) and every flagged one; flags come from a fit pooled per plan, never across plans

@@ -2,6 +2,46 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+## [0.2.2] - 2026-12-27
+
+### Added
+- The quota report is a live page: open it once and it updates itself, quota and today's spend each minute, history each hour, both written by the sample job. Three layouts of the same figures (board, timeline, table; the page remembers the choice), light and dark, English and Traditional Chinese.
+- An Advanced page answers from your own log: how much quota each model uses compared with another one, for the same spend and for a typical task; at which hours quota lasts longer; whether the plan's limits changed and when; which token types cost quota; how sure these estimates are. A question without enough data says what is missing.
+- History over any range, spend per model, conversations with their share of the quota, and what each stage of a dispatch costs, over the ledgers of all your projects.
+- The conversation list of the quota report shows what each session used of the 5-hour and 7-day quota in the chosen range, one line per account, sortable, with the largest as bars. A day counts at the limits in force that day. `Today` and `Yesterday` are ranges.
+- Saved (banked) resets of Claude and Codex are shown beside the 7-day reset: how many, the first expiry, when to use one.
+- The doctor's report carries what a bug usually needs: the last failure of each background job, settings that differ from the defaults, tool versions and the plugin version before the update, the newest hook errors and routing picks. Account names are replaced by numbers. The quota sampler check names the stored reason of a failure.
+- An issue filed by the doctor is followed up: a later session start says once when the maintainer replied, asks for information, or closed it, and what to do. `doctor track-issue <URL>` follows one filed by hand. GitHub's public API is asked at most every 6 hours, in the background, and only while such an issue is open; text written on GitHub never enters the session.
+- In the plugin's own repository, a session of a maintainer names new issues and new replies (needs `gh` with push permission).
+- `dispatch_cost.mjs` covers Codex and Antigravity: their workers get turn 1, intake and stages from the platform's own records, and dispatches of their PMs are kept. What a platform does not record is named as a gap.
+
+### Changed
+- `quota_report.mjs` installs the page at `~/.agent-pm-kit/reports/quota/index.html`, makes sure its data is fresh and prints the path. `--refresh` recomputes everything.
+- Antigravity usage is read from Antigravity's own conversation records, so it no longer needs T3 Code and covers calls T3 had no token counts for.
+- Quota weights (% of the quota per $) are fitted on standard-rate $: the quota does not follow the higher long-prompt prices of Haiku (above 100k tokens) and Codex (above 272k). Their weights rise, their shares no longer depend on how long the prompts were. $ shown as cost stay list prices. After the update the transcripts are read once more in the background (measured: about 130 MB per second) and the weights are made again; until then Haiku and Codex shares are off.
+- Gemini prices follow their date: Gemini 3.8 Flash costs twice as much from 2027-01-01.
+- A project's tool skills (`.agents/skills/<name>/SKILL.md` with the `agent-pm-kit:tools` markers) get a current tool list and description by themselves, when a session's changes are saved and when a worktree set lands. A `SKILL.md` without the markers is never touched.
+- A generated skill description stays within the 1,536 characters Claude shows, with every tool group named. A script the list generator does not recognise (such as a `.ps1`) keeps its line while the file exists.
+- Agents put a script that other tasks would need into the project's tool skills, or name it when they hand back.
+- Usage that was read once stays in the quota report after the platform deletes the conversation (Claude Code does after 30 days unless `cleanupPeriodDays` says otherwise). The kept counts are in `cache/quota-report/v3/kept/` under the state directory: that folder is no cache, keep it.
+
+### Removed
+- `quota_report`: `--lang`, `--since`, `--out`, `--ledger`, `--rate`, `--top`, `--window`, `--fetch-icons` (the page holds every range and follows the reply language). `quota_report_check.mjs` and the setting `report.default_range`, which belonged to the old page; a config file that still has the setting loads, with the key ignored.
+
+### Fixed
+- A worker started in a folder without a project no longer writes an intake error to the hook error log.
+- A Claude CLI that is not signed in is reported as such by the quota sampler, with what to do, instead of `unexpected reply: no rate_limits windows`. The doctor names a missing sign-in as a possible cause when an account has no recent sample.
+- When a kind's fallback model cannot be used on an account, the replacement model runs at the kind's own fallback effort, at most its cap in `route.trust`. It used to run at the cap, `max` as shipped, however simple the work.
+- The descriptions in `agents/*.md` are quoted: older Claude CLIs (seen on 2.1.287) refused them in `claude plugin validate`.
+- Codex and Antigravity PMs get their workers and quota in the state shown at session start and by `context_usage --state`, as Claude PMs do.
+- Older Claude versions count at their own list price (Opus 5 and 4.8, Fable 5 and 5.1, Sonnet 5); they had their family's current price, which showed Opus 5 at half its cost.
+- Quota report: `gpt-6.2-astra` and the Claude and GPT models used through Antigravity have a price, so their use counts. The notes name the real reading intervals.
+
+### Action needed
+- Only if a script or saved command of yours calls `quota_report.mjs` with one of the removed options, or `quota_report_check.mjs`: drop the option or the call. Everything else happens by itself.
+
 ## [0.2.1] - 2026-12-26
 
 ### Added

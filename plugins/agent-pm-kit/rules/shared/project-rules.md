@@ -9,4 +9,4 @@
 - A rule lands in a rule file or a project rule only after explaining why it is durable and getting the manager's yes.
 - Local by default: `docs/.agent/`, `.agents/` and `.claude/` are private repos (ignored by the code repo, own `.git`, no remote); `docs/` outside `docs/.agent/` is public (project-docs). Agent state lives in a private repo, never as an untracked loose file: a worktree set carries no untracked file.
 - Agent state moves into the code repo only when the manager says to. Anything the code repo tracks (code, tests, CI, public tools, public docs) must not depend on a private repo: a clone lacks it.
-- Agent-only tools are skills under `.agents/skills/<name>/` (project-docs, reference tools).
+- Agent-only tools are skills under `.agents/skills/<name>/` (project-docs, reference tools). A script another task would need goes there (extend an existing tool first), else the hand-back names it; PM: the second hand-back with the same script -> make it a tool. Why: no worker sees that earlier ones wrote the same thing.

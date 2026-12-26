@@ -2,34 +2,36 @@
 import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   OWN_MIN_N
-} from "../../../chunks/chunk-LUDIRNDN.mjs";
+} from "../../../chunks/chunk-7DL6K7P2.mjs";
 import {
   LEVEL_BOOTS,
   atNow,
   fitRatio,
   levelsOf,
   refModel
-} from "../../../chunks/chunk-DOMKS5HW.mjs";
+} from "../../../chunks/chunk-63NYQ3NN.mjs";
 import {
   doneTasks,
   levelLine
-} from "../../../chunks/chunk-RYKWTXZE.mjs";
+} from "../../../chunks/chunk-M77CHI25.mjs";
 import {
   windowRatios
-} from "../../../chunks/chunk-HGRCO6YZ.mjs";
+} from "../../../chunks/chunk-RA4IEVDM.mjs";
 import {
   cellKey,
   taskCosts
-} from "../../../chunks/chunk-FD2KGGGV.mjs";
+} from "../../../chunks/chunk-7J5FELLG.mjs";
 import {
   readRows
-} from "../../../chunks/chunk-6X2TY3PW.mjs";
+} from "../../../chunks/chunk-6A3Y65LM.mjs";
 import "../../../chunks/chunk-GU7OSSWG.mjs";
 import {
   DEFAULT_PLATFORM,
   FLAG_REASON,
   LOCAL,
+  PARSER_VERSION,
   WINDOW_QUOTAS,
+  addQuota,
   byPlan,
   codexUsage,
   fit,
@@ -39,21 +41,22 @@ import {
   loadMeters,
   loadUsage,
   parseSince,
+  pctOf,
   planOf,
   policies,
   spendBuckets,
   stamp
-} from "../../../chunks/chunk-BNF2776E.mjs";
+} from "../../../chunks/chunk-RQO7BFYG.mjs";
 import {
   effective
-} from "../../../chunks/chunk-I3RYAIOW.mjs";
-import "../../../chunks/chunk-XSZ73KCW.mjs";
+} from "../../../chunks/chunk-QVB5OIDE.mjs";
+import "../../../chunks/chunk-4QDT3O73.mjs";
 import {
   writeFileAtomic
 } from "../../../chunks/chunk-ENPIDIIG.mjs";
 import {
   QUOTA_GROUPS
-} from "../../../chunks/chunk-G4PVGOS6.mjs";
+} from "../../../chunks/chunk-EYDZAYJN.mjs";
 import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-MSMOFQSU.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
@@ -117,23 +120,23 @@ function taskRows(recs, sessions) {
     }
   }
   const tasks = [...by].map(([task, rs]) => {
-    const usd = {}, own = /* @__PURE__ */ new Map(), kinds = /* @__PURE__ */ new Set();
+    const quota = {}, own = /* @__PURE__ */ new Map(), kinds = /* @__PURE__ */ new Set();
     for (const r of rs) {
       const m = sessions.get(r.path), s = own.get(r.path) ?? { label: m.parent ? `${m.parent}/${m.id}` : m.id, phase: m.phase, usd: 0, fams: /* @__PURE__ */ new Set(), first: r.t, last: r.t };
       if (m.task_kind) kinds.add(m.task_kind);
-      usd[r.fam] = (usd[r.fam] ?? 0) + r.usd;
+      quota[r.fam] = addQuota(quota[r.fam], r.quotaUsd);
       s.usd += r.usd;
       s.fams.add(r.fam);
       s.first = Math.min(s.first, r.t);
       s.last = Math.max(s.last, r.t);
       own.set(r.path, s);
     }
-    const total = sum(Object.values(usd)), list = [...own.values()].sort((a, b) => a.first - b.first), planned = (r) => sessions.get(r.path).phase === "plan";
+    const total = sum(rs.map((r) => r.usd)), list = [...own.values()].sort((a, b) => a.first - b.first), planned = (r) => sessions.get(r.path).phase === "plan";
     return {
       task,
       kind: kinds.size > 1 ? "mixed" : [...kinds][0] ?? null,
       total,
-      usd,
+      quota,
       plan: total ? sum(rs.filter(planned).map((r) => r.usd)) / total : null,
       first: Math.min(...list.map((s) => s.first)),
       last: Math.max(...list.map((s) => s.last)),
@@ -144,8 +147,8 @@ function taskRows(recs, sessions) {
   tasks.sort((a, b) => b.total - a.total || byText(a.task, b.task));
   return { tasks, untagged: { ...un, sessions: loose.size, worker: nameless.size } };
 }
-function estimate(usd, w) {
-  const parts = Object.entries(usd).filter(([fam]) => w[fam] !== void 0).map(([fam, v]) => v * w[fam]);
+function estimate(quota, w) {
+  const parts = Object.entries(quota).filter(([fam]) => w[fam] !== void 0).map(([fam, v]) => pctOf(v, w[fam]));
   return parts.length ? sum(parts) : null;
 }
 var fitsFile = () => path.join(stateRoot(), "routing", "fits.json");
@@ -182,7 +185,7 @@ async function fitAll(a) {
   const pol = policies(), plans = {}, level = {}, k75 = {}, tasks = [], used = /* @__PURE__ */ new Map();
   const addTasks = (key, recs, sessions) => {
     const w5 = Object.fromEntries(Object.entries(plans[key] ?? {}).flatMap(([fam, w]) => w.w5 === null ? [] : [[fam, w.w5]]));
-    for (const t of taskRows(recs, sessions).tasks) tasks.push({ task: t.task, kind: t.kind, plan: key, usd: t.usd, est5: estimate(t.usd, w5) });
+    for (const t of taskRows(recs, sessions).tasks) tasks.push({ task: t.task, kind: t.kind, plan: key, usd: t.quota, est5: estimate(t.quota, w5) });
   };
   for (const platform of ["claude", "codex"]) {
     const { recs, sessions } = await (platform === "codex" ? codexUsage(a.since, { auth: null }) : loadUsage(a.since));
@@ -212,7 +215,7 @@ async function fitAll(a) {
     );
   }
   for (const [g, k] of windowRatios(rows).by) k75[g] = k;
-  return { doc: { written: Math.floor(Date.now() / 1e3), window: a.window, plans, level, k75, tasks, ...costStats(tasks) }, used };
+  return { doc: { written: Math.floor(Date.now() / 1e3), parser: PARSER_VERSION, window: a.window, plans, level, k75, tasks, ...costStats(tasks) }, used };
 }
 async function groupInput(a) {
   const rows = rowsOf("antigravity", a), usage = await loadUsage(a.since, "antigravity"), paid = pricedOf(usage.recs, a);
@@ -291,9 +294,9 @@ async function* taskReport(verbose, a) {
 }
 function* taskLines({ tasks, untagged: un }, w5, w7, total, verbose, a) {
   const weights = (w) => Object.entries(w).map(([f, v]) => `${f} ${v.toFixed(3)}`).join(", ") || "none", pct = (v) => v === null ? "n/a" : v.toFixed(2);
-  const rows = tasks.map((t) => ({ ...t, est5: estimate(t.usd, w5), est7: estimate(t.usd, w7), part: Object.keys(t.usd).some((f) => w5[f] === void 0 || w7[f] === void 0) }));
+  const rows = tasks.map((t) => ({ ...t, est5: estimate(t.quota, w5), est7: estimate(t.quota, w7), part: Object.keys(t.quota).some((f) => w5[f] === void 0 || w7[f] === void 0) }));
   yield `weights %/$ (pooled, exclude=${a.exclude}, window ${a.window} s): 5h ${weights(w5)}; 7d ${weights(w7)}`;
-  yield "est = $ x weight, in % of the quota window; plan = share of $ in Phase: plan sessions; kind = the brief's Kind: line (mixed = sessions disagree)";
+  yield "est = quota $ (standard rate, no long-prompt tier) x weight, in % of the quota window; $ per model = quota $, every other $ = list price; plan = share of $ in Phase: plan sessions; kind = the brief's Kind: line (mixed = sessions disagree)";
   yield "mix summary, est per task (median / mean):";
   for (const mix of /* @__PURE__ */ new Set([...MIXES, ...rows.map((t) => t.mix).sort()])) {
     const mine = rows.filter((t) => t.mix === mix), stat = (v) => {
@@ -310,7 +313,7 @@ function* taskLines({ tasks, untagged: un }, w5, w7, total, verbose, a) {
   yield `${"task".padEnd(26)} ${"kind".padEnd(10)} sess    total $   est 5h   est 7d  plan  first..last  ${"mix".padEnd(22)} models [est 5h, est 7d]`;
   const span = (x) => `${stamp(x.first)}..${stamp(x.last).slice(6)}`;
   for (const t of rows) {
-    const models = Object.entries(t.usd).sort(([x], [y]) => byText(x, y)).map(([f, u]) => `${f} $${u.toFixed(2)} [5h ${pct(w5[f] === void 0 ? null : u * w5[f])} 7d ${pct(w7[f] === void 0 ? null : u * w7[f])}]`).join("; ");
+    const models = Object.entries(t.quota).sort(([x], [y]) => byText(x, y)).map(([f, u]) => `${f} $${u.toFixed(2)} [5h ${pct(w5[f] === void 0 ? null : pctOf(u, w5[f]))} 7d ${pct(w7[f] === void 0 ? null : pctOf(u, w7[f]))}]`).join("; ");
     yield `${t.task.padEnd(26)} ${(t.kind ?? "-").padEnd(10)} ${String(t.sessions.length).padStart(3)} sess $${t.total.toFixed(2).padStart(8)}  est 5h ${pct(t.est5)}${t.part ? "*" : ""}  7d ${pct(t.est7)}  plan ${(t.plan === null ? "-" : `${(100 * t.plan).toFixed(0)}%`).padStart(4)}  ${span(t)}  ${t.mix.padEnd(22)} ${models}`;
     if (verbose) for (const s of t.sessions) yield `    ${s.label}  phase ${s.phase ?? "-"}  $${s.usd.toFixed(2)}  ${[...s.fams].sort().join("/")}  ${span(s)}`;
   }
@@ -320,7 +323,8 @@ var HELP = `usage: quota_fit [--since T] [--until T] [--window S] [--exclude non
        quota_fit --by-task [--verbose] [--since T] [--until T] [--window S] [--exclude K]
        quota_fit --write-fits [--since T] [--until T] [--window S] [--exclude K]
 
-Quota percent per API-dollar (%/$) per model family, and its inverse: robust (Huber) fit over intervals of the usage log, bootstrap 10-90 % band.
+Quota percent per quota dollar (%/$) per model family, and its inverse. Quota dollar: the tokens at the model's standard API rate, without the long-prompt tier, which the quota does not follow.
+A robust (Huber) fit over intervals of the usage log, bootstrap 10-90 % band.
 A change of the limits (every %/$ of a plan moves by one factor and stays) is found in the 5 h intervals: older history is scaled to it, the weights are those of today, and a line names the factor and its start.
   plain        = each account with enough intervals, then one fit per plan (accounts.json "plan", else the tier the CLI recorded); accounts of different or unknown plans are never pooled. antigravity: each quota group, both windows
   --by-task    = per plan: cost of each task (the Task: line of worker briefs): sessions, $, est 5h / 7d by the plan's weights, plan share, kind, model mix; then per mix the median and mean. Claude only. Not counted: PM review cost

@@ -21,5 +21,7 @@ How the store of the quota tools is keyed, what a write costs, and its limits. C
 ## Limits
 
 - A raised version is a cold miss of everything it stands for: all parses, all numerics or all transcript analyses (cost: `references/measurements.md`, Quota report cache timings).
+- Entries in `kept/` are the only copy of their usage and are read whatever version wrote them. One from before the model id was stored holds the family instead: it is priced at that family's current price.
+- `fits.json` carries the `PARSER_VERSION` of its $; under another one the sample job fits again at once. The fit and the hourly history build never run side by side, so a raised version is parsed once.
 - A late or back-dated write into a completed interval invalidates the fits that cover it: the interval input is the key.
 - A rewrite that grows a transcript and keeps both fingerprinted ranges unchanged is not detected. Shrinks and mtime moves back are. Transcripts are append-only.
