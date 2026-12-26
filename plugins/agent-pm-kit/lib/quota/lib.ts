@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Data model of the quota tools: usage-log samples, per-request usage records with $, account and policy facts, usage-log intervals, memoised fits.
 // Reads: <state>/usage-log.jsonl (one series per account, interleaved; no platform field = claude), <state>/session-acct.jsonl, <state>/accounts.json, <config dir>/{projects/**/*.jsonl,history.jsonl} of every account, <state>/quota-remote/<host>/ (export_usage output: transcripts with usage only),
-//   $CODEX_HOME rollouts and auth_mode, T3's state database. Writes: the store (store.ts); appendRows its file.
+//   $CODEX_HOME rollouts and auth_mode, Antigravity conversations/*.db and conversation_summaries.db. Writes: the store (store.ts); appendRows its file.
 // Accounts: every record carries the acct of its session; samples, intervals and fits are per account; a pooled fit joins accounts of one plan (byPlan), never across plans.
 import fs from "node:fs";
 import path from "node:path";
@@ -11,16 +11,16 @@ import { live } from "../config.ts";
 import { filesUnder } from "../files-under.ts";
 import { linesBackward } from "../lines-backward.ts";
 import { LOCK_WAIT_MS, locked } from "../lockfile.ts";
-import { accountsFile, home, stateRoot, usageLog } from "../paths.ts";
+import { accountsFile, stateRoot, usageLog } from "../paths.ts";
 import { QUOTA_GROUPS, quotaGroup } from "../platform/antigravity.ts";
+import { ANTIGRAVITY_PRICE, antigravityCost, antigravityDbs, antigravityUsageRoots, readAntigravityConv, readAntigravitySummaries, unreadReason, type AntigravityConv, type AntigravitySummary } from "../platform/antigravity-usage.ts";
 import { transcriptParser, type Transcript } from "../platform/claude-usage.ts";
 import { CODEX_ACCT, configDir as codexHome } from "../platform/codex.ts";
-import { CODEX_FREE, GUARDIAN, codexCost, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
+import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
 import { T3_DELEGATED_PREFIX, isBrief, stripSenderHeader } from "../sticky.ts";
 import * as numeric from "./numeric.ts";
 import type { Interval } from "./numeric.ts";
-import { TOKEN_TYPES, cost, family, isObj, parseJson, type Tokens } from "./parse.ts";
-import { loadTurns } from "./parse-t3.ts";
+import { TOKEN_TYPES, cost, isObj, parseJson, type Tokens } from "./parse.ts";
 import { NUMERIC_VERSION, keptParses, memo, parses } from "./store.ts";
 
 export type Platform = "claude" | "codex" | "antigravity";
@@ -430,8 +430,8 @@ export type Tags = { task: string | null; phase: string | null; task_kind: strin
 /** project = remote:<host>/<dir> for an import; child = a sub-agent's file; delegated = a T3 delegated child; prompt = head of the first prompt; acct = acct of the last record; tags of worker sessions only. */
 export type Session = { project: string; machine: string; child: boolean; parent: string | null; title: string | null; prompt: string | null; first: string | null; delegated: boolean; scope: Scope; id: string; acct: string | null } & Tags;
 export type UsageRecord = { t: number; fam: string; path: string; tokens: Tokens; usd: number | null; acct: string | null };
-/** left: turns whose tokens are not complete, by status: never added (antigravity). unread: why this host's usage could not be read at all, for the caller to show; null = it was read. */
-export type Usage = { recs: UsageRecord[]; sessions: Map<string, Session>; left: Record<string, number>; unread: string | null };
+/** unread: why this host's usage could not be read (in whole or in part), for the caller to show; null = all read. */
+export type Usage = { recs: UsageRecord[]; sessions: Map<string, Session>; unread: string | null };
 
 const T3_ROLE_PREAMBLE = /^Act as the \S+ sub-agent for this task\.\n\n/; // T3 composes a child's first prompt as this preamble (when delegate_task sets a role) + the task text
 const DELEGATED_SHAPE = /^(Act as|You are) (the |an? )?\S*\s*(sub-?agent|child)/i; // Codex only: a rollout has no delegate_task record. Not exact: children that open otherwise are missed, owner prompts that match are misread
@@ -627,7 +627,7 @@ export async function claudeUsage(since = 0, { roots = usageRoots(), resolve = a
     }
     if (isWorkerSession(s)) Object.assign(s, workerTags(s.first));
   }
-  return { recs, sessions, left: {}, unread: null };
+  return { recs, sessions, unread: null };
 }
 
 const PROMPT_CHARS = 160;
@@ -678,44 +678,54 @@ export async function codexUsage(since = 0, { root = codexHome(), auth = codexAu
   for await (const [file, e] of parses(listed, rolloutParser)) take(file, e);
   const live = new Set(listed.map((s) => s.file));
   for (const [file, e] of keptParses(since, isRollout)) if (!live.has(file) && (within(path.join(root, "sessions"), file) || within(path.join(root, "archived_sessions"), file))) take(file, e);
-  return { recs, sessions, left: {}, unread: null };
+  return { recs, sessions, unread: null };
 }
 
-/** model -> $/MTok in TOKEN_TYPES order; API list price, not a bill; no entry = unpriced. aistudio.google.com/docs/pricing, read 2026-11-24; Gemini caching is implicit only: cache write 0. */
-export const T3_PRICE: Readonly<Record<string, Readonly<Tokens>>> = {
-  "gemini-4-neon": [3, 15, 0.15, 0, 0],
-  "gemini-4-hydrogen": [1.5, 7.5, 0.075, 0, 0],
-  "gemini-3.8-flash": [0.75, 3.75, 0.075, 0, 0], // introductory until 2026-12-31 (from 2027-01-01: 1.5, 7.5, 0.15)
-}; // Carbon, Argon not listed: price change 2026-12-01, not used
-
-/** $ of one turn: prices (Gemini table, injected by tests) by model, else the Claude price of its family, else the Codex price; null = unpriced. */
-function turnUsd(model: string | null, tokens: Tokens, prices: typeof T3_PRICE): number | null {
-  const price = prices[model ?? NO_TURN];
-  if (price) return tokens.reduce((s, n, i) => s + n * price[i]!, 0) / 1e6;
-  const fam = family(model);
-  return fam ? cost(fam, tokens) : codexCost(model, tokens);
+function antigravityScope(conv: AntigravityConv, sum: AntigravitySummary | undefined): Scope {
+  const cwd = sum?.cwd || conv.cwd;
+  if (cwd.split(/[\\/]/).some((part) => part.startsWith(PROBE_DIR_PREFIX))) return "probe";
+  if (sum?.subagent) return "subagent";
+  return conv.sender || isBrief(conv.first) ? "delegated" : "main";
 }
 
-/** Antigravity usage since a time: T3's complete turns, acct = quota group; prices: Gemini table, injected by tests (Claude and GPT turns use parse.ts cost and codexCost). */
-export function t3Usage(since = 0, { db = path.join(home(), ".t3", "userdata", "statev2.sqlite"), prices = T3_PRICE }: { db?: string; prices?: typeof T3_PRICE } = {}): Usage {
-  const { turns, threads, unread } = loadTurns(db, "antigravity"),
-    out: Usage = { recs: [], sessions: new Map(), left: {}, unread };
-  for (const x of turns) {
-    if (x.t < since) continue;
-    if (!x.tokens) {
-      out.left[x.status] = (out.left[x.status] ?? 0) + 1;
+/** Antigravity usage since a time: every model call from local conversations/*.db across both homes, acct = quota group; prices: Gemini table, injected by tests (Claude and GPT calls use parse.ts cost and codexCost). */
+export function antigravityUsage(since = 0, { roots = antigravityUsageRoots(), prices = ANTIGRAVITY_PRICE }: { roots?: readonly string[]; prices?: typeof ANTIGRAVITY_PRICE } = {}): Usage {
+  const dbs = antigravityDbs(roots),
+    out: Usage = { recs: [], sessions: new Map(), unread: null };
+  if (!dbs.length) return out;
+  const noSql = unreadReason(roots);
+  if (noSql) return { ...out, unread: noSql };
+  const summariesByRoot = new Map<string, Record<string, AntigravitySummary>>();
+  for (const root of new Set(dbs.map((d) => d.root))) {
+    const sdb = path.join(root, "conversation_summaries.db");
+    summariesByRoot.set(root, fs.existsSync(sdb) ? (readAntigravitySummaries(sdb) ?? {}) : {});
+  }
+  let bad = 0;
+  for (const { id, file, root, mtime } of dbs) {
+    if (mtime < since) continue;
+    const conv = readAntigravityConv(file);
+    if (!conv) {
+      bad++;
       continue;
     }
-    const fam = x.model ?? NO_TURN,
-      th = threads.get(x.thread)!;
-    out.recs.push({ t: x.t, fam, path: x.thread, tokens: x.tokens, usd: turnUsd(x.model, x.tokens, prices), acct: quotaGroup(fam) });
-    out.sessions.set(x.thread, session(x.thread.split("%3A").at(-1)!, th.first, th.title, "T3", x.thread.startsWith(T3_DELEGATED_PREFIX) ? "delegated" : "main", null));
+    const sum = summariesByRoot.get(root)?.[id],
+      scope = antigravityScope(conv, sum),
+      project = sum?.project || conv.project,
+      title = sum?.title || "",
+      parent = sum?.parent ?? null;
+    for (const c of conv.calls) {
+      if (c.t < since) continue;
+      const fam = c.model ?? NO_TURN;
+      out.recs.push({ t: c.t, fam, path: file, tokens: c.tokens, usd: antigravityCost(c.model, c.tokens, prices), acct: quotaGroup(fam) });
+      if (!out.sessions.has(file)) out.sessions.set(file, session(id, conv.first, title, project, scope, parent));
+    }
   }
+  if (bad) out.unread = `${bad} Antigravity database${bad === 1 ? "" : "s"} unreadable (skipped)`;
   return out;
 }
 
 /** The first read of a host parses every source written since then (24 h: seconds; all: minutes): a hook never waits for it. */
-export const loadUsage = async (since = 0, platform: Platform = DEFAULT_PLATFORM): Promise<Usage> => (platform === "codex" ? codexUsage(since) : platform === "antigravity" ? t3Usage(since) : claudeUsage(since));
+export const loadUsage = async (since = 0, platform: Platform = DEFAULT_PLATFORM): Promise<Usage> => (platform === "codex" ? codexUsage(since) : platform === "antigravity" ? antigravityUsage(since) : claudeUsage(since));
 
 // ---- buckets and intervals
 

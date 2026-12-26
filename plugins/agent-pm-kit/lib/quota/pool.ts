@@ -498,10 +498,9 @@ export type Pool = {
   totals: Totals;
   terms: Terms;
   tokens: Record<string, { ivs: Interval[]; n: number }>;
-  left: Record<string, number>;
   unread: string | null; // as in Usage
 };
-type Source = Pick<Pool, "platform" | "plan" | "since" | "rows" | "recs" | "sessions" | "left" | "unread">;
+type Source = Pick<Pool, "platform" | "plan" | "since" | "rows" | "recs" | "sessions" | "unread">;
 
 /** Forecasts per owner and quota on live rows; the 7 d one ends at the projection under the 5 h caps, as in the account rows. k per owner for quota groups (each has its own), else the pool's. */
 function forecastsOf({ platform, rows, recs }: Source, w5: Record<string, number>, k: (acct: Acct) => Ratio | null, rates: Per<number>, pol: Policies, now: number): PoolForecast[] {
@@ -570,11 +569,11 @@ export async function loadRun(opts: PoolOptions, now: number): Promise<Pool[]> {
   const usage = plans.length ? await loadUsage(Math.min(...plans.map((p) => p.since))) : null,
     pools: Pool[] = [];
   const recsOf = group(usage?.recs ?? [], (r) => planKey(pol, r.acct));
-  for (const { plan, since, rows } of plans) pools.push(poolOf({ platform: DEFAULT_PLATFORM, plan, since, rows: rows.filter((r) => r.t >= since), recs: (recsOf.get(plan) ?? []).filter((r) => r.t >= since), sessions: usage!.sessions, left: usage!.left, unread: usage!.unread }, opts, pol, now));
+  for (const { plan, since, rows } of plans) pools.push(poolOf({ platform: DEFAULT_PLATFORM, plan, since, rows: rows.filter((r) => r.t >= since), recs: (recsOf.get(plan) ?? []).filter((r) => r.t >= since), sessions: usage!.sessions, unread: usage!.unread }, opts, pol, now));
   for (const platform of ["codex", "antigravity"] as const) {
     const since = opts.since ?? 0,
-      { recs, sessions, left, unread } = await loadUsage(since, platform);
-    pools.push(poolOf({ platform, plan: platform, since, rows: loadMeters(since, platform, log), recs, sessions, left, unread }, opts, pol, now));
+      { recs, sessions, unread } = await loadUsage(since, platform);
+    pools.push(poolOf({ platform, plan: platform, since, rows: loadMeters(since, platform, log), recs, sessions, unread }, opts, pol, now));
   }
   return pools;
 }

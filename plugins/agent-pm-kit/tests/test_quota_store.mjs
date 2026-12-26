@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { SENDER_LINE } from "../lib/brief.ts";
-import { claudeUsage, codexUsage } from "../lib/quota/lib.ts";
+import { antigravityUsage, claudeUsage, codexUsage } from "../lib/quota/lib.ts";
 import { MEMO_KEEP_S, NUMERIC_VERSION, PARSER_VERSION, SWEEP_EVERY_S, TRANSCRIPT_VERSION, entryFile, keptDir, memo, memoOfFile, storeDir, sweep } from "../lib/quota/store.ts";
 import { lib } from "./harness.mjs";
 
@@ -86,12 +86,12 @@ const outputs = async (since = 0) => (await claudeUsage(since)).recs.map((r) => 
 test("a parser, numeric or transcript analysis change moves its version", () => {
   const code = (f) => fs.readFileSync(lib(f), "utf8").replaceAll("\r\n", "\n"),
     sha = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
-  const parsers = ["platform/claude-usage.ts", "platform/codex-usage.ts", "quota/parse.ts"],
+  const parsers = ["platform/claude-usage.ts", "platform/codex-usage.ts", "platform/antigravity-usage.ts", "quota/parse.ts"],
     transcripts = ["quota/dispatch-cost.ts", "platform/claude-responses.ts", "brief.ts", "quota/parse.ts"];
   // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here. Comments or layout only: the hash alone.
   assert.deepEqual(
     { parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))], transcript: [TRANSCRIPT_VERSION, sha(transcripts.map(code).join(""))] },
-    { parser: [3, "bb7be1c218abaefa"], numeric: [2, "129a98f9fed79333"], transcript: [1, "fca8e111ed9bf689"] },
+    { parser: [4, "a23de0190838fe5e"], numeric: [2, "129a98f9fed79333"], transcript: [2, "086a6815f9247278"] },
   );
 });
 
@@ -325,3 +325,51 @@ test("codex: a rollout moved to archived_sessions/ counts once; its kept parse c
     assert.equal(sweep(), 0);
     assert.deepEqual(await usd(), [0.01, 0.2]); // both copies gone: the kept parses, each response once
   }));
+
+test("antigravity WAL: a row added through -wal invalidates memoOfFile even when .db size and mtime do not move", { skip: !process.getBuiltinModule?.("node:sqlite") && "needs node:sqlite" }, () =>
+  withHome(async (home) => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const varint = (n) => {
+      let v = BigInt(n);
+      const out = [];
+      do {
+        let b = Number(v & 0x7fn);
+        v >>= 7n;
+        if (v) b |= 0x80;
+        out.push(b);
+      } while (v);
+      return Buffer.from(out);
+    };
+    const pbV = (f, n) => Buffer.concat([varint((f << 3) | 0), varint(n)]);
+    const pbB = (f, buf) => {
+      const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8");
+      return Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
+    };
+    const pbGen = (model, inp) => pbB(1, Buffer.concat([pbB(19, model), pbB(4, pbV(2, inp))]));
+    const root = path.join(home, ".gemini", "antigravity-cli"),
+      file = path.join(root, "conversations", "wal-conv.db");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const w = new DatabaseSync(file);
+    try {
+      w.exec("pragma journal_mode = wal; pragma wal_autocheckpoint = 0; create table trajectory_metadata_blob (id text, data blob); create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
+      w.prepare("insert into steps values (1, 5, ?, null, 0)").run(pbB(1, pbV(1, SINCE + 1)));
+      w.prepare("insert into gen_metadata values (1, ?)").run(pbGen("gemini-4-neon", 1_000_000));
+      const stBefore = fs.statSync(file, { bigint: true });
+      assert.deepEqual(
+        antigravityUsage(0, { roots: [root] }).recs.map((r) => r.usd),
+        [3],
+      );
+      // Add a second row in WAL mode with autocheckpoint disabled: .db size and mtime stay unchanged, only -wal grows
+      w.prepare("insert into steps values (2, 5, ?, null, 0)").run(pbB(1, pbV(1, SINCE + 2)));
+      w.prepare("insert into gen_metadata values (2, ?)").run(pbGen("gemini-4-neon", 2_000_000));
+      const stAfter = fs.statSync(file, { bigint: true });
+      assert.deepEqual([stAfter.size, stAfter.mtimeNs], [stBefore.size, stBefore.mtimeNs]);
+      assert.deepEqual(
+        antigravityUsage(0, { roots: [root] }).recs.map((r) => r.usd),
+        [3, 6],
+      );
+    } finally {
+      w.close();
+    }
+  }),
+);

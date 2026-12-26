@@ -152,13 +152,11 @@ const chartRow = ({ pool }: View, title: string, slot: (acct: Acct) => string, c
 
 export function quotaItem(view: View, env: Env): Item {
   const { key, pool } = view,
-    { platform: p, accts, rows, recs, left, since } = pool,
+    { platform: p, accts, rows, recs, since } = pool,
     { t } = env.texts;
   if (!rows.length) return few("u_readings", 0, QUOTA_MIN_PTS);
   const grid = columnHeads(env, view) + chartRow(view, t("row_used5"), (ac) => slotDiv("quota-used5", ac, "line", "5h", "used5", p, key)) + chartRow(view, t("row_used7"), (ac) => slotDiv("quota-used7", ac, "line", "7d", "used7", p, key));
-  const gone = Object.entries(left).sort(([a], [b]) => (a < b ? -1 : 1)),
-    note = gone.length ? ` ${t("t3_left", { items: gone.map(([k, n]) => `${esc(k)} ${n}`).join(t("lsep")) })}` : "";
-  const source = p === "claude" ? "" : `<p class="muted src" data-left="${sum(Object.values(left))}">${t(`src_${p}`)}${p === "antigravity" ? ` ${t(pool.priced ? "src_price" : "src_noprice")}` : ""}${note}</p>`;
+  const source = p === "claude" ? "" : `<p class="muted src">${t(`src_${p}`)}${p === "antigravity" ? ` ${t(pool.priced ? "src_price" : "src_noprice")}` : ""}</p>`;
   return ok(`<div class="pool" data-pool="${esc(key)}" data-platform="${p}" data-rows="${rows.length}" data-recs="${recs.length}" data-accts="${esc(accts.join("|"))}" data-since="${since}">${source}${columns(accts.length, grid)}</div>`);
 }
 

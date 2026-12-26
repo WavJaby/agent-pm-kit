@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Sections on the measurement behind the estimates: weights, free and unpriced models, token types, the platform's own block, hours and what was left out, machines, methods, prices.
 import { quotaGroup } from "../../platform/antigravity.ts";
+import { ANTIGRAVITY_PRICE } from "../../platform/antigravity-usage.ts";
 import { CODEX_PRICE, type QuotaKey } from "../../platform/codex-usage.ts";
-import { FABLE_ALLOWANCE_PCT, LOCAL, T3_PRICE, fit, type Platform } from "../lib.ts";
+import { FABLE_ALLOWANCE_PCT, LOCAL, fit, type Platform } from "../lib.ts";
 import { EXCLUDE, HUBER_C, OTHER_LOCAL_SHARE, OTHER_TAIL_K, OUTLIER_K, ROUND_BOUND, ROUND_SD, type Fit, type FlagKind, type Interval, type Weight } from "../numeric.ts";
 import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, PRICE, TOKEN_TYPES } from "../parse.ts";
 import { COND_MAX, EST_BAND_MAX, FABLE, MIN_DOLLARS, UNPRICED_COL, faultOf, fitRatio, holding, type Excluded, type Pool, type Reason, type WeightContext } from "../pool.ts";
@@ -134,7 +135,7 @@ export function unpricedItem({ pool: { platform: p, unpriced } }: View, { texts 
 const TOKEN_MIN = 0.05; // MTok a column needs
 /** List price per token type; null = none, so no prediction. */
 function unitPrices(p: Platform, model: string): Partial<Record<string, number>> | null {
-  const price = isClaude(p) ? PRICE[model] : p === "codex" ? CODEX_PRICE[model]?.[0] : T3_PRICE[model];
+  const price = isClaude(p) ? PRICE[model] : p === "codex" ? CODEX_PRICE[model]?.[0] : ANTIGRAVITY_PRICE[model];
   if (!price) return null;
   const [input, output, cache_read] = price;
   return { input, output, cache_read, ...(isClaude(p) ? { cache_write_5m: input * CACHE_WRITE_5M_MULT, cache_write_1h: input * CACHE_WRITE_1H_MULT } : {}) };
@@ -349,7 +350,7 @@ export function pricesItem(tab: Tab, { texts: { t, list } }: Env): Item {
       ? Object.entries(PRICE).map(([m, v]) => [modelLabel(p, m), ...v, short(v[0] * CACHE_WRITE_5M_MULT), short(v[0] * CACHE_WRITE_1H_MULT)])
       : p === "codex"
         ? Object.entries(CODEX_PRICE).map(([m, [v]]) => [modelLabel(p, m), ...v, NONE, NONE])
-        : Object.entries(T3_PRICE).map(([m, v]) => [modelLabel(p, m), ...v]),
+        : Object.entries(ANTIGRAVITY_PRICE).map(([m, v]) => [modelLabel(p, m), ...v]),
   );
   return ok(pooled("price-table", `<h3>${t("h_price")}</h3>${table(list.th_price, rows, { cls: "prices" })}`));
 }

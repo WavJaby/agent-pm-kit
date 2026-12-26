@@ -15,7 +15,7 @@ const H = 3600,
  *  Claude: readings only. Antigravity: two readings and one unpriced response. */
 function pools(): Pool[] {
   const session = (id: string, scope: string, task: string | null = null): any => ({ project: "proj", machine: "local", child: false, parent: null, title: id, prompt: null, first: null, delegated: scope === "delegated", scope, id, acct: null, task, phase: null, task_kind: null });
-  const pool = (platform: Pool["platform"], plan: string, rows: object[], recs: object[], sessions: [string, any][]): Pool => poolOf({ platform, plan, since: START, rows: rows as Sample[], recs: recs as Pool["recs"], sessions: new Map(sessions), left: {}, unread: null }, { ...POOL_DEFAULTS, levels: false }, {}, END);
+  const pool = (platform: Pool["platform"], plan: string, rows: object[], recs: object[], sessions: [string, any][]): Pool => poolOf({ platform, plan, since: START, rows: rows as Sample[], recs: recs as Pool["recs"], sessions: new Map(sessions), unread: null }, { ...POOL_DEFAULTS, levels: false }, {}, END);
   const minutes = Array.from({ length: 721 }, (_, i) => START + 60 * i),
     half = (t: number): number => Math.floor((t - START) / 1800);
   const spend = (fam: string, path: string, ks: number[], out: number, usd: number): object[] => ks.map((k) => ({ t: START + 1800 * k + 900, fam, path, tokens: [0, out, 0, 0, 0], usd, acct: "codex" }));

@@ -7,8 +7,8 @@
 import fs from "node:fs";
 import { parseArgs } from "node:util";
 import { stateRoot } from "../plugins/agent-pm-kit/lib/paths.ts";
+import { ANTIGRAVITY_PRICE } from "../plugins/agent-pm-kit/lib/platform/antigravity-usage.ts";
 import { CODEX_PRICE } from "../plugins/agent-pm-kit/lib/platform/codex-usage.ts";
-import { T3_PRICE } from "../plugins/agent-pm-kit/lib/quota/lib.ts";
 import { FAMILIES } from "../plugins/agent-pm-kit/lib/quota/parse.ts";
 import { SHIPPED, coverage, isDate, localPath, localProblems, merge, problems, readDoc, stale, type Doc } from "../plugins/agent-pm-kit/lib/routing/bench.ts";
 import { localDate } from "../plugins/agent-pm-kit/lib/routing/bench-fetch.ts";
@@ -32,7 +32,7 @@ export function check(file: string, state: string, today: string): Checked {
     wrong = got.doc ? localProblems(got.doc, base).map((e) => `local ${local}: ${e}`) : got.errors;
   if (wrong.length) return { errors: wrong, warnings: [], base };
   const doc = merge(base, got.doc);
-  return { errors: coverage(doc, [...Object.keys(T3_PRICE), ...Object.keys(CODEX_PRICE)], FAMILIES), warnings: stale(doc, today), base, rows: got.doc.rows.length };
+  return { errors: coverage(doc, [...Object.keys(ANTIGRAVITY_PRICE), ...Object.keys(CODEX_PRICE)], FAMILIES), warnings: stale(doc, today), base, rows: got.doc.rows.length };
 }
 
 export function main(argv: readonly string[]): number {

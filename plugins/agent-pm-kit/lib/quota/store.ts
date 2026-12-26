@@ -13,9 +13,9 @@ import { stateRoot } from "../paths.ts";
 import { isObj, parseJson, update, type Parsed, type Parser } from "./parse.ts";
 
 // Constants, since a bundle has no source file to hash. tests/test_quota_store.mjs holds the hash of the code each one stands for: raise the number with the code.
-export const PARSER_VERSION = 3; // parse.ts, platform/{claude,codex}-usage.ts, brief.ts SENDER_LINE
+export const PARSER_VERSION = 4; // parse.ts, platform/{claude,codex,antigravity}-usage.ts, brief.ts SENDER_LINE
 export const NUMERIC_VERSION = 2; // numeric.ts
-export const TRANSCRIPT_VERSION = 1; // dispatch-cost.ts, platform/claude-responses.ts, brief.ts, parse.ts
+export const TRANSCRIPT_VERSION = 2; // dispatch-cost.ts, platform/claude-responses.ts, brief.ts, parse.ts
 
 export const storeDir = (): string => path.join(stateRoot(), "cache", "quota-report", "v3");
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -104,12 +104,18 @@ export function memo<A extends unknown[], R>(name: string, version: number, fn: 
   };
 }
 
-/** memo of a function of one file's content and args. Size and mtime name the content, as for the parses; a file that is gone runs uncached. */
-export function memoOfFile<A extends unknown[], R>(name: string, version: number, fn: (file: string, ...args: A) => R): (file: string, ...args: A) => R {
-  const kept = memo(name, version, (file: string, _size: string, _mtime_ns: string, ...args: A) => fn(file, ...args));
+/** memo of a function of one file's content and args. Size and mtime name the content, as for the parses; sidecars (suffixes such as "-wal") join the stamp so WAL writes invalidate the entry even when the main file's stat does not move. A file that is gone runs uncached. */
+export function memoOfFile<A extends unknown[], R>(name: string, version: number, fn: (file: string, ...args: A) => R, sidecars: readonly string[] = []): (file: string, ...args: A) => R {
+  const kept = memo(name, version, (file: string, _stamp: string, ...args: A) => fn(file, ...args));
   return (file, ...args) => {
     const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false }); // before the read: a line appended meanwhile leaves a result under a stamp no later run asks for
-    return s ? kept(file, String(s.size), String(s.mtimeNs), ...args) : fn(file, ...args);
+    if (!s) return fn(file, ...args);
+    const parts = [`${s.size}:${s.mtimeNs}`];
+    for (const suf of sidecars) {
+      const w = fs.statSync(file + suf, { bigint: true, throwIfNoEntry: false });
+      parts.push(w ? `${w.size}:${w.mtimeNs}` : "");
+    }
+    return kept(file, parts.join("|"), ...args);
   };
 }
 

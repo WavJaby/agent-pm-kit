@@ -257,18 +257,30 @@ test("--write-fits: a week meter that rises without local spend moves k75 away f
     assert.ok(r.lines.includes(`max5x: k75 ${k.toFixed(3)} ratio_of 1/R 10.00 [10.00..10.00] OUTSIDE (1/k=${(1 / k).toFixed(2)})`), r.lines.join("\n"));
   }));
 
-test("--write-fits, antigravity: a fit per group from T3's turns; gemini-4-hydrogen without its own takes neon's, marked borrowed", { skip: !process.getBuiltinModule?.("node:sqlite") && "needs node:sqlite" }, () =>
+test("--write-fits, antigravity: a fit per group from conversations/*.db; gemini-4-hydrogen without its own takes neon's, marked borrowed", { skip: !process.getBuiltinModule?.("node:sqlite") && "needs node:sqlite" }, () =>
   withHome((h) => {
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite"),
       rows = [];
-    h.write(".t3/userdata/x", "");
-    const db = new DatabaseSync(path.join(h.home, ".t3", "userdata", "statev2.sqlite")),
-      p = "orchestration_v2_projection_",
-      iso = (t) => new Date(t * 1000).toISOString();
-    db.exec(`create table ${p}run_attempts (attempt_id, run_id, provider_instance_id); create table ${p}provider_turns (provider_turn_id, thread_id, run_attempt_id, started_at, completed_at, payload_json);
-    create table ${p}runs (run_id, payload_json); create table ${p}threads (thread_id, title); create table ${p}messages (thread_id, role, created_at, payload_json);`);
-    db.prepare(`insert into ${p}run_attempts values ('a', 'r', 'antigravity')`).run();
-    db.prepare(`insert into ${p}runs values ('r', ?)`).run(JSON.stringify({ modelSelection: { model: "gemini-4-neon" } }));
+    const varint = (n) => {
+      let v = BigInt(n);
+      const out = [];
+      do {
+        let b = Number(v & 0x7fn);
+        v >>= 7n;
+        if (v) b |= 0x80;
+        out.push(b);
+      } while (v);
+      return Buffer.from(out);
+    };
+    const pbV = (f, n) => Buffer.concat([varint((f << 3) | 0), varint(n)]);
+    const pbB = (f, buf) => {
+      const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8");
+      return Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
+    };
+    const convDir = path.join(h.home, ".gemini", "antigravity-cli", "conversations");
+    fs.mkdirSync(convDir, { recursive: true });
+    const db = new DatabaseSync(path.join(convDir, "c1.db"));
+    db.exec("create table trajectory_metadata_blob (id text, data blob); create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
     let units = 0;
     for (let i = 0; i <= N; i++) {
       for (const [window, used_pct] of [
@@ -277,7 +289,8 @@ test("--write-fits, antigravity: a fit per group from T3's turns; gemini-4-hydro
       ])
         rows.push({ t: T + i * STEP, platform: "antigravity", group: "Gemini Models", window, used_pct, reset_t: T + 300 * STEP });
       units += 1 + (i % 4);
-      db.prepare(`insert into ${p}provider_turns values (?, 't', 'a', ?, ?, ?)`).run(`u${i}`, iso(T + i * STEP + 600), iso(T + i * STEP + 660), JSON.stringify({ turnTokenUsage: { usageStatus: "complete", inputTokens: 20_000_000 * (1 + (i % 4)), outputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0 } }));
+      db.prepare("insert into steps values (?, 5, ?, null, 0)").run(i, pbB(1, pbV(1, T + i * STEP + 660)));
+      db.prepare("insert into gen_metadata values (?, ?)").run(i, pbB(1, Buffer.concat([pbB(19, "gemini-4-neon"), pbB(4, pbV(2, 20_000_000 * (1 + (i % 4))))])));
     }
     db.close();
     h.write(`${ST}/usage-log.jsonl`, jsonl(rows));
