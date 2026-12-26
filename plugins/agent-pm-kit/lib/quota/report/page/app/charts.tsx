@@ -181,16 +181,16 @@ export function SpendChart(props: { past: Past; accounts: readonly PastAccount[]
 }
 
 export type BandRow = { name: string; band: Banded; text: string; mark: number };
-/** Shared axis for Bands: cuts an extreme outlier range (> 2x the second-highest bound and all marks) so one wide band does not squeeze the others. */
+/** Shared axis for Bands: cuts an extreme outlier range (> 2x the second-highest bound, every estimate and every mark) so one wide band does not squeeze the others. Estimates and marks are never cut. */
 export function bandScale(rows: readonly BandRow[]): { low: number; high: number; cut: boolean } {
   const rawLow = Math.min(0, ...rows.map((r) => r.band.lo)),
     rawHigh = Math.max(...rows.flatMap((r) => [r.band.hi, r.mark]));
   if (rows.length < 2 || rawHigh <= rawLow) return { low: rawLow, high: rawHigh || 1, cut: false };
   const his = rows.map((r) => Math.max(r.band.hi, r.mark)).sort((a, b) => a - b),
-    refHi = Math.max(his[his.length - 2]!, ...rows.map((r) => r.mark)),
+    refHi = Math.max(his[his.length - 2]!, ...rows.flatMap((r) => [r.band.value, r.mark])),
     high = refHi > 0 && rawHigh > refHi * 2 ? refHi * 1.15 : rawHigh;
   const lows = rows.map((r) => Math.min(0, r.band.lo)).sort((a, b) => a - b),
-    low = rawLow < -high * 0.5 && lows[1]! >= -high * 0.5 ? Math.min(lows[1]!, -high * 0.15) : rawLow;
+    low = rawLow < -high * 0.5 && lows[1]! >= -high * 0.5 ? Math.min(lows[1]!, -high * 0.15, ...rows.map((r) => r.band.value)) : rawLow;
   return { low, high, cut: high < rawHigh || low > rawLow };
 }
 
@@ -208,8 +208,7 @@ export function Bands(props: { f: string; title: string; rows: readonly BandRow[
         {(r) => {
           const cutLo = () => r.band.lo < scale().low,
             cutHi = () => r.band.hi > scale().high,
-            cut = () => (cutLo() && cutHi() ? "both" : cutHi() ? "hi" : cutLo() ? "lo" : undefined),
-            inRange = () => r.band.value >= scale().low && r.band.value <= scale().high;
+            cut = () => (cutLo() && cutHi() ? "both" : cutHi() ? "hi" : cutLo() ? "lo" : undefined);
           return (
             <div class="band-row" data-row={r.name} data-cut={cut()}>
               <span class="title">{r.name}</span>
@@ -223,9 +222,7 @@ export function Bands(props: { f: string; title: string; rows: readonly BandRow[
                 <Show when={cutLo()}>
                   <path class="measured cut" d="M4.5 2L0.5 5L4.5 8" />
                 </Show>
-                <Show when={inRange()}>
-                  <path class="measured point" d={`M${x(r.band.value)} 5h0`} />
-                </Show>
+                <path class="measured point" d={`M${x(r.band.value)} 5h0`} />
               </svg>
               <span class="small-text" data-value>
                 {r.text}

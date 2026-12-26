@@ -745,6 +745,14 @@ test("report page from file://: every state in every layout, the same figures, u
       assert.equal(rows["new input"].cut, null);
       assert.equal(rows["output"].cut, null);
       assert.equal(rows["input read from the cache"].cut, null);
+      // an estimate far above the rest stays on the axis: only a range is ever cut
+      h.gen = 51;
+      h.plans[0].token_types.types[3].pct_per_mtok = { value: 400, lo: 300, hi: 500 };
+      writeData(out, "history", h);
+      announce({ history_gen: 51, conv_months: [] }, "en");
+      await until("far estimate", async () => /400/.test(await value(`document.querySelector('[data-bands="types"] [data-row="input kept in the cache for 5 minutes"] [data-value]')?.textContent ?? ""`)));
+      assert.equal(await value(`document.querySelectorAll('[data-bands="types"] [data-cut]').length`), 0);
+      assert.ok(await value(`[...document.querySelectorAll('[data-bands="types"] .point')].every((p) => { const x = Number(p.getAttribute("d").slice(1).split(" ")[0]); return x >= 0 && x <= 100; })`));
     });
 
     await t.test("the views in Chinese", async () => {
