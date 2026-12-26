@@ -23,6 +23,7 @@ import { run as antigravity } from "./sample-antigravity.ts";
 import { run as claude } from "./sample-claude.ts";
 import { run as codex } from "./sample-codex.ts";
 import { writeHistoryFiles } from "./report/history-data.ts";
+import { installReportPage } from "./report/install.ts";
 import { readDataGen, reportDataDir, writeLiveData } from "./report/live-data.ts";
 
 const SCRIPTS = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts");
@@ -446,6 +447,11 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
   if (v["write-history"]) {
+    try {
+      await installReportPage();
+    } catch (e) {
+      process.stdout.write(`page: not installed: ${reason(e)}\n`);
+    }
     await writeHistoryFiles(nowS(), {
       out: (l) => {
         process.stdout.write(`${l}\n`);
