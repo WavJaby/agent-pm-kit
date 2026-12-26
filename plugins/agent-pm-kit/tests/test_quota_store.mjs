@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { SENDER_LINE } from "../lib/brief.ts";
 import { claudeUsage, codexUsage } from "../lib/quota/lib.ts";
-import { MEMO_KEEP_S, NUMERIC_VERSION, PARSER_VERSION, SWEEP_EVERY_S, TRANSCRIPT_VERSION, entryFile, memo, memoOfFile, storeDir, sweep } from "../lib/quota/store.ts";
+import { MEMO_KEEP_S, NUMERIC_VERSION, PARSER_VERSION, SWEEP_EVERY_S, TRANSCRIPT_VERSION, entryFile, keptDir, memo, memoOfFile, storeDir, sweep } from "../lib/quota/store.ts";
 import { lib } from "./harness.mjs";
 
 const SINCE = 1_800_000_000;
@@ -244,10 +244,10 @@ test("sweep: parses of deleted sources, results past their time and the old one-
       lock = put(path.join(beside, "cache.bin.lock"), "");
     for (const file of [cache, lock]) at(file, SWEEP_EVERY_S - 60); // a run of the last day may still use it
     fs.rmSync(gone);
-    assert.equal(sweep(now), 3);
+    assert.equal(sweep(now), 2); // the gone source's parse is moved to kept/, not removed
     assert.deepEqual(
-      [entryFile(gone), old, torn, entryFile(kept), cache, lock, other].map((file) => fs.existsSync(file)),
-      [false, false, false, true, true, true, true],
+      [entryFile(gone), old, torn, entryFile(kept), cache, lock, other, path.join(keptDir(), path.basename(entryFile(gone)))].map((file) => fs.existsSync(file)),
+      [false, false, false, true, true, true, true, true],
     );
     assert.equal(fs.readdirSync(results).length, 1);
     assert.equal(sweep(now + 120), 2);
@@ -255,7 +255,7 @@ test("sweep: parses of deleted sources, results past their time and the old one-
       [cache, lock, other].map((file) => fs.existsSync(file)),
       [false, false, true],
     );
-    assert.equal((await claudeUsage(0)).recs.length, 1);
+    assert.equal((await claudeUsage(0)).recs.length, 2); // the kept parse of the gone one still counts
   }));
 
 test("memoOfFile: a file is read again only when it changed; a missing one is no result to keep", () =>
@@ -272,4 +272,56 @@ test("memoOfFile: a file is read again only when it changed; a missing one is no
     fs.appendFileSync(file, "ef");
     assert.deepEqual([size(file, 2), size(file, 2)], [3, 3]);
     assert.deepEqual(read, [1, 1, 1, 2, 2]);
+  }));
+
+test("kept: a deleted source's parse counts with the live ones; a restored source is read live and counted once", () =>
+  withHome(async (_, projects) => {
+    const sums = async () => (await outputs()).sort((a, b) => a - b);
+    put(path.join(projects, "live.jsonl"), reply(SINCE + 1, "l", 2));
+    const gone = put(path.join(projects, "gone.jsonl"), reply(SINCE + 2, "g", 5));
+    assert.deepEqual(await sums(), [2, 5]);
+    fs.rmSync(gone);
+    assert.equal(sweep(), 0); // moved to kept/, not removed
+    assert.ok(fs.existsSync(path.join(keptDir(), path.basename(entryFile(gone)))));
+    assert.deepEqual(await sums(), [2, 5]);
+    put(gone, reply(SINCE + 2, "g", 5)); // restored: its live parse counts, its kept parse does not
+    assert.deepEqual(await sums(), [2, 5]);
+    fs.rmSync(gone);
+    assert.equal(sweep(), 0); // the live parse is moved over the kept one
+    assert.deepEqual(await sums(), [2, 5]);
+  }));
+
+test("kept: a raised parser version keeps its parse; a torn or foreign kept file is left out, a torn one swept", () =>
+  withHome(async (_, projects) => {
+    const gone = put(path.join(projects, "gone.jsonl"), reply(SINCE + 2, "g", 5));
+    await claudeUsage(0);
+    fs.rmSync(gone);
+    sweep();
+    const k = path.join(keptDir(), path.basename(entryFile(gone)));
+    const e = JSON.parse(fs.readFileSync(k, "utf8"));
+    fs.writeFileSync(k, JSON.stringify({ ...e, parser: "transcript-0" }));
+    assert.deepEqual(await outputs(), [5]);
+    fs.writeFileSync(path.join(keptDir(), "torn.json"), '{"path":"/x"');
+    fs.writeFileSync(path.join(keptDir(), "foreign.json"), JSON.stringify({ path: gone, parser: "transcript-2", size: 1, mtime_ns: "1", data: { recs: "x" } }));
+    assert.equal(sweep(), 1); // the torn file; the foreign one is left out by the reader, not removed
+    assert.deepEqual(await outputs(), [5]);
+  }));
+
+test("codex: a rollout moved to archived_sessions/ counts once; its kept parse counts once after both copies are gone", () =>
+  withHome(async (home) => {
+    const line = (t, type, payload) => `${JSON.stringify({ timestamp: iso(t), type, payload })}\n`;
+    const used = (t, turn, id, input) => line(t, "token_usage_record", { turn_id: turn, response_id: id, usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 0 } });
+    const root = path.join(home, ".codex"),
+      file = path.join(root, "sessions", "2027", "rollout-a.jsonl"),
+      moved = path.join(root, "archived_sessions", "rollout-a.jsonl");
+    put(file, line(SINCE, "session_meta", { id: "s1", cwd: "/w/proj" }) + line(SINCE, "turn_context", { turn_id: "t1", model: "gpt-6-luna" }) + used(SINCE + 1, "t1", "a", 100_000) + used(SINCE + 2, "t1", "b", 1_000_000));
+    const usd = async () => (await codexUsage(0, { root, auth: "chatgpt" })).recs.map((r) => r.usd);
+    assert.deepEqual(await usd(), [0.01, 0.2]);
+    fs.mkdirSync(path.dirname(moved), { recursive: true });
+    fs.renameSync(file, moved);
+    assert.equal(sweep(), 0);
+    assert.deepEqual(await usd(), [0.01, 0.2]); // the live copy; the kept parse repeats both response ids
+    fs.rmSync(moved);
+    assert.equal(sweep(), 0);
+    assert.deepEqual(await usd(), [0.01, 0.2]); // both copies gone: the kept parses, each response once
   }));

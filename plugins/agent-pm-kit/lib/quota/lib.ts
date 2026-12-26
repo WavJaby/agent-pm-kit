@@ -13,7 +13,7 @@ import { linesBackward } from "../lines-backward.ts";
 import { LOCK_WAIT_MS, locked } from "../lockfile.ts";
 import { accountsFile, home, stateRoot, usageLog } from "../paths.ts";
 import { QUOTA_GROUPS, quotaGroup } from "../platform/antigravity.ts";
-import { transcriptParser } from "../platform/claude-usage.ts";
+import { transcriptParser, type Transcript } from "../platform/claude-usage.ts";
 import { CODEX_ACCT, configDir as codexHome } from "../platform/codex.ts";
 import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
 import { T3_DELEGATED_PREFIX, isBrief, stripSenderHeader } from "../sticky.ts";
@@ -21,7 +21,7 @@ import * as numeric from "./numeric.ts";
 import type { Interval } from "./numeric.ts";
 import { TOKEN_TYPES, cost, isObj, parseJson, type Tokens } from "./parse.ts";
 import { loadTurns } from "./parse-t3.ts";
-import { NUMERIC_VERSION, memo, parses } from "./store.ts";
+import { NUMERIC_VERSION, keptParses, memo, parses } from "./store.ts";
 
 export type Platform = "claude" | "codex" | "antigravity";
 export const DEFAULT_PLATFORM: Platform = "claude"; // usage-log rows without a platform field are Claude's (every row written before 2026-11-24)
@@ -547,6 +547,36 @@ export function usageRoots(first?: string): Root[] {
   return [...out, ...hosts.map((h) => ({ machine: h, dir: path.join(remote, h) }))];
 }
 
+/** file lies under dir. */
+const within = (dir: string, file: string): boolean => {
+  const rel = path.relative(dir, file);
+  return rel !== "" && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..";
+};
+const str = (v: unknown): boolean => typeof v === "string";
+const strOrNull = (v: unknown): boolean => v === null || typeof v === "string";
+const tokensOk = (v: unknown): boolean => Array.isArray(v) && v.length === 5 && v.every((n) => typeof n === "number");
+// Kept parses: the fields each reader reads, whatever the parser version that wrote them. Anything else is foreign and left out.
+const isTranscript = (d: unknown): d is Transcript =>
+  isObj(d) &&
+  [d.custom_title, d.summary, d.prompt, d.first].every(strOrNull) &&
+  isObj(d.uses) &&
+  Object.values(d.uses).every(str) &&
+  isObj(d.results) &&
+  Object.values(d.results).every(str) &&
+  Array.isArray(d.recs) &&
+  d.recs.every((r: unknown) => Array.isArray(r) && r.length === 5 && typeof r[2] === "number" && str(r[3]) && tokensOk(r[4]));
+const isRollout = (d: unknown): d is Rollout =>
+  isObj(d) &&
+  isObj(d.meta) &&
+  ["id", "thread_source", "project", "cwd", "first", "sender"].every((k) => str(d.meta[k])) &&
+  typeof d.meta.child === "boolean" &&
+  strOrNull(d.meta.parent) &&
+  typeof d.started === "boolean" &&
+  isObj(d.models) &&
+  Object.values(d.models).every(strOrNull) &&
+  Array.isArray(d.usage) &&
+  d.usage.every((u: unknown) => Array.isArray(u) && typeof u[1] === "number" && str(u[2]) && tokensOk(u[3]));
+
 /** Claude usage since a time. A sub-agent file takes its parent session's account. Opens only sources written since then; repeats (resumed transcripts repeat messages) are dropped by (message id, requestId) in path order over all roots, so the result does not depend on the store.
  *  delegated: the session-acct thread, a recorded fact; without a row an exact delegate_task brief seen in another transcript. No prompt-shape rule: an owner prompt that looks like a brief is misread (do not add it back). */
 export async function claudeUsage(since = 0, { roots = usageRoots(), resolve = accountMap().resolve, threads = sessionThreads() }: { roots?: Root[]; resolve?: Resolve; threads?: Map<string, string> } = {}): Promise<Usage> {
@@ -555,29 +585,33 @@ export async function claudeUsage(since = 0, { roots = usageRoots(), resolve = a
     seen = new Set<string>(),
     uses = new Map<string, string>(),
     results = new Map<string, string>();
-  const listed = await Promise.all(roots.map(({ dir }) => filesUnder(dir, (name) => name.endsWith(".jsonl"))));
-  for (const [i, { machine, dir }] of roots.entries())
-    for await (const [file, e] of parses(
-      listed[i]!.filter((s) => s.mtime >= since),
-      transcriptParser,
-    )) {
-      const rel = path.relative(dir, file).split(path.sep),
-        child = rel.includes("subagents"),
-        id = path.basename(file, ".jsonl"),
-        parent = child ? (rel[1] ?? null) : null;
-      const s: Session = { project: machine === LOCAL ? rel[0]! : `remote:${machine}/${rel[0]}`, machine, child, parent, title: e.custom_title ?? e.summary, prompt: e.prompt, first: e.first, delegated: false, scope: "main", id, acct: null, ...NO_TASK };
-      for (const [k, v] of Object.entries(e.uses)) uses.set(k, v);
-      for (const [k, v] of Object.entries(e.results)) results.set(k, v);
-      for (const [msg, request, t, fam, tokens] of e.recs) {
-        const key = `${msg} ${request}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (t < since) continue;
-        s.acct = resolve(parent ?? id, t);
-        recs.push({ t, fam, path: file, tokens, usd: cost(fam, tokens), acct: s.acct });
-      }
-      sessions.set(file, s);
+  const absorb = (file: string, { machine, dir }: Root, e: Transcript): void => {
+    const rel = path.relative(dir, file).split(path.sep),
+      child = rel.includes("subagents"),
+      id = path.basename(file, ".jsonl"),
+      parent = child ? (rel[1] ?? null) : null;
+    const s: Session = { project: machine === LOCAL ? rel[0]! : `remote:${machine}/${rel[0]}`, machine, child, parent, title: e.custom_title ?? e.summary, prompt: e.prompt, first: e.first, delegated: false, scope: "main", id, acct: null, ...NO_TASK };
+    for (const [k, v] of Object.entries(e.uses)) uses.set(k, v);
+    for (const [k, v] of Object.entries(e.results)) results.set(k, v);
+    for (const [msg, request, t, fam, tokens] of e.recs) {
+      const key = `${msg} ${request}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (t < since) continue;
+      s.acct = resolve(parent ?? id, t);
+      recs.push({ t, fam, path: file, tokens, usd: cost(fam, tokens), acct: s.acct });
     }
+    sessions.set(file, s);
+  };
+  const listed = await Promise.all(roots.map(({ dir }) => filesUnder(dir, (name) => name.endsWith(".jsonl"))));
+  const picked = listed.map((l) => l.filter((s) => s.mtime >= since)),
+    live = new Set(picked.flat().map((s) => s.file));
+  for (const [i, root] of roots.entries()) for await (const [file, e] of parses(picked[i]!, transcriptParser)) absorb(file, root, e);
+  // Gone sources after the live ones: a source listed live is read live only; a source under no listed root (its account or host was removed) is left out, see CONSULT.
+  for (const [file, e] of keptParses(since, isTranscript)) {
+    const root = roots.find((r) => within(r.dir, file));
+    if (root && !live.has(file)) absorb(file, root, e);
+  }
   const briefs = new Set([...uses].filter(([k]) => results.get(k)?.startsWith(T3_DELEGATED_PREFIX)).map(([, task]) => task));
   for (const s of sessions.values()) {
     if (s.machine === LOCAL && PROBE_PROJECT.test(s.project)) {
@@ -626,10 +660,7 @@ export async function codexUsage(since = 0, { root = codexHome(), auth = codexAu
   const recs: UsageRecord[] = [],
     sessions = new Map<string, Session>(),
     seen = new Set<string>();
-  for await (const [file, e] of parses(
-    (await rollouts(root)).filter((s) => s.mtime >= since),
-    rolloutParser,
-  )) {
+  const take = (file: string, e: Rollout): void => {
     for (const { id, t, model, tokens, usd } of rolloutSpend(e)) {
       if (id !== null && seen.has(id)) continue;
       if (id !== null) seen.add(id);
@@ -641,7 +672,12 @@ export async function codexUsage(since = 0, { root = codexHome(), auth = codexAu
         review = scope === "guardian";
       sessions.set(file, session(m.id || path.basename(file), review ? "" : m.first, review ? m.thread_source : "", m.project, scope, m.parent));
     }
-  }
+  };
+  // Live rollouts first; a response is keyed by its id, so a rollout moved from sessions/ to archived_sessions/ (or copied) counts once.
+  const listed = (await rollouts(root)).filter((s) => s.mtime >= since);
+  for await (const [file, e] of parses(listed, rolloutParser)) take(file, e);
+  const live = new Set(listed.map((s) => s.file));
+  for (const [file, e] of keptParses(since, isRollout)) if (!live.has(file) && (within(path.join(root, "sessions"), file) || within(path.join(root, "archived_sessions"), file))) take(file, e);
   return { recs, sessions, left: {}, unread: null };
 }
 

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Derived state of the quota tools, one file per key under <state>/cache/quota-report/v3/: deleting any of it costs time, never correctness.
+// Under <state>/cache/quota-report/v3/, one file per key. Derived, so deleting it costs time, never correctness: all but kept/.
 //   <sha256(source path)[:2]>/<sha256(source path)[:32]>.json   parse of one transcript or rollout with its validation stamps
+//   kept/<sha256(source path)[:32]>.json                        the parse of a source its platform deleted (sweep moves it here): the only copy of that usage, never re-parsed
 //   memo/<key>.json                                             result of a pure fit or band function, or of the analysis of one transcript
-// No index and no lock. The caller's listing of the sources is the index, so nothing can disagree with it. An entry is derived from its source alone, so the last of two writers is as right as the first; a torn, missing or foreign entry is a miss.
+// No lock. The caller's listing is the index of live sources; kept/ is the index of gone ones, read whole by keptParses. An entry is derived from its source alone, so the last of two writers is as right as the first; a torn, missing or foreign entry is a miss.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -113,51 +114,87 @@ export function memoOfFile<A extends unknown[], R>(name: string, version: number
 }
 
 export const SWEEP_EVERY_S = 86400;
-const HEAD_BYTES = 8192; // holds the path, an entry's first field; the parse behind it can be megabytes
-/** The source an entry was parsed from; null when its head is not one of ours (torn, foreign). */
-function sourceOf(file: string): string | null {
+const HEAD_BYTES = 8192; // holds the path and mtime_ns, an entry's first fields; the parse behind them can be megabytes
+/** Source path and mtime_ns of an entry, from its head; null when the head is not one of ours (torn, foreign). */
+function stampOf(file: string): { source: string; mtime_ns: string } | null {
   const fd = fs.openSync(file, "r");
   try {
     const head = Buffer.alloc(HEAD_BYTES),
-      n = fs.readSync(fd, head, 0, HEAD_BYTES, 0),
-      m = /^\{"path":("(?:[^"\\]|\\.)*")/.exec(head.toString("utf8", 0, n));
-    return m ? (JSON.parse(m[1]!) as string) : null;
+      text = head.toString("utf8", 0, fs.readSync(fd, head, 0, HEAD_BYTES, 0)),
+      m = /^\{"path":("(?:[^"\\]|\\.)*")/.exec(text),
+      t = /"mtime_ns":"(\d+)"/.exec(text);
+    if (!m || !t) return null;
+    try {
+      return { source: JSON.parse(m[1]!) as string, mtime_ns: t[1]! };
+    } catch {
+      return null;
+    }
   } finally {
     fs.closeSync(fd);
   }
 }
-/** Removes what no read uses again -> files removed: entries whose source is gone, results unused for MEMO_KEEP_S, and the one-file cache of 0.1 (cache.bin, its lock) beside the store once a day old.
- *  That age keeps the file of a 0.1 run in progress. A file in use or already gone is left to the next sweep. */
+const names = (dir: string, wanted: RegExp): string[] => {
+  try {
+    return fs.readdirSync(dir).filter((n) => wanted.test(n));
+  } catch {
+    return []; // no store yet
+  }
+};
+
+export const keptDir = (): string => path.join(storeDir(), "kept");
+/** Parses of the sources sweep moved to kept/: [source, data] in file-name order, for each whose mtime is at or after since and whose data accept takes. The head gives the mtime, so an old file is never read whole. Torn or foreign files are left out. */
+export function* keptParses<T>(since: number, accept: (data: unknown) => data is T): Generator<[source: string, data: T], void> {
+  const dir = keptDir();
+  for (const name of names(dir, /\.json$/)) {
+    const file = path.join(dir, name);
+    let stamp: ReturnType<typeof stampOf>;
+    try {
+      stamp = stampOf(file);
+    } catch {
+      continue; // removed since the listing
+    }
+    if (!stamp || Number(stamp.mtime_ns) / 1e9 < since) continue;
+    const e = read(file);
+    if (isObj(e) && e.path === stamp.source && accept(e.data)) yield [stamp.source, e.data];
+  }
+}
+
+/** Removes what no read uses again, and moves kept (not removed) the parses of sources their platform deleted to kept/. Removed: torn or foreign shard entries and kept files, results unused for MEMO_KEEP_S, and the one-file cache of 0.1 (cache.bin, its lock) beside the store once a day old.
+ *  That age keeps the file of a 0.1 run in progress. A file in use or already gone is left to the next sweep. Returns the files removed; moves are not counted. */
 export function sweep(now = Date.now() / 1000): number {
   let removed = 0;
-  const each = (dir: string, wanted: RegExp, stale: (file: string) => boolean): void => {
-    let names: string[] = [];
+  const drop = (file: string): void => {
     try {
-      names = fs.readdirSync(dir);
-    } catch {} // no store yet
-    for (const file of names.filter((n) => wanted.test(n)).map((n) => path.join(dir, n))) {
+      fs.unlinkSync(file);
+      removed++;
+    } catch {} // in use or already gone: the next sweep
+  };
+  const each = (dir: string, wanted: RegExp, stale: (file: string) => boolean): void => {
+    for (const file of names(dir, wanted).map((n) => path.join(dir, n)))
       try {
-        if (stale(file)) {
-          fs.unlinkSync(file);
-          removed++;
-        }
+        if (stale(file)) drop(file);
       } catch {}
-    }
   };
   const older =
     (s: number) =>
     (file: string): boolean =>
       now - fs.statSync(file).mtimeMs / 1000 > s;
-  const store = storeDir();
-  let parts: string[] = [];
-  try {
-    parts = fs.readdirSync(store).filter((n) => /^[0-9a-f]{2}$/.test(n));
-  } catch {}
-  for (const part of parts)
-    each(path.join(store, part), /\.json$/, (file) => {
-      const source = sourceOf(file);
-      return source === null || !fs.existsSync(source);
-    });
+  const store = storeDir(),
+    kept = keptDir();
+  for (const part of names(store, /^[0-9a-f]{2}$/))
+    for (const file of names(path.join(store, part), /\.json$/).map((n) => path.join(store, part, n)))
+      try {
+        const stamp = stampOf(file);
+        if (!stamp) drop(file);
+        else if (!fs.existsSync(stamp.source)) {
+          fs.mkdirSync(kept, { recursive: true });
+          fs.renameSync(file, path.join(kept, path.basename(file)));
+        }
+      } catch {}
+  for (const name of names(kept, /\.json$/)) {
+    const e = read(path.join(kept, name));
+    if (!isObj(e) || typeof e.path !== "string" || typeof e.parser !== "string" || !isObj(e.data)) drop(path.join(kept, name));
+  }
   each(path.join(store, "memo"), /\.json$/, older(MEMO_KEEP_S));
   each(path.dirname(store), /^cache\.bin(\.lock)?$/, older(SWEEP_EVERY_S));
   return removed;
