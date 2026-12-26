@@ -11,7 +11,8 @@ import { POOL_DEFAULTS, poolOf } from "../lib/quota/pool.ts";
 import { conversations, forecastEnd, hourStacks, hourlyData, lineData, modelHues, pageData, pctText, perPct, shareText, tabsOf, tierText, todData, viewOf } from "../lib/quota/report/data.ts";
 import { MARK_MAX, fetchIcons, iconDefs, iconUrl, markSymbol, ownerMarks } from "../lib/quota/report/icons.ts";
 import { pageHtml, uplot } from "../lib/quota/report/page.ts";
-import { fill, plain, reasonText, textsOf } from "../lib/quota/report/text.ts";
+import { fill, plain } from "../lib/quota/report/fill.ts";
+import { reasonText, textsOf } from "../lib/quota/report/text.ts";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "report-data-")),
   old = Object.fromEntries(["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"].map((k) => [k, process.env[k]]));

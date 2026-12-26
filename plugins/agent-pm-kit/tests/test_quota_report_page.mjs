@@ -10,13 +10,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { buildPage } from "../../../tools/build_page.ts";
 import { lib } from "./harness.mjs";
+import { STATES, writeData } from "./report-live-fixtures.mjs";
 
 const { installed, workingBrowser } = await import(pathToFileURL(lib("quota/report/check.ts")).href);
-const { writeFileAtomic } = await import(pathToFileURL(lib("lockfile.ts")).href);
-const WAIT_MS = 30_000;
+const WAIT_MS = 10_000;
+const START_MS = 30_000; // a browser on a busy CI machine
 
-async function until(what, probe) {
-  const end = Date.now() + WAIT_MS;
+async function until(what, probe, ms = WAIT_MS) {
+  const end = Date.now() + ms;
   for (;;) {
     const got = await probe();
     if (got) return got;
@@ -38,8 +39,8 @@ async function open(exe, dir) {
     await exited;
   };
   try {
-    const port = await until("debug port", () => fs.existsSync(path.join(profile, "DevToolsActivePort")) && fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
-    const target = await until("page target", async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"));
+    const port = await until("debug port", () => fs.existsSync(path.join(profile, "DevToolsActivePort")) && fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0], START_MS);
+    const target = await until("page target", async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"), START_MS);
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
       ws.onopen = resolve;
@@ -65,53 +66,188 @@ async function open(exe, dir) {
   return { send, events, close };
 }
 
-const liveJs = (gen, account) => `window.__quotaData("live", ${JSON.stringify({ schema: 1, gen, account, used5: 12, used7: 34 })});\n`;
+const LAYOUTS = ["board", "timeline", "table"];
 
-test("report page from file://: renders, requests no network, logs no error, takes a replaced live.js, keeps the layout", async (t) => {
+test("report page from file://: every state in every layout, the same figures, updates in place, no network, no error", async (t) => {
   const { exe, tried } = workingBrowser(installed());
   if (!exe) return t.skip(`no working Chrome, Chromium or Edge ${tried.join("; ")}`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-page-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); // Windows: the browser's helpers hold the profile for a moment
-  const page = await buildPage(path.join(dir, "out"));
-  const live = path.join(dir, "out", "data", "live.js");
-  fs.mkdirSync(path.dirname(live));
-  writeFileAtomic(live, liveJs(1, "first"));
+  const out = path.join(dir, "out"),
+    page = await buildPage(out);
+  // every write has a later gen, as the page skips one it has
+  let writes = 0;
+  const put = (state, lang) => {
+    const payload = STATES[state](Date.now() / 1000, lang);
+    writeData(out, "live", { ...payload, gen: payload.gen + ++writes });
+  };
 
   const browser = await open(exe, dir);
   try {
     const { send, events } = browser;
-    const value = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
-    const shows = (selector, text) => until(`${selector} = ${text}`, async () => (await value(`document.querySelector(${JSON.stringify(selector)})?.textContent`)) === text);
+    const value = async (expression) => {
+      const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, returnByValue: true });
+      if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.exception?.description}`);
+      return result.value;
+    };
+    const text = (selector) => value(`document.querySelector(${JSON.stringify(selector)})?.textContent`),
+      has = (selector) => value(`!!document.querySelector(${JSON.stringify(selector)})`),
+      shows = (selector) => until(selector, () => has(selector)),
+      figure = (id, f) => text(`[data-account="${id}"] [data-f="${f}"]`),
+      key = async (name) => {
+        for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: { ArrowRight: 39, ArrowLeft: 37, Home: 36, Escape: 27, Enter: 13 }[name], ...(name === "Enter" && type === "keyDown" ? { text: "\r" } : {}) });
+      },
+      choose = async (layout) => {
+        await value(`document.querySelector('[data-tab="${layout}"]').click()`);
+        await shows(`[data-tab="${layout}"].active`);
+      };
+    /** id -> [state, 5 h left, 7 d left, $ today] as drawn. */
+    const figures = () => value(`Object.fromEntries([...document.querySelectorAll("[data-account]")].map((el) => [el.dataset.account, ["state", "five.left", "week.left", "usd"].map((f) => el.querySelector('[data-f="' + f + '"]')?.textContent)]))`);
+
     for (const domain of ["Runtime", "Log", "Network", "Page"]) await send(`${domain}.enable`);
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true }); // keys and focus as in the front window
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     // the page polls once a minute
     await send("Page.addScriptToEvaluateOnNewDocument", { source: "{const si=setInterval;window.setInterval=(f,ms)=>si(f,Math.min(ms,100))}" });
-    await send("Page.navigate", { url: pathToFileURL(page).href });
-    await shows('[data-field="account"]', "first");
-    await shows('[data-field="used7"]', "7 d: 34%");
-    await shows("a.active", "Timeline");
-    assert.equal(await value('document.querySelector("progress").value'), 12);
-    assert.ok((await value('document.querySelector("header i svg").getBoundingClientRect().width')) > 0, "inline icon drawn");
-    for (const scheme of ["dark", "light"]) {
-      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-      await until(`body.${scheme}`, () => value(`document.body.classList.contains("${scheme}")`));
-    }
 
-    await value("window.__stays = true; document.querySelector('[data-layout=\"Table\"]').click()");
-    writeFileAtomic(live, liveJs(2, "second"));
-    await shows('[data-field="account"]', "second");
-    assert.equal(await value("window.__stays"), true, "no reload");
+    await t.test("no data file: says what to do, then fills in by itself", async () => {
+      await send("Page.navigate", { url: pathToFileURL(page).href });
+      await shows('[data-banner="nodata"]');
+      assert.match(await text('[data-banner="nodata"]'), /quota_report\.mjs/);
+      put("every");
+      await shows('[data-account="a-ok"]');
+      assert.equal(await has("[data-banner]"), false);
+      assert.equal(await has('[data-tab="timeline"].active'), true, "timeline is the default");
+    });
 
-    await send("Page.reload");
-    await until("reloaded", async () => (await value("window.__stays === undefined")) === true);
-    await shows("a.active", "Table");
+    await t.test("each layout shows each state with the same figures", async () => {
+      const want = {
+        every: {
+          "a-ok": ["lasts to the reset", "73%", "81%", "$296.61"],
+          "a-out": ["runs out early", "54%", "67%", "$119.13"],
+          "a-old": ["old reading", "85%", "98%", "$3.92"],
+          "a-left": ["will have quota left", "81%", "75%", "$5.99"],
+          "a-idle": ["window not started", "100%", "100%", "$0.00"],
+          "a-stopped": ["stopped", "–", "–", "$0.00"],
+        },
+        rare: {
+          "b-maybe": ["may run out early (first estimate)", "95%", "98%", "$2.00"],
+          "b-full": ["used up", "0%", "40%", "$1,235"],
+          "b-new": ["no forecast yet", "99%", "99%", "$0.00"],
+          "b-unread": ["no reading yet", "–", "–", "$0.00"],
+          "b-over": ["old reading", "–", "–", "$0.00"],
+        },
+      };
+      for (const [state, accounts] of Object.entries(want)) {
+        put(state);
+        await shows(`[data-account="${Object.keys(accounts)[0]}"]`);
+        for (const width of [1440, 390]) {
+          await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+          for (const layout of LAYOUTS) {
+            await choose(layout);
+            assert.deepEqual(await figures(), accounts, `${state} ${layout} ${width}`);
+            assert.match(await text('[data-f="best"]'), state === "every" ? /Group one/ : /just reset/, layout);
+            assert.match(await text('[data-f="total"]'), state === "every" ? /\$425\.65/ : /\$1,237/, layout);
+            assert.ok((await value("document.documentElement.scrollWidth")) <= width, `${state} ${layout} ${width}: no sideways scroll`);
+            // main clips what is too wide, so the scroll width alone misses it
+            assert.deepEqual(await value(`[...document.querySelectorAll("main *, header *")].filter((e) => !e.closest("svg, [role=tablist]") && e.getBoundingClientRect().right > innerWidth).map((e) => e.outerHTML.slice(0, 80))`), [], `${state} ${layout} ${width}: nothing cut off`);
+          }
+        }
+        await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+      }
+      put("empty");
+      await until("no account", async () => !(await has("[data-account]")) && (await text("main")).includes("No account has a reading yet"));
+    });
 
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: 'for (const m of ["getItem","setItem"]) Storage.prototype[m] = () => { throw new Error("blocked") }' });
-    await send("Page.reload");
-    await shows("a.active", "Timeline");
-    await value("document.querySelector('[data-layout=\"Board\"]').click()");
-    await shows("a.active", "Board");
+    await t.test("an update changes figures in place: row, opened details, focus and scroll stay", async () => {
+      for (const [layout, opened] of [
+        ["timeline", '[data-details="a-ok"]'],
+        ["table", ".picked"],
+        ["board", 'dialog[open] [data-details="a-ok"]'],
+      ]) {
+        put("every");
+        await until("first figures", async () => (await figure("a-ok", "five.left")) === "73%");
+        await choose(layout);
+        await value(`document.querySelector('[data-open="a-ok"]').focus()`);
+        await key("Enter");
+        await shows(opened);
+        await value(`window.__row = document.querySelector('[data-account="a-ok"]'); window.__open = document.querySelector(${JSON.stringify(opened)}); window.__focus = document.activeElement; scrollTo(0, 60); window.__y = scrollY`);
+        put("changed");
+        await until("new figures", async () => (await figure("a-ok", "five.left")) === "69%");
+        assert.deepEqual([await figure("a-ok", "week.left"), await figure("a-ok", "usd")], ["80%", "$303.61"], layout);
+        assert.deepEqual(await value(`[__row === document.querySelector('[data-account="a-ok"]'), __open === document.querySelector(${JSON.stringify(opened)}), __focus === document.activeElement && __focus !== document.body, scrollY === __y]`), [true, true, true, true], `${layout}: row, details, focus, scroll`);
+        assert.equal(await value(`__row.querySelector('[data-f="usd"]').getAnimations().length`), 1, `${layout}: the changed figure is marked`);
+        assert.equal(await value(`document.querySelector('[data-account="a-out"] [data-f="usd"]').getAnimations().length`), 0, `${layout}: an equal one is not`);
+        if (layout === "board") {
+          await key("Escape");
+          await until("panel closed, focus back", () => value(`!document.querySelector("dialog[open]") && document.activeElement?.dataset.open === "a-ok"`));
+        }
+      }
+    });
 
-    const errors = events.filter((e) => e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && e.params.type === "error") || (e.method === "Log.entryAdded" && e.params.entry.level === "error"));
+    await t.test("details load their files on demand, and again after a new history", async () => {
+      put("every");
+      await choose("timeline");
+      await value(`document.querySelector('[data-open="a-ok"]').click()`);
+      await until("missing file", async () => /not written yet/.test(await text('[data-lazy="history"]')));
+      assert.equal(await has("[data-banner]"), false);
+      writeData(out, "history", { schema: 1, kind: "history", gen: 1000, since: null, accounts: [], plans: [], dispatches: null, prices: [], machines: [] });
+      const next = STATES.changed(Date.now() / 1000);
+      writeData(out, "live", { ...next, gen: next.gen + ++writes, history_gen: 1000 });
+      await until("loaded file", async () => /is loaded/.test(await text('[data-lazy="history"]')));
+    });
+
+    await t.test("keyboard: arrows move through the layouts", async () => {
+      await value(`document.querySelector('[data-tab="timeline"]').focus()`);
+      await key("ArrowRight");
+      await shows('[data-tab="table"].active');
+      assert.equal(await value("document.activeElement.dataset.tab"), "table");
+      await key("ArrowRight");
+      await shows('[data-tab="board"].active');
+    });
+
+    await t.test("language and colour scheme", async () => {
+      put("every", "zh-TW");
+      await until("Chinese", async () => (await figure("a-ok", "state")) === "撐到重置");
+      assert.equal(await value("document.documentElement.lang"), "zh-TW");
+      for (const scheme of ["dark", "light"]) {
+        await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+        await shows(`body.${scheme}`);
+      }
+    });
+
+    await t.test("the layout is remembered; blocked storage falls back to the default", async () => {
+      await choose("table");
+      await send("Page.reload");
+      await shows('[data-tab="table"].active');
+      await shows("[data-account]");
+      const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: 'for (const m of ["getItem","setItem"]) Storage.prototype[m] = () => { throw new Error("blocked") }' });
+      await send("Page.reload");
+      await shows('[data-tab="timeline"].active');
+      await choose("board");
+      await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    });
+
+    await t.test("sampler stopped: a banner over the last figures", async () => {
+      put("late");
+      await shows('[data-banner="late"]');
+      assert.match(await text('[data-banner="late"]'), /10 min.*schedule\.mjs status --job sample/);
+      assert.equal(await figure("a-ok", "usd"), "$296.61");
+    });
+
+    await t.test("another schema: a banner, polling stops", async () => {
+      put("schema");
+      await shows('[data-banner="schema"]');
+      assert.equal(await figure("a-ok", "usd"), "$296.61", "the last figures stay");
+      put("changed");
+      const polls = () => events.filter((e) => e.method === "Network.requestWillBeSent" && e.params.request.url.includes("live.js")).length;
+      const before = polls();
+      await delay(500);
+      assert.equal(polls(), before);
+    });
+
+    // a file that is not there is one of the states; the browser logs it by itself
+    const errors = events.filter((e) => e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && e.params.type === "error") || (e.method === "Log.entryAdded" && e.params.entry.level === "error" && !/ERR_FILE_NOT_FOUND/.test(e.params.entry.text)));
     assert.deepEqual(errors, []);
     const urls = events.filter((e) => e.method === "Network.requestWillBeSent").map((e) => e.params.request.url);
     assert.ok(

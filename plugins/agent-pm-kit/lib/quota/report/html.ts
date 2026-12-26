@@ -7,7 +7,8 @@ import { EST_BAND_MAX, estimate, faultOf, group, type Basis, type Detail, type R
 import type { Weight } from "../numeric.ts";
 import { GEOMETRY, pctText, platformName, type Hue } from "./data.ts";
 import { PLATFORM_MARK, brandMarks, escapeHtml as esc, icon, modelMarks, type Mark } from "./icons.ts";
-import { fill, plain, type Texts } from "./text.ts";
+import { fill, plain } from "./fill.ts";
+import type { Texts } from "./text.ts";
 
 export type Acct = string | null;
 export const W = 720; // px, viewBox width of a chart drawn here; script charts take their card's width

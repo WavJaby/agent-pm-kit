@@ -1,30 +1,28 @@
 // SPDX-License-Identifier: MIT
-// Report page shell, built by tools/build_page.ts into one file that opens from file://. Data arrives as classic scripts: module scripts and fetch are blocked there.
+// Report page, built by tools/build_page.ts into one file that opens from file://: header, banners, layout switch.
 import "solid-beer/styles.css";
 import "solid-beer/runtime";
-import { AppBar, Card, Icon, Progress, Tab, Tabs } from "solid-beer";
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import "./app.css";
+import { AppBar, Card } from "solid-beer";
+import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
+import { Board } from "./board.tsx";
+import { lang, live, mismatch, missing, model, start } from "./feed.ts";
+import { Shape, TabBar } from "./parts.tsx";
+import { Table } from "./table.tsx";
+import { dur, hm, longDay, t } from "./text.ts";
+import { Timeline } from "./timeline.tsx";
 
-const SCHEMA = 1;
-const POLL_MS = 60_000;
 const LAYOUT_KEY = "quota-report.layout";
-const LAYOUTS = ["Board", "Timeline", "Table"] as const;
+const LAYOUTS = ["board", "timeline", "table"] as const;
 type Layout = (typeof LAYOUTS)[number];
-type Live = { schema: number; gen: number; account: string; used5: number; used7: number };
-
-declare global {
-  interface Window {
-    __quotaData: (kind: string, payload: Live) => void;
-  }
-}
 
 // Storage throws when the browser blocks it for file:// pages; the choice is then lost, nothing else.
 function storedLayout(): Layout {
   try {
-    return LAYOUTS.find((l) => l === localStorage.getItem(LAYOUT_KEY)) ?? "Timeline";
+    return LAYOUTS.find((l) => l === localStorage.getItem(LAYOUT_KEY)) ?? "timeline";
   } catch {
-    return "Timeline";
+    return "timeline";
   }
 }
 function storeLayout(layout: Layout): void {
@@ -42,78 +40,75 @@ const theme = (): void => {
 dark.addEventListener("change", theme);
 theme();
 
+const Banner = (props: { id: string; text: string }) => (
+  <Card class="error-container row" role="alert" data-banner={props.id}>
+    <Shape name="warn" />
+    <div class="max">{props.text}</div>
+  </Card>
+);
+
 function App() {
   const [layout, setLayout] = createSignal(storedLayout());
-  const [live, setLive] = createSignal<Live>();
-  window.__quotaData = (kind, payload) => {
-    if (kind === "live" && payload.schema === SCHEMA && payload.gen !== live()?.gen) setLive(payload);
-  };
-
-  let polled = 0;
-  const poll = (): void => {
-    polled = Date.now();
-    const script = document.createElement("script");
-    script.src = `data/live.js?t=${polled}`;
-    script.onload = script.onerror = () => script.remove();
-    document.head.append(script);
-  };
-  const resume = (): void => {
-    if (!document.hidden && Date.now() - polled >= POLL_MS) poll();
-  };
-  const timer = setInterval(() => {
-    if (!document.hidden) poll();
-  }, POLL_MS);
-  document.addEventListener("visibilitychange", resume);
-  onCleanup(() => {
-    clearInterval(timer);
-    document.removeEventListener("visibilitychange", resume);
+  createEffect(() => {
+    document.documentElement.lang = lang();
+    document.title = t("lv_title");
   });
-  poll();
-
   const choose = (next: Layout): void => {
     setLayout(next);
     storeLayout(next);
   };
-
   return (
     <>
       <AppBar>
-        <nav>
-          <Icon>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 20V10h4v10zm6 0V4h4v16zm6 0v-7h4v7z" />
-            </svg>
-          </Icon>
-          <h6 class="max">Quota report</h6>
+        <nav class="wide">
+          <Shape name="bars" />
+          <h6 class="small">
+            {t("lv_title")} <span class="quiet">{longDay(model().now)}</span>
+          </h6>
+          <Show when={live() && model().read !== null}>
+            <span class="max quiet right-align small-text" data-f="read">
+              {t("lv_last", { when: hm(model().read!) })}
+            </span>
+          </Show>
         </nav>
       </AppBar>
-      <main class="responsive">
-        <Tabs>
-          <For each={LAYOUTS}>
-            {(name) => (
-              <Tab active={layout() === name} data-layout={name} onClick={() => choose(name)}>
-                {name}
-              </Tab>
-            )}
-          </For>
-        </Tabs>
-        <Card border round>
-          <h6>{layout()}</h6>
-          <Show when={live()} fallback={<p>No data yet</p>}>
-            {(data) => (
-              <>
-                <p data-field="account">{data().account}</p>
-                <p data-field="used5">5 h: {data().used5}%</p>
-                <Progress value={data().used5} max={100} />
-                <p data-field="used7">7 d: {data().used7}%</p>
-                <Progress value={data().used7} max={100} />
-              </>
-            )}
+      <main class="wide">
+        <TabBar items={LAYOUTS.map((l) => [l, () => t(`lv_${l}`)] as const)} active={layout()} label={t("lv_layout")} onPick={choose} />
+        <Show when={mismatch()}>
+          <Banner id="schema" text={t("lv_schema")} />
+        </Show>
+        <Show when={live() && model().late !== null && !mismatch()}>
+          <Banner id="late" text={t("lv_late", { d: dur(model().late!) })} />
+        </Show>
+        <Show
+          when={live()}
+          fallback={
+            <Show when={missing()}>
+              <Card border data-banner="nodata">
+                <h6>{t("lv_nodata_h")}</h6>
+                <p>{t("lv_nodata")}</p>
+              </Card>
+            </Show>
+          }
+        >
+          <Show when={model().accounts.length} fallback={<p>{t("lv_noacct")}</p>}>
+            <Switch>
+              <Match when={layout() === "board"}>
+                <Board />
+              </Match>
+              <Match when={layout() === "timeline"}>
+                <Timeline />
+              </Match>
+              <Match when={layout() === "table"}>
+                <Table />
+              </Match>
+            </Switch>
           </Show>
-        </Card>
+        </Show>
       </main>
     </>
   );
 }
 
 render(() => <App />, document.body);
+start();
