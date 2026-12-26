@@ -2,10 +2,12 @@
 // Layout "board": four answers, then one card per account; its history opens in a side panel.
 import { Card, Dialog } from "solid-beer";
 import { createSignal, For, Show } from "solid-js";
+import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
-import { Details, Meter, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
+import { EVERYONE, Meter, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
 import { firstEstimate, pct, readAt, resets, share, t, until, usd, verdict, when } from "./text.ts";
+import { Views } from "./views.tsx";
 
 const names = (list: readonly AccountView[]): string => list.map((a) => a.name).join(", ");
 const Answer = (props: { q: string; a: string; f: string; sub: string }) => (
@@ -75,7 +77,12 @@ export function Board() {
   // two signals: the panel keeps its content while it slides out
   const [shown, setShown] = createSignal(false),
     [picked, setPicked] = createSignal<string>();
-  const account = () => model().accounts.find((a) => a.id === picked());
+  const account = () => model().accounts.find((a) => a.id === picked()),
+    label = () => (picked() ? t("lv_history_of", { n: account()?.name ?? t("lv_everyone") }) : "");
+  const open = (id: string): void => {
+    setPicked(id);
+    setShown(true);
+  };
   return (
     <>
       <Answers />
@@ -101,15 +108,7 @@ export function Board() {
               </div>
               <div class="row">
                 <span class="max quiet">{readAt(a)}</span>
-                <SmallButton
-                  data-open={a.id}
-                  aria-label={t("lv_history_of", { n: a.name })}
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    setPicked(a.id);
-                    setShown(true);
-                  }}
-                >
+                <SmallButton data-open={a.id} aria-label={t("lv_history_of", { n: a.name })} aria-haspopup="dialog" onClick={() => open(a.id)}>
                   {t("lv_history")}
                 </SmallButton>
               </div>
@@ -117,8 +116,17 @@ export function Board() {
           )}
         </For>
       </div>
+      <Card border class="row">
+        <div class="max">
+          <h6 class="small">{t("lv_everyone")}</h6>
+          <div class="quiet">{t("lv_everyone_sub")}</div>
+        </div>
+        <SmallButton data-open={EVERYONE} aria-label={t("lv_history_of", { n: t("lv_everyone") })} aria-haspopup="dialog" onClick={() => open(EVERYONE)}>
+          {t("lv_history")}
+        </SmallButton>
+      </Card>
       <p class="quiet">{t("lv_bar_note")}</p>
-      <Dialog show={shown()} class="right panel" aria-label={account() ? t("lv_history_of", { n: account()!.name }) : ""} closeLabel={t("lv_close")} closeOnClickOutside onClose={() => setShown(false)}>
+      <Dialog show={shown()} class="right panel" aria-label={label()} closeLabel={t("lv_close")} closeOnClickOutside onClose={() => setShown(false)}>
         <Show when={account()}>
           {(a) => (
             <>
@@ -127,6 +135,10 @@ export function Board() {
               <Details of={a()} />
             </>
           )}
+        </Show>
+        <Show when={picked() === EVERYONE}>
+          <h6 class="small">{t("lv_everyone")}</h6>
+          <Views />
         </Show>
       </Dialog>
     </>

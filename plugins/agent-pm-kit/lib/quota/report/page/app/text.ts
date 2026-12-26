@@ -5,7 +5,9 @@ import type { TextKey } from "../../text.ts";
 import en from "../../strings/en.json";
 import zh from "../../strings/zh-TW.json";
 import { lang, model } from "./feed.ts";
+import type { SessionKind } from "../../data-files.ts";
 import type { AccountState, AccountView, QuotaView } from "./model.ts";
+import { startOf } from "./past.ts";
 
 export const t = (key: TextKey, fields: Fields = {}): string => plain(fill((lang() === "zh-TW" ? zh : en)[key], fields));
 
@@ -24,6 +26,8 @@ export function when(s: number): string {
   const days = daysFrom(s);
   return days === 0 ? t("lv_today", { hm: hm(s) }) : days === 1 ? t("lv_tomorrow", { hm: hm(s) }) : `${longDay(s)} ${hm(s)}`;
 }
+/** A recorded day; with its year when that is not the present one. */
+export const dayName = (d: string): string => (d.slice(0, 4) === String(new Date(model().now * 1000).getFullYear()) ? day(startOf(d)) : d);
 /** The same for a chart label: the date only when it is not today. */
 export const shortWhen = (s: number): string => (daysFrom(s) === 0 ? hm(s) : `${day(s)} ${hm(s)}`);
 
@@ -36,6 +40,10 @@ export function dur(s: number): string {
 export const until = (s: number): string => t("lv_in", { d: dur(s - model().now) });
 export const NONE = "–";
 export const pct = (v: number | null): string => (v === null ? NONE : `${Math.round(v)}%`);
+/** Small shares keep a decimal. */
+export const fine = (v: number | null): string => (v === null ? NONE : v > 0 && v < 0.1 ? "<0.1%" : `${v.toFixed(1)}%`);
+export const count = (v: number): string => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(v);
+export const kindText = (kind: SessionKind | null): string => (kind === null ? t("lv_nokind") : (lang() === "zh-TW" ? zh : en).kind[kind]);
 export const usd = (v: number): string => (v >= 1000 ? `$${Math.round(v).toLocaleString("en-US")}` : `$${v.toFixed(2)}`);
 
 export const ago = (a: AccountView): string => (a.age === null ? t("lv_noread") : a.age < 60 ? t("lv_justnow") : t("lv_ago", { d: dur(a.age) }));

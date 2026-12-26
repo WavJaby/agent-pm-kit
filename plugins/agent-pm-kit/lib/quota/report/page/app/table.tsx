@@ -3,10 +3,11 @@
 import { Card } from "solid-beer";
 import { createSignal, For, type JSX, onCleanup, Show } from "solid-js";
 import { model } from "./feed.ts";
-import type { AccountView, QuotaView } from "./model.ts";
-import { Lazy, Meter, ModelsToday, SmallButton, State, TabBar, Unpriced, Value } from "./parts.tsx";
+import { type AccountView, compare, type QuotaView } from "./model.ts";
+import { Meter, SmallButton, SortHead, State, Unpriced, Value } from "./parts.tsx";
 import { ago, dur, firstEstimate, NONE, pct, readAt, resets, share, shortWhen, t, until, usd, verdict } from "./text.ts";
 import type { TextKey } from "../../text.ts";
+import { Views } from "./views.tsx";
 
 const Two = (props: { a: JSX.Element; b?: JSX.Element }) => (
   <>
@@ -54,16 +55,6 @@ const COLUMNS: readonly Column[] = [
   { key: "lv_t_share", right: true, by: (a) => a.share, cell: (a) => pct(a.share) },
   { key: "lv_t_read", right: true, by: (a) => a.read, cell: (a) => <Two a={a.read === null ? NONE : shortWhen(a.read)} b={ago(a)} /> },
 ];
-/** Not known sorts last in both directions. */
-function compare(a: number | string | null, b: number | string | null, dir: 1 | -1): number {
-  if (a === null || b === null) return Number(a === null) - Number(b === null);
-  return dir * (typeof a === "string" ? a.localeCompare(String(b)) : a - Number(b));
-}
-
-const VIEWS = ["history", "models", "conversations", "dispatch"] as const;
-type ViewName = (typeof VIEWS)[number];
-const VIEW_TEXT: Readonly<Record<ViewName, TextKey>> = { history: "lv_history", models: "lv_models", conversations: "h_conv", dispatch: "lv_dispatch" };
-
 export function Table() {
   const wide = matchMedia("(min-width: 993px)"),
     [isWide, setWide] = createSignal(wide.matches),
@@ -72,8 +63,7 @@ export function Table() {
   onCleanup(() => wide.removeEventListener("change", onWide));
   // order holds the ids as sorted at the click: an update never moves a row
   const [sort, setSort] = createSignal<{ key: TextKey; dir: 1 | -1; order: string[] }>(),
-    [only, setOnly] = createSignal<string>(),
-    [tab, setTab] = createSignal<ViewName>("history");
+    [only, setOnly] = createSignal<string>();
   const place = (id: string): number => {
     const i = sort()!.order.indexOf(id);
     return i < 0 ? Number.POSITIVE_INFINITY : i;
@@ -91,7 +81,6 @@ export function Table() {
       {a.name}
     </button>
   );
-  const direction = (key: TextKey) => (sort()?.key !== key ? "none" : sort()!.dir === 1 ? "ascending" : "descending");
   return (
     <>
       <Card border class="rows">
@@ -133,16 +122,7 @@ export function Table() {
           <table class="border">
             <thead>
               <tr>
-                <For each={COLUMNS}>
-                  {(c) => (
-                    <th classList={{ "right-align": c.right }} aria-sort={direction(c.key)}>
-                      <button type="button" class="link" data-sort={c.key} onClick={() => sortBy(c)}>
-                        {t(c.key)}
-                        {{ none: "", ascending: " ↑", descending: " ↓" }[direction(c.key)]}
-                      </button>
-                    </th>
-                  )}
-                </For>
+                <For each={COLUMNS}>{(c) => <SortHead text={c.key} right={c.right} dir={sort()?.key === c.key ? sort()!.dir : undefined} onSort={() => sortBy(c)} />}</For>
               </tr>
             </thead>
             <tbody>
@@ -162,28 +142,13 @@ export function Table() {
       </p>
       <p class="quiet">{t("lv_t_note")}</p>
       <Card border>
-        <TabBar items={VIEWS.map((v) => [v, () => t(VIEW_TEXT[v])] as const)} active={tab()} label={t("lv_details")} onPick={setTab} />
         <div class="row">
           <span class="max quiet">{selected() ? t("lv_only", { n: selected()!.name }) : t("lv_pick")}</span>
           <Show when={selected()}>
             <SmallButton onClick={() => setOnly(undefined)}>{t("lv_all")}</SmallButton>
           </Show>
         </div>
-        <div role="tabpanel" aria-label={t(VIEW_TEXT[tab()])}>
-          <Show when={tab() === "models"}>
-            <For each={selected() ? [selected()!] : model().accounts.filter((a) => a.models.length)}>
-              {(a) => (
-                <>
-                  <h6 class="small">{a.name}</h6>
-                  <ModelsToday of={a} />
-                </>
-              )}
-            </For>
-          </Show>
-          <Show when={tab() === "conversations"} fallback={<Lazy name="history" title={t(tab() === "dispatch" ? "lv_dispatch" : "lv_30d")} />}>
-            <Lazy name="conv-recent" title={t("lv_30d")} />
-          </Show>
-        </div>
+        <Views only={only()} />
       </Card>
     </>
   );

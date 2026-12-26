@@ -10,9 +10,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { buildPage } from "../../../tools/build_page.ts";
 import { AMBIENT, lib } from "./harness.mjs";
-import { STATES, writeData } from "./report-live-fixtures.mjs";
+import { conversations, dayAgo, history, MARKUP, STATES, writeData, writePast } from "./report-live-fixtures.mjs";
 
 const { installed, workingBrowser } = await import(pathToFileURL(lib("quota/report/check.ts")).href);
+const { addDays, dayOf, pastOf, spanOf, spendOf, total, usedIn, windowsOf } = await import(pathToFileURL(lib("quota/report/page/app/past.ts")).href);
+const { conversationsOf, monthsOf, partsOf } = await import(pathToFileURL(lib("quota/report/page/app/convs.ts")).href);
 const { writeLiveData } = await import(pathToFileURL(lib("quota/report/live-data.ts")).href);
 const WAIT_MS = 10_000;
 const START_MS = 30_000; // a browser on a busy CI machine
@@ -66,6 +68,115 @@ async function open(exe, dir) {
     });
   return { send, events, close };
 }
+
+const at = (day, h = 0) => new Date(2030, 4, day, h).getTime() / 1000; // May 2030, local
+const D = (day) => `2030-05-${String(day).padStart(2, "0")}`;
+const spent = (usd, mtok = 1, model = "m") => [{ model, usd, mtok }];
+const liveOf = (day, models, week = []) => ({ day_start: at(day), accounts: [{ id: "a", name: "A", plan: null, platform: "claude", week: { runs: week }, today: { models } }] });
+const historyOf = (gen, days, week = []) => ({ gen, since: null, accounts: [{ id: "a", name: "A", plan: null, platform: "claude", week, days: days.map(([day, usd]) => ({ day: D(day), models: spent(usd) })) }] });
+const sums = (past) => past.accounts.map((a) => [...a.days].map(([day, models]) => [day, models[0].usd]));
+
+test("past: each day once, whichever file is behind", () => {
+  // both of the 10th
+  const same = pastOf(
+    historyOf(at(10, 9), [
+      [8, 1],
+      [9, 2],
+    ]),
+    liveOf(10, spent(5)),
+  );
+  assert.deepEqual(
+    [sums(same), same.gap, same.first],
+    [
+      [
+        [
+          [D(8), 1],
+          [D(9), 2],
+          [D(10), 5],
+        ],
+      ],
+      null,
+      D(8),
+    ],
+  );
+  // midnight passed, history.js is of the 10th: the 10th is in neither file, and is named
+  const behind = pastOf(historyOf(at(10, 23), [[9, 2]]), liveOf(11, spent(5)));
+  assert.deepEqual(
+    [sums(behind), behind.gap],
+    [
+      [
+        [
+          [D(9), 2],
+          [D(11), 5],
+        ],
+      ],
+      D(10),
+    ],
+  );
+  // live.js stopped on the 10th, history.js holds that whole day
+  const stopped = pastOf(
+    historyOf(at(11, 1), [
+      [9, 2],
+      [10, 7],
+    ]),
+    liveOf(10, spent(5)),
+  );
+  assert.deepEqual(
+    [sums(stopped), stopped.gap],
+    [
+      [
+        [
+          [D(9), 2],
+          [D(10), 7],
+        ],
+      ],
+      null,
+    ],
+  );
+});
+
+test("past: live readings continue the last window of the history", () => {
+  const run = (reset, ...readings) => ({ reset, readings });
+  const old = run(at(4), [at(1), 10], [at(3), 90]),
+    past = pastOf(historyOf(at(6), [], [old, run(at(12), [at(5), 0], [at(6), 20])]), liveOf(10, [], [run(at(12), [at(5), 0], [at(6), 20], [at(7), 40]), run(at(20), [at(8), 3])]));
+  assert.deepEqual(past.accounts[0].week, [old, run(at(12), [at(5), 0], [at(6), 20], [at(7), 40]), run(at(20), [at(8), 3])]);
+  // the second was refilled on the 8th, four days before its reset; the last one still runs
+  assert.deepEqual(windowsOf(past.accounts[0].week, at(10)), [
+    { end: at(4), peak: 90, early: false },
+    { end: at(8), peak: 40, early: true },
+  ]);
+  assert.deepEqual([usedIn([old], at(2), at(3)), usedIn([old], at(3), at(4)), usedIn([old], at(4), at(5))], [10, 90, null]);
+});
+
+test("past: ranges are cut to the recorded days; an unpriced model stays out of the $", () => {
+  assert.deepEqual(spanOf(7, D(1), D(20)), { from: D(14), to: D(20) });
+  assert.deepEqual(spanOf(30, D(1), D(20)), { from: D(1), to: D(20) });
+  assert.deepEqual(spanOf("all", D(3), D(20)), { from: D(3), to: D(20) });
+  assert.deepEqual(spanOf({ from: D(9), to: D(5) }, D(1), D(20)), { from: D(5), to: D(9) }, "swapped dates");
+  assert.deepEqual([addDays("2030-03-01", -1), addDays("2029-12-31", 1), dayOf(at(5, 23))], ["2030-02-28", "2030-01-01", D(5)]);
+  const { accounts } = pastOf(undefined, liveOf(10, [...spent(2, 3), ...spent(null, 4, "free")]));
+  assert.deepEqual(total(spendOf(accounts, [D(10)])), { usd: 2, mtok: 7, unpriced: 4 });
+});
+
+test("conversations: joined by id, days from one file each, months only where needed", () => {
+  const day = (n, usd, account = "a", share_week = 1) => ({ day: D(n), account, model: "m", usd, mtok: 1, share_five: null, share_week });
+  const row = (title, ...days) => ({ id: "x", platform: "claude", kind: "main", project: null, title, days });
+  const recent = { from: D(10), rows: [row("new", day(12, 1), day(10, 2))] },
+    may = { month: "2030-05", rows: [row("old", day(9, 4), day(10, 2), day(12, 1, "b"))] }; // the running month repeats the 10th and 12th
+  const usd = (from, to, account) => conversationsOf(recent, [may], { from: D(from), to: D(to) }, account).map((c) => [c.title, c.last, c.spend.usd]);
+  assert.deepEqual([usd(1, 16), usd(10, 16), usd(1, 9), usd(13, 16), usd(1, 16, "b")], [[["new", D(12), 7]], [["new", D(12), 3]], [["old", D(9), 4]], [], []]);
+  const listed = ["2030-05", "2030-04", "2030-02"],
+    need = (from, to) => monthsOf(recent, listed, { from, to });
+  assert.deepEqual([need(D(10), D(16)), need(D(9), D(16)), need("2030-02-20", D(16)), need("2030-02-20", "2030-04-02")], [[], ["2030-05"], listed, ["2030-04", "2030-02"]]);
+  assert.deepEqual(
+    partsOf([day(1, 1), day(2, 2), day(3, 4, "b"), day(4, 1, "b", null)]).map((p) => [p.account, p.spend.usd, p.week]),
+    [
+      ["b", 5, null],
+      ["a", 3, 2],
+    ],
+    "shares per account; one unknown day leaves it unknown",
+  );
+});
 
 const LAYOUTS = ["board", "timeline", "table"];
 
@@ -186,16 +297,217 @@ test("report page from file://: every state in every layout, the same figures, u
       }
     });
 
-    await t.test("details load their files on demand, and again after a new history", async () => {
+    // ---- the views read on demand
+
+    const state = (name) => until(`state ${name}`, () => has(`[data-views] [data-state="${name}"]`)),
+      click = (selector) => value(`document.querySelector(${JSON.stringify(selector)}).click()`),
+      requests = (name) => events.filter((e) => e.method === "Network.requestWillBeSent" && e.params.request.url.includes(`/data/${name}`)).length,
+      set = (selector, v, type) => value(`{const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event(${JSON.stringify(type)}, { bubbles: true }))}`),
+      reads = (selector, want) => until(`${selector}: ${want}`, async () => (await text(selector)) === want).catch(async (e) => assert.fail(`${e.message}, got ${await text(selector)}`)),
+      dataDir = path.join(out, "data");
+    /** live.js that announces the given files; a later gen each time. */
+    const announce = (more, lang) => {
+      const base = STATES.every(Date.now() / 1000, lang);
+      writeData(out, "live", { ...base, gen: base.gen + ++writes, ...more });
+    };
+    const now = Date.now() / 1000;
+
+    await t.test("views: not written, loading, failed with retry, loaded on first use, again with a new history", async () => {
       put("every");
       await choose("timeline");
-      await value(`document.querySelector('[data-open="a-ok"]').click()`);
-      await until("missing file", async () => /not written yet/.test(await text('[data-lazy="history"]')));
+      await click('[data-open="a-ok"]');
+      await state("unwritten");
+      assert.deepEqual([requests("history"), requests("conv")], [0, 0], "nothing is asked for before it is written");
+      announce({ history_gen: 1 });
+      await state("failed");
       assert.equal(await has("[data-banner]"), false);
-      writeData(out, "history", { schema: 1, kind: "history", gen: 1000, since: null, accounts: [], plans: [], dispatches: null, prices: [], machines: [] });
-      const next = STATES.changed(Date.now() / 1000);
-      writeData(out, "live", { ...next, gen: next.gen + ++writes, history_gen: 1000 });
-      await until("loaded file", async () => /is loaded/.test(await text('[data-lazy="history"]')));
+      await value(`window.__states = new Set(); new MutationObserver(() => __states.add(document.querySelector("[data-views] [data-state]")?.dataset.state)).observe(document.querySelector("[data-views]"), { childList: true, subtree: true })`);
+      writeData(out, "history", history(now));
+      await click("[data-retry]");
+      await shows('[data-history="a-ok"]');
+      assert.ok(await value('__states.has("loading")'), "loading is said");
+      assert.match(await text('[data-f="written"]'), /data of today \d\d:\d\d/);
+      assert.equal(requests("conv"), 0, "conversations wait for their tab");
+      const before = requests("history");
+      announce({ history_gen: 2 });
+      await until("read again", () => requests("history") > before);
+      assert.equal(await has('[data-history="a-ok"]'), true, "the shown history stays meanwhile");
+    });
+
+    await t.test("history: today and earlier days once each; windows and their peaks", async () => {
+      await choose("table");
+      await click('[data-tab="history"]');
+      // today 425.65 (296.61 + 119.13 + 3.92 + 5.99); before it, a-ok 240 and a-out 100 a day in the mean
+      for (const [range, usd] of [
+        ["7", "$2,466+ 10.2 MTok without a price"], // 425.65 + 6 x 340; 4.2 + 6 MTok
+        ["30", "$10,456+ 33.7 MTok without a price"], // 425.65 + 29.5 x 340
+        ["90", "$30,911+ 93.8 MTok without a price"], // 425.65 + 89.6 x 340 + 21 of the removed account
+      ]) {
+        await click(`[data-range="${range}"]`);
+        await reads('[data-f="range.usd"]', usd);
+      }
+      assert.deepEqual(await value(`[...document.querySelectorAll("[data-history]")].map((e) => e.dataset.history)`), ["a-ok", "a-out", "a-old", "a-left", "a-stopped"], "one chart per account, never a sum of %");
+      await click('[data-range="7"]');
+      await click('[data-open="a-ok"]');
+      await reads('[data-f="range.usd"]', "$1,737"); // 296.61 + 6 x 240
+      assert.deepEqual(await value(`[...document.querySelectorAll('[data-windows="a-ok"] tbody tr')].map((r) => r.lastElementChild.textContent)`), ["97%"]);
+      await click('[data-open="a-ok"]');
+      await click('[data-open="a-out"]');
+      await click('[data-range="90"]');
+      await until("13 windows", () => value(`document.querySelectorAll('[data-windows="a-out"] tbody tr').length === 13`));
+      assert.equal(await value(`[...document.querySelectorAll('[data-windows="a-out"] tbody tr')].filter((r) => r.textContent.includes("refilled early")).length`), 1);
+      // two dates: 3 and 2 days ago = 1.2 + 0.5 of the mean day
+      await click('[data-range="dates"]');
+      await shows("#range-from");
+      await set("#range-from", dayAgo(now, 3), "change");
+      await set("#range-to", dayAgo(now, 2), "change");
+      await reads('[data-f="range.usd"]', "$170.00");
+      // before the records begin
+      await set("#range-from", dayAgo(now, 400), "change");
+      await set("#range-to", dayAgo(now, 390), "change");
+      await state("empty");
+      await click('[data-range="30"]');
+      await click('[data-open="a-out"]');
+    });
+
+    await t.test("a chart's day cursor works from the keyboard", async () => {
+      await value(`document.querySelector('[data-plot="spend"]').focus()`);
+      await key("ArrowLeft");
+      await until("yesterday", async () => /: \$510\.00 \(model-large \$450\.00, model-small \$60\.00, model-free unpriced\)$/.test(await text('[data-f="spend"]'))); // 1.5 x 340
+      assert.equal(await value(`document.querySelector('[data-plot="spend"]').getAttribute("aria-valuetext") === document.querySelector('[data-f="spend"]').textContent`), true);
+    });
+
+    await t.test("models: today, 7 and 30 days; no price is no $0", async () => {
+      await click('[data-tab="models"]');
+      await shows('[data-models="a-ok"]');
+      const cells = (account, model) => value(`[...document.querySelectorAll('[data-models="${account}"] [data-model="${model}"] td')].slice(1).map((c) => c.textContent)`);
+      // today 222.4575 $ and 266.949 MTok; + 6 and 29.5 x 200 $ and 240 MTok
+      assert.deepEqual(await cells("a-ok", "model-large"), ["$222.46266.9 MTok", "$1,4221,707 MTok", "$6,1227,347 MTok"]);
+      assert.deepEqual(await cells("a-old", "model-free"), ["unpriced4.2 MTok", "unpriced10.2 MTok", "unpriced33.7 MTok"]);
+    });
+
+    await t.test("dispatches: the stages, or why there are none", async () => {
+      await click('[data-tab="dispatch"]');
+      await until("8 stages", () => value(`document.querySelectorAll("[data-stages] tbody tr").length === 8`));
+      assert.equal(await text("[data-stages] tbody tr:nth-child(2)"), "Brief (tokens, estimate)421.9K–0%");
+      writeData(out, "history", history(now, { dispatches: null }));
+      announce({ history_gen: 3 });
+      await state("empty");
+      assert.match(await text('[data-state="empty"]'), /No dispatch records/);
+    });
+
+    await t.test("conversations: months on demand, filters, a title is text", async () => {
+      const past = writePast(out, now),
+        months = Object.keys(conversations(now)).filter((n) => n.startsWith("conv/"));
+      announce({ ...past, history_gen: 4 });
+      await click('[data-tab="conversations"]');
+      await click('[data-range="7"]');
+      await reads('[data-f="conv.count"]', "3 conversations, $22.00"); // 10 + 5, 4 + 3, no price
+      assert.equal(requests("conv/"), 0, "7 days need no month");
+      await click('[data-range="30"]');
+      await reads('[data-f="conv.count"]', "3 conversations, $25.00"); // + 3 of seven days ago
+      await click('[data-range="90"]');
+      await reads('[data-f="conv.count"]', "4 conversations, $45.00"); // + 20 of forty days ago
+      for (const m of months) assert.equal(requests(m), 1, `${m} read once`);
+      assert.equal(await text('[data-conv="c-1"] button'), MARKUP);
+      assert.deepEqual(await value(`[!!window.__ran, document.querySelectorAll("[data-conversations] :is(img, b)").length]`), [false, 0]);
+      assert.match(await text('[data-conv="c-3"]'), /no project · kind unknown.*unpriced/);
+
+      const ids = () => value(`[...document.querySelectorAll("[data-conv]")].map((r) => r.dataset.conv).join()`),
+        listed = (want) => until(`list ${want}`, async () => (await ids()) === want).catch(async (e) => assert.fail(`${e.message}, got ${await ids()}`));
+      await listed("c-4,c-1,c-2,c-3");
+      await click('[data-sort="lv_lastday"]');
+      await listed("c-1,c-2,c-3,c-4");
+      await click('[data-sort="lv_mtok"]');
+      await listed("c-4,c-1,c-2,c-3");
+      await click('[data-sort="lv_usd"]');
+      await set("#conv-project", '"alpha"', "change");
+      await listed("c-4,c-1");
+      await set("#conv-kind", '"main"', "change");
+      await listed("c-1");
+      await set("#conv-kind", "", "change");
+      await set("#conv-project", "null", "change");
+      await listed("c-3");
+      await set("#conv-project", "", "change");
+      await set("#conv-account", '"a-out"', "change");
+      await reads('[data-f="conv.count"]', "1 conversations, $4.00");
+      await set("#conv-account", "", "change");
+      await set("#conv-search", "SECOND", "input");
+      await listed("c-2");
+      await click('[data-conv="c-2"] button');
+      assert.deepEqual(await value(`[...document.querySelectorAll("[data-parts] tbody tr")].map((r) => [...r.children].map((c) => c.textContent).join("|"))`), ["second|model-large|$4.00|5.0|4.2%|0.7%", "main|model-small|$3.00|7.0|0.6%|0.1%"]);
+      await set("#conv-search", "nothing like it", "input");
+      await state("nomatch");
+      await set("#conv-search", "", "input");
+    });
+
+    await t.test("conversations: a month that cannot be read is named and can be retried", async () => {
+      const [month] = Object.keys(conversations(now)).filter((n) => n === `conv/${dayAgo(now, 40).slice(0, 7)}`),
+        file = path.join(dataDir, `${month}.js`);
+      const kept = fs.readFileSync(file);
+      fs.rmSync(file);
+      await send("Page.reload");
+      await shows('[data-tab="conversations"]');
+      await click('[data-tab="conversations"]');
+      await shows('[data-range="90"]');
+      await click('[data-range="90"]');
+      await state("months-failed");
+      assert.match(await text('[data-state="months-failed"]'), new RegExp(month.slice(5)));
+      await shows('[data-conv="c-1"]');
+      fs.writeFileSync(file, kept);
+      await click("[data-retry]");
+      await reads('[data-f="conv.count"]', "4 conversations, $45.00");
+      assert.equal(await has('[data-state="months-failed"]'), false);
+    });
+
+    await t.test("conversations: 5,000 more rows, a page of them drawn", async () => {
+      announce({ ...writePast(out, now, 5000), history_gen: 5 });
+      await reads('[data-f="conv.count"]', "5004 conversations, $95.00"); // 45 + 5,000 x 0.01
+      const drawn = () => value(`document.querySelectorAll("[data-conv]").length`);
+      assert.equal(await drawn(), 100);
+      const ms = await value(`(() => { const el = document.querySelector("#conv-search"), t0 = performance.now(); el.value = "slow query"; el.dispatchEvent(new Event("input", { bubbles: true })); document.body.offsetHeight; return performance.now() - t0; })()`);
+      t.diagnostic(`search over 5,004 conversations: ${ms.toFixed(0)} ms`);
+      await until("filtered", async () => /^\d+ conversations/.test(await text('[data-f="conv.count"]')) && !(await text('[data-f="conv.count"]')).startsWith("5004"));
+      await set("#conv-search", "", "input");
+      await until("first page", async () => (await drawn()) === 100);
+      await click("[data-more]");
+      assert.equal(await drawn(), 200);
+    });
+
+    await t.test("the same views in every layout, nothing cut off at 390 px", async () => {
+      announce({ ...writePast(out, now), history_gen: 6 });
+      await reads('[data-f="conv.count"]', "4 conversations, $45.00");
+      for (const width of [1440, 390]) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+        for (const layout of LAYOUTS) {
+          await choose(layout);
+          if (layout !== "table") await click('[data-open="*"]');
+          if (layout === "board") await until("panel in place", () => value(`document.querySelector("dialog[open]")?.getBoundingClientRect().right <= innerWidth + 0.5 && !document.querySelector("dialog[open]").getAnimations().length`));
+          for (const [tab, ready] of [
+            ["history", '[data-history="a-ok"]'],
+            ["models", '[data-models="a-ok"]'],
+            ["dispatch", "[data-stages]"],
+            ["conversations", '[data-conv="c-1"]'],
+          ]) {
+            await click(`[data-views] [data-tab="${tab}"]`);
+            await shows(ready);
+            if (tab === "history") await reads('[data-f="range.usd"]', "$30,911+ 93.8 MTok without a price");
+            assert.deepEqual(await value(`[...document.querySelectorAll("[data-views] *")].filter((e) => !e.closest("svg, [role=tablist], .scroll") && e.getBoundingClientRect().right > innerWidth).map((e) => e.outerHTML.slice(0, 80))`), [], `${layout} ${tab} ${width}`);
+          }
+          if (layout === "board") {
+            await key("Escape");
+            await until("panel closed", async () => !(await has("dialog[open]")));
+          }
+        }
+      }
+      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    });
+
+    await t.test("the views in Chinese", async () => {
+      await choose("table");
+      await click('[data-tab="conversations"]');
+      announce({ history_gen: 6, conv_months: [] }, "zh-TW");
+      await until("Chinese", async () => /個對話/.test((await text('[data-f="conv.count"]')) ?? ""));
     });
 
     await t.test("keyboard: arrows move through the layouts", async () => {

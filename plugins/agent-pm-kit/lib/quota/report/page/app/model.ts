@@ -129,3 +129,9 @@ export function modelOf(live: Live, now: number): Model {
     now,
   };
 }
+
+/** Not known sorts last in both directions. */
+export function compare(a: number | string | null, b: number | string | null, dir: 1 | -1): number {
+  if (a === null || b === null) return Number(a === null) - Number(b === null);
+  return dir * (typeof a === "string" ? a.localeCompare(String(b)) : a - Number(b));
+}

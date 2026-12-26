@@ -1,6 +1,6 @@
-/* What BeerCSS has no class for: chart strokes, the even-use mark, status colours. Colours come from its theme variables; the three status tones are its missing ones, each at least 4.5:1 on every surface used. */
-body.light { --good: #1b6b2f; --warn: #8a4b00; }
-body.dark { --good: #7ddc92; --warn: #ffb870; }
+/* What BeerCSS has no class for: chart strokes, the even-use mark, status colours, model colours (s0-s5: told apart by colour-blind readers in this order, never cycled). Colours come from its theme variables; the three status tones are its missing ones, each at least 4.5:1 on every surface used. */
+body.light { --good: #1b6b2f; --warn: #8a4b00; --s0: #257de0; --s1: #f47230; --s2: #00b894; --s3: #f2a600; --s4: #ee7fac; --s5: #008a17; }
+body.dark { --good: #7ddc92; --warn: #ffb870; --s0: #338ced; --s1: #e76624; --s2: #00a888; --s3: #d28e05; --s4: #e24d8b; --s5: #0aac23; color-scheme: dark; }
 .wide { inline-size: 100%; max-inline-size: 86rem; margin-inline: auto; }
 .quiet { color: var(--on-surface-variant); }
 .good { color: var(--good); }
@@ -10,8 +10,8 @@ body.dark { --good: #7ddc92; --warn: #ffb870; }
 .state { display: inline-flex; align-items: center; gap: .375rem; }
 svg.line { fill: none; stroke: currentColor; stroke-width: 1.6; }
 [data-f] { font-variant-numeric: tabular-nums; }
-button.link { all: unset; cursor: pointer; font-weight: 500; text-decoration: underline dotted; text-underline-offset: .25em; }
-button.link:focus-visible { outline: .125rem solid var(--primary); outline-offset: .125rem; }
+button.link, summary.link { all: unset; cursor: pointer; font-weight: 500; text-decoration: underline dotted; text-underline-offset: .25em; }
+button.link:focus-visible, summary.link:focus-visible { outline: .125rem solid var(--primary); outline-offset: .125rem; }
 tr.picked { background-color: var(--active); }
 
 .meter { position: relative; margin-block: .375rem; }
@@ -50,3 +50,25 @@ dialog.panel .grid > * { grid-column: 1 / -1; }
 .chart.stale .area, .chart.stale .dot { fill: var(--outline); }
 .chart.hours { block-size: 4rem; }
 .chart.key { inline-size: 1.75rem; block-size: .75rem; }
+.chart.plot { block-size: 6rem; }
+.chart .cursor { stroke: var(--on-surface); stroke-width: 1; }
+.chart .s0 { fill: var(--s0); }
+.chart .s1 { fill: var(--s1); }
+.chart .s2 { fill: var(--s2); }
+.chart .s3 { fill: var(--s3); }
+.chart .s4 { fill: var(--s4); }
+.chart .s5 { fill: var(--s5); }
+.chart .s6 { fill: var(--outline); }
+.scrub { cursor: crosshair; touch-action: pan-y; }
+.scrub:focus-visible { outline: .125rem solid var(--primary); outline-offset: .25rem; }
+
+/* Columns by the room there is, not by the window: the same view sits in a page, a row and a side panel. */
+.flow { display: flex; flex-wrap: wrap; gap: 1rem; margin-block: .75rem; }
+.flow > * { flex: 1 1 17rem; min-inline-size: 0; margin: 0; }
+.flow.tight > * { flex-basis: 8.5rem; }
+.flow.broad > * { flex-basis: 25rem; }
+.flow.tight > .search { flex-basis: 17rem; }
+/* a table inside a cell scrolls instead of widening the outer one */
+td.nest { max-inline-size: 0; }
+.title { overflow-wrap: anywhere; }
+td.top, tr.top > td { vertical-align: top; }

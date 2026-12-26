@@ -2,10 +2,12 @@
 // Layout "timeline": one row per account, "now" at the same place in every row; what is left falls towards the reset.
 import { Card } from "solid-beer";
 import { createSignal, For, Show } from "solid-js";
+import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
-import { Details, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
+import { Axis, EVERYONE, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
 import { day, firstEstimate, pct, readAt, share, shortWhen, t, until, usd, verdict } from "./text.ts";
+import { Views } from "./views.tsx";
 
 const TOP = 8; // px above the 100 % line: room for half a dot
 const HEIGHT = 96; // px from 100 % to 0 %
@@ -105,15 +107,6 @@ const Left = (props: { of: AccountView; q: QuotaView; f: string; label: string }
     </span>
   </div>
 );
-const Axis = (props: { title: string; marks: string[] }) => (
-  <>
-    <div class="bold">{props.title}</div>
-    <div class="row quiet no-space no-margin small-text">
-      <For each={props.marks}>{(m, i) => <span class={["max", "max center-align", "max right-align"][i()]}>{m}</span>}</For>
-    </div>
-  </>
-);
-
 export function Timeline() {
   const [opened, setOpened] = createSignal<string>();
   const best = () => model().accounts.find((a) => a.id === model().best),
@@ -184,6 +177,20 @@ export function Timeline() {
             );
           }}
         </For>
+        <section>
+          <div class="row">
+            <div class="max">
+              <h6 class="small">{t("lv_everyone")}</h6>
+              <div class="quiet">{t("lv_everyone_sub")}</div>
+            </div>
+            <SmallButton data-open={EVERYONE} aria-expanded={opened() === EVERYONE} aria-label={t("lv_details_of", { n: t("lv_everyone") })} onClick={() => setOpened(opened() === EVERYONE ? undefined : EVERYONE)}>
+              {t(opened() === EVERYONE ? "lv_close" : "lv_details")}
+            </SmallButton>
+          </div>
+          <Show when={opened() === EVERYONE}>
+            <Views />
+          </Show>
+        </section>
       </Card>
       <Legend />
       <p class="quiet">{t("lv_k_note", { usd: usd(model().top_hour) })}</p>

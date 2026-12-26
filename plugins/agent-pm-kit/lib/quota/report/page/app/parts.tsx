@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Pieces the three layouts share.
 import { Button, Icon, Progress, Tab, Tabs } from "solid-beer";
-import { createEffect, For, type JSX, on, onMount, Show } from "solid-js";
-import { file, type LazyFile, want } from "./feed.ts";
+import { createEffect, For, type JSX, on, Show } from "solid-js";
+import type { TextKey } from "../../text.ts";
 import type { AccountState, AccountView, QuotaView } from "./model.ts";
-import { firstEstimate, NONE, pct, readAt, resets, share, stateText, t, usd, verdict, when } from "./text.ts";
+import { isUnpriced, type Spend } from "./past.ts";
+import { pct, stateText, t, usd } from "./text.ts";
 
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const FLASH_MS = 2400;
@@ -86,87 +87,37 @@ export const Unpriced = (props: { of: AccountView }) => (
   </Show>
 );
 
-/** Place of a view whose data file is loaded on demand. */
-export function Lazy(props: { name: LazyFile; title: string }) {
-  onMount(() => want(props.name));
-  const text = (): string => {
-    const got = file(props.name);
-    return got === undefined || got === "loading" ? t("lv_wait") : got === "missing" ? t("lv_missing") : t("lv_ready", { when: when(got.gen) });
-  };
-  return (
-    <section data-lazy={props.name}>
-      <h6 class="small">{props.title}</h6>
-      <p class="quiet">{text()}</p>
-    </section>
-  );
-}
+/** Id of the row and the panel that show all accounts together. */
+export const EVERYONE = "*";
 
-export const ModelsToday = (props: { of: AccountView }) => (
-  <section>
-    <h6 class="small">{t("lv_models_today")}</h6>
-    <Show when={props.of.models.length} fallback={<p class="quiet">{t("no_spend")}</p>}>
-      <table class="border">
-        <tbody>
-          <For each={props.of.models}>
-            {(m) => (
-              <tr>
-                <td>{m.model}</td>
-                <td class="right-align">{m.mtok.toFixed(1)} MTok</td>
-                <td class="right-align">{m.usd === null ? t("ps_unpriced") : usd(m.usd)}</td>
-              </tr>
-            )}
-          </For>
-        </tbody>
-      </table>
+/** $ of the priced part; what has no price is named, never $0. */
+export const Cost = (props: { of: Spend }) => (
+  <Show when={!isUnpriced(props.of)} fallback={<span class="quiet">{t("ps_unpriced")}</span>}>
+    {usd(props.of.usd)}
+    <Show when={props.of.unpriced > 0}>
+      <div class="quiet">{t("lv_unpriced", { mt: props.of.unpriced })}</div>
     </Show>
-  </section>
+  </Show>
+);
+export const mtok = (s: Spend): string => `${s.mtok >= 1000 ? Math.round(s.mtok).toLocaleString("en-US") : s.mtok.toFixed(1)} MTok`;
+
+export const Axis = (props: { title: string; marks: string[] }) => (
+  <>
+    <div class="bold">{props.title}</div>
+    <div class="row quiet no-space no-margin small-text">
+      <For each={props.marks}>{(m, i) => <span class={["max", "max center-align", "max right-align"][i()]}>{m}</span>}</For>
+    </div>
+  </>
 );
 
-const Facts = (props: { of: AccountView; q: QuotaView; title: string; f: string }) => {
-  const lines = (): string[] => {
-    const { forecast, even } = props.q;
-    return [firstEstimate(props.q), resets(props.q), forecast ? t("lv_rate", { r: forecast.rate.per_h, h: forecast.rate.hours }) : "", even === null ? "" : t("lv_even", { p: pct(even) })].filter(Boolean);
-  };
-  return (
-    <section>
-      <h6 class="small">
-        {props.title}
-        {t("colon")}
-        {props.q.left === null ? NONE : t("lv_left", { p: pct(props.q.left) })}
-      </h6>
-      <p class="no-margin" data-f={`${props.f}.verdict`}>
-        {verdict(props.of, props.q)}
-      </p>
-      <For each={lines()}>{(line) => <div class="quiet">{line}</div>}</For>
-    </section>
-  );
-};
-
-/** What an account opens in the board and the timeline. */
-export const Details = (props: { of: AccountView }) => (
-  <div class="grid" data-details={props.of.id}>
-    <div class="s12 m6 l3">
-      <Facts of={props.of} q={props.of.week} title={t("nm7")} f="week" />
-    </div>
-    <div class="s12 m6 l3">
-      <Facts of={props.of} q={props.of.five} title={t("nm5")} f="five" />
-    </div>
-    <div class="s12 m12 l6">
-      <ModelsToday of={props.of} />
-      <Unpriced of={props.of} />
-      <div class="quiet">
-        {readAt(props.of)}
-        {t("lsep")}
-        {share(props.of)}
-      </div>
-    </div>
-    <div class="s12 m6 l6">
-      <Lazy name="history" title={t("lv_30d")} />
-    </div>
-    <div class="s12 m6 l6">
-      <Lazy name="conv-recent" title={t("h_conv")} />
-    </div>
-  </div>
+/** Column title that sorts. dir undefined = the table is sorted by another column. */
+export const SortHead = (props: { text: TextKey; right?: boolean; dir?: 1 | -1; onSort: () => void }) => (
+  <th classList={{ "right-align": props.right }} aria-sort={props.dir === undefined ? "none" : props.dir === 1 ? "ascending" : "descending"}>
+    <button type="button" class="link" data-sort={props.text} onClick={props.onSort}>
+      {t(props.text)}
+      {props.dir === undefined ? "" : props.dir === 1 ? " ↑" : " ↓"}
+    </button>
+  </th>
 );
 
 type TabItem<K extends string> = readonly [key: K, label: () => string];
