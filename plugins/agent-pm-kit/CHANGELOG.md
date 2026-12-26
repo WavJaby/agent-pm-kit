@@ -4,6 +4,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
 ### Added
 - The quota report is a live page: open it once and it updates itself, quota and today's spend each minute, history each hour, both written by the sample job. Three layouts of the same figures (board, timeline, table; the page remembers the choice), light and dark, English and Traditional Chinese.
 - An Advanced page answers from your own log: how much quota each model uses compared with another one, for the same spend and for a typical task; at which hours quota lasts longer; whether the plan's limits changed and when; which token types cost quota; how sure these estimates are. A question without enough data says what is missing.
@@ -36,6 +38,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Codex and Antigravity PMs get their workers and quota in the state shown at session start and by `context_usage --state`, as Claude PMs do.
 - Older Claude versions count at their own list price (Opus 5 and 4.8, Fable 5 and 5.1, Sonnet 5); they had their family's current price, which showed Opus 5 at half its cost.
 - Quota report: `gpt-6.2-astra` and the Claude and GPT models used through Antigravity have a price, so their use counts. The notes name the real reading intervals.
+
+### Action needed
+- Only if a script or saved command of yours calls `quota_report.mjs` with one of the removed options, or `quota_report_check.mjs`: drop the option or the call. Everything else happens by itself.
 
 ## [0.2.1] - 2026-12-26
 
