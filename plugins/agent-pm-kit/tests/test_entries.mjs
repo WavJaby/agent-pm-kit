@@ -160,6 +160,7 @@ const ENTRIES = new Set(
 const COMPUTED_IMPORTS = new Map([
   ["lib/run-tool-core.ts", null],
   ["lib/launch.mjs", null], // the entry its own table names, under the root it reads
+  ["lib/quota/report/install.ts", null], // tools/build_page.ts of a source checkout, absent from the shipped plugin
   ["tests/test_plugin_root.mjs", "lib/plugin-root.ts"],
   ["tests/test_run_tool.mjs", "lib/run-tool-core.ts"],
   ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.ts"],

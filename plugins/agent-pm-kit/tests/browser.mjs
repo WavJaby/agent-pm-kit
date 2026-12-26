@@ -4,10 +4,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { lib } from "./harness.mjs";
 
-const { findExecutable } = await import(pathToFileURL(lib("which.ts")).href);
+import { findExecutable } from "../lib/which.ts";
 
 const BROWSERS = [
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",

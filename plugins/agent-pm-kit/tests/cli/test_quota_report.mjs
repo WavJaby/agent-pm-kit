@@ -5,12 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
-import { lib, loadedMs, withHome } from "../harness.mjs";
+import { loadedMs, withHome } from "../harness.mjs";
 import { tool } from "../tool.mjs";
 
-const { installReportPage } = await import(pathToFileURL(lib("quota/report/install.ts")).href);
-const { readDataGen } = await import(pathToFileURL(lib("quota/report/live-data.ts")).href);
+import { installReportPage } from "../../lib/quota/report/install.ts";
+import { readDataGen } from "../../lib/quota/report/live-data.ts";
 
 const H = 3600,
   ST = ".agent-pm-kit",

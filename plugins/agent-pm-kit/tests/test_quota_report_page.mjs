@@ -10,13 +10,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { buildPage } from "../../../tools/build_page.ts";
 import { installed, workingBrowser } from "./browser.mjs";
-import { AMBIENT, lib } from "./harness.mjs";
+import { AMBIENT } from "./harness.mjs";
 import { conversations, dayAgo, history, MARKUP, STATES, writeData, writePast } from "./report-live-fixtures.mjs";
+import { addDays, dayOf, pastOf, spanOf, spendOf, total, usedIn, windowsOf } from "../lib/quota/report/page/app/past.ts";
+import { conversationsOf, monthsOf, partsOf } from "../lib/quota/report/page/app/convs.ts";
+import { baseOf, comparedTo, hoursOf, leftOut, levelAt, multiple } from "../lib/quota/report/page/app/plans.ts";
+import { writeLiveData } from "../lib/quota/report/live-data.ts";
 
-const { addDays, dayOf, pastOf, spanOf, spendOf, total, usedIn, windowsOf } = await import(pathToFileURL(lib("quota/report/page/app/past.ts")).href);
-const { conversationsOf, monthsOf, partsOf } = await import(pathToFileURL(lib("quota/report/page/app/convs.ts")).href);
-const { baseOf, comparedTo, hoursOf, leftOut, levelAt, multiple } = await import(pathToFileURL(lib("quota/report/page/app/plans.ts")).href);
-const { writeLiveData } = await import(pathToFileURL(lib("quota/report/live-data.ts")).href);
 const WAIT_MS = 10_000;
 const START_MS = 30_000; // a browser on a busy CI machine
 
