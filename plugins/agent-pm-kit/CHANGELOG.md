@@ -18,6 +18,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Changed
 - `quota_report.mjs` installs the page at `~/.agent-pm-kit/reports/quota/index.html`, makes sure its data is fresh and prints the path. `--refresh` recomputes everything.
 - Antigravity usage is read from Antigravity's own conversation records, so it no longer needs T3 Code and covers calls T3 had no token counts for.
+- Quota weights (% of the quota per $) are fitted on standard-rate $: the quota does not follow the higher long-prompt prices of Haiku (above 100k tokens) and Codex (above 272k). Their weights rise, their shares no longer depend on how long the prompts were. $ shown as cost stay list prices. After the update the transcripts are read once more in the background (measured: about 130 MB per second) and the weights are made again; until then Haiku and Codex shares are off.
 - Gemini prices follow their date: Gemini 3.8 Flash costs twice as much from 2027-01-01.
 - A project's tool skills (`.agents/skills/<name>/SKILL.md` with the `agent-pm-kit:tools` markers) get a current tool list and description by themselves, when a session's changes are saved and when a worktree set lands. A `SKILL.md` without the markers is never touched.
 - A generated skill description stays within the 1,536 characters Claude shows, with every tool group named. A script the list generator does not recognise (such as a `.ps1`) keeps its line while the file exists.
@@ -33,6 +34,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - When a kind's fallback model cannot be used on an account, the replacement model runs at the kind's own fallback effort, at most its cap in `route.trust`. It used to run at the cap, `max` as shipped, however simple the work.
 - The descriptions in `agents/*.md` are quoted: older Claude CLIs (seen on 2.1.287) refused them in `claude plugin validate`.
 - Codex and Antigravity PMs get their workers and quota in the state shown at session start and by `context_usage --state`, as Claude PMs do.
+- Older Claude versions count at their own list price (Opus 5 and 4.8, Fable 5 and 5.1, Sonnet 5); they had their family's current price, which showed Opus 5 at half its cost.
 - Quota report: `gpt-6.2-astra` and the Claude and GPT models used through Antigravity have a price, so their use counts. The notes name the real reading intervals.
 
 ## [0.2.1] - 2026-12-26
