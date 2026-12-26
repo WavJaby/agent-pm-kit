@@ -8,7 +8,8 @@ import type { Forecast } from "../meter.ts";
 import { OTHER_LOCAL_SHARE, OUTLIER_K, RATIO_MIN_DPCT, TREND_SPAN_S, type Flag, type FlagKind, type Weight } from "../numeric.ts";
 import { MIN_DOLLARS, estimate, group, modelSpend, ownerShares, termsOf, type Marked, type OwnerShare, type Pool, type PoolForecast, type Term } from "../pool.ts";
 import { ownerMarks, PLATFORM_MARK, type Mark } from "./icons.ts";
-import { fill, plain, type TextKey, type Texts } from "./text.ts";
+import { fill, plain } from "./fill.ts";
+import type { TextKey, Texts } from "./text.ts";
 
 type Acct = string | null;
 type Per<T> = Record<QuotaKey, T>;

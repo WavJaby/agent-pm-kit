@@ -10,7 +10,8 @@ import { FAMILIES, flagName, flagWhy, perPct, type Tab, type View } from "./data
 import { NONE, band3, bound, details, dotWhisker, faultText, hueClass, isClaude, modelLabel, muted, pooled, ruleText, share, short, sum, table, when, type Acct, type Cell } from "./html.ts";
 import { escapeHtml as esc } from "./icons.ts";
 import { BOTH, CAPS, STATE_SHOWN, cannot, few, minIntervals, noPrice, ok, poolHead, type Env, type Item } from "./item.ts";
-import { plain, reasonText, type Texts } from "./text.ts";
+import { plain } from "./fill.ts";
+import { reasonText, type Texts } from "./text.ts";
 
 const NAMES = { "5h": "nm5", "7d": "nm7" } as const;
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
