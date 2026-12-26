@@ -16,7 +16,7 @@ export const WINDOW_QUOTA: Readonly<Record<number, QuotaKey>> = { 300: "5h", 100
 export const CODEX_TIER_TOKENS = 272_000; // input tokens (cached included) above which a response takes the above-tier rates (catalog *_above_272k_tokens)
 type Rates = readonly [input: number, output: number, cacheRead: number];
 // $/MTok per model: standard, and above CODEX_TIER_TOKENS.
-// Source: T3 local catalog %USERPROFILE%\.t3\userdata\usage-model-rates.json, bare openai keys, document fetched 2026-11-23T22:04Z. Not an official price list: confirm against the Codex pricing page before a $ figure is quoted.
+// Source: T3 local catalog %USERPROFILE%\.t3\userdata\usage-model-rates.json, bare openai keys, document fetched 2026-12-26T07:00Z. Not an official price list: confirm against the Codex pricing page before a $ figure is quoted.
 export const CODEX_PRICE: Readonly<Record<string, readonly [standard: Rates, above: Rates]>> = {
   "gpt-6.1-sol": [
     [2, 10, 0.1],
@@ -25,6 +25,10 @@ export const CODEX_PRICE: Readonly<Record<string, readonly [standard: Rates, abo
   "gpt-6.2-sol": [
     [2, 10, 0.1],
     [4, 15, 0.2],
+  ],
+  "gpt-6.2-astra": [
+    [8, 40, 0.4],
+    [16, 60, 0.8],
   ],
   "gpt-6.1-terra": [
     [1, 5, 0.05],

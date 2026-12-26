@@ -179,3 +179,16 @@ test("dispatch: medians per stage from finished workers, share over all stages, 
   has(of(zh), "<td>接收：第一次工作寫入之前</td><td>2</td><td>300K</td>", "2.00M (執行中)");
   for (const texts of [en, zh]) assert.doesNotMatch(of(texts), /C1|I \/ D/);
 });
+
+test("forecast table of an Antigravity pool: its cadence note reads the sampler interval in both languages", () => {
+  const ag = pool(
+    "antigravity",
+    "pro",
+    "Claude and GPT models",
+    [0, 1, 2].map((i) => ({ t: NOW - (2 - i) * H, used5: 10 * (i + 1), used7: 20 + i })),
+    [rec(NOW - H / 2, "claude-sonnet-5-5", "a", 1e6, 3, "Claude and GPT models")],
+    [["a", session("a")]],
+  );
+  assert.ok(page(en, [ag]).includes("One reading every 5 min."));
+  assert.ok(page(zh, [ag]).includes("每 5 分鐘一筆讀數。"));
+});
