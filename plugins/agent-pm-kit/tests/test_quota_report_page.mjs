@@ -719,6 +719,34 @@ test("report page from file://: every state in every layout, the same figures, u
       await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     });
 
+    await t.test("A.5 token-type chart: one very wide range cuts the axis, marks continuation, keeps exact text", async () => {
+      const h = history(50);
+      h.plans[0].token_types = {
+        model: "opus",
+        samples: 20,
+        needed: 10,
+        identified: true,
+        types: [
+          { type: "input", pct_per_mtok: { value: 4, lo: 2, hi: 6 }, expected: 5 },
+          { type: "output", pct_per_mtok: { value: 12, lo: 8, hi: 16 }, expected: 15 },
+          { type: "cache_read", pct_per_mtok: { value: 0.5, lo: 0.2, hi: 0.8 }, expected: 0.5 },
+          { type: "cache_write_5m", pct_per_mtok: { value: 40, lo: 1, hi: 500 }, expected: 6 },
+        ],
+      };
+      writeData(out, "history", h);
+      announce({ history_gen: 50, conv_months: [] }, "en");
+      await choose("advanced");
+      await plan("p-rich");
+      await until("cut token band", async () => (await value(`document.querySelector('[data-bands="types"] [data-cut="hi"]')?.dataset.row ?? null`)) === "input kept in the cache for 5 minutes");
+      const rows = await value(`Object.fromEntries([...document.querySelectorAll('[data-bands="types"] .band-row')].map((el) => [el.dataset.row, { cut: el.dataset.cut ?? null, hasArrow: !!el.querySelector('path.cut'), text: el.querySelector('[data-value]').textContent.trim() }]))`);
+      assert.equal(rows["input kept in the cache for 5 minutes"].cut, "hi");
+      assert.equal(rows["input kept in the cache for 5 minutes"].hasArrow, true);
+      assert.match(rows["input kept in the cache for 5 minutes"].text, /500/);
+      assert.equal(rows["new input"].cut, null);
+      assert.equal(rows["output"].cut, null);
+      assert.equal(rows["input read from the cache"].cut, null);
+    });
+
     await t.test("the views in Chinese", async () => {
       await choose("table");
       await click('[data-tab="conversations"]');

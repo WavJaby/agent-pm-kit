@@ -12,8 +12,8 @@ import { PRICE } from "../lib/quota/parse.ts";
 import { fit } from "../lib/quota/lib.ts";
 import { POOL_DEFAULTS, faultOf, loadRun, modelSpend, poolOf, spendGroups } from "../lib/quota/pool.ts";
 import { conversations, lineData, pageData, tabsOf, todData, viewOf } from "../lib/quota/report/data.ts";
-import { BY_HOUR_MIN_DAYS, buildConvFiles, buildHistoryData, localDay, writeHistoryFiles } from "../lib/quota/report/history-data.ts";
-import { readConvMonths, readDataGen, writeLiveData } from "../lib/quota/report/live-data.ts";
+import { BY_HOUR_MIN_DAYS, buildConvFiles, buildHistoryData, ledgersFromRoutingLog, localDay, writeHistoryFiles } from "../lib/quota/report/history-data.ts";
+import { RUN_DROP_PCT, buildRuns, readConvMonths, readDataGen, windowUnstarted, writeLiveData } from "../lib/quota/report/live-data.ts";
 import { conversationsOf } from "../lib/quota/report/page/app/convs.ts";
 import { pastOf, spendOf, total } from "../lib/quota/report/page/app/past.ts";
 import { textsOf } from "../lib/quota/report/text.ts";
@@ -534,4 +534,155 @@ test("end-to-end: live.js + history.js joined via pastOf matches loadRun on a sy
   const oldTotalMtok = oldPools.flatMap((p) => p.recs).reduce((s, r) => s + r.tokens.reduce((a, b) => a + b, 0), 0) / 1e6;
   near(joinedTotal.usd, oldTotalUsd, "e2e joined usd");
   near(joinedTotal.mtok, oldTotalMtok, "e2e joined mtok");
+});
+
+test("A.1 listed differences from old lineData: unstarted windows skipped, noise drops <= 7 kept, drops > 7 split, shared with fable7", () => {
+  const en = textsOf("en");
+  const t0 = 1_780_000_000,
+    reset7 = t0 + 7 * DAY,
+    startedReset7 = t0 + 5 * DAY;
+
+  // (a) Unstarted window: used 0 with reset = t + 7d (within RESET_JITTER_S).
+  // Listed difference: old lineData opens a run for it; new buildRuns skips it (0 runs).
+  const unstartedRows = [
+    { t: t0, acct: "a1", used7: 0, reset: reset7, used5: 0, reset5: t0 + 5 * H },
+    { t: t0 + 300, acct: "a1", used7: 0, reset: reset7 + 300, used5: 0, reset5: t0 + 300 + 5 * H - 10 },
+  ];
+  assert.equal(windowUnstarted(t0, 0, reset7, "7d"), true);
+  assert.equal(windowUnstarted(t0, 0, startedReset7, "7d"), false);
+  assert.equal(lineData(en, unstartedRows, "7d").ser[0].win.length, 2, "old lineData opens 2 runs on rolling unstarted reset");
+  assert.deepEqual(buildRuns(unstartedRows, "7d"), [], "new buildRuns skips unstarted 7d readings");
+  assert.deepEqual(buildRuns(unstartedRows, "5h"), [], "new buildRuns skips unstarted 5h readings");
+
+  // (b) Noise drop <= 7 pts with reset unmoved stays in one run; drop > 7 pts splits.
+  // Listed difference: old lineData uses refilled (> 1 pt) so a 5-pt drop splits into 2 runs; new buildRuns keeps 1 run.
+  const dropRows = [
+    { t: t0, acct: "a1", used7: 40, reset: startedReset7, fable7: 20 },
+    { t: t0 + 60, acct: "a1", used7: 33, reset: startedReset7, fable7: 13 }, // drop = 7 (noise, stays)
+    { t: t0 + 120, acct: "a1", used7: 45, reset: startedReset7, fable7: 25 },
+    { t: t0 + 180, acct: "a1", used7: 37, reset: startedReset7, fable7: 17 }, // drop = 8 > RUN_DROP_PCT (splits)
+    { t: t0 + 240, acct: "a1", used7: 42, reset: startedReset7 + 7 * DAY, fable7: 22 }, // reset moved (splits)
+  ];
+  assert.equal(RUN_DROP_PCT, 7);
+  assert.equal(lineData(en, dropRows, "7d").ser[0].win.length, 2, "old lineData splits only on reset move, not mid-window refill");
+  assert.deepEqual(buildRuns(dropRows, "7d"), [
+    {
+      reset: startedReset7,
+      readings: [
+        [t0, 40],
+        [t0 + 60, 33],
+        [t0 + 120, 45],
+      ],
+    },
+    { reset: startedReset7, readings: [[t0 + 180, 37]] },
+    { reset: startedReset7 + 7 * DAY, readings: [[t0 + 240, 42]] },
+  ]);
+  // Shared function for fable7 gives the exact same split points.
+  assert.deepEqual(buildRuns(dropRows, "7d", "fable7"), [
+    {
+      reset: startedReset7,
+      readings: [
+        [t0, 20],
+        [t0 + 60, 13],
+        [t0 + 120, 25],
+      ],
+    },
+    { reset: startedReset7, readings: [[t0 + 180, 17]] },
+    { reset: startedReset7 + 7 * DAY, readings: [[t0 + 240, 22]] },
+  ]);
+});
+
+test("A.2 + A.3 + A.4: token_share in 0..100, empty accounts omitted, dispatches joined across routing-log project ledgers independent of cwd", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "s9-a234-"));
+  tmpDirs.push(tmp);
+  const now = Math.floor(new Date(2026, 5, 10, 14, 0, 0).getTime() / 1000);
+  const t0 = now - 2 * DAY;
+
+  // A.3: one account with only unstarted/null readings and 0 tokens must be omitted; one with tokens kept.
+  const emptyPool = poolOf(
+    {
+      platform: "claude",
+      plan: "max5x",
+      since: t0,
+      rows: [
+        { t: t0, acct: "emptyacct000", used7: 0, reset: t0 + 7 * DAY, used5: 0, reset5: t0 + 5 * H },
+        { t: t0 + 60, acct: "activeacct01", used7: 15, reset: t0 + 5 * DAY, used5: 10, reset5: t0 + 3 * H },
+      ],
+      recs: [
+        { t: t0 + 60, fam: "opus", path: "/syn/pm-a.jsonl", tokens: [100_000, 50_000, 0, 0, 0], usd: 2.0, acct: "activeacct01" },
+        { t: t0 + 120, fam: "opus", path: "/syn/pm-b.jsonl", tokens: [100_000, 50_000, 0, 0, 0], usd: 2.0, acct: "activeacct01" },
+      ],
+      sessions: new Map([
+        ["/syn/pm-a.jsonl", { project: "p1", machine: "local", child: false, parent: null, title: "PM A", prompt: "PM A", first: "PM A", delegated: false, scope: "main", id: "pm-sess-a", acct: "activeacct01", task: null, phase: null, task_kind: null }],
+        ["/syn/pm-b.jsonl", { project: "p2", machine: "local", child: false, parent: null, title: "PM B", prompt: "PM B", first: "PM B", delegated: false, scope: "main", id: "pm-sess-b", acct: "activeacct01", task: null, phase: null, task_kind: null }],
+      ]),
+      unread: null,
+    },
+    POOL_DEFAULTS,
+    { activeacct01: { plan: "max5x" }, emptyacct000: { plan: "max5x" } },
+    now,
+  );
+
+  // A.4: two project roots with ledgers + one missing project root; one duplicate dispatch id across ledgers.
+  const projA = path.join(tmp, "proj-a");
+  const projB = path.join(tmp, "proj-b");
+  const projMissing = path.join(tmp, "proj-gone");
+  fs.mkdirSync(path.join(projA, "docs", ".agent"), { recursive: true });
+  fs.mkdirSync(path.join(projB, "docs", ".agent"), { recursive: true });
+
+  const makeDispatch = (id, session, tokI, tokE) => [
+    JSON.stringify({ t: "dispatch", id, session, tool: "delegate_task", task: `task-${id}`, role: "implementer", model: "opus", at: t0 + 60 }),
+    JSON.stringify({
+      t: "report",
+      id,
+      at: t0 + 600,
+      cost: {
+        role: "implementer",
+        model: "opus",
+        platform: "claude",
+        total: { n: 2, tok: tokI + tokE, usd: 1.0 },
+        stages: {
+          I: { n: 1, tok: tokI, usd: 0.3, calls: 1, ctx: [1000, 1000], wall: 10 },
+          E: { n: 1, tok: tokE, usd: 0.7, calls: 1, ctx: [1000, 1000], wall: 20 },
+          T: null,
+          G: null,
+          W: null,
+        },
+        wall_I: 10,
+        anoms: [],
+        top: [],
+        notes: [],
+      },
+    }),
+  ];
+  fs.writeFileSync(path.join(projA, "docs", ".agent", ".ledger.jsonl"), `${makeDispatch("d-1", "pm-sess-a", 300, 700).join("\n")}\n`);
+  // projB holds d-2 AND a duplicate of d-1 (must be counted once)
+  fs.writeFileSync(path.join(projB, "docs", ".agent", ".ledger.jsonl"), `${[...makeDispatch("d-2", "pm-sess-b", 300, 700), ...makeDispatch("d-1", "pm-sess-a", 300, 700)].join("\n")}\n`);
+
+  const routingLog = path.join(tmp, "routing-log.jsonl");
+  const cand = { model: "opus", effort: "medium", harness: "claude-code", budget: "activeacct01" };
+  fs.writeFileSync(
+    routingLog,
+    [
+      JSON.stringify({ v: 1, type: "pick", t: t0, kind: "bounded", project: projA, pick: cand, P: 0.8, room: 50 }),
+      JSON.stringify({ v: 1, type: "pick", t: t0 + 1, kind: "bounded", project: projMissing, pick: cand, P: 0.8, room: 50 }),
+      JSON.stringify({ v: 1, type: "pick", t: t0 + 2, kind: "bounded", project: projB, pick: cand, P: 0.8, room: 50 }),
+      JSON.stringify({ v: 1, type: "pick", t: t0 + 3, kind: "bounded", project: projA, pick: cand, P: 0.8, room: 50 }),
+    ].join("\n") + "\n",
+  );
+
+  const ledgers = ledgersFromRoutingLog(routingLog);
+  assert.equal(ledgers.length, 2, "two existing ledgers found, missing skipped, duplicate root deduplicated");
+
+  const hist = buildHistoryData([emptyPool], now, { ledger: ledgers });
+  assert.deepEqual(
+    hist.accounts.map((a) => a.id),
+    ["activeacct01"],
+    "A.3: empty account without readings or tokens omitted",
+  );
+  assert.equal(hist.dispatches.count, 2, "A.4: two distinct dispatches joined across both ledgers");
+  const stI = hist.dispatches.stages.find((s) => s.stage === "I");
+  const stE = hist.dispatches.stages.find((s) => s.stage === "E");
+  near(stI.token_share, 30, "A.2: I token_share in 0..100 (30%)");
+  near(stE.token_share, 70, "A.2: E token_share in 0..100 (70%)");
 });

@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import vm from "node:vm";
 import { buildLiveData, formatDataScript, writeLiveData } from "../lib/quota/report/live-data.ts";
+import { modelOf } from "../lib/quota/report/page/app/model.ts";
 import { LIVE_SKIP_S, sample } from "../lib/quota/sample.ts";
 import { AMBIENT } from "./harness.mjs";
 
@@ -390,4 +391,36 @@ test("sample(): calls writeLive inside the lock, skips past 45 s, and a live err
     lines3.some((l) => l === "live: not written: disk full"),
     lines3.join("\n"),
   );
+});
+
+test("A.1 live state agreement: used=0 with reset a full window ahead is unstarted (reset=null, runs=[], state=idle)", async () => {
+  const unstartedAcct = key("uuid-unstarted"),
+    startedAcct = key("uuid-started");
+  put(".agent-pm-kit/accounts.json", {
+    accounts: {
+      [unstartedAcct]: { plan: "max5x", policy: "pace" },
+      [startedAcct]: { plan: "max5x", policy: "pace" },
+    },
+    dirs: [],
+  });
+  put(
+    ".agent-pm-kit/usage-log.jsonl",
+    jsonl([
+      // Rolling unstarted reset (t + 7d - 10s, within RESET_JITTER_S)
+      { t: NOW - 60, acct: unstartedAcct, used7: 0, reset: NOW - 60 + 7 * DAY - 10, used5: 0, reset5: NOW - 60 + 5 * H },
+      // Started 10 min ago, still at 0% (outside RESET_JITTER_S)
+      { t: NOW - 60, acct: startedAcct, used7: 0, reset: NOW - 60 + 7 * DAY - 600, used5: 0, reset5: NOW - 60 + 5 * H - 600 },
+    ]),
+  );
+  const live = await buildLiveData(NOW, { log });
+  const m = modelOf(live, NOW);
+  const uLive = live.accounts.find((a) => a.id === unstartedAcct);
+  const sLive = live.accounts.find((a) => a.id === startedAcct);
+  assert.deepEqual([uLive.week.reset, uLive.week.runs, uLive.week.rate], [null, [], null]);
+  assert.deepEqual([uLive.five.reset, uLive.five.runs, uLive.five.rate], [null, [], null]);
+  assert.equal(m.accounts.find((a) => a.id === unstartedAcct).week.state, "idle");
+  assert.equal(m.accounts.find((a) => a.id === unstartedAcct).state, "idle");
+  assert.equal(sLive.week.reset, NOW - 60 + 7 * DAY - 600);
+  assert.equal(sLive.week.runs.length, 1);
+  assert.equal(m.accounts.find((a) => a.id === startedAcct).week.state, "open");
 });
