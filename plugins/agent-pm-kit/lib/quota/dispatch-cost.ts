@@ -245,7 +245,7 @@ async function usageTotal(platform: PlatformName, file: string | undefined, row:
     const convId = file ? antigravitySession(file) : [...sessionThreads()].find(([, th]) => th === (row.thread || `thread:delegated-task:worker-run:${row.id}`))?.[0],
       db = convId ? findAntigravityDb(convId) : null,
       conv = db ? readAntigravityConv(db) : undefined;
-    if (conv) recs = conv.calls.map((c) => ({ tokens: c.tokens, usd: antigravityCost(c.model, c.tokens) }));
+    if (conv) recs = conv.calls.map((c) => ({ tokens: c.tokens, usd: antigravityCost(c.model, c.tokens, c.t) }));
   }
   return recs.length ? { n: recs.length, tok: sum(recs.flatMap((r) => r.tokens)), usd: recs.some((r) => r.usd === null) ? null : sum(recs.map((r) => r.usd!)) } : null;
 }
