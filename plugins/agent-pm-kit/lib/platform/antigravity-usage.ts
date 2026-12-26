@@ -15,12 +15,16 @@ const BUSY_MS = 5000; // wait for a lock: Antigravity writes in short WAL transa
 const FIRST_CHARS = 4000; // first-prompt characters kept: the brief's header lines stand at its top; bounds the store entry
 const WAL_SIDECAR = ["-wal"] as const;
 
-/** model -> $/MTok in TOKEN_TYPES order; API list price, not a bill; no entry = unpriced. aistudio.google.com/docs/pricing, read 2026-11-24; Gemini caching is implicit only: cache write 0. */
+/** model -> $/MTok in TOKEN_TYPES order; API list price, not a bill; no entry = unpriced. aistudio.google.com/docs/pricing, read 2026-12-27; Gemini caching is implicit only: cache write 0 (from 2027-01-12 the page charges Gemini 4 cache writes 1.25 x input; the databases name no such tokens). */
 export const ANTIGRAVITY_PRICE: Readonly<Record<string, Readonly<Tokens>>> = {
   "gemini-4-neon": [3, 15, 0.15, 0, 0],
   "gemini-4-hydrogen": [1.5, 7.5, 0.075, 0, 0],
-  "gemini-3.8-flash": [0.75, 3.75, 0.075, 0, 0], // introductory until 2026-12-31 (from 2027-01-01: 1.5, 7.5, 0.15)
+  "gemini-3.8-flash": [0.75, 3.75, 0.075, 0, 0], // introductory, see PRICE_CHANGES
 }; // Carbon, Argon not listed: price change 2026-12-01, not used
+/** Announced changes: a call keeps the price of its own time. The page names no time zone: UTC. */
+const PRICE_CHANGES: readonly { from: number; model: string; price: Readonly<Tokens> }[] = [{ from: Date.UTC(2027, 0, 1) / 1000, model: "gemini-3.8-flash", price: [1.5, 7.5, 0.15, 0, 0] }];
+/** The price table in force at a time (epoch s). */
+export const antigravityPrices = (t: number): Readonly<Record<string, Readonly<Tokens>>> => ({ ...ANTIGRAVITY_PRICE, ...Object.fromEntries(PRICE_CHANGES.filter((c) => c.from <= t).map((c) => [c.model, c.price])) });
 
 /** Serving-variant model ids -> their parent model (same model enum and pricing). */
 const MODEL_ALIAS: Readonly<Record<string, string>> = {
@@ -32,11 +36,11 @@ const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/;
 /** Normalize serving-variant model ids to their parent model at read time. */
 export const normalizeModel = (model: string | null): string | null => (model ? (MODEL_ALIAS[model] ?? model) : null);
 
-/** $ of one Antigravity model call: Gemini list price, else Claude family price (handles effort suffixes), else Codex rate (with effort suffix stripped if needed); null = unpriced. */
-export function antigravityCost(model: string | null, tokens: Tokens, prices: typeof ANTIGRAVITY_PRICE = ANTIGRAVITY_PRICE): number | null {
+/** $ of one Antigravity model call at time t: Gemini list price, else Claude family price (handles effort suffixes), else Codex rate (with effort suffix stripped if needed); null = unpriced. */
+export function antigravityCost(model: string | null, tokens: Tokens, t: number): number | null {
   const norm = normalizeModel(model);
   if (!norm) return null;
-  const price = prices[norm];
+  const price = antigravityPrices(t)[norm];
   if (price) return tokens.reduce((s, n, i) => s + n * price[i]!, 0) / 1e6;
   const fam = family(norm);
   if (fam) return cost(fam, tokens);

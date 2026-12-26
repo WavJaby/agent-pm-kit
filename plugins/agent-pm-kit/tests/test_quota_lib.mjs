@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { linesBackward } from "../lib/lines-backward.ts";
 import * as q from "../lib/quota/lib.ts";
+import { antigravityCost } from "../lib/platform/antigravity-usage.ts";
 import { codexCost, contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
 import { taskRows } from "../lib/quota/fit.ts";
 import { epoch } from "../lib/quota/parse.ts";
@@ -43,6 +44,14 @@ function stderrOf(body) {
     process.stderr.write = real;
   }
 }
+
+test("an Antigravity call keeps the list price of its own time", () => {
+  const million = [1e6, 1e6, 1e6, 0, 0],
+    newYear = 1_798_761_600; // 2027-01-01T00:00Z
+  assert.ok(Math.abs(antigravityCost("gemini-3.8-flash", million, newYear - 1) - 4.575) < 1e-9); // 0.75 + 3.75 + 0.075
+  assert.ok(Math.abs(antigravityCost("gemini-3.8-flash", million, newYear) - 9.15) < 1e-9); // 1.5 + 7.5 + 0.15
+  assert.ok(Math.abs(antigravityCost("gemini-4-neon", million, newYear) - 18.15) < 1e-9); // unchanged: 3 + 15 + 0.15
+});
 
 test("linesBackward: every line once, newest first, over block borders, a BOM and multi-byte text", () =>
   withDir((d) => {
@@ -360,7 +369,7 @@ test("antigravity DBs: model normalization, effort-suffix pricing, summaries, sc
     assert.equal(recs.length, 6);
     const byModel = Object.fromEntries(recs.map((r) => [r.fam, r.usd]));
     assert.ok(Math.abs(byModel["gemini-4-neon"] - 0.004095) < 1e-12); // neon-d -> neon: (1000*3 + 70*15 + 300*0.15)/1e6
-    assert.ok(Math.abs(byModel["gemini-3.8-flash"] - 0.001035) < 1e-12); // flash-n -> flash: (1000*0.75 + 70*3.75 + 300*0.075)/1e6
+    assert.ok(Math.abs(byModel["gemini-3.8-flash"] - 0.00207) < 1e-12); // flash-n -> flash, T is after the 2027 price change: (1000*1.5 + 70*7.5 + 300*0.15)/1e6
     assert.ok(Math.abs(byModel["claude-sonnet-5-5-medium"] - 0.00273) < 1e-12); // sonnet: (1000*2 + 70*10 + 300*0.1)/1e6
     assert.ok(Math.abs(byModel["gpt-6.2-sol-medium"] - 0.00273) < 1e-12); // sol: (1000*2 + 70*10 + 300*0.1)/1e6
     assert.equal(byModel["gemini-9-unknown"], null);

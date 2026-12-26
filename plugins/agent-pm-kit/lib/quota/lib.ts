@@ -13,7 +13,7 @@ import { linesBackward } from "../lines-backward.ts";
 import { LOCK_WAIT_MS, locked } from "../lockfile.ts";
 import { accountsFile, stateRoot, usageLog } from "../paths.ts";
 import { QUOTA_GROUPS, quotaGroup } from "../platform/antigravity.ts";
-import { ANTIGRAVITY_PRICE, antigravityCost, antigravityDbs, antigravityUsageRoots, readAntigravityConv, readAntigravitySummaries, unreadReason, type AntigravityConv, type AntigravitySummary } from "../platform/antigravity-usage.ts";
+import { antigravityCost, antigravityDbs, antigravityUsageRoots, readAntigravityConv, readAntigravitySummaries, unreadReason, type AntigravityConv, type AntigravitySummary } from "../platform/antigravity-usage.ts";
 import { transcriptParser, type Transcript } from "../platform/claude-usage.ts";
 import { CODEX_ACCT, configDir as codexHome } from "../platform/codex.ts";
 import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
@@ -688,8 +688,8 @@ function antigravityScope(conv: AntigravityConv, sum: AntigravitySummary | undef
   return conv.sender || isBrief(conv.first) ? "delegated" : "main";
 }
 
-/** Antigravity usage since a time: every model call from local conversations/*.db across both homes, acct = quota group; prices: Gemini table, injected by tests (Claude and GPT calls use parse.ts cost and codexCost). */
-export function antigravityUsage(since = 0, { roots = antigravityUsageRoots(), prices = ANTIGRAVITY_PRICE }: { roots?: readonly string[]; prices?: typeof ANTIGRAVITY_PRICE } = {}): Usage {
+/** Antigravity usage since a time: every model call from local conversations/*.db across both homes, acct = quota group, priced at the call's own time. */
+export function antigravityUsage(since = 0, { roots = antigravityUsageRoots() }: { roots?: readonly string[] } = {}): Usage {
   const dbs = antigravityDbs(roots),
     out: Usage = { recs: [], sessions: new Map(), unread: null };
   if (!dbs.length) return out;
@@ -716,7 +716,7 @@ export function antigravityUsage(since = 0, { roots = antigravityUsageRoots(), p
     for (const c of conv.calls) {
       if (c.t < since) continue;
       const fam = c.model ?? NO_TURN;
-      out.recs.push({ t: c.t, fam, path: file, tokens: c.tokens, usd: antigravityCost(c.model, c.tokens, prices), acct: quotaGroup(fam) });
+      out.recs.push({ t: c.t, fam, path: file, tokens: c.tokens, usd: antigravityCost(c.model, c.tokens, c.t), acct: quotaGroup(fam) });
       if (!out.sessions.has(file)) out.sessions.set(file, session(id, conv.first, title, project, scope, parent));
     }
   }
