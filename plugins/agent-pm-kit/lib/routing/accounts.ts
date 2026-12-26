@@ -5,12 +5,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { effective, policyOf } from "../config.ts";
-import { home, nodeRun, stateRoot, usageLog } from "../paths.ts";
+import { nodeRun, stateRoot, usageLog } from "../paths.ts";
+import { unreadReason } from "../platform/antigravity-usage.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan, loadMeters, loadUsage, nameOf, planKey, policies, resetPlan, sameWindow, stamp, type BankPlan, type Platform, type Sample, type UsageRecord } from "../quota/lib.ts";
 import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUsed, projection, windowsAt, type Projection, type Ratio, type Weights5 } from "../quota/meter.ts";
 import { isObj, parseJson } from "../quota/parse.ts";
-import { unreadReason } from "../quota/parse-t3.ts";
 import { cellKey, taskCosts, type Listed } from "./bench.ts";
 import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Candidate, type Row } from "./log.ts";
 
@@ -446,7 +446,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         )}\n`
       : [...rows.map(line), ...moved, ...(note ? [note] : [])].map((l) => `${l}\n`).join(""),
   );
-  const unread = platforms.includes("antigravity") ? unreadReason(path.join(home(), ".t3", "userdata", "statev2.sqlite")) : null;
+  const unread = platforms.includes("antigravity") ? unreadReason() : null;
   if (unread) process.stderr.write(`antigravity: ${unread}\n`);
   if (!rows.length && !fs.existsSync(usageLog())) process.stderr.write(`no usage log at ${usageLog()}: the usage-sample job has not written one; set it up (setup SKILL step 7)\n`);
   return rows.length ? 0 : 1;

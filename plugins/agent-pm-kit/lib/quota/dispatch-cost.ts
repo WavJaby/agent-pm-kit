@@ -6,6 +6,8 @@ import { parseArgs } from "node:util";
 import { NODES_SEP, NODES_LINE, parseBrief } from "../brief.ts";
 import { effective } from "../config.ts";
 import { docsPaths, projectRoot } from "../paths.ts";
+import { antigravitySession } from "../platform/antigravity-transcript.ts";
+import { antigravityCost, findAntigravityDb, readAntigravityConv } from "../platform/antigravity-usage.ts";
 import { dispatchCalls, readResponses, type Response, type ToolUse } from "../platform/claude-responses.ts";
 import { firstPrompt } from "../platform/claude-transcript.ts";
 import { rolloutParser, rolloutSpend } from "../platform/codex-usage.ts";
@@ -13,7 +15,7 @@ import { contextReaders } from "../platform/context.ts";
 import { PLATFORM_NAMES, type PlatformName } from "../platform/types.ts";
 import { readLedger, type LedgerRow } from "../project-docs/project.ts";
 import { attempts, dispatchCandidate, projectOf, readRows, type Attempt } from "../routing/log.ts";
-import { briefCore, loadUsage, sessionThreads, stamp, t3Usage, type Session, type Usage } from "./lib.ts";
+import { briefCore, loadUsage, sessionThreads, stamp, type Session, type Usage } from "./lib.ts";
 import { epoch, type Tokens } from "./parse.ts";
 import { TRANSCRIPT_VERSION, memoOfFile, parses } from "./store.ts";
 
@@ -239,7 +241,12 @@ async function usageTotal(platform: PlatformName, file: string | undefined, row:
   if (platform === "codex" && file) {
     const s = fs.statSync(file, { bigint: true });
     for await (const [, e] of parses([{ file, size: Number(s.size), mtime: Number(s.mtimeNs) / 1e9, mtime_ns: String(s.mtimeNs) }], rolloutParser)) recs = rolloutSpend(e);
-  } else if (platform === "antigravity" && row.thread) recs = t3Usage(epoch(row.ts) ?? 0).recs.filter((r) => r.path === row.thread);
+  } else if (platform === "antigravity") {
+    const convId = file ? antigravitySession(file) : [...sessionThreads()].find(([, th]) => th === (row.thread || `thread:delegated-task:worker-run:${row.id}`))?.[0],
+      db = convId ? findAntigravityDb(convId) : null,
+      conv = db ? readAntigravityConv(db) : undefined;
+    if (conv) recs = conv.calls.map((c) => ({ tokens: c.tokens, usd: antigravityCost(c.model, c.tokens) }));
+  }
   return recs.length ? { n: recs.length, tok: sum(recs.flatMap((r) => r.tokens)), usd: recs.some((r) => r.usd === null) ? null : sum(recs.map((r) => r.usd!)) } : null;
 }
 

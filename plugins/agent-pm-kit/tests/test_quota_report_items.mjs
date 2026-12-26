@@ -33,7 +33,7 @@ const EVIL = '<img src=x onerror=alert(1)>&"',
   EVIL_HTML = "&lt;img src=x onerror=alert(1)&gt;&amp;&quot;";
 const session = (id, more = {}) => ({ project: "home-proj", machine: "local", child: false, parent: null, title: `title ${id}`, prompt: null, first: null, delegated: false, scope: "main", id, acct: null, task: null, phase: null, task_kind: null, ...more });
 const rec = (t, fam, file, tok, usd, acct) => ({ t, fam, path: file, tokens: [tok, 0, 0, 0, 0], usd, acct });
-const pool = (platform, plan, acct, rows, recs, sessions, more = {}) => poolOf({ platform, plan, since: NOW - 2 * H, rows: rows.map((r) => ({ acct, reset5: NOW + 2 * H, reset: NOW + 72 * H, ...r })), recs, sessions: new Map(sessions), left: {}, unread: null, ...more }, { ...POOL_DEFAULTS, levels: false }, {}, NOW);
+const pool = (platform, plan, acct, rows, recs, sessions, more = {}) => poolOf({ platform, plan, since: NOW - 2 * H, rows: rows.map((r) => ({ acct, reset5: NOW + 2 * H, reset: NOW + 72 * H, ...r })), recs, sessions: new Map(sessions), unread: null, ...more }, { ...POOL_DEFAULTS, levels: false }, {}, NOW);
 /** Claude: 10 -> 20 -> 30 % of 5 h, one opus response of $4; Codex: names from transcripts that are markup. */
 const claude = () =>
   pool(

@@ -157,12 +157,12 @@ test("nothing to read: exit 1; the missing log and the setup step on stderr; an 
     assert.equal(status(h, "--platform", "other").rc, 2);
   }));
 
-test("a T3 database this runtime cannot read is named on stderr, only where Antigravity is asked for", () =>
+test("an Antigravity database this runtime cannot read is named on stderr, only where Antigravity is asked for", () =>
   withHome((h) => {
-    h.write(".t3/userdata/statev2.sqlite", "");
+    h.write(".gemini/antigravity-cli/conversations/c1.db", "");
     const preload = h.write("no-sqlite.mjs", "process.getBuiltinModule = () => undefined;\n");
-    assert.match(call(h, "quota_status", ["--platform", "antigravity"], {}, { preload }).err, /^antigravity: T3 usage not read: needs Node 22\.13\+ or bun with node:sqlite/);
-    assert.doesNotMatch(call(h, "quota_status", ["--platform", "claude"], {}, { preload }).err, /T3 usage/);
+    assert.match(call(h, "quota_status", ["--platform", "antigravity"], {}, { preload }).err, /^antigravity: Antigravity usage not read: needs Node 22\.13\+ or bun with node:sqlite/);
+    assert.doesNotMatch(call(h, "quota_status", ["--platform", "claude"], {}, { preload }).err, /Antigravity usage/);
   }));
 
 test("quota_series: %/$ per interval above $3 with local and Pacific time, quartiles; antigravity: each changed reading; SINCE is required", () =>

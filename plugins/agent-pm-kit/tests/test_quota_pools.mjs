@@ -256,29 +256,50 @@ const LSTSQ = {
     [1, 2, 3],
   ],
 };
-async function t3Fixture() {
+async function antigravityFixture() {
   const { DatabaseSync } = await import("node:sqlite");
-  fs.mkdirSync(path.join(home, ".t3", "userdata"), { recursive: true });
-  const db = new DatabaseSync(path.join(home, ".t3", "userdata", "statev2.sqlite")),
-    p = "orchestration_v2_projection_";
-  db.exec(`create table ${p}run_attempts (attempt_id, run_id, provider_instance_id); create table ${p}provider_turns (provider_turn_id, thread_id, run_attempt_id, started_at, completed_at, payload_json);
-    create table ${p}runs (run_id, payload_json); create table ${p}threads (thread_id, title); create table ${p}messages (thread_id, role, created_at, payload_json);`);
-  const add = (table, ...v) => db.prepare(`insert into ${p}${table} values (${v.map(() => "?").join(", ")})`).run(...v);
-  [
-    ["thread:delegated-task:a%3Ab1", "gemini-4-neon", "complete"],
-    ["t2", "gemini-9", "complete"],
-    ["t2", "claude-x", "partial"],
-    ["t3", null, "complete"],
-  ].forEach(([thread, model, usageStatus], i) => {
-    add("run_attempts", `a${i}`, `r${i}`, "antigravity");
-    add("runs", `r${i}`, JSON.stringify({ modelSelection: { model } }));
-    add("provider_turns", `turn${i}`, thread, `a${i}`, iso(T + i), i === 2 ? null : iso(T + i + 30.5), JSON.stringify({ turnTokenUsage: { usageStatus, inputTokens: 1000 * (i + 1), outputTokens: 70, cachedInputTokens: 300, cacheCreationTokens: i } }));
-  });
-  add("threads", "t2", "Two");
-  add("messages", "thread:delegated-task:a%3Ab1", "user", iso(T), JSON.stringify({ text: BRIEF }));
-  db.close();
+  const varint = (n) => {
+    let v = BigInt(n);
+    const out = [];
+    do {
+      let b = Number(v & 0x7fn);
+      v >>= 7n;
+      if (v) b |= 0x80;
+      out.push(b);
+    } while (v);
+    return Buffer.from(out);
+  };
+  const pbV = (f, n) => Buffer.concat([varint((f << 3) | 0), varint(n)]);
+  const pbB = (f, buf) => {
+    const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8");
+    return Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
+  };
+  const root = path.join(home, ".gemini", "antigravity-cli"),
+    convDir = path.join(root, "conversations");
+  fs.mkdirSync(convDir, { recursive: true });
+  const sdb = new DatabaseSync(path.join(root, "conversation_summaries.db"));
+  sdb.exec("create table conversation_summaries (conversation_id text primary key, title text, preview text, workspace_uris text, parent_conversation_id text, non_top_level integer, nesting_depth integer)");
+  for (const [id, title] of [
+    ["b1", ""],
+    ["t2", "Two"],
+    ["t3", ""],
+  ])
+    sdb.prepare("insert into conversation_summaries values (?, ?, '', '[\"file:///w/proj\"]', '', 0, 0)").run(id, title);
+  sdb.close();
+  for (const [id, ts, model, inp, first] of [
+    ["b1", T + 30, "gemini-4-neon", 700, BRIEF],
+    ["t2", T + 31, "gemini-9", 1700, ""],
+    ["t3", T + 33, null, 3700, ""],
+  ]) {
+    const db = new DatabaseSync(path.join(convDir, `${id}.db`));
+    db.exec("create table trajectory_metadata_blob (id text, data blob); create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
+    if (first) db.prepare("insert into steps values (0, 14, ?, ?, 0)").run(pbB(1, pbV(1, T)), pbB(19, pbB(2, first)));
+    db.prepare("insert into steps values (1, 5, ?, null, 0)").run(pbB(1, pbV(1, ts)));
+    db.prepare("insert into gen_metadata values (1, ?)").run(pbB(1, Buffer.concat([model ? pbB(19, model) : Buffer.alloc(0), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, 70), pbV(5, 300)]))])));
+    db.close();
+  }
 }
-await t3Fixture();
+await antigravityFixture();
 const want = JSON.parse(fs.readFileSync(new URL("fixtures/quota.json", import.meta.url), "utf8"));
 /** v with its paths as the fixture spells them, keys included; null-prototype and class objects become plain. */
 const plain = (v) =>
@@ -306,7 +327,6 @@ const small = (file) => !/s-load|rollout-3/.test(file); // the bulk files feed t
 function sameUsage(u, want, what) {
   assert.ok(want.recs.length > 0, what);
   assert.deepEqual(plain(u.recs.filter((r) => small(r.path)).map((r) => [r.t, r.fam, r.path, r.tokens, r.usd, r.acct])), want.recs, what);
-  assert.deepEqual(plain(u.left), want.left, what);
   assert.equal(u.unread, null, what);
   assert.deepEqual(plain(Object.fromEntries([...u.sessions].filter(([k]) => small(k)))), want.sess, what);
 }
@@ -314,7 +334,7 @@ function sameUsage(u, want, what) {
 test("usage: records, sessions and accounts, whole and since", async () => {
   for (const round of ["cold", "warm"]) for (const s of [0, T]) sameUsage(await q.claudeUsage(s), want.claude[s], `claude ${round} ${s}`);
   for (const round of ["cold", "warm"]) for (const s of [0, T + 6]) sameUsage(await q.codexUsage(s), want.codex[s], `codex ${round} ${s}`);
-  sameUsage(q.t3Usage(), want.t3, "t3");
+  for (const round of ["cold", "warm"]) sameUsage(q.antigravityUsage(), want.antigravity, `antigravity ${round}`);
 });
 
 test("random draws equal CPython's", () => {
@@ -418,7 +438,6 @@ function shape(d) {
     totals: [obj(t.session, (v) => [v.usd, v.tok]), obj(t.scope, (v) => [v.usd, v.tok]), obj(t.machine, (v) => [v.usd, v.n, v.last])],
     terms: [obj(x.session, terms), obj(x.hour, terms), obj(x.scope, terms), terms(x.total), terms(x.today), x.todayUsd],
     toks: d.tokens,
-    left: d.left,
   };
 }
 const inOrder = (v) =>

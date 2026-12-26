@@ -263,18 +263,19 @@ test("codex: guardian and probe sessions keep their $ and are no workers; the ne
 
 test("antigravity usage on a Node without node:sqlite: no rows and one reason, no throw; nothing to read is no reason", () =>
   withDir((d) => {
-    const db = path.join(d, "statev2.sqlite"),
+    const db = path.join(d, "conversations", "c1.db"),
       real = process.getBuiltinModule;
     try {
       for (const without of [undefined, () => undefined]) {
         // before 22.3; 22.3 to 22.12
         process.getBuiltinModule = without;
         fs.rmSync(db, { force: true });
-        assert.equal(q.t3Usage(0, { db }).unread, null);
+        assert.equal(q.antigravityUsage(0, { roots: [d] }).unread, null);
+        fs.mkdirSync(path.dirname(db), { recursive: true });
         fs.writeFileSync(db, "");
-        const { recs, sessions, left, unread } = q.t3Usage(0, { db });
-        assert.deepEqual([recs, sessions.size, left], [[], 0, {}]);
-        assert.equal(unread, `T3 usage not read: needs Node 22.13+ or bun with node:sqlite, this is Node ${process.versions.node}`);
+        const { recs, sessions, unread } = q.antigravityUsage(0, { roots: [d] });
+        assert.deepEqual([recs, sessions.size], [[], 0]);
+        assert.equal(unread, `Antigravity usage not read: needs Node 22.13+ or bun with node:sqlite, this is Node ${process.versions.node}`);
       }
     } finally {
       process.getBuiltinModule = real;
@@ -288,28 +289,88 @@ test("Codex price: gpt-6.2-astra standard up to 272k input (inclusive), above-ti
   assert.equal(codexCost("gpt-9-none", [1, 1, 1]), null);
 });
 
-test("antigravity turns: Claude and GPT models price by Claude family and Codex rates; a Gemini model without a price stays unpriced", () =>
+test("antigravity DBs: model normalization, effort-suffix pricing, summaries, scopes, dedup across homes, unreadable skipped", { skip: !process.getBuiltinModule?.("node:sqlite") && "needs node:sqlite" }, () =>
   withDir(async (d) => {
     const { DatabaseSync } = await import("node:sqlite");
-    const file = path.join(d, "statev2.sqlite"),
-      db = new DatabaseSync(file),
-      p = "orchestration_v2_projection_";
-    db.exec(`create table ${p}run_attempts (attempt_id, run_id, provider_instance_id); create table ${p}provider_turns (provider_turn_id, thread_id, run_attempt_id, started_at, completed_at, payload_json);
-      create table ${p}runs (run_id, payload_json); create table ${p}threads (thread_id, title); create table ${p}messages (thread_id, role, created_at, payload_json);`);
-    const add = (table, ...v) => db.prepare(`insert into ${p}${table} values (${v.map(() => "?").join(", ")})`).run(...v);
-    // inputTokens 1300 with 300 cached: 1000 input, 70 output, 300 cache read
-    ["claude-sonnet-5-5", "gpt-6.2-astra", "gemini-4-neon-d"].forEach((model, i) => {
-      const at = new Date((T + i) * 1000).toISOString();
-      add("run_attempts", `a${i}`, `r${i}`, "antigravity");
-      add("runs", `r${i}`, JSON.stringify({ modelSelection: { model } }));
-      add("provider_turns", `turn${i}`, `t${i}`, `a${i}`, at, at, JSON.stringify({ turnTokenUsage: { usageStatus: "complete", inputTokens: 1300, outputTokens: 70, cachedInputTokens: 300, cacheCreationTokens: 0 } }));
-    });
-    db.close();
-    const usd = Object.fromEntries(q.t3Usage(0, { db: file }).recs.map((r) => [r.fam, r.usd]));
-    assert.ok(Math.abs(usd["claude-sonnet-5-5"] - 0.00273) < 1e-12); // sonnet: 1000 x 2 + 70 x 10 + 300 x 0.1, per MTok
-    assert.ok(Math.abs(usd["gpt-6.2-astra"] - 0.01092) < 1e-12); // 1000 x 8 + 70 x 40 + 300 x 0.4, per MTok
-    assert.equal(usd["gemini-4-neon-d"], null);
-  }));
+    const varint = (n) => {
+      let v = BigInt(n);
+      const out = [];
+      do {
+        let b = Number(v & 0x7fn);
+        v >>= 7n;
+        if (v) b |= 0x80;
+        out.push(b);
+      } while (v);
+      return Buffer.from(out);
+    };
+    const pbV = (f, n) => Buffer.concat([varint((f << 3) | 0), varint(n)]);
+    const pbB = (f, buf) => {
+      const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8");
+      return Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
+    };
+    const pbGen = (model, [inp, out, cached]) => pbB(1, Buffer.concat([model ? pbB(19, model) : Buffer.alloc(0), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, out), pbV(5, cached), pbV(6, 24)]))]));
+    const makeConv = (root, id, { uri = "", start = T, first = "", calls = [] }, mtime = T) => {
+      const file = path.join(root, "conversations", `${id}.db`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const db = new DatabaseSync(file);
+      db.exec("create table trajectory_metadata_blob (id text, data blob); create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
+      if (uri || start) db.prepare("insert into trajectory_metadata_blob values ('main', ?)").run(Buffer.concat([uri ? pbB(1, pbB(1, uri)) : Buffer.alloc(0), start ? pbB(2, pbV(1, start)) : Buffer.alloc(0)]));
+      if (first) db.prepare("insert into steps values (0, 14, ?, ?, 0)").run(pbB(1, pbV(1, start)), pbB(19, pbB(2, first)));
+      calls.forEach(([idx, ts, model, tokens]) => {
+        db.prepare("insert into steps values (?, 5, ?, null, 0)").run(idx, pbB(1, pbV(1, ts)));
+        db.prepare("insert into gen_metadata values (?, ?)").run(idx, pbGen(model, tokens));
+      });
+      db.close();
+      fs.utimesSync(file, mtime, mtime);
+      return file;
+    };
+    const rootA = path.join(d, "acp"),
+      rootB = path.join(d, "cli");
+    // Pricing + serving-variant normalization + effort suffixes: 1000 input, 70 output, 300 cached (+ f6=24 ignored)
+    const c1 = makeConv(
+      rootA,
+      "c1",
+      {
+        uri: "file:///e%3A/work/demo-proj",
+        first: '<USER_REQUEST>\n<t3_code_instructions>x</t3_code_instructions>\n<user_request>\n[T3 Code: the agent in T3 thread "t:1" sent this message, not the user.]\n\nRole: implementer\nTask: t-1\n</user_request>\n</USER_REQUEST>',
+        calls: [
+          [1, T + 1, "gemini-4-neon-d", [1000, 70, 300]],
+          [2, T + 2, "gemini-3.8-flash-n", [1000, 70, 300]],
+          [3, T + 3, "claude-sonnet-5-5-medium", [1000, 70, 300]],
+          [4, T + 4, "gpt-6.2-sol-medium", [1000, 70, 300]],
+          [5, T + 5, "gemini-9-unknown", [1000, 70, 300]],
+        ],
+      },
+      T + 20,
+    );
+    // Older duplicate of c1 in rootB: must be ignored in favour of newer rootA copy
+    makeConv(rootB, "c1", { uri: "file:///old/proj", calls: [[1, T + 1, "gemini-4-neon", [999, 0, 0]]] }, T + 5);
+    // Native sub-agent marked in conversation_summaries.db
+    const c2 = makeConv(rootA, "c2", { uri: "file:///e%3A/work/demo-proj", first: "explore", calls: [[1, T + 10, "gemini-4-hydrogen", [1000, 0, 0]]] }, T + 20);
+    // Unreadable/corrupt DB in rootB: skipped, counted in unread
+    fs.writeFileSync(path.join(rootB, "conversations", "bad.db"), "not a sqlite database");
+    const sdb = new DatabaseSync(path.join(rootA, "conversation_summaries.db"));
+    sdb.exec("create table conversation_summaries (conversation_id text primary key, title text, preview text, workspace_uris text, parent_conversation_id text, non_top_level integer, nesting_depth integer)");
+    sdb.prepare("insert into conversation_summaries values (?, ?, ?, ?, ?, ?, ?)").run("c1", "Title One", "prev", '["file:///e%3A/work/sum-proj"]', "", 0, 0);
+    sdb.prepare("insert into conversation_summaries values (?, ?, ?, ?, ?, ?, ?)").run("c2", "", "Sub Preview", '["file:///e%3A/work/sum-proj"]', "c1", 1, 1);
+    sdb.close();
+
+    const { recs, sessions, unread } = q.antigravityUsage(0, { roots: [rootA, rootB] });
+    assert.equal(unread, "1 Antigravity database unreadable (skipped)");
+    assert.equal(recs.length, 6);
+    const byModel = Object.fromEntries(recs.map((r) => [r.fam, r.usd]));
+    assert.ok(Math.abs(byModel["gemini-4-neon"] - 0.004095) < 1e-12); // neon-d -> neon: (1000*3 + 70*15 + 300*0.15)/1e6
+    assert.ok(Math.abs(byModel["gemini-3.8-flash"] - 0.001035) < 1e-12); // flash-n -> flash: (1000*0.75 + 70*3.75 + 300*0.075)/1e6
+    assert.ok(Math.abs(byModel["claude-sonnet-5-5-medium"] - 0.00273) < 1e-12); // sonnet: (1000*2 + 70*10 + 300*0.1)/1e6
+    assert.ok(Math.abs(byModel["gpt-6.2-sol-medium"] - 0.00273) < 1e-12); // sol: (1000*2 + 70*10 + 300*0.1)/1e6
+    assert.equal(byModel["gemini-9-unknown"], null);
+    assert.ok(Math.abs(byModel["gemini-4-hydrogen"] - 0.0015) < 1e-12);
+    const s1 = sessions.get(c1),
+      s2 = sessions.get(c2);
+    assert.deepEqual([s1.title, s1.project, s1.scope, s1.delegated, s1.parent, s1.task], ["Title One", "sum-proj", "delegated", true, null, "t-1"]);
+    assert.deepEqual([s2.title, s2.project, s2.scope, s2.child, s2.parent], ["Sub Preview", "sum-proj", "subagent", true, "c1"]);
+  }),
+);
 
 test("times: ISO with zone, a bare date is local", () => {
   assert.equal(epoch("2027-01-15T08:00:00.123456789Z"), 1_800_000_000.123456);

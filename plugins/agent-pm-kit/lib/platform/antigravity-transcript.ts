@@ -69,7 +69,7 @@ const USER_OPEN = "<user_request>";
 const USER_CLOSE = "</user_request>";
 
 /** Strip Antigravity's outer `<USER_REQUEST>` (with optional trailing `<ADDITIONAL_METADATA>`) and T3's `<t3_code_instructions>` / `<user_request>` envelope, keeping any leading T3 sender line. */
-function unwrapT3(text: string): string {
+export function unwrapT3(text: string): string {
   let s = text.trim();
   const outer = /^<USER_REQUEST>\r?\n?([\s\S]*)\r?\n?<\/USER_REQUEST>(?:\s*<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>)?$/.exec(s);
   if (outer) s = outer[1]!.trim();
