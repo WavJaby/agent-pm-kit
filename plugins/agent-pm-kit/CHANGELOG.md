@@ -8,11 +8,14 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - A project's tool skills (`.agents/skills/<name>/SKILL.md` with the `agent-pm-kit:tools` markers) get a current tool list and description by themselves, when a session's changes are saved and when a worktree set lands. A `SKILL.md` without the markers is never touched.
 - A generated skill description stays within the 1,536 characters Claude shows, with every tool group named. A script the list generator does not recognise (such as a `.ps1`) keeps its line while the file exists.
 - Agents put a script that other tasks would need into the project's tool skills, or name it when they hand back.
+- Usage that was read once stays in the quota report after the platform deletes the conversation (Claude Code does after 30 days unless `cleanupPeriodDays` says otherwise). The kept counts are in `cache/quota-report/v3/kept/` under the state directory: that folder is no cache, keep it.
 
 ### Fixed
 - A Claude CLI that is not signed in is reported as such by the quota sampler, with what to do, instead of `unexpected reply: no rate_limits windows`. The doctor names a missing sign-in as a possible cause when an account has no recent sample.
 - When a kind's fallback model cannot be used on an account, the replacement model runs at the kind's own fallback effort, at most its cap in `route.trust`. It used to run at the cap, `max` as shipped, however simple the work.
 - The descriptions in `agents/*.md` are quoted: older Claude CLIs (seen on 2.1.287) refused them in `claude plugin validate`.
+- Codex and Antigravity PMs get their workers and quota in the state shown at session start and by `context_usage --state`, as Claude PMs do.
+- Quota report: `gpt-6.2-astra` and the Claude and GPT models used through Antigravity have a price, so their use counts. The notes name the real reading intervals.
 
 ## [0.2.1] - 2026-12-26
 
