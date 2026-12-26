@@ -4,8 +4,8 @@ import fs from "node:fs";
 import { cost, epoch, family, isObj, parseJson, type Tokens } from "../quota/parse.ts";
 
 export type ToolUse = { id: string | null; name: string; input: Record<string, any> };
-/** One request: the records sharing (message id, requestId); usage from the first, content blocks from all. */
-export type Response = { t: number; cwd: string | null; model: string; tokens: Tokens; usd: number; tools: ToolUse[]; text: string[] };
+/** One request: the records sharing (message id, requestId); usage from the first, content blocks from all. usd null = unpriced (Codex, Antigravity). */
+export type Response = { t: number; cwd: string | null; model: string | null; tokens: Tokens; usd: number | null; tools: ToolUse[]; text: string[] };
 /** first = epoch s of the first record; chars = tool_use id -> characters of its result. */
 export type Responses = { first: number | null; responses: Response[]; chars: Map<string, number> };
 

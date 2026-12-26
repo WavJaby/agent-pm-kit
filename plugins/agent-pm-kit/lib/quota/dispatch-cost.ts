@@ -6,10 +6,12 @@ import { parseArgs } from "node:util";
 import { NODES_SEP, NODES_LINE, parseBrief } from "../brief.ts";
 import { effective } from "../config.ts";
 import { docsPaths, projectRoot } from "../paths.ts";
+import { antigravityResponses } from "../platform/antigravity-responses.ts";
 import { antigravitySession } from "../platform/antigravity-transcript.ts";
 import { antigravityCost, findAntigravityDb, readAntigravityConv } from "../platform/antigravity-usage.ts";
-import { dispatchCalls, readResponses, type Response, type ToolUse } from "../platform/claude-responses.ts";
+import { dispatchCalls, type DispatchCall, readResponses, type Response, type Responses, type ToolUse } from "../platform/claude-responses.ts";
 import { firstPrompt } from "../platform/claude-transcript.ts";
+import { codexResponses } from "../platform/codex-responses.ts";
 import { rolloutParser, rolloutSpend } from "../platform/codex-usage.ts";
 import { contextReaders } from "../platform/context.ts";
 import { PLATFORM_NAMES, type PlatformName } from "../platform/types.ts";
@@ -24,8 +26,8 @@ export type Stage = (typeof STAGES)[number];
 /** ctx = prompt tokens of the first and the last response; wall = s between them. */
 type Sum = { n: number; tok: number; usd: number | null };
 type StageSum = Sum & { calls: number; ctx: [first: number, last: number]; wall: number };
-/** Cost of one worker run: the `cost` of its ledger report row, and what costBlock renders. stages null = the platform's record has none; total null = no usage found either. wall_I = s from the first record to the first work write, null = no write. */
-export type Cost = { role: string; model: string | null; platform: PlatformName; total: Sum | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; notes: string[] };
+/** Cost of one worker run: the `cost` of its ledger report row, and what costBlock renders. stages null = the platform's record has none; total null = no usage found either. wall_I = s from the first record to the first work write, null = no write. gaps = what the platform's record cannot say (non-Claude only). */
+export type Cost = { role: string; model: string | null; platform: PlatformName; total: Sum | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; notes: string[]; gaps?: string[] };
 type CostConfig = { gate_responses_n: number; read_chars_n: number; repeat_n: number; reread_n: number; repeat_min_n: number; output_max_k: number; top_n: number; test_re: string };
 
 const COST_PREFIX = "cost.";
@@ -120,7 +122,7 @@ const prompt = ([input, , read, w5m, w1h]: Tokens): number => input + read + w5m
 function sumOf(rs: readonly Response[]): StageSum | null {
   const a = rs[0],
     z = rs.at(-1);
-  return a && z ? { n: rs.length, tok: sum(rs.flatMap((r) => r.tokens)), usd: sum(rs.map((r) => r.usd)), calls: sum(rs.map((r) => r.tools.length)), ctx: [prompt(a.tokens), prompt(z.tokens)], wall: z.t - a.t } : null;
+  return a && z ? { n: rs.length, tok: sum(rs.flatMap((r) => r.tokens)), usd: rs.some((r) => r.usd === null) ? null : sum(rs.map((r) => r.usd!)), calls: sum(rs.map((r) => r.tools.length)), ctx: [prompt(a.tokens), prompt(z.tokens)], wall: z.t - a.t } : null;
 }
 
 /** Repeat key of a shell command: program + first two non-option words of its first segment that is not cd, export or an assignment. */
@@ -167,10 +169,14 @@ function rereads(rs: readonly Response[]): string[] {
   return out;
 }
 
-/** One Claude worker transcript -> its cost. brief: its Role:, Gate:, State note and Nodes: lines steer the stages and the anomalies. */
+/** One Claude worker transcript -> its cost. */
 function analyze(file: string, brief: string, cfg: CostConfig = costConfig()): Cost {
-  const { first, responses: rs, chars } = readResponses(file),
-    gate = GATE_LINE.exec(brief)?.[1] ?? null,
+  return analyzeWorker("claude", readResponses(file), brief, cfg, []);
+}
+
+/** A worker's responses -> its cost, the same for every platform. brief: its Role:, Gate:, State note and Nodes: lines steer the stages and the anomalies. gaps: what the platform's record cannot say. */
+function analyzeWorker(platform: PlatformName, { first, responses: rs, chars }: Responses, brief: string, cfg: CostConfig, gaps: string[]): Cost {
+  const gate = GATE_LINE.exec(brief)?.[1] ?? null,
     { role } = parseBrief(brief);
   const lab = stagesOf(rs, stateNotes(brief), gate, cfg.test_re ? new RegExp(cfg.test_re) : null);
   const stages = Object.fromEntries(STAGES.map((s) => [s, sumOf(rs.filter((_, i) => lab[i] === s))])) as Record<Stage, StageSum | null>;
@@ -204,7 +210,25 @@ function analyze(file: string, brief: string, cfg: CostConfig = costConfig()): C
   for (const [k, v] of runs) if (v.length >= cfg.repeat_n && sum(v) / v.length >= cfg.repeat_min_n) anoms.push(`repeat ${k} x${v.length}`);
   const top = bySize.slice(0, cfg.top_n).map(({ x, k, n }) => `${short(x.name)} ${label(x)} ${(n / 1000).toFixed(0)}K ch (${lab[k]}, ~${ktok((n / CHARS_PER_TOKEN) * (rs.length - 1 - k))} re-read)`);
   const notes = rs.flatMap((r, k) => r.text.flatMap((t) => [...t.matchAll(NOW_LINE)].map((m) => `${lab[k]}@${k + 1} "${m[1]}"`)));
-  return { role, model: rs[0]?.model ?? null, platform: "claude", total: sumOf(rs), stages, wall_I: write && first !== null ? write.t - first : null, anoms, top, notes };
+  return { role, model: rs[0]?.model ?? null, platform, total: sumOf(rs), stages, wall_I: write && first !== null ? write.t - first : null, anoms, top, notes, ...(gaps.length ? { gaps } : {}) };
+}
+
+/** What each platform's record cannot say about a worker: printed with its cost, never estimated. */
+const GAPS: Readonly<Record<PlatformName, string[]>> = {
+  claude: [],
+  codex: ["no Read tool (reads are shell): whole-read and re-read anomalies not derivable"],
+  antigravity: ["tool output sizes not in the transcript: output and top not derivable"],
+};
+
+/** A Codex or Antigravity worker's cost from its own record (file = rollout, or conversation database). Antigravity without an aligned transcript: stages null. */
+function workerAnalysis(platform: Exclude<PlatformName, "claude">, file: string, cfg: CostConfig = costConfig()): Cost {
+  if (platform === "codex") {
+    const r = codexResponses(file);
+    return analyzeWorker("codex", r, briefCore(r.brief), cfg, GAPS.codex);
+  }
+  const r = antigravityResponses(file);
+  if (!r.aligned) return { role: parseBrief(briefCore(r.brief)).role, model: r.responses[0]?.model ?? null, platform: "antigravity", total: sumOf(r.responses), stages: null, wall_I: null, anoms: [], top: [], notes: [], gaps: [...GAPS.antigravity, "transcript not aligned with the model calls: stages not derivable"] };
+  return analyzeWorker("antigravity", r, briefCore(r.brief), cfg, GAPS.antigravity);
 }
 
 /** The PM's cost block of one worker, 1-4 lines. */
@@ -215,7 +239,7 @@ export function costBlock(name: string, c: Cost): string {
       return a && t?.tok ? `${s} ${a.n}r ${ktok(a.tok)} ${((100 * a.tok) / t.tok).toFixed(0)}%` : `${s} -`;
     };
   const head = `cost ${name} (${[c.role, c.model ?? "?", ...(t ? [`${t.n} resp`, `D ${ktok(t.tok)}`, t.usd === null ? "unpriced" : `$${t.usd.toFixed(2)}`] : [])].join(", ")}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform}${c.platform === "claude" ? ", no transcript here" : ""})`}`;
-  return [head, c.top.length && `top: ${c.top.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`].filter(Boolean).join("\n");
+  return [head, c.top.length && `top: ${c.top.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`, c.gaps?.length && `gaps: ${c.gaps.join("; ")}`].filter(Boolean).join("\n");
 }
 
 // ---- the worker of a ledger row
@@ -251,14 +275,23 @@ async function usageTotal(platform: PlatformName, file: string | undefined, row:
 }
 
 const HARNESS_PLATFORM: Readonly<Record<string, PlatformName>> = { "claude-code": "claude", codex: "codex", antigravity: "antigravity" };
-/** Cost of a ledger dispatch row's worker. No Claude transcript here: stages null, total from the platform's own usage record when it has one. null = neither a transcript nor a routing row tells what ran. */
+/** Stages and anomalies of a Codex rollout or an Antigravity transcript (its conversation database found by id); null = no record to read. */
+function analysisOf(platform: PlatformName, file: string): Cost | null {
+  if (platform === "claude") return null;
+  if (platform === "codex") return workerAnalysis("codex", file);
+  const db = findAntigravityDb(antigravitySession(file));
+  return db ? workerAnalysis("antigravity", db) : null;
+}
+
+/** Cost of a ledger dispatch row's worker. Its transcript or rollout gives stages where the platform records them; total from the platform's own usage record. null = neither a transcript nor a routing row tells what ran. */
 export async function workerCost(row: LedgerRow, pm: string | null): Promise<Cost | null> {
   const hit = await transcriptOfWorker(row, pm);
   if (hit?.platform === "claude") return analyze(hit.file, briefCore(firstPrompt(hit.file) ?? null));
   const harness = hit ? undefined : dispatchCandidate(row.id)?.harness,
     platform = hit?.platform ?? (harness && HARNESS_PLATFORM[harness]);
   if (!platform) return null;
-  return { role: row.role ?? "?", model: row.model ?? null, platform, total: await usageTotal(platform, hit?.file, row), stages: null, wall_I: null, anoms: [], top: [], notes: [] };
+  const a = hit ? analysisOf(hit.platform, hit.file) : null;
+  return { role: row.role ?? "?", model: row.model ?? null, platform, total: await usageTotal(platform, hit?.file, row), stages: a?.stages ?? null, wall_I: a?.wall_I ?? null, anoms: a?.anoms ?? [], top: a?.top ?? [], notes: a?.notes ?? [], ...(a?.gaps ? { gaps: a.gaps } : {}) };
 }
 
 // ---- per dispatch, from the ledger
@@ -327,14 +360,19 @@ function workerFile(row: LedgerRow, files: Files, brief: string): string | null 
 }
 
 // A finished worker's transcript and most PM transcripts no longer change: read in full once, not at every report.
-const analyzed = memoOfFile("dispatch cost", TRANSCRIPT_VERSION, analyze);
+const analyzed = memoOfFile("dispatch cost", TRANSCRIPT_VERSION, (file: string, platform: PlatformName, brief: string, cfg: CostConfig): Cost => (platform === "claude" ? analyze(file, brief, cfg) : workerAnalysis(platform, file, cfg)));
 const callsOf = memoOfFile("dispatch calls", TRANSCRIPT_VERSION, (file, ids: string[], keys: string[]) => {
   const { calls, stamps } = dispatchCalls(file, ids, new Set(keys));
   return { calls: [...calls], stamps: [...stamps] };
 });
 
 /** Every dispatch row whose PM session is among the usage, oldest first. A stored `cost` stands in for a worker transcript that is gone. */
-export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usage, "recs" | "sessions">, { threads = sessionThreads(), cfg = costConfig(), routed = [] }: { threads?: Map<string, string>; cfg?: CostConfig; routed?: readonly Attempt[] } = {}): Dispatched[] {
+export function measure(
+  rows: readonly LedgerRow[],
+  { recs, sessions }: Pick<Usage, "recs" | "sessions">,
+  { threads = sessionThreads(), cfg = costConfig(), routed = [], platforms = new Map() }: { threads?: Map<string, string>; cfg?: CostConfig; routed?: readonly Attempt[]; platforms?: ReadonlyMap<string, PlatformName> } = {},
+): Dispatched[] {
+  const platformOf = (file: string): PlatformName => platforms.get(file) ?? "claude";
   const byPath = new Map<string, Timed[]>(),
     pmOf = new Map([...sessions].filter(([, s]) => !s.child).map(([p, s]) => [s.id, p])),
     reports = new Map(rows.filter((r) => r.t === "report").map((r) => [r.id, r]));
@@ -348,6 +386,8 @@ export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usa
     mine = rows.filter((r) => r.t === "dispatch" && typeof r.id === "string" && pmOf.has(r.session));
   const scans = new Map(
     [...new Set(mine.map((r) => r.session as string))].map((sid) => {
+      // the dispatch call and manager stamps are read from a Claude PM transcript only; another PM's dispatches keep their ledger time
+      if (platformOf(pmOf.get(sid)!) !== "claude") return [sid, { calls: new Map<string, DispatchCall>(), stamps: new Map<string, number>() }] as const;
       const keys = rows.filter((r) => r.t === "msg" && typeof r.key === "string" && r.key.startsWith(`${sid.slice(0, 8)}.`)).map((r) => (r.key as string).split(".")[1]!.slice(0, 8));
       const { calls, stamps } = callsOf(
         pmOf.get(sid)!,
@@ -370,7 +410,7 @@ export function measure(rows: readonly LedgerRow[], { recs, sessions }: Pick<Usa
         own = (worker && byPath.get(worker)) || [],
         running = !reports.has(r.id),
         attempt = attemptAt(routed, r.task, t);
-      const cost = worker ? analyzed(worker, use?.brief ?? "", cfg) : (reports.get(r.id)?.cost ?? null),
+      const cost = worker ? analyzed(worker, platformOf(worker), platformOf(worker) === "claude" ? (use?.brief ?? "") : "", cfg) : (reports.get(r.id)?.cost ?? null),
         subs = worker ? (files.children.get(sessions.get(worker)!.id) ?? []).flatMap((p) => byPath.get(p) ?? []) : [];
       const I = (cost?.stages?.I ?? null) as Part | null,
         D = worker ? partOf([...own, ...subs]) : ((cost?.total ?? null) as Part | null);
@@ -420,6 +460,16 @@ function medians(ds: readonly Dispatched[]): Record<(typeof METRICS)[number], Me
 }
 
 // ---- CLI
+
+/** Usage of every platform since a time, merged; platforms = the platform of each session file. */
+async function usageOfAll(since: number): Promise<{ usage: Pick<Usage, "recs" | "sessions">; platforms: Map<string, PlatformName> }> {
+  const all = await Promise.all(PLATFORM_NAMES.map((p) => loadUsage(since, p)));
+  const platforms = new Map<string, PlatformName>();
+  all.forEach((u, i) => {
+    for (const f of u.sessions.keys()) platforms.set(f, PLATFORM_NAMES[i]!);
+  });
+  return { usage: { recs: all.flatMap((u) => u.recs), sessions: new Map(all.flatMap((u) => [...u.sessions])) }, platforms };
+}
 
 const HELP = `usage: dispatch_cost [--cwd DIR] [--days N] [--json]
        dispatch_cost --id ID [--cwd DIR] [--days N] [--json]
@@ -494,7 +544,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   const { ledger } = docsPaths(root),
     since = Date.now() / 1000 - days * 86400,
     rows = readLedger(ledger);
-  const ds = measure(rows, await loadUsage(since), { routed: attempts(readRows()).filter((a) => a.project === project) }).filter((d) => d.t === null || d.t >= since);
+  const { usage, platforms } = await usageOfAll(since),
+    ds = measure(rows, usage, { routed: attempts(readRows()).filter((a) => a.project === project), platforms }).filter((d) => d.t === null || d.t >= since);
   if (v.id !== undefined) {
     const d = ds.find((x) => x.id === v.id),
       c: Cost | null = d?.cost ?? rows.findLast((r) => r.t === "report" && r.id === v.id)?.cost ?? null;
