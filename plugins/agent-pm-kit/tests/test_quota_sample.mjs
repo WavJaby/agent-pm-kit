@@ -279,9 +279,10 @@ const appends = (row) => (l) => [process.execPath, "-e", `require("fs").appendFi
 const fake = (argv, more = {}) => ({ cadenceS: 60, timeoutS: loadedMs(2) / 1000, argv, ...more });
 async function pass(samplers, more = {}) {
   const said = [],
-    started = [];
-  const rc = await s.sample({ dir, write: true, samplers, out: (l) => said.push(l), startFit: (d) => started.push(d), ...more });
-  return { rc, said: said.join("\n"), started: started.length };
+    started = [],
+    histStarted = [];
+  const rc = await s.sample({ dir, write: true, samplers, out: (l) => said.push(l), startFit: (d) => started.push(d), startHistory: (d) => histStarted.push(d), ...more });
+  return { rc, said: said.join("\n"), started: started.length, histStarted: histStarted.length };
 }
 const OKP = { t: 1, platform: "okp", used7: 1 };
 
@@ -414,6 +415,37 @@ test("fit job: result and reason in fit.log, lock released, one at a time; the n
   write(lock, { pid: 2 ** 30, t: at, due: ["fit"] });
   assert.deepEqual([await job(""), fitNote(at), jsonl(path.join(dir, "overruns.jsonl")).map((r) => r.pid)], [0, null, [2 ** 30]]);
   assert.ok(s.FIT_TIMEOUT_S < s.LOCK_STALE_S); // a running fit keeps its lock
+});
+
+test("history job: hourly when sources moved, never while fit runs, own lock/log, lock outlives timeout", async () => {
+  const okp = { okp: fake(appends(OKP)) },
+    at = now();
+  write(".agent-pm-kit/routing/fits.json", { written: at }); // fit not due
+  write(".agent-pm-kit/usage-log.jsonl", `${JSON.stringify({ t: at - 60, acct: KEY, used7: 10 })}\n`);
+  // Skips when no source moved
+  const skipped = await pass(okp, { now: at, historyMoved: () => false });
+  assert.deepEqual([skipped.histStarted, skipped.said.includes("history: skipped (no source moved)")], [0, true]);
+  // Skips when fit.lock is live
+  const fitLock = path.join(dir, "fit.lock");
+  write(fitLock, { pid: process.pid, t: at });
+  const whileFit = await pass(okp, { now: at + 1, historyMoved: () => true });
+  assert.deepEqual([whileFit.histStarted, whileFit.said.includes("history: skipped (fit running)")], [0, true]);
+  fs.rmSync(fitLock);
+  // Starts detached when due and moved; not due again within the hour
+  const started = await pass(okp, { now: at + 2, historyMoved: () => true });
+  assert.deepEqual([started.histStarted, started.said.includes("history: started (detached)")], [1, true]);
+  assert.equal((await pass(okp, { now: at + 60, historyMoved: () => true })).histStarted, 0);
+  // historyJob: yields to live fit.lock, records failure in history.log, releases history.lock
+  const hJob = (code, more = {}) => s.historyJob(dir, { now: at, argv: node(code)(), ...more }),
+    hLog = () => read(path.join(dir, "history.log")),
+    hLock = path.join(dir, "history.lock");
+  write(fitLock, { pid: process.pid, t: at });
+  assert.equal(await hJob("process.exit(4)"), 0);
+  assert.equal(fs.existsSync(path.join(dir, "history.log")), false);
+  fs.rmSync(fitLock);
+  assert.equal(await hJob('console.error("history boom"); process.exit(2)'), 2);
+  assert.deepEqual([hLog(), fs.existsSync(hLock)], [{ t: at, rc: 2, msg: "rc 2; history boom" }, false]);
+  assert.ok(s.HISTORY_TIMEOUT_S < s.LOCK_STALE_S);
 });
 
 test("the scheduled command: launcher -> sampler -> rows, and the detached fit writes fits.json after the run ended", async () => {

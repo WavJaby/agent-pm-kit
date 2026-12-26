@@ -10,7 +10,8 @@ import { startDetached } from "../detach-core.ts";
 import { filesUnder } from "../files-under.ts";
 import { alive, locked, writeFileAtomic } from "../lockfile.ts";
 import { accountsFile, stateRoot, usageLog } from "../paths.ts";
-import { antigravityDbs } from "../platform/antigravity-usage.ts";
+import { antigravityDbs, antigravityUsageRoots } from "../platform/antigravity-usage.ts";
+import { configDir as codexHome } from "../platform/codex.ts";
 import { rollouts } from "../platform/codex-usage.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { runToFiles } from "../run-tool-core.ts";
@@ -263,8 +264,8 @@ export async function sourcesMoved(since: number, logFile: string): Promise<bool
   for (const { dir } of usageRoots()) {
     for (const s of await filesUnder(dir, (n) => n.endsWith(".jsonl"))) if (s.mtime > since) return true;
   }
-  for (const s of await rollouts()) if (s.mtime > since) return true;
-  for (const d of antigravityDbs()) if (d.mtime > since) return true;
+  for (const s of await rollouts(codexHome())) if (s.mtime > since) return true;
+  for (const d of antigravityDbs(antigravityUsageRoots())) if (d.mtime > since) return true;
   return false;
 }
 
@@ -421,7 +422,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   let v;
   try {
-    v = parseArgs({ args: [...argv], options: { write: { type: "boolean" }, platform: { type: "string", multiple: true }, log: { type: "string" }, "state-dir": { type: "string" }, "fit-job": { type: "boolean" }, "history-job": { type: "boolean" }, "write-history": { type: "boolean" }, help: { type: "boolean", short: "h" } } }).values;
+    v = parseArgs({
+      args: [...argv],
+      options: { write: { type: "boolean" }, platform: { type: "string", multiple: true }, log: { type: "string" }, "state-dir": { type: "string" }, "fit-job": { type: "boolean" }, "history-job": { type: "boolean" }, "write-history": { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    }).values;
     const unknown = (v.platform ?? []).filter((p) => !Object.hasOwn(SAMPLERS, p));
     if (unknown.length) throw new Error(`unknown platform ${unknown.join(", ")}; known: ${Object.keys(SAMPLERS).join(", ")}`);
   } catch (e) {

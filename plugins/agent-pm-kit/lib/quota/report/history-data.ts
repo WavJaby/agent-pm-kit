@@ -85,9 +85,7 @@ function modelSpendsOf(recs: readonly UsageRecord[]): ModelSpend[] {
     if (r.usd !== null) m.paid = true;
     byModel.set(r.fam, m);
   }
-  return [...byModel]
-    .map(([model, m]): ModelSpend => ({ model, usd: m.paid ? usdOf(m.recs) : null, mtok: m.tokens / 1e6 }))
-    .sort((a, b) => Number(a.usd === null) - Number(b.usd === null) || (b.usd ?? 0) - (a.usd ?? 0) || b.mtok - a.mtok || byText(a.model, b.model));
+  return [...byModel].map(([model, m]): ModelSpend => ({ model, usd: m.paid ? usdOf(m.recs) : null, mtok: m.tokens / 1e6 })).sort((a, b) => Number(a.usd === null) - Number(b.usd === null) || (b.usd ?? 0) - (a.usd ?? 0) || b.mtok - a.mtok || byText(a.model, b.model));
 }
 
 function mapFlag(kind: FlagKind | undefined): Exclusion | null {
@@ -157,7 +155,7 @@ function buildQuotaAnalysis(pool: Pool, quota: QuotaKey, taskUsd: ReadonlyMap<st
     if (kind === "free") {
       const c = pool.free[quota],
         samples = c?.n ?? 0;
-      if (!c || !c.w) {
+      if (!c?.w) {
         free.push({ model, per_mtok: null, unusable: samples < min ? "few" : "zero", samples, needed: min });
       } else if (c.rule === "keep") {
         free.push({ model, per_mtok: toBanded(c.w), unusable: null, samples, needed: min });
@@ -356,9 +354,7 @@ function buildMachines(pools: readonly Pool[]): Machine[] {
       prev.last = Math.max(prev.last, m.last);
       merged.set(name, prev);
     }
-  return [...merged]
-    .map(([name, m]): Machine => ({ name: name === LOCAL ? null : name, usd: m.usd, responses: m.responses, last: m.last ? Math.trunc(m.last) : null }))
-    .sort((a, b) => Number(a.name !== null) - Number(b.name !== null) || byText(a.name ?? "", b.name ?? ""));
+  return [...merged].map(([name, m]): Machine => ({ name: name === LOCAL ? null : name, usd: m.usd, responses: m.responses, last: m.last ? Math.trunc(m.last) : null })).sort((a, b) => Number(a.name !== null) - Number(b.name !== null) || byText(a.name ?? "", b.name ?? ""));
 }
 
 export type HistoryBuildOptions = {
@@ -407,9 +403,7 @@ export function buildHistoryData(pools: readonly Pool[], now: number, opts: Hist
         if (list) list.push(r);
         else byDay.set(day, [r]);
       }
-      const days: DaySpend[] = [...byDay]
-        .sort(([a], [b]) => byText(a, b))
-        .map(([day, list]): DaySpend => ({ day, models: modelSpendsOf(list) }));
+      const days: DaySpend[] = [...byDay].sort(([a], [b]) => byText(a, b)).map(([day, list]): DaySpend => ({ day, models: modelSpendsOf(list) }));
       return {
         id,
         name: accountName(platform, id, aliasOf(id)),
@@ -533,9 +527,7 @@ export function buildConvFiles(pools: readonly Pool[], now: number, gen: number 
   }
 
   const recent: ConvRecent = { schema: HISTORY_SCHEMA, kind: "conv-recent", gen, from, rows: sortConvRows(recentRows) };
-  const months: ConvMonth[] = [...byMonth]
-    .sort(([a], [b]) => byText(a, b))
-    .map(([month, rows]): ConvMonth => ({ schema: HISTORY_SCHEMA, kind: "conv", gen, month, rows: sortConvRows(rows) }));
+  const months: ConvMonth[] = [...byMonth].sort(([a], [b]) => byText(a, b)).map(([month, rows]): ConvMonth => ({ schema: HISTORY_SCHEMA, kind: "conv", gen, month, rows: sortConvRows(rows) }));
   return { recent, months };
 }
 
