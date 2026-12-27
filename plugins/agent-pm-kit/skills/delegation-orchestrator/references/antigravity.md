@@ -18,6 +18,8 @@ Routing (SKILL §1 and §3.1; per group the §2 room applies: each weekly window
 
 5. Web: `search_web` works; no page tool of its own, and its terminal sandbox has no network and no `gh` config. Headless: a page needs a command outside the sandbox (its worker rules, *Reach*), listed as `escalation:`. In T3, pages are read through T3's browser tools: `call_mcp_tool` on server `t3-code`, tool `tool_call`, name `preview_open` -> `preview_snapshot` -> `t3_preview_close`. T3 tells agents not to use them unasked, so the brief names these calls and allows them: read-only, own tab closed after. That browser is the manager's and may be signed in: public pages only.
 
+6. Files in WSL: the brief names the command form the project's policy accepts (default `wsl.exe -d <distro> -e cat <linux path>`, with `BypassSandbox: true`) and Linux paths, never a `\\wsl.localhost\` path or `read_file` on one: each such read opens an approval card for the manager, and allow entries in `~/.gemini/antigravity-cli/settings.json` do not reach T3.
+
 Not for workers: the `gemini-pro-orchestrator*` models (a worker starts no subagents, `rules/worker/worker.md`); a custom agent (`agy --agent`, `.agents/agents/*`, plugin agents and their subagents: billed at a higher custom-agent rate, maintainer comment on google-antigravity/antigravity-cli issue 1890; T3 runs the default agent), so never commit `.agents/agents/` into a worker's checkout.
 
 ## Start a worker

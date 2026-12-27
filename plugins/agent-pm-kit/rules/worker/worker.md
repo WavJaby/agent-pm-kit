@@ -11,8 +11,8 @@ Look it up or run it, also when that needs a request outside your sandbox: a req
 - May: commit in your worktree set (the code worktree + each private member at its own path, e.g. <wt>/docs/.agent); merge the default branch into your branch in each repo of the set; download the project's declared packages; the project's full tests; read public pages (`curl`, `gh api`, web search).
 - Commit members before hand-back: Claude Code and Antigravity commit in each member directly; Codex runs one escalated `worktree_set commit <wt>` per hand-back, which commits every dirty member (the sandbox refuses a member's git dir).
 - May not unless the brief says so: push, land, release, merge into another branch, write to a shared branch. Never: credentials, system installs, writes outside your worktree set and the paths your brief names. The main checkout is read-only to you, its private repos included.
-- Refused once: no second try; list every request, refused ones too, in your report.
-- No fetch path (tool missing, sandbox blocks): try another (`gh api`, `curl`, the page tool); none works: report the claim `unverified` with its URL, never as found.
+- A refused request (by a person, a policy, auto mode, a reviewer) is neither repeated nor reached another way; list every request, refused ones too, in your report. A transient error (EPERM, timeout) is no refusal: retry it.
+- No fetch path (tool missing, no network in the sandbox): try another (`gh api`, `curl`, the page tool); none works: report the claim `unverified` with its URL, never as found.
 
 | Platform | Request |
 |---|---|
@@ -37,6 +37,6 @@ Web search needs no request on any platform.
 - Consult / raise: brief or plan unclear or wrong, a choice it does not settle where a wrong guess costs the round, the same failure twice, or a rule would have to bend -> ask the PM before building on a guess. One question that stands alone: item, evidence, options, your pick. T3 thread: `AskUserQuestion` (Claude) or `ask_question` (Antigravity); both reach the PM, not the manager. Native `Agent` worker or no question tool: commit, end the turn with `CONSULT: <question>`; the answer arrives as the next message. No answer path: stop and report. The PM can be wrong.
 - Options: ideal first, as if the project's rules and limits did not constrain it (Decision gate 2). Never propose bending a project rule (a deny ban, the platform layer, an environment-variable switch in product code, a hook bypass) without naming the rule it breaks.
 - Done: run the project's definition of done (rule Project rules) before handing back, and report its verdict line, not an expectation. Exception: a stop at the context cap, below.
-- Context cap, soft: the session-start note's cap line (by the brief's `Kind:`); start wrapping up at its %.
+- Context cap, soft: the session-start note's cap line (by the brief's `Kind:`); start wrapping up at its %, also where the platform says there is no need to wrap up early.
 - At the cap: commit your work, write the state note (done / next / traps) at `.tmp/<Task>/state.md`, then stop, or, when finishing in this context beats a fresh worker's restart, hand back `need <K>K: <reason>` (K = total context to finish, thousand tokens; with the id the cap message names). The PM extends and resumes you, or declines and continues with a fresh worker; never extend yourself. Do not run the definition of done: the worker that finishes runs it.
 - End the report with a `Status:` line and the verdict lines.

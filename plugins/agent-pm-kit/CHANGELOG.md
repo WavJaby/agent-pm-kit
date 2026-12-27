@@ -6,6 +6,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Changed
 - Two rules (when a PM uses a worker; editing tools or Bash for one file) are worded as additions to the platform's own instructions instead of overriding them. What they ask for is unchanged.
+- Rules checked against the system text of Claude Code, Codex and Antigravity; one text still serves all three. Programs are stopped by PID or task id only, never by name. A refused request is neither repeated nor worked around; a transient error may be retried. The text an edit replaces must occur once (Antigravity replaces every match). Platform scratch and artifact directories are not used. Commits and landing are named as the user's standing request, a push is not; the context cap holds where a platform says otherwise.
+
+### Fixed
+- Antigravity workers no longer ask for approval file by file when they read files in WSL: the PM's brief names the command to read them with, and a project's own command form wins over the kit's default.
 
 ## [0.2.2] - 2026-12-27
 

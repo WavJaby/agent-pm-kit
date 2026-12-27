@@ -120,7 +120,8 @@ test("session-note: Worker notes (SessionStart, SubagentStart) and PM notes carr
 test("session-note: sandbox-exit line appears on sandboxed platforms (antigravity, codex) and not on claude; WSL line appears on antigravity only", () =>
   withHome(({ home, run }) => {
     const sandboxLine = /^Sandbox: commands that read or write outside your worktree .*rules section Reach\); make it, never skip the command\.$/m;
-    const wslLine = /^WSL: run WSL commands as `wsl\.exe -d <distro> -e \.\.\.` with the sandbox-exit request; read WSL files the same way \(`wsl\.exe -d <distro> -e cat <linux path>`\), never with the file-read tool on a `\\\\wsl\.localhost\\` path \(it prompts the manager\)\.$/m;
+    const wslLine =
+      /^WSL: run WSL commands as `wsl\.exe -d <distro> -e \.\.\.` with the sandbox-exit request; read WSL files the same way \(`wsl\.exe -d <distro> -e cat <linux path>`\), never with the file-read tool on a `\\\\wsl\.localhost\\` path \(it prompts the manager for every file\)\. A project rule, hook or brief that names another command form for WSL wins over this form, not over the ban on the file-read tool\.$/m;
     const agy = run(hook("session-note.mjs"), ["--platform", "antigravity"], {
       input: { hookEventName: "SessionStart", conversationId: AGY_CONV, rootConversationId: AGY_CONV, cwd: home, lastUserInput: "Role: implementer\nTask: x" },
       platform: null,
