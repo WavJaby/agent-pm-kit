@@ -13,7 +13,7 @@ import { readLedger } from "../../project-docs/project.ts";
 import { PLATFORMS } from "../../routing/accounts.ts";
 import { LEGACY, readRows } from "../../routing/log.ts";
 import { STAGES, measure, medianOf, normPath, type Dispatched, type Stage } from "../dispatch-cost.ts";
-import { DEFAULT_PLATFORM, LOCAL, bootBand, fit, nameOf, planOf, policies, type Platform, type Policies, type Sample, type Scope, type UsageRecord } from "../lib.ts";
+import { DEFAULT_PLATFORM, LOCAL, bootBand, fit, nameOf, planOf, policies, type Platform, type Policies, type Sample, type Scope, type UsageRecord, windowS } from "../lib.ts";
 import { TREND_SPAN_S, type FlagKind, type Weight } from "../numeric.ts";
 import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, PRICE, VERSION_PRICE } from "../parse.ts";
 import { COND_MAX, POOL_DEFAULTS, estimate, faultOf, group, loadRun, spendGroups, termsOf, type Excluded, type Pool, type PoolOptions } from "../pool.ts";
@@ -255,6 +255,7 @@ function buildQuotaAnalysis(pool: Pool, quota: QuotaKey, taskUsd: ReadonlyMap<st
     .map((e) => ({ from: e.t0, to: e.t1, account: String(e.acct ?? ""), usd: e.usd, pct: e.du, why: mapExclusion(e) }));
 
   return {
+    length: windowS(pool.rows.at(-1), quota),
     weights,
     free,
     by_hour,

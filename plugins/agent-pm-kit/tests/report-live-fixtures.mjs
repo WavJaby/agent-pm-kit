@@ -99,12 +99,16 @@ const PEAKS = [71, 88, 64, 100, 72, 93, 81, 55, 99, 76, 90, 100, 68, 84];
 const band = (value, lo, hi) => ({ value, lo, hi });
 const weight = (model, pct_per_usd, task_usd, samples, unusable = null) => ({ model, pct_per_usd, unusable, task_usd, samples, needed: 8 });
 const NOTHING = { weights: [], free: [], by_hour: [], usd_per_pct: null, hours: [], fit: { intervals: 0, rms_pct: null, excluded: [] } };
-/** One plan per case. p-rich: every figure there, on 7 d one hour off the mean, on 5 h a night and an afternoon. p-same: measured, but nothing differs. p-few: too little of everything. p-none: nothing at all. */
+/** One plan per case. p-rich: every figure there, on 7 d one hour off the mean, on 5 h a night and an afternoon. p-same: measured, but nothing differs. p-few: too little of everything, no window length (an earlier build's file). p-none: nothing at all. p-30: a 30-day long window. */
 export function plans(now) {
   const day = (ago) => now - ago * 24 * H,
     hourly = (of) => Array.from({ length: 24 }, (_, hour) => ({ hour, usd_per_pct: null, days: 0, needed: 5, ...of(hour) })).filter((h) => h.days);
   const out = (why, count, usd, pct) => Array.from({ length: count }, (_, i) => ({ from: day(i + 1), to: day(i + 1) + H, account: "a-ok", usd, pct, why }));
+  const WEEK_S = 7 * 24 * H,
+    MONTH_S = 30 * 24 * H,
+    FIVE_S = 5 * H;
   const week = {
+    length: WEEK_S,
     weights: [
       weight("model-large", band(0.1, 0.08, 0.125), 4, 40),
       weight("model-small", band(0.05, 0.04, 0.06), 1, 22),
@@ -126,6 +130,7 @@ export function plans(now) {
   };
   const five = {
     ...week,
+    length: FIVE_S,
     weights: [weight("model-large", band(0.6, 0.5, 0.75), 4, 40), weight("model-small", band(0.3, 0.25, 0.4), 1, 22)],
     by_hour: hourly((h) => ({ usd_per_pct: h < 7 ? band(3, 2.4, 3.6) : h > 12 && h < 19 ? band(1.5, 1.2, 1.8) : band(2, 1.6, 2.5), days: 20 })),
     usd_per_pct: 2,
@@ -156,9 +161,11 @@ export function plans(now) {
       ],
       { model: "model-large", samples: 40, needed: 8, identified: true, types: [type("input", 1.2, 0.8, 1.5, 1), type("output", 9, 7, 11, 5), type("cache_read", 0.02, -0.03, 0.08, 0.1), type("cache_write_1h", 2.1, 1.5, 2.6, 2)] },
     ),
-    plan("p-same", "Claude Pro", ["a-out"], { five: same, week: same }, [{ from: null, factor: 1, samples: 31 }], { model: "model-large", samples: 31, needed: 8, identified: false, types: [] }),
+    plan("p-same", "Claude Pro", ["a-out"], { five: { ...same, length: FIVE_S }, week: same }, [{ from: null, factor: 1, samples: 31 }], { model: "model-large", samples: 31, needed: 8, identified: false, types: [] }),
     plan("p-few", "ChatGPT Plus", ["a-old"], { five: few, week: few }, [{ from: null, factor: 1, samples: 0 }], { model: "model-large", samples: 3, needed: 8, identified: false, types: [] }),
     plan("p-none", null, ["a-left"], { five: NOTHING, week: NOTHING }, [], null),
+    // a 30-day long window; p-few above has no length, as a file of an earlier build
+    plan("p-30", "Codex Free", ["a-30"], { five: { ...same, length: FIVE_S }, week: { ...same, length: MONTH_S } }, [{ from: null, factor: 1, samples: 31 }], null),
   ];
 }
 

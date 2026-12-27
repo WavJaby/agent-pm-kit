@@ -9,17 +9,18 @@ import { file, want } from "./feed.ts";
 import { addDays, dayOf, daysOf } from "./past.ts";
 import { baseOf, comparedTo, hoursOf, isEstimated, leftOut, type Side, sideOf } from "./plans.ts";
 import { Pick, SmallButton } from "./parts.tsx";
-import { dayName, figures, hm, hourName, NONE, t, times, usd, when } from "./text.ts";
+import { dayName, figures, hm, hourName, longName, NONE, t, times, usd, when } from "./text.ts";
 import { FileNote } from "./views.tsx";
 
 const QUOTAS = ["week", "five"] as const;
-const QUOTA_NAME = { week: "nm7", five: "nm5" } as const;
 type Quota = (typeof QUOTAS)[number];
 // kept while another layout is open
 const [planId, setPlanId] = createSignal<string>(),
   [quota, setQuota] = createSignal<Quota>("week"),
   [baseModel, setBaseModel] = createSignal<string>();
-const quotaName = (): string => t("adv_q", { nm: t(QUOTA_NAME[quota()]) });
+const WEEK_S = 7 * 86_400; // a file of an earlier build has no length: 7 d, as the usage log's win7 omitted
+/** "7-day quota" / "30-day quota" by the plan's long window; the 5 h quota is always "5-hour". */
+const quotaName = (q: Quota, a: QuotaAnalysis): string => t("adv_q", { nm: q === "week" ? longName({ length: a.length ?? WEEK_S }) : t("nm5") });
 
 const stamp = (s: number): string => `${dayName(dayOf(s))} ${hm(s)}`;
 const list = (items: readonly string[]): string => items.join(t("lsep"));
@@ -246,7 +247,7 @@ function LimitBlock(props: { of: PlanAnalysis; since: string | null; gen: number
 
 // ---- 4. token types and free models
 
-function TokenBlock(props: { of: TokenTypes | null; free: QuotaAnalysis["free"] }) {
+function TokenBlock(props: { of: TokenTypes | null; free: QuotaAnalysis["free"]; quota: string }) {
   const types = () => (props.of?.identified && props.of.samples >= props.of.needed ? props.of.types : []),
     name = (x: TokenTypes["types"][number]): string => t(`adv_k_${x.type}`);
   const answer = (): string => {
@@ -271,7 +272,7 @@ function TokenBlock(props: { of: TokenTypes | null; free: QuotaAnalysis["free"] 
         <p class="quiet">{odd().length ? t("adv_k_odd", { ks: list(odd().map(name)) }) : t("adv_k_listed")}</p>
         <Raw f="types" title={t("adv_raw_types")} head={[{ text: "adv_th_type" }, { text: "adv_th_mtok", right: true }, { text: "adv_th_range", right: true }, { text: "adv_th_list", right: true }]} rows={() => types().map((x) => [name(x), figures(x.pct_per_mtok.value), range(x.pct_per_mtok), figures(x.expected)])} />
       </Show>
-      <div class="bold">{t("adv_f_h", { q: quotaName() })}</div>
+      <div class="bold">{t("adv_f_h", { q: props.quota })}</div>
       <Show when={props.free.length} fallback={<p data-f="free">{t("adv_f_none")}</p>}>
         <ul class="inside" data-f="free">
           <For each={props.free}>
@@ -353,7 +354,7 @@ export function Advanced() {
                 <For each={QUOTAS}>
                   {(q) => (
                     <SmallButton data-quota={q} aria-pressed={quota() === q} classList={{ "primary-container": quota() === q }} onClick={() => setQuota(q)}>
-                      {t("adv_q", { nm: t(QUOTA_NAME[q]) })}
+                      {quotaName(q, p()[q])}
                     </SmallButton>
                   )}
                 </For>
@@ -364,7 +365,7 @@ export function Advanced() {
               <ModelBlock of={p()[quota()]} />
               <HourBlock of={p()[quota()]} names={names()} />
               <LimitBlock of={p()} since={history()!.since} gen={history()!.gen} />
-              <TokenBlock of={p().token_types} free={p()[quota()].free} />
+              <TokenBlock of={p().token_types} free={p()[quota()].free} quota={quotaName(quota(), p()[quota()])} />
               <SureBlock of={p()[quota()].fit} names={names()} />
               <p class="quiet" data-f="written">
                 {t("lv_written_conv", { when: when(history()!.gen) })}

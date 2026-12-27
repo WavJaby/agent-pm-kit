@@ -661,7 +661,7 @@ test("report page from file://: every state in every layout, the same figures, u
       },
       plan = async (id) => {
         await set("#adv-plan", JSON.stringify(id), "change");
-        await until(id, async () => (await text('[data-f="plan"]')).startsWith({ "p-rich": "Claude Max 5x", "p-same": "Claude Pro", "p-few": "ChatGPT Plus", "p-none": "p-none" }[id]));
+        await until(id, async () => (await text('[data-f="plan"]')).startsWith({ "p-rich": "Claude Max 5x", "p-same": "Claude Pro", "p-few": "ChatGPT Plus", "p-none": "p-none", "p-30": "Codex Free" }[id]));
       };
 
     await t.test("advanced: its file not written, failed with retry, no plan", async () => {
@@ -769,6 +769,18 @@ test("report page from file://: every state in every layout, the same figures, u
       for (const id of ["models", "hours", "limits"]) assert.match(await answer(id), /^Not known yet/, id);
       assert.match(await answer("types"), /^No result: no model with a list price/);
       assert.match(await answer("sure"), /^Nothing to rest an estimate on yet/);
+    });
+
+    await t.test("advanced: the long window is named by the plan's length; a file without one reads as 7 days", async () => {
+      await plan("p-rich");
+      await click('[data-quota="week"]');
+      assert.equal(await text('[data-advanced] [data-quota="week"]'), "7-day quota");
+      assert.equal(await text('[data-advanced] [data-quota="five"]'), "5-hour quota");
+      await plan("p-30");
+      assert.equal(await text('[data-advanced] [data-quota="week"]'), "30-day quota");
+      assert.equal(await text('[data-advanced] [data-quota="five"]'), "5-hour quota");
+      await plan("p-few");
+      assert.equal(await text('[data-advanced] [data-quota="week"]'), "7-day quota");
     });
 
     await t.test("advanced: nothing cut off at 390 px in either language, readable in both schemes", async () => {

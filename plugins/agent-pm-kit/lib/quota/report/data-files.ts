@@ -167,6 +167,8 @@ export type PlanAnalysis = {
 };
 
 export type QuotaAnalysis = {
+  /** Window length, s. Omitted in a file of an earlier build: the page then reads 7 d (week) or 5 h (five), as the usage log's win7 does. */
+  length?: number;
   weights: ModelWeight[];
   /** Models without a price that the provider calls free: % of the quota per MTok. */
   free: { model: string; per_mtok: Banded | null; unusable: Unusable | null; samples: number; needed: number }[];
