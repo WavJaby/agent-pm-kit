@@ -14,6 +14,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - Antigravity workers no longer ask for approval file by file when they read files in WSL: the PM's brief names the command to read them with, and a project's own command form wins over the kit's default.
+- Routing no longer ranks or picks a model whose family is missing from the platform's own model list, such as `gpt-6.2-sol` on Codex Free. A platform without a readable list stays unfiltered.
+- The report's Advanced page names a plan's long window by its real length instead of always "7-day".
 
 ## [0.2.2] - 2026-12-27
 
