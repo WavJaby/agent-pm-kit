@@ -127,7 +127,19 @@ const CODEX = [
   ["credits: held, details left out", reply(SNAP, { rateLimitResetCredits: { availableCount: 1, credits: null } }), ROW, "plus"],
   ["credits: unreadable", reply(SNAP, { rateLimitResetCredits: { availableCount: 2, credits: "x" } }), ROW, "plus"],
   ["windows by duration, not by slot; an over one is null", reply({ ...SNAP, planType: "pro", primary: slot(40, 10080, R7), secondary: slot(12, 300, 1000) }), { ...ROW, used5: null, reset5: null, used7: 40 }, "pro"],
-  ["other durations are not recorded; no plan", reply({ limitId: "codex", primary: slot(5, 43200, R5), secondary: slot(6, 10080, R7) }), { ...ROW, used5: null, reset5: null, used7: 6 }, undefined],
+  ["7d wins over another long window; no 5h marks no5h", reply({ limitId: "codex", primary: slot(5, 43200, R5), secondary: slot(6, 10080, R7) }), { platform: "codex", acct: "codex", no5h: true, used7: 6, reset: R7 }, undefined],
+  [
+    "free plan 30d-only fixture: win7 stored, no5h set, no used5",
+    {
+      ordinaryUsageAllowed: true,
+      rateLimits: { limitId: "codex", limitName: null, normalModelSlug: null, primary: slot(0, 43200, 1800963844), secondary: null, credits: { hasCredits: false, unlimited: false, balance: null }, individualLimit: null, spendControlReached: false, planType: "free", rateLimitReachedType: null },
+      rateLimitsByLimitId: { codex: { limitId: "codex", limitName: null, normalModelSlug: null, primary: slot(0, 43200, 1800963844), secondary: null, credits: { hasCredits: false, unlimited: false, balance: null }, individualLimit: null, spendControlReached: false, planType: "free", rateLimitReachedType: null } },
+      rateLimitResetCredits: { availableCount: 0, credits: [] },
+      rateLimitUpsell: null,
+    },
+    { platform: "codex", acct: "codex", no5h: true, used7: 0, reset: 1800963844, win7: 43200 * 60, banked: [] },
+    "free",
+  ],
   ["another limit beside codex; a plan Codex cannot name", { rateLimits: { limitId: "premium" }, rateLimitsByLimitId: { premium: {}, codex: { ...SNAP, planType: "unknown" } } }, ROW, undefined],
   ["single-bucket view", { rateLimits: SNAP, rateLimitsByLimitId: null }, ROW, "plus"],
 ];
@@ -165,11 +177,11 @@ cases("codex sampler", {
   },
 
   "a failed read: exit 1, one stderr line, no row": async (h) => {
-    const no = { limitId: "codex", primary: slot(5, 43200, R5) };
+    const no = { limitId: "codex", primary: slot(5, 1440, R5) };
     for (const [fake, why] of [
       [{ mode: "error" }, /not signed in$/],
       [{ mode: "exit" }, /exited before replying: boom$/],
-      [{ reply: reply(no) }, /no 5h or 7d window$/],
+      [{ reply: reply(no) }, /no 5h or long window$/],
       [{ reply: { rateLimits: { limitId: "premium" } } }, /no codex limit/],
     ]) {
       const r = await h.call("quota_codex_sample", ["--write"], fake);
@@ -214,6 +226,23 @@ cases("codex sampler", {
     assert.equal((await h.call("quota_codex_sample", ["--backfill"], {})).rc, 2);
     const none = await h.call("quota_codex_sample", ["--backfill", "--log", log, "--root", h.p("none")], {});
     assert.deepEqual([none.rc, none.errors], [1, [`no codex readings under ${h.p("none")}`]]);
+  },
+
+  "--backfill reads 30d-only Free rollout fixture with plan_type and win7": async (h) => {
+    const T = 1_798_371_844;
+    const ev = { timestamp: new Date(T * 1000).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: "codex", primary: { used_percent: 0, window_minutes: 43200, resets_at: 1800963844 }, secondary: null, plan_type: "free" } } };
+    h.write(".codex/sessions/2026/12/27/rollout-free.jsonl", `${JSON.stringify(ev)}\n`);
+    const log = h.p("free.jsonl"),
+      r = await h.call("quota_codex_sample", ["--backfill", "--write", "--log", log], {});
+    assert.equal(r.rc, 0, r.err);
+    assert.deepEqual(
+      fs
+        .readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l)),
+      [{ t: T, platform: "codex", acct: "codex", read_t: T, no5h: true, used7: 0, reset: 1800963844, win7: 43200 * 60, plan: "free" }],
+    );
   },
 
   "the reported plan: a change shows in quota_status, accounts.json wins": async (h) => {

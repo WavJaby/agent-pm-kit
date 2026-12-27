@@ -906,3 +906,19 @@ process.stdout.write(rankText(r).join("\\n") + "\\n");`,
     assert.equal(h.rows().filter((r) => r.type === "pick").length, 2);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(h.home, AGY), "utf8")), staleAgy);
   }));
+
+test("rank: 30d no-5h codex Free prints 30d labels, omits 5h, and does not reuse codex-plus fit", () =>
+  withRoute((h) => {
+    const t = nowS(),
+      W30 = 30 * 24 * H;
+    h.config({ "route.trust": { "gpt-6-luna": "high" } });
+    h.bench({ [FC]: { ...SCORES, "gpt-6-luna high": 80 } }, { ...USD, "gpt-6-luna high": 2 });
+    h.fits({ plans: { "codex-plus": { "gpt-6-luna": { w5: 5, w7: 0.5 } } } });
+    h.write(`${ST}/usage-log.jsonl`, jsonl([{ t: t - 60, platform: "codex", acct: "codex", no5h: true, used7: 40, reset: t + 15 * 24 * H, win7: W30, plan: "free" }]));
+    const uncosted = h.lines("rank", "bounded", "--providers", "codex").find((l) => l.startsWith("PICK "));
+    assert.match(uncosted ?? "", /^PICK gpt-6-luna \S+ codex @codex.* most room 1\.20 \(60 % left, 50 % of 30d left\); uncosted \(no fit\)$/);
+    // once codex-free has a fit, rank prints %30d and omits ; 5h
+    h.fits({ plans: { "codex-free": { "gpt-6-luna": { w5: null, w7: 0.5 } } } });
+    const fitted = h.lines("rank", "bounded", "--providers", "codex").find((l) => l.startsWith("PICK "));
+    assert.match(fitted ?? "", /50 % of 30d left\); cheapest there \d+\.\d+ %30d$/);
+  }));

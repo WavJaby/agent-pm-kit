@@ -59,8 +59,11 @@ export type Sample = {
   acct?: string | null;
   used5?: number | null;
   reset5?: number | null;
+  no5h?: boolean;
   used7: number | null;
   reset?: number | null;
+  win7?: number | null;
+  plan?: string | null;
   scoped?: Record<string, number | null> | null;
   fable7?: number | null;
   meter5?: number | null;
@@ -77,7 +80,7 @@ const numOrNone = (v: unknown): boolean => v == null || isNum(v);
 function rowOk(r: any): r is Sample | WindowRow {
   if (!isObj(r) || !isNum(r.t)) return false;
   if (r.platform === "antigravity") return typeof r.group === "string" && typeof r.window === "string" && numOrNone(r.used_pct) && numOrNone(r.reset_t);
-  return "used7" in r && numOrNone(r.used7) && numOrNone(r.used5) && (r.scoped == null || isObj(r.scoped));
+  return "used7" in r && numOrNone(r.used7) && numOrNone(r.used5) && (r.scoped == null || isObj(r.scoped)) && (r.win7 == null || (isNum(r.win7) && r.win7 > 0)) && (r.no5h == null || typeof r.no5h === "boolean");
 }
 
 const isWindow = (r: Sample | WindowRow): r is WindowRow => r.platform === "antigravity";
@@ -212,18 +215,44 @@ export function appendLocked(file: string, rows: readonly object[], waitMs = LOC
 
 // ---- windows and spans
 
+/** Length (s) of a row's quota window: row.win7 when set for the long ("7d") slot, else WINDOW_S[quota]. */
+export const windowS = (r: Pick<Sample, "win7"> | null | undefined, quota: QuotaKey): number => (quota === "7d" && isNum(r?.win7) && r.win7 > 0 ? r.win7 : WINDOW_S[quota]);
+
+/** Short label of a long window from its length in seconds: "7d", "30d", ... (hours when not whole days). */
+export function windowLabel(lenS: number = WINDOW_S["7d"]): string {
+  const h = Math.round(lenS / 3600);
+  return h % 24 === 0 ? `${h / 24}d` : `${h}h`;
+}
+
+/** Two readings belong to the same plan/window series: same long-window length, same 5 h presence, and no conflicting plan names. */
+export const sameSeries = (a: Sample, b: Sample): boolean => {
+  if (windowS(a, "7d") !== windowS(b, "7d") || Boolean(a.no5h) !== Boolean(b.no5h)) return false;
+  const pa = canonPlan(a.plan),
+    pb = canonPlan(b.plan);
+  return !(pa && pb) || pa === pb;
+};
+
+/** Trailing rows of the current long-window length (stops at the last window-length change, so fits and limit-change detection never cross one). */
+export function latestWindowRows(rows: readonly Sample[]): Sample[] {
+  if (!rows.length) return [];
+  const len = windowS(rows.at(-1), "7d");
+  let i = rows.length - 1;
+  while (i > 0 && windowS(rows[i - 1], "7d") === len) i--;
+  return rows.slice(i);
+}
+
 /** Reset timestamps a, b name the same quota window (null = no active window). */
 export const sameWindow = (a: number | null | undefined, b: number | null | undefined): boolean => (a ?? null) === (b ?? null) || (a != null && b != null && Math.abs(a - b) <= RESET_JITTER_S);
 
 /** Even-pace share (%) of a quota window elapsed at now; null without an active reset ahead of now. */
-export function linearPct(quota: QuotaKey, reset: number | null | undefined, now: number): number | null {
-  return reset == null || reset <= now ? null : clamp((100 * (now - (reset - WINDOW_S[quota]))) / WINDOW_S[quota]);
+export function linearPct(quota: QuotaKey, reset: number | null | undefined, now: number, lenS: number = WINDOW_S[quota]): number | null {
+  return reset == null || reset <= now ? null : clamp((100 * (now - (reset - lenS))) / lenS);
 }
 
-/** Even-pace share (%) of the 7 d window elapsed at now, measured to resetAt (an early reset in force) when given, else to the provider's reset. */
-export function evenShare(reset: number | null | undefined, now: number, resetAt: number | null = null): number | null {
-  if (resetAt === null || reset == null) return linearPct("7d", reset, now);
-  const start = reset - WINDOW_S["7d"];
+/** Even-pace share (%) of the long window elapsed at now, measured to resetAt (an early reset in force) when given, else to the provider's reset. */
+export function evenShare(reset: number | null | undefined, now: number, resetAt: number | null = null, lenS: number = WINDOW_S["7d"]): number | null {
+  if (resetAt === null || reset == null) return linearPct("7d", reset, now, lenS);
+  const start = reset - lenS;
   return clamp((100 * (now - start)) / Math.max(resetAt - start, 1));
 }
 
@@ -238,8 +267,8 @@ export function refilled(a: Sample, b: Sample, quota: QuotaKey): boolean {
   return u0 != null && u1 != null && sameWindow(a[reset], b[reset]) && u1 < u0 - REFILL_NOISE_PCT;
 }
 
-/** Reading r continues the span of prev, the reading just before it: one account, one window, no refill between. Within a span used % only rises, so every rate, rise or interval stays inside one. */
-export const sameSpan = (r: Sample, prev: Sample, quota: QuotaKey): boolean => (r.acct ?? null) === (prev.acct ?? null) && sameWindow(r[QUOTAS[quota].reset], prev[QUOTAS[quota].reset]) && !refilled(prev, r, quota);
+/** Reading r continues the span of prev, the reading just before it: one account, one series, one window, no refill between. Within a span used % only rises, so every rate, rise or interval stays inside one. */
+export const sameSpan = (r: Sample, prev: Sample, quota: QuotaKey): boolean => (r.acct ?? null) === (prev.acct ?? null) && sameSeries(r, prev) && sameWindow(r[QUOTAS[quota].reset], prev[QUOTAS[quota].reset]) && !refilled(prev, r, quota);
 
 /** One account's readings, oldest first -> the trailing ones in the newest reading's window, from its last refill on. */
 export function lastSpan(rows: readonly Sample[], quota: QuotaKey): Sample[] {
@@ -276,7 +305,7 @@ function banksSpent(rows: readonly Sample[], platform: string): number {
   const seen = rows.filter((r) => r.used7 != null && r.reset != null);
   return seen.slice(1).filter((b, i) => {
     const a = seen[i]!;
-    return platform === "codex" ? !sameWindow(a.reset, b.reset) && b.t < a.reset! - RESET_JITTER_S : refilled(a, b, "7d");
+    return sameSeries(a, b) && (platform === "codex" ? !sameWindow(a.reset, b.reset) && b.t < a.reset! - RESET_JITTER_S : refilled(a, b, "7d"));
   }).length;
 }
 
@@ -367,12 +396,13 @@ export function endAtWindowReset(entries: Policies, latest: Record<string, Pick<
 export const stopEven = (pol: Policies, acct: string): boolean => pol[acct]?.policy === "stop" && pol[acct]?.policy_end === "even";
 
 /** The one writer of stop's even-rate end: the override is dropped once used7 <= the even share of its newest reading (toward the early reset in force). rows = {budget: bankRows of its newest reading}; no reading or no reset ahead -> kept. -> true when entries changed. */
-export function endAtEvenRate(entries: Policies, latest: Record<string, Pick<Latest, "used" | "reset">>, now: number, rows: Record<string, Sample[]> = {}): boolean {
+export function endAtEvenRate(entries: Policies, latest: Record<string, Pick<Latest, "used" | "reset"> & { row?: Sample | WindowRow }>, now: number, rows: Record<string, Sample[]> = {}): boolean {
   let changed = false;
   for (const acct of Object.keys(entries)) {
     const rd = latest[acct];
     if (!stopEven(entries, acct) || rd?.used == null || rd.reset == null) continue;
-    const share = evenShare(rd.reset, now, resetPlan(entries, acct, now, rows[acct]).resetAt);
+    const lenS = rd.row && !isWindow(rd.row) ? windowS(rd.row, "7d") : WINDOW_S["7d"],
+      share = evenShare(rd.reset, now, resetPlan(entries, acct, now, rows[acct]).resetAt, lenS);
     if (share === null || rd.used > share) continue;
     dropOverride(entries, acct);
     changed = true;
@@ -387,23 +417,24 @@ const canonPlan = (v: unknown): string | null => (typeof v === "string" ? v.repl
 /** The plan an account's own CLI reports: Codex in its newest reading (the sampler records it), Claude in the tier of its config dir; null = none. */
 export const detectedPlan = (acct: string): string | null => canonPlan(acct === CODEX_ACCT ? (latest7d([acct], "codex")[acct]?.row as Sample | undefined)?.plan : candidates().find((c) => c.acct === acct && c.tier)?.tier);
 
-/** The one plan resolver: accounts.json "plan" when set, else the detected one; null = neither, so the account is never pooled. */
-export const planOf = (pol: Policies, acct: string | null): string | null => (acct === null ? null : (canonPlan(pol[acct]?.plan) ?? detectedPlan(acct)));
+/** The one plan resolver: accounts.json "plan" when set, else planHint (a row's own plan), else the detected one; null = none, so the account is never pooled. */
+export const planOf = (pol: Policies, acct: string | null, planHint?: unknown): string | null => (acct === null ? null : (canonPlan(pol[acct]?.plan) ?? canonPlan(planHint) ?? detectedPlan(acct)));
 
 /** Pooling key of one account; an unknown plan keys on the account itself. Codex's plans carry its name: Claude sells a "pro" too, and one key would merge two different quotas. */
-export function planKey(pol: Policies, acct: string | null): string {
-  const plan = planOf(pol, acct);
+export function planKey(pol: Policies, acct: string | null, planHint?: unknown): string {
+  const plan = planOf(pol, acct, planHint);
   return plan === null ? `unknown-${acct}` : acct === CODEX_ACCT ? `${CODEX_ACCT}-${plan}` : plan;
 }
 
-/** Rows or records by planKey, keys in order of first appearance. Anything pooled across accounts takes one value of this. */
-export function byPlan<T extends { acct?: string | null }>(items: Iterable<T>, pol: Policies): Map<string, T[]> {
+/** Rows or records by planKey, keys in order of first appearance. A row carrying its own `plan` keys on that plan so plan changes never merge into one series. */
+export function byPlan<T extends { acct?: string | null; plan?: unknown }>(items: Iterable<T>, pol: Policies): Map<string, T[]> {
   const keys = new Map<string | null, string>(),
     out = new Map<string, T[]>();
   for (const x of items) {
     const acct = x.acct ?? null,
-      key = keys.get(acct) ?? planKey(pol, acct);
-    keys.set(acct, key);
+      hint = canonPlan(x.plan),
+      key = hint ? planKey(pol, acct, hint) : (keys.get(acct) ?? planKey(pol, acct));
+    if (!hint) keys.set(acct, key);
     const group = out.get(key);
     if (group) group.push(x);
     else out.set(key, [x]);

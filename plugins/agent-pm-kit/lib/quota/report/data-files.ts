@@ -65,7 +65,8 @@ export type LiveAccount = AccountHead & {
   read: number | null;
   /** Seconds after which this account's reading is old: the routing limit of its platform. */
   stale_after: number;
-  five: LiveQuota;
+  /** null = the plan has no 5 h window. */
+  five: LiveQuota | null;
   week: LiveQuota;
   today: Today;
   /** Banked resets that count in the running 7 d window; null = none, or the platform offers none. */

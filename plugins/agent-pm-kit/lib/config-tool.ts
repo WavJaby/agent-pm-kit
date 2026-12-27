@@ -4,11 +4,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs, type ParseArgsConfig } from "node:util";
-import { END_TEXT, TEMP, address, applyTemp, defaults, effective, endsText, isDict, live, localDate, localWhen, permanent, policyOf, readJson, skills, temps, userFile, valid } from "./config.ts";
+import { TEMP, address, applyTemp, defaults, effective, endText, endsText, isDict, live, localDate, localWhen, permanent, policyOf, readJson, skills, temps, userFile, valid } from "./config.ts";
 import { isoSeconds } from "./iso-time.ts";
 import { locked, writeFileAtomic } from "./lockfile.ts";
 import { accountsFile } from "./paths.ts";
-import { DEFAULT_PLATFORM, POLICIES, WINDOW_S, bankRows, budgetTargets, latest7d, resetPlan, type Policies, type Sample } from "./quota/lib.ts";
+import { DEFAULT_PLATFORM, POLICIES, WINDOW_S, bankRows, budgetTargets, latest7d, resetPlan, windowLabel, windowS, type Policies, type Sample } from "./quota/lib.ts";
 
 const HELP = `usage: config.mjs {show,get,set,unset,accounts} ...
 
@@ -281,12 +281,12 @@ export function expireStale(entries: Policies, now: number): void {
 }
 
 /** Listing text: `policy burn`, `policy burn until 17:30`, `policy pace (burn expired at 17:30)`. */
-export function policyText(entries: Policies, budget: string, now: number): string {
+export function policyText(entries: Policies, budget: string, now: number, win = "7d"): string {
   const e = entries[budget] ?? {},
     text = `policy ${policyOf(e, now).policy}`;
   if (e.policy_until == null) return text;
   const when = localWhen(e.policy_until, now);
-  return live(e.policy_until, now) ? `${text} until ${when}${END_TEXT[e.policy_end ?? ""] ?? ""}` : `${text} (${e.policy || "pace"} expired at ${when})`;
+  return live(e.policy_until, now) ? `${text} until ${when}${endText(e.policy_end, win)}` : `${text} (${e.policy || "pace"} expired at ${when})`;
 }
 
 function listAccounts(now: number): void {
@@ -297,18 +297,20 @@ function listAccounts(now: number): void {
     null,
   ); // one pass over the log for all budgets
   for (const { name, acct } of targets) {
-    const e = entries[acct!] ?? {};
-    const { resetAt, bank } = resetPlan(entries, acct!, now, bankRows((latest[acct!]?.row ?? null) as Sample | null)); // k unknown here: a Claude bank expiring after the 7 d reset is not counted
+    const e = entries[acct!] ?? {},
+      row = (latest[acct!]?.row ?? null) as Sample | null,
+      win = windowLabel(windowS(row, "7d"));
+    const { resetAt, bank } = resetPlan(entries, acct!, now, bankRows(row)); // k unknown here: a Claude bank expiring after the 7 d reset is not counted
     const reset = resetAt === null ? "" : ` reset-at ${localWhen(resetAt, now)}${bank ? " (bank)" : ""}`;
     const plan = Object.entries(PLAN_FIELDS)
       .map(([flag, k]) => (e[k] ? ` ${flag} ${e[k]}` : ""))
       .join("");
-    say(`${name.padEnd(12)} ${acct} ${policyText(entries, acct!, now)}${reset}${plan}${e.ends ? ` ${endsText(e.ends, now)}` : ""}`);
+    say(`${name.padEnd(12)} ${acct} ${policyText(entries, acct!, now, win)}${reset}${plan}${e.ends ? ` ${endsText(e.ends, now)}` : ""}`);
   }
 }
 
-/** The change of one budget's entry, in place: expired overrides dropped first, then the given fields. ref = the budget's 7 d reset still ahead, or null. */
-export function updateEntry(entries: Policies, budget: string, fields: Fields, expiry: Expiry, resetAt: Expiry, ref: number | null, now: number): void {
+/** The change of one budget's entry, in place: expired overrides dropped first, then the given fields. ref = the budget's long-window reset still ahead, or null. */
+export function updateEntry(entries: Policies, budget: string, fields: Fields, expiry: Expiry, resetAt: Expiry, ref: number | null, now: number, win7S: number = WINDOW_S["7d"]): void {
   expireStale(entries, now);
   const e = (entries[budget] ??= {});
   const put = (key: string, v: string | null): void => {
@@ -322,8 +324,8 @@ export function updateEntry(entries: Policies, budget: string, fields: Fields, e
     delete e.policy_end;
     const end = END_AT_RESET[fields.policy];
     if (end && expiry === null) {
-      // ends at the provider's 7 d reset; none known -> now + 7 d, the latest a reset can be
-      e.policy_until = Math.trunc(ref ?? now + WINDOW_S["7d"]);
+      // ends at the provider's long-window reset; none known -> now + win7S, the latest a reset can be
+      e.policy_until = Math.trunc(ref ?? now + win7S);
       if (ref !== null || fields.policy === "stop") e.policy_end = end; // stop's even end needs no reset reading; burn / unlimited mark the reset only when it is known
     }
   }
@@ -379,11 +381,13 @@ function setAccount(name: string, fields: Fields, expiry: Expiry, resetAt: Expir
     if (fields.policy && !(POLICIES as readonly string[]).includes(fields.policy)) throw new UsageError(`policy ${repr(fields.policy)}: one of ${POLICIES.join(", ")}`);
     if (expiry && !fields.policy) throw new UsageError("--until/--for needs --policy: the override names the policy it holds");
     // provider's 7 d reset of the newest reading, while still ahead; a passed one names an old window -> null (the sampler fills reset_ref from the next reading)
-    const reset = resetAt || (fields.policy && END_AT_RESET[fields.policy]) ? (latest7d([budget], target.platform)[budget]?.reset ?? null) : null;
-    const ref = reset !== null && reset > now ? reset : null;
-    if (resetAt && ref !== null && resetAt > ref) throw new UsageError(`--reset-at ${localWhen(resetAt, now)} is after the provider's own 7 d reset at ${localWhen(ref, now)}: the window resets there first; give an earlier time`);
+    const rd = resetAt || (fields.policy && END_AT_RESET[fields.policy]) ? (latest7d([budget], target.platform)[budget] ?? null) : null;
+    const reset = rd?.reset ?? null,
+      win7S = windowS(rd?.row as Sample | undefined, "7d"),
+      ref = reset !== null && reset > now ? reset : null;
+    if (resetAt && ref !== null && resetAt > ref) throw new UsageError(`--reset-at ${localWhen(resetAt, now)} is after the provider's own ${windowLabel(win7S).replace(/(\d+)([dh])$/, "$1 $2")} reset at ${localWhen(ref, now)}: the window resets there first; give an earlier time`);
     entries = update(accountsFile(), (pol) => {
-      updateEntry((pol.accounts ??= {}), budget, fields, expiry, resetAt, ref, now);
+      updateEntry((pol.accounts ??= {}), budget, fields, expiry, resetAt, ref, now, win7S);
       return pol.accounts as Policies;
     });
   }

@@ -12,7 +12,9 @@ import { cut, dollars, epoch, isObj, parseJson, type Dollars, type Parser, type 
 
 export const CODEX_LIMIT_ID = "codex"; // other ids, e.g. "premium", are another meter
 export type QuotaKey = "5h" | "7d";
-export const WINDOW_QUOTA: Readonly<Record<number, QuotaKey>> = { 300: "5h", 10080: "7d" }; // window_minutes -> quota key; other windows (43200 seen) are not recorded
+export const SHORT_WINDOW_MIN = 300;
+export const LONG_WINDOW_MIN = 10080;
+export const LONG_WINDOW_GT_MIN = 1440; // any window longer than a day maps to the long ("7d") slot; 10080 min wins when both are present
 export const CODEX_TIER_TOKENS = 272_000; // input tokens (cached included) above which a response takes the above-tier rates (catalog *_above_272k_tokens)
 type Rates = readonly [input: number, output: number, cacheRead: number];
 // $/MTok per model: standard, and above CODEX_TIER_TOKENS.
@@ -122,19 +124,23 @@ const ROLLOUT_DIRS = ["sessions", "archived_sessions"];
 /** Plain rollout files under root, sorted by path; [] when missing. */
 export const rollouts = async (root: string): Promise<Source[]> => (await Promise.all(ROLLOUT_DIRS.map((d) => filesUnder(path.join(root, d), (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"))))).flat().sort((a, b) => (a.file < b.file ? -1 : 1));
 
-export type Windows = Partial<Record<QuotaKey, [used: number | null, reset: number | null]>>;
+export type Windows = Partial<Record<QuotaKey, [used: number | null, reset: number | null]>> & { win7?: number };
 
-/** rate_limits -> windows by window_minutes; the first slot naming a window wins. */
+/** rate_limits -> windows by window_minutes: 300 min is "5h", > 1 day is "7d" (10080 min wins if another long window is also present); win7 is set in seconds only when not 10080 min. */
 export function readingWindows(limits: Record<string, any>): Windows {
-  const out: Windows = {};
-  for (const w of [limits.primary, limits.secondary]) {
-    const quota = WINDOW_QUOTA[w?.window_minutes];
-    if (quota) out[quota] ??= [w.used_percent ?? null, w.resets_at ?? null];
+  const out: Windows = {},
+    slots = [limits.primary, limits.secondary].filter(isObj);
+  const short = slots.find((w) => w.window_minutes === SHORT_WINDOW_MIN);
+  if (short) out["5h"] = [short.used_percent ?? null, short.resets_at ?? null];
+  const long = slots.find((w) => w.window_minutes === LONG_WINDOW_MIN) ?? slots.find((w) => typeof w.window_minutes === "number" && Number.isFinite(w.window_minutes) && w.window_minutes > LONG_WINDOW_GT_MIN);
+  if (long) {
+    out["7d"] = [long.used_percent ?? null, long.resets_at ?? null];
+    if (long.window_minutes !== LONG_WINDOW_MIN) out.win7 = Math.trunc(long.window_minutes * 60);
   }
   return out;
 }
 
-export type Reading = { t: number; windows: Windows };
+export type Reading = { t: number; windows: Windows; plan?: string };
 
 const tokenCount = (d: any): Record<string, any> | null => (d?.type === "event_msg" && isObj(d.payload) && d.payload.type === "token_count" ? d.payload : null);
 
@@ -144,7 +150,9 @@ export function readingOf(d: any): Reading | null {
     t = epoch(d?.timestamp);
   if (!isObj(limits) || limits.limit_id !== CODEX_LIMIT_ID || t === null) return null;
   const windows = readingWindows(limits);
-  return Object.keys(windows).length ? { t, windows } : null;
+  if (!windows["5h"] && !windows["7d"]) return null;
+  const plan = typeof limits.plan_type === "string" && limits.plan_type && limits.plan_type !== "unknown" ? limits.plan_type : undefined;
+  return plan ? { t, windows, plan } : { t, windows };
 }
 
 /** Newest codex reading under root, or null (passive source: no network, no model call). Newest mtime first; a file holds no reading newer than its mtime, so the scan stops at the first file older than the best reading. */

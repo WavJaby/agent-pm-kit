@@ -211,3 +211,17 @@ test("a failed scheduled fit is the last line, not in --json; none once fits.jso
     h.write(`${ST}/routing/fits.json`, JSON.stringify({ written: t }));
     assert.equal(status(h).lines.length, 1);
   }));
+
+test("30d no-5h codex account: 30d labels, no used5=0, 30d full when exhausted", () =>
+  withHome((h) => {
+    const t = nowS(),
+      W30 = 30 * 24 * H;
+    h.write(LOG, jsonl([{ t: t - 60, platform: "codex", acct: "codex", no5h: true, used7: 40, reset: t + 15 * 24 * H, win7: W30, plan: "free" }]));
+    const r = call(h, "quota_status", ["--platform", "codex"]);
+    assert.equal(r.rc, 0, r.err);
+    assert.match(r.lines[0], /^codex open room 1\.20 left 60 % time-left 50 % used5 - used7 40 .* target 0\.17 %\/h clamp - %\/h .* 30d reset \d\d-\d\d \d\d:\d\d 5h reset -$/);
+    h.write(LOG, jsonl([{ t: t - 60, platform: "codex", acct: "codex", no5h: true, used7: 100, reset: t + 15 * 24 * H, win7: W30, plan: "free" }]));
+    const full = call(h, "quota_status", ["--platform", "codex"]);
+    assert.equal(full.rc, 0, full.err);
+    assert.match(full.lines[0], /^codex closed 30d full /);
+  }));

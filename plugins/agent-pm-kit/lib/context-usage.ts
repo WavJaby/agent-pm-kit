@@ -13,7 +13,7 @@ import { contextReaders } from "./platform/context.ts";
 import { platformAdapter } from "./platform/index.ts";
 import { PLATFORM_NAMES, type MainThread, type PlatformName } from "./platform/types.ts";
 import { readLedger } from "./project-docs/project.ts";
-import { accountMap, isWorker, sameWindow, sessionThreads, workerTags } from "./quota/lib.ts";
+import { accountMap, isWorker, sameWindow, sessionThreads, windowLabel, workerTags } from "./quota/lib.ts";
 import { cut, epoch, family, isObj, parseJson } from "./quota/parse.ts";
 import { PLATFORMS, labelOf, meterRows, stateOf, type AccountRow } from "./routing/accounts.ts";
 import { ACTIVE_SECS, isDelegatedThread } from "./sticky.ts";
@@ -240,9 +240,11 @@ function workerLines(cwd: string, hours: number, now: number): string[] {
 /** One account or quota group, the short form of quota_status's line. */
 export function quotaLine(r: AccountRow, now: number): string {
   const name = labelOf(r),
+    win = windowLabel(r.window7_s),
+    five = r.used5 === null ? "" : ` 5h ${r.used5.toFixed(0)}%`,
     until = (t: number | null): string => (t === null ? "?" : ago(t, now)),
     early = r.reset7_provider !== null && r.reset7 !== null && !sameWindow(r.reset7_provider, r.reset7);
-  return `quota ${r.acct}${name && ` [${name}]`} ${stateOf(r)}${r.policy === "pace" ? "" : ` policy ${r.policy}`} room ${r.room === null ? "-" : r.room.toFixed(2)} 5h ${r.used5.toFixed(0)}% 7d ${r.used7.toFixed(0)}% (7d reset in ${until(r.reset7)}${early ? `, early; provider's in ${until(r.reset7_provider)}` : ""})`;
+  return `quota ${r.acct}${name && ` [${name}]`} ${stateOf(r)}${r.policy === "pace" ? "" : ` policy ${r.policy}`} room ${r.room === null ? "-" : r.room.toFixed(2)}${five} ${win} ${r.used7.toFixed(0)}% (${win} reset in ${until(r.reset7)}${early ? `, early; provider's in ${until(r.reset7_provider)}` : ""})`;
 }
 function quotaLines(now: number): string[] {
   const rows = meterRows(PLATFORMS, now);

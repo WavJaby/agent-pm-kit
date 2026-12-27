@@ -8,7 +8,7 @@ import { CODEX_ACCT, configDir } from "../platform/codex.ts";
 import { CODEX_LIMIT_ID, readingOf, readingWindows, rollouts, type Reading, type Windows } from "../platform/codex-usage.ts";
 import { killProcessTree } from "../run-tool-core.ts";
 import { cmdArgv, findExecutable } from "../which.ts";
-import { QUOTAS, appendLocked } from "./lib.ts";
+import { appendLocked } from "./lib.ts";
 import { isObj, parseJson } from "./parse.ts";
 
 const EXCHANGE_S = 20; // whole app-server exchange, spawn to reply (~0.7 s measured); the sample job's own bound for this sampler (30 s) sits above it
@@ -19,15 +19,21 @@ const NO_PLAN = "unknown"; // planType of a plan Codex cannot name
 /** A failed live read; the message is the one stderr line of the run. */
 class ReadError extends Error {}
 
-/** Usage-log row of one reading. A window the reading lacks, or whose reset is at or before now, is null (an old window). */
-function codexRow(t: number, windows: Windows, now: number): Record<string, unknown> {
+/** Usage-log row of one reading. A window the reading lacks is marked (no5h: true when no 5 h slot exists); an expired window is null. win7 is stored only when the long window is not 7 d. */
+function codexRow(t: number, windows: Windows, now: number, plan?: unknown): Record<string, unknown> {
   const row: Record<string, unknown> = { t: Math.trunc(t), platform: "codex", acct: CODEX_ACCT, read_t: Math.trunc(t) };
-  for (const quota of ["5h", "7d"] as const) {
-    const [used, reset] = windows[quota] ?? [null, null],
+  if ("5h" in windows) {
+    const [used, reset] = windows["5h"]!,
       open = reset !== null && reset > now;
-    row[QUOTAS[quota].used] = open ? used : null;
-    row[QUOTAS[quota].reset] = open ? reset : null;
-  }
+    row.used5 = open ? used : null;
+    row.reset5 = open ? reset : null;
+  } else row.no5h = true;
+  const [used7, reset7] = windows["7d"] ?? [null, null],
+    open7 = reset7 !== null && reset7 > now;
+  row.used7 = open7 ? used7 : null;
+  row.reset = open7 ? reset7 : null;
+  if (windows.win7 != null) row.win7 = windows.win7;
+  if (typeof plan === "string" && plan && plan !== NO_PLAN) row.plan = plan;
   return row;
 }
 
@@ -121,11 +127,9 @@ async function liveRow(root: string, boundS: number): Promise<Record<string, unk
     snap = snapshotOf(result);
   if (!snap) throw new ReadError("reply has no codex limit (rateLimitsByLimitId.codex, or rateLimits with limitId codex)");
   const windows = windowsOf(snap),
-    banked = bankedOf(result, now),
-    row = codexRow(now, windows, now),
-    plan = snap.planType;
-  if (!Object.keys(windows).length) throw new ReadError("codex limit has no 5h or 7d window");
-  if (typeof plan === "string" && plan && plan !== NO_PLAN) row.plan = plan;
+    banked = bankedOf(result, now);
+  if (!windows["5h"] && !windows["7d"]) throw new ReadError("codex limit has no 5h or long window");
+  const row = codexRow(now, windows, now, snap.planType);
   return banked ? { ...row, banked, banked_at: row.read_t } : row;
 }
 
@@ -140,11 +144,11 @@ async function backfillRows(root: string): Promise<Record<string, unknown>[]> {
     }
     for (const r of own.reverse()) all.push(r);
   }
-  const key = ({ windows }: Reading): string => JSON.stringify([windows["5h"], windows["7d"]]);
+  const key = ({ windows, plan }: Reading): string => JSON.stringify([windows["5h"], windows["7d"], windows.win7 ?? null, plan ?? null]);
   return all
     .sort((a, b) => a.t - b.t)
     .filter((r, i) => i === 0 || key(r) !== key(all[i - 1]!))
-    .map((r) => codexRow(r.t, r.windows, r.t));
+    .map((r) => codexRow(r.t, r.windows, r.t, r.plan));
 }
 
 const HELP = `usage: quota_codex_sample [--write] [--log PATH] [--root DIR]
@@ -152,7 +156,7 @@ const HELP = `usage: quota_codex_sample [--write] [--log PATH] [--root DIR]
 
 Appends one Codex quota reading to the usage log as a codex row.
 One live read of account/rateLimits/read through \`codex app-server\`; it makes no model call and never uses a banked reset. A failed read writes no row, prints one stderr line and exits 1.
-Row: t = read_t = time of the reply, used5, reset5, used7, reset (null = window not read or over), plan = the plan Codex reports, banked = expiry times of the full resets held, banked_at.
+Row: t = read_t = time of the reply, used5, reset5 (or no5h: true when the plan has no 5 h window), used7, reset (null = window not read or over), win7 (long window s, omitted for 7 d), plan = the plan Codex reports, banked = expiry times of the full resets held, banked_at.
 Options:
   --write      append the row(s); without it they are printed only
   --log PATH   usage log to append to (default: <state>/usage-log.jsonl)

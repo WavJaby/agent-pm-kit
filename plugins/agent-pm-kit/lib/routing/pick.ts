@@ -406,7 +406,7 @@ function fallbackFor(harness: string, table: KindTable, cfg: RouteConfig, offer:
 }
 
 /** Its cost has no fit for the account's plan. */
-export const unfitted = (c: PlanCost): boolean => c.pct7d === null || c.pct5h === null;
+export const unfitted = (c: PlanCost, has5 = true): boolean => c.pct7d === null || (has5 && c.pct5h === null);
 /** The row of one task of a cell on an account. rankable: whether to rank it although a part of its cost is unknown. */
 export function place(a: Account, r: TableRow, rankable: (c: PlanCost) => boolean, run: Running, spread: number): PickRow {
   const c = r.costs[a.plan] ?? { usd: r.usd, usd_src: r.usd_src, pct5h: null, pct7d: null, band7: null, benchmark_usd: r.benchmark_usd, own_n: r.own_cost_n },

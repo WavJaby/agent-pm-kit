@@ -929,6 +929,23 @@ test("report page from file://: every state in every layout, the same figures, u
         await shows(`[data-account="${acct}"]`);
         assert.equal(await has("[data-banner]"), false);
         assert.deepEqual([await figure(acct, "five.left"), await figure(acct, "week.left")], ["70%", "80%"]);
+
+        // 30d no-5h Codex Free account in both en and zh-TW
+        fs.writeFileSync(path.join(home, ".agent-pm-kit", "usage-log.jsonl"), `${JSON.stringify({ t: now - 60, platform: "codex", acct: "codex", no5h: true, used7: 25, reset: now + 15 * 86400, win7: 30 * 86400, plan: "free" })}\n`);
+        for (const [lang, wantMeter, wantSum] of [
+          ["en", "30-day", "30 days"],
+          ["zh-TW", "30 天", "30 天"],
+        ]) {
+          await writeLiveData(now, { dataDir: path.join(realOut, "data"), lang });
+          await send("Page.navigate", { url: pathToFileURL(realPage).href });
+          await shows('[data-account="codex"]');
+          assert.equal(await figure("codex", "week.left"), "75%");
+          assert.equal(await has('[data-account="codex"] [data-f="five.left"]'), false);
+          const meterLabel = await value('document.querySelector(\'[data-account="codex"] .meter [aria-label]\')?.getAttribute("aria-label") ?? ""');
+          const bestText = await text('[data-f="best"]');
+          assert.ok(meterLabel.includes(wantMeter), `${lang}: expected ${wantMeter} in meter ${meterLabel}`);
+          assert.ok(bestText.includes(wantSum), `${lang}: expected ${wantSum} in summary ${bestText}`);
+        }
       } finally {
         for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
         Object.assign(process.env, savedEnv);

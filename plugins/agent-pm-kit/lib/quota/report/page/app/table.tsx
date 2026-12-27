@@ -5,7 +5,7 @@ import { createSignal, For, type JSX, onCleanup, Show } from "solid-js";
 import { model } from "./feed.ts";
 import { type AccountView, compare, type QuotaView } from "./model.ts";
 import { Bank, Meter, SmallButton, SortHead, State, Unpriced, Value } from "./parts.tsx";
-import { ago, dur, firstEstimate, NONE, pct, readAt, resets, share, shortWhen, t, until, usd, verdict } from "./text.ts";
+import { ago, dur, firstEstimate, longName, NONE, pct, readAt, resets, share, shortWhen, sumBest, t, until, usd, verdict } from "./text.ts";
 import type { TextKey } from "../../text.ts";
 import { Views } from "./views.tsx";
 
@@ -35,7 +35,7 @@ type Column = { key: TextKey; right?: boolean; by: (a: AccountView) => number | 
 const COLUMNS: readonly Column[] = [
   { key: "lv_account", by: (a) => a.name, cell: (a, pick) => <Two a={pick()} b={a.plan ?? a.platform} /> },
   { key: "lv_t_state", by: (a) => a.state, cell: (a) => <State of={a} /> },
-  { key: "lv_t_left7", by: (a) => a.week.left, cell: (a) => <Gauge of={a} q={a.week} f="week" label={t("nm7")} /> },
+  { key: "lv_t_left7", by: (a) => a.week.left, cell: (a) => <Gauge of={a} q={a.week} f="week" label={longName(a.week)} /> },
   {
     key: "lv_t_reset7",
     by: (a) => a.week.reset,
@@ -48,8 +48,8 @@ const COLUMNS: readonly Column[] = [
   },
   { key: "lv_t_end", by: (a) => a.week.forecast?.left ?? null, cell: atReset },
   { key: "lv_t_pace", right: true, by: (a) => (a.stale ? null : a.week.pace), cell: (a) => (a.stale || a.week.pace === null ? NONE : a.week.pace.toFixed(2)) },
-  { key: "lv_t_left5", by: (a) => a.five.left, cell: (a) => <Gauge of={a} q={a.five} f="five" label={t("nm5")} /> },
-  { key: "lv_t_reset5", by: (a) => a.five.reset, cell: (a) => (a.five.forecast?.out ? <Two a={shortWhen(a.five.reset!)} b={t("lv_c_out", { when: shortWhen(a.five.forecast.out) })} /> : resetCell(a.five)) },
+  { key: "lv_t_left5", by: (a) => a.five?.left ?? null, cell: (a) => (a.five ? <Gauge of={a} q={a.five} f="five" label={t("nm5")} /> : NONE) },
+  { key: "lv_t_reset5", by: (a) => a.five?.reset ?? null, cell: (a) => (!a.five ? NONE : a.five.forecast?.out ? <Two a={shortWhen(a.five.reset!)} b={t("lv_c_out", { when: shortWhen(a.five.forecast.out) })} /> : resetCell(a.five)) },
   {
     key: "lv_t_usd",
     right: true,
@@ -108,13 +108,17 @@ export function Table() {
                   </div>
                   <div class="grid">
                     <div class="s6">
-                      <div class="quiet">{t("nm7")}</div>
-                      <Gauge of={a} q={a.week} f="week" label={t("nm7")} />
+                      <div class="quiet">{longName(a.week)}</div>
+                      <Gauge of={a} q={a.week} f="week" label={longName(a.week)} />
                     </div>
-                    <div class="s6">
-                      <div class="quiet">{t("nm5")}</div>
-                      <Gauge of={a} q={a.five} f="five" label={t("nm5")} />
-                    </div>
+                    <Show when={a.five}>
+                      {(five) => (
+                        <div class="s6">
+                          <div class="quiet">{t("nm5")}</div>
+                          <Gauge of={a} q={five()} f="five" label={t("nm5")} />
+                        </div>
+                      )}
+                    </Show>
                   </div>
                   <div data-f="week.verdict">{verdict(a, a.week)}</div>
                   <div class="quiet">{resets(a.week)}</div>
@@ -148,7 +152,7 @@ export function Table() {
         </Show>
       </Card>
       <p>
-        <Value f="total" text={t("lv_sum_today", { usd: usd(model().usd) })} /> <span data-f="best">{best() ? t("lv_sum", { n: best()!.name, p: pct(best()!.week.left), d: until(best()!.week.reset!) }) : `${t("lv_a_nobody")}.`}</span>
+        <Value f="total" text={t("lv_sum_today", { usd: usd(model().usd) })} /> <span data-f="best">{best() ? sumBest(best()!) : `${t("lv_a_nobody")}.`}</span>
       </p>
       <p class="quiet">{t("lv_t_note")}</p>
       <Card border>

@@ -6,7 +6,7 @@ import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
 import { Axis, Bank, EVERYONE, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
-import { day, firstEstimate, pct, readAt, share, shortWhen, t, until, usd, verdict } from "./text.ts";
+import { day, firstEstimate, longName, pct, readAt, share, shortWhen, sumBest, t, usd, verdict } from "./text.ts";
 import { Views } from "./views.tsx";
 
 const TOP = 8; // px above the 100 % line: room for half a dot
@@ -110,11 +110,13 @@ const Left = (props: { of: AccountView; q: QuotaView; f: string; label: string }
 export function Timeline() {
   const [opened, setOpened] = createSignal<string>();
   const best = () => model().accounts.find((a) => a.id === model().best),
-    week = 7 * 86_400;
+    lengths = () => [...new Set(model().accounts.map((a) => a.week.length))],
+    week = () => (lengths().length === 1 ? lengths()[0]! : 7 * 86_400),
+    weekDays = () => Math.round(week() / 86_400);
   return (
     <>
       <p class="large-text">
-        <span data-f="best">{best() ? t("lv_sum", { n: best()!.name, p: pct(best()!.week.left), d: until(best()!.week.reset!) }) : `${t("lv_a_nobody")}.`}</span> <Value f="total" text={t("lv_sum_today", { usd: usd(model().usd) })} />
+        <span data-f="best">{best() ? sumBest(best()!) : `${t("lv_a_nobody")}.`}</span> <Value f="total" text={t("lv_sum_today", { usd: usd(model().usd) })} />
       </p>
       <Card border class="rows">
         <div class="grid">
@@ -123,7 +125,7 @@ export function Timeline() {
             <Axis title={t("lv_h5")} marks={[t("lv_h_ago", { h: 5 }), t("lv_now"), t("lv_h_in", { h: 5 })]} />
           </div>
           <div class="s6 m6 l4">
-            <Axis title={t("lv_h7")} marks={[day(model().now - week), t("lv_now"), day(model().now + week)]} />
+            <Axis title={weekDays() === 7 ? t("lv_h7") : t("lv_h_d", { d: weekDays() })} marks={[day(model().now - week()), t("lv_now"), day(model().now + week())]} />
           </div>
           <div class="l2 l">
             <Axis title={t("lv_hours")} marks={["0", "12", "24"]} />
@@ -143,8 +145,8 @@ export function Timeline() {
                         <State of={a} />
                       </div>
                       <div class="row no-margin">
-                        <Left of={a} q={a.five} f="five" label={t("nm5")} />
-                        <Left of={a} q={a.week} f="week" label={t("nm7")} />
+                        <Show when={a.five}>{(five) => <Left of={a} q={five()} f="five" label={t("nm5")} />}</Show>
+                        <Left of={a} q={a.week} f="week" label={longName(a.week)} />
                       </div>
                     </div>
                     <div class="quiet">{readAt(a)}</div>
@@ -159,10 +161,10 @@ export function Timeline() {
                     }
                   >
                     <div class="s6 m6 l4">
-                      <Chart of={a} q={a.five} label={t("nm5")} />
+                      <Show when={a.five}>{(five) => <Chart of={a} q={five()} label={t("nm5")} />}</Show>
                     </div>
                     <div class="s6 m6 l4">
-                      <Chart of={a} q={a.week} label={t("nm7")} />
+                      <Chart of={a} q={a.week} label={longName(a.week)} />
                       <Bank of={a} />
                     </div>
                   </Show>

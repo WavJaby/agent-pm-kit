@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as q from "../lib/quota/lib.ts";
 import { EST_ERR, METER_ERR, RATE_S, forecast, liveRows, liveUsed, projection, windowRatios, windowsAt } from "../lib/quota/meter.ts";
-import { accountRow, line, stateOf } from "../lib/routing/accounts.ts";
+import { NO_RUN, accountRow, buildAccounts, line, stateOf } from "../lib/routing/accounts.ts";
 
 const H = 3600,
   NOW = 1_797_073_082;
@@ -397,7 +397,7 @@ const acct = ({ used7 = 50, used5 = 10, fable = null, ...over } = {}) => ({
   policy: "pace",
   name: null,
   t3_provider: null,
-  week: { used: used7, meter: used7, err: 0.5, left_s: 84 * H, reset: NOW + 84 * H, provider: NOW + 84 * H, fable },
+  week: { used: used7, meter: used7, err: 0.5, left_s: 84 * H, window_s: 168 * H, reset: NOW + 84 * H, provider: NOW + 84 * H, fable },
   five: { used: used5, meter: used5, err: 0.5, reset: NOW + 2 * H },
   bank: null,
   r7_24h: null,
@@ -461,4 +461,72 @@ test("printed line: rates, projection, tags, live estimates only where there is 
   assert.match(line(row(exact)), / used5 10 used7 50 r5 /);
   const full = acct({ used7: 100, bank: { reset_at: NOW, n: 2, expires: NOW + 20 * H, now: true, spent: 0 } });
   assert.ok(line(row(full)).includes(` 7d reset ${q.stamp(NOW + 84 * H)} bank 2 redeem now (expires ${q.stamp(NOW + 20 * H)}) `));
+});
+
+test("30d no-5h window: hand-computed room, target, projection, no 5h check or clamp", () => {
+  const W30 = 30 * 24 * H, // 720 h = 2592000 s
+    fits = { written: NOW, plans: { "codex-plus": { "gpt-6-luna": { w5: 1, w7: 0.1 } } }, level: {}, k75: { "codex-plus": { value: 0.1, lo: 0.08, hi: 0.12, n: 5 } }, tasks: [], ratio: null, spread: 1.5 };
+  const rows = [
+    { t: NOW - 2 * H, platform: "codex", acct: "codex", no5h: true, used7: 39.8, reset: NOW + 360 * H, win7: W30, plan: "free" },
+    { t: NOW - 60, platform: "codex", acct: "codex", no5h: true, used7: 40, reset: NOW + 360 * H, win7: W30, plan: "free" },
+  ];
+  const [a] = buildAccounts({ codex: rows }, NOW, fits);
+  assert.equal(a.plan, "codex-free");
+  assert.equal(a.stale, false);
+  assert.equal(a.five, null);
+  assert.equal(a.week.window_s, W30);
+  assert.deepEqual([a.cap7, a.clamp7, a.bind5, a.k, a.r5], [null, null, false, null, null]);
+  near(a.target7, 60 / 360); // 60 % left / 360 h = 0.16667 %/h
+  // liveRows extends to NOW, so r7 = 0.2 % over 2 h = 0.1 %/h < target 0.16667 -> surplus, lasts to reset
+  near(a.r7_24h, 0.1);
+  near(a.at_reset7, 40 + 0.1 * 360);
+  assert.equal(a.full_at7, null);
+  assert.equal(a.surplus, true);
+  const r = accountRow(a, NO_RUN, 1.5);
+  assert.deepEqual([r.closed, r.used5, r.reset5, r.window7_s], ["", null, null, W30]);
+  near(r.time_left_pct, 50); // 360 h / 720 h = 50 %
+  near(r.room, 1.2); // 60 % left / 50 % time left = 1.20
+  // fast rate projects run-out before reset
+  const fast = projection({ used7: 40, h7: 360, used5: 0, h5: 0, has5: false }, null, null, 0.25, NOW, true);
+  assert.deepEqual([fast.at_reset7, fast.full_at7, fast.surplus], [100, NOW + 240 * H, false]);
+});
+
+test("no-5h plan vs failed reading and Plus -> Free -> Plus in one log", () => {
+  const W30 = 30 * 24 * H,
+    fits = { written: NOW, plans: { "codex-plus": { "gpt-6-luna": { w5: 2, w7: 0.2 } } }, level: {}, k75: { "codex-plus": { value: 0.1, lo: 0.08, hi: 0.12, n: 5 } }, tasks: [], ratio: null, spread: 1.5 };
+  const plus1 = [
+    { t: NOW - 10 * H, platform: "codex", acct: "codex", used5: 10, reset5: NOW - 6 * H, used7: 20, reset: NOW + 100 * H, plan: "plus" },
+    { t: NOW - 9 * H, platform: "codex", acct: "codex", used5: 20, reset5: NOW - 6 * H, used7: 22, reset: NOW + 100 * H, plan: "plus" },
+  ];
+  // failed read (stale Plus row only): stale = true
+  const [stalePlus] = buildAccounts({ codex: plus1 }, NOW, fits);
+  assert.equal(stalePlus.stale, true);
+  assert.match(accountRow(stalePlus, NO_RUN, 1.5).closed, /^stale /);
+
+  // Plus -> Free: new series, not stale, no used5 from old Plus row, no codex-plus weights
+  const free = [
+    { t: NOW - 2 * H, platform: "codex", acct: "codex", no5h: true, used7: 0, reset: NOW + 718 * H, win7: W30, plan: "free" },
+    { t: NOW - 60, platform: "codex", acct: "codex", no5h: true, used7: 1, reset: NOW + 718 * H, win7: W30, plan: "free" },
+  ];
+  const plusToFree = [...plus1, ...free];
+  assert.equal(q.sameSpan(free[0], plus1[1], "7d"), false);
+  // even if reset matches, a plan or window-length change splits the span
+  assert.equal(q.sameSpan({ ...plus1[1], plan: "free" }, plus1[1], "7d"), false);
+  assert.equal(q.sameSpan({ ...plus1[1], win7: W30 }, plus1[1], "7d"), false);
+  assert.deepEqual([...q.byPlan(plusToFree, {}).keys()], ["codex-plus", "codex-free"]);
+  const [onFree] = buildAccounts({ codex: plusToFree }, NOW, fits);
+  assert.deepEqual([onFree.plan, onFree.stale, onFree.five, onFree.week.window_s], ["codex-free", false, null, W30]);
+  assert.equal(accountRow(onFree, NO_RUN, 1.5).used5, null);
+  // intervals never span across Plus -> Free
+  const ivs = q.intervals(plusToFree, new Map(), { quota: "7d", window: H });
+  assert.equal(
+    ivs.every(([t0, t1]) => t1 <= plus1[1].t || t0 >= free[0].t),
+    true,
+  );
+
+  // Plus -> Free -> Plus: back to 5h + 7d with no manual step
+  const plus2 = [{ t: NOW - 30, platform: "codex", acct: "codex", used5: 5, reset5: NOW + 4 * H, used7: 10, reset: NOW + 160 * H, plan: "plus" }];
+  const [backPlus] = buildAccounts({ codex: [...plusToFree, ...plus2] }, NOW, fits);
+  assert.deepEqual([backPlus.plan, backPlus.stale, backPlus.week.window_s, backPlus.five?.used], ["codex-plus", false, 168 * H, 5]);
+  assert.equal(q.sameSpan(plus2[0], free[1], "7d"), false);
 });

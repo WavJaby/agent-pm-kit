@@ -72,5 +72,23 @@ export function verdict(a: AccountView, q: QuotaView): string {
 /** Added where the forecast rests on few readings. */
 export const firstEstimate = (q: QuotaView): string => (q.forecast?.first ? t("lv_first", { h: q.forecast.rate.hours.toFixed(1) }) : "");
 export const resets = (q: QuotaView): string => (q.state === "open" ? t("lv_resets", { when: when(q.reset!), d: until(q.reset!) }) : "");
-export const share = (a: AccountView): string => (a.usd === 0 && a.unpriced === 0 ? plainEnd(t("no_spend")) : a.share === null ? t("lv_noshare") : t("lv_share", { p: pct(a.share) }));
+export const longDays = (q: Pick<QuotaView, "length">): number => Math.round(q.length / DAY_S);
+export const longName = (q: Pick<QuotaView, "length">): string => {
+  const d = longDays(q);
+  return d === 7 ? t("nm7") : t("nm_d", { d });
+};
+export const nowSub = (a: AccountView): string => {
+  const days = longDays(a.week);
+  return t(days === 7 ? "lv_a_now_sub" : "lv_a_now_sub_d", { p: pct(a.week.left), d: until(a.week.reset!), days });
+};
+export const sumBest = (a: AccountView): string => {
+  const days = longDays(a.week);
+  return t(days === 7 ? "lv_sum" : "lv_sum_d", { n: a.name, p: pct(a.week.left), d: until(a.week.reset!), days });
+};
+export const share = (a: AccountView): string => {
+  if (a.usd === 0 && a.unpriced === 0) return plainEnd(t("no_spend"));
+  if (a.share === null) return t("lv_noshare");
+  const days = longDays(a.week);
+  return t(days === 7 ? "lv_share" : "lv_share_d", { p: pct(a.share), days });
+};
 const plainEnd = (s: string): string => s.replace(/[.。]$/, "");

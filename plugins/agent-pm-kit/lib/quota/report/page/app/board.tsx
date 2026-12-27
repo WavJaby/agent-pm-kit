@@ -6,7 +6,7 @@ import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
 import { Bank, EVERYONE, Meter, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
-import { firstEstimate, pct, readAt, resets, share, t, until, usd, verdict, when } from "./text.ts";
+import { firstEstimate, longName, nowSub, pct, readAt, resets, share, t, until, usd, verdict, when } from "./text.ts";
 import { Views } from "./views.tsx";
 
 const names = (list: readonly AccountView[]): string => list.map((a) => a.name).join(", ");
@@ -24,12 +24,12 @@ function Answers() {
   const all = () => model().accounts,
     of = (state: AccountView["state"]) => all().filter((a) => a.state === state),
     best = () => all().find((a) => a.id === model().best),
-    outAt = (a: AccountView): number => Math.min(...[a.five, a.week].flatMap((q) => q.forecast?.out ?? [])),
+    outAt = (a: AccountView): number => Math.min(...[a.five, a.week].flatMap((q) => q?.forecast?.out ?? [])),
     top = () => all().reduce<AccountView | undefined>((x, a) => (a.usd > (x?.usd ?? 0) ? a : x), undefined);
   const lines = (...parts: (string | false | undefined)[]): string => parts.filter(Boolean).join("; ");
   return (
     <div class="grid">
-      <Answer q={t("lv_a_now")} f="best" a={best()?.name ?? t("lv_a_nobody")} sub={best() ? t("lv_a_now_sub", { p: pct(best()!.week.left), d: until(best()!.week.reset!) }) : ""} />
+      <Answer q={t("lv_a_now")} f="best" a={best()?.name ?? t("lv_a_nobody")} sub={best() ? nowSub(best()!) : ""} />
       <Answer
         q={t("lv_a_out")}
         f="outs"
@@ -99,8 +99,8 @@ export function Board() {
                 </div>
                 <State of={a} />
               </div>
-              <Quota of={a} q={a.week} f="week" label={t("nm7")} big />
-              <Quota of={a} q={a.five} f="five" label={t("nm5")} />
+              <Quota of={a} q={a.week} f="week" label={longName(a.week)} big />
+              <Show when={a.five}>{(five) => <Quota of={a} q={five()} f="five" label={t("nm5")} />}</Show>
               <div class="row">
                 <span class="max quiet">{t("lv_day")}</span>
                 <div class="right-align">

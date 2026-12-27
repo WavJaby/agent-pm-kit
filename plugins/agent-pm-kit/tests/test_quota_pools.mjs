@@ -478,8 +478,9 @@ test("account rows at one time", async () => {
   assert.ok(run.get("aaa").run7 > 0 && accounts.some((a) => a.week.err < 0.5));
   close(
     accounts.map((a) => {
-      const { platform, ...row } = accountRow(a, run.get(a.acct) ?? { run7: 0, run5: 0, fable: 0 }, fits.spread);
+      const { platform, window7_s, ...row } = accountRow(a, run.get(a.acct) ?? { run7: 0, run5: 0, fable: 0 }, fits.spread);
       assert.ok(platform);
+      assert.equal(window7_s, 168 * H);
       return plain(row);
     }),
     want.rows,

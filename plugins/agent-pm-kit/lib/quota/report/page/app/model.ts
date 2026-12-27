@@ -36,7 +36,7 @@ export type AccountView = {
   stale: boolean;
   read: number | null;
   age: number | null;
-  five: QuotaView;
+  five: QuotaView | null;
   week: QuotaView;
   usd: number;
   unpriced: number;
@@ -77,13 +77,13 @@ function forecast(rate: Rate | null, left: number, reset: number, gen: number): 
   return { rate, out: runsOut ? out : null, left: runsOut ? 0 : left - rate.per_h * hours, first: rate.hours / hours < FIRST_SHARE };
 }
 
-function stateOf(a: LiveAccount, five: QuotaView, week: QuotaView, old: boolean): AccountState {
+function stateOf(a: LiveAccount, five: QuotaView | null, week: QuotaView, old: boolean): AccountState {
   if (a.stopped) return "stopped";
   if (a.read === null || week.state === "unread") return "unread";
   if (old) return "old";
   if (week.state === "idle") return "idle";
-  if (week.left! <= 0 || (five.left !== null && five.left <= 0)) return "full";
-  const outs = [five, week].filter((q) => q.forecast && q.forecast.out !== null);
+  if (week.left! <= 0 || (five !== null && five.left !== null && five.left <= 0)) return "full";
+  const outs = [five, week].filter((q): q is QuotaView => q !== null && q.forecast !== null && q.forecast.out !== null);
   if (outs.length) return outs.every((q) => q.forecast!.first) ? "maybe" : "out";
   if (!week.forecast) return "new";
   return week.forecast.left > LEFT_OVER ? "left" : "ok";
@@ -92,7 +92,7 @@ function stateOf(a: LiveAccount, five: QuotaView, week: QuotaView, old: boolean)
 function accountView(a: LiveAccount, gen: number, now: number): AccountView {
   const age = a.read === null ? null : Math.max(0, now - a.read),
     old = age !== null && age > a.stale_after,
-    five = quotaView(a.five, gen, now, old, a.stopped),
+    five = a.five ? quotaView(a.five, gen, now, old, a.stopped) : null,
     week = quotaView(a.week, gen, now, old, a.stopped),
     { models, share_week } = a.today;
   const hours = Array.from({ length: 24 }, () => 0);
@@ -120,7 +120,7 @@ function accountView(a: LiveAccount, gen: number, now: number): AccountView {
 
 export function modelOf(live: Live, now: number): Model {
   const accounts = live.accounts.map((a) => accountView(a, live.gen, now)),
-    usable = accounts.filter((a) => !a.stale && a.week.state === "open" && a.week.left! >= USABLE.week && a.five.left !== null && a.five.left >= USABLE.five),
+    usable = accounts.filter((a) => !a.stale && a.week.state === "open" && a.week.left! >= USABLE.week && (a.five === null || (a.five.left !== null && a.five.left >= USABLE.five))),
     reads = accounts.flatMap((a) => (a.read === null || a.state === "stopped" ? [] : [a.read]));
   return {
     accounts,

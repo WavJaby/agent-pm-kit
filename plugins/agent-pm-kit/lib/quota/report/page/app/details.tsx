@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // What one account opens in the board and the timeline: its quotas in words, then the shared views.
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import type { AccountView, QuotaView } from "./model.ts";
 import { Unpriced } from "./parts.tsx";
-import { firstEstimate, NONE, pct, readAt, resets, share, t, usd, verdict } from "./text.ts";
+import { firstEstimate, longName, NONE, pct, readAt, resets, share, t, usd, verdict } from "./text.ts";
 import { Views } from "./views.tsx";
 
 const Facts = (props: { of: AccountView; q: QuotaView; title: string; f: string }) => {
@@ -29,8 +29,8 @@ const Facts = (props: { of: AccountView; q: QuotaView; title: string; f: string 
 export const Details = (props: { of: AccountView }) => (
   <div data-details={props.of.id}>
     <div class="flow">
-      <Facts of={props.of} q={props.of.week} title={t("nm7")} f="week" />
-      <Facts of={props.of} q={props.of.five} title={t("nm5")} f="five" />
+      <Facts of={props.of} q={props.of.week} title={longName(props.of.week)} f="week" />
+      <Show when={props.of.five}>{(five) => <Facts of={props.of} q={five()} title={t("nm5")} f="five" />}</Show>
       <section>
         <h6 class="small">{t("lv_day")}</h6>
         <div>

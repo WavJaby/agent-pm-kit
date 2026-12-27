@@ -189,6 +189,7 @@ export function storedKey(): string {
 
 /** Listing text of an override's end that is not a plain time (policy_end). */
 export const END_TEXT: Readonly<Record<string, string>> = { "7d_reset": " (7d reset)", even: " (even rate or 7d reset)" };
+export const endText = (end: string | undefined, win = "7d"): string => (end === "7d_reset" ? ` (${win} reset)` : end === "even" ? ` (even rate or ${win} reset)` : "");
 
 /** Local date as YYYY-MM-DD: the form of an account's `ends`, so the two compare as text. */
 export function localDate(now = nowS()): string {

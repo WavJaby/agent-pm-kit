@@ -8,7 +8,7 @@ import { replyLanguage } from "../../options.ts";
 import { stateRoot, usageLog } from "../../paths.ts";
 import type { QuotaKey } from "../../platform/codex-usage.ts";
 import { PLATFORMS, STALE_MIN, buildAccounts, readFits, weights5, type Account, type Fits, type Meters, type Spend } from "../../routing/accounts.ts";
-import { QUOTAS, RESET_JITTER_S, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameWindow, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
+import { QUOTAS, RESET_JITTER_S, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameSeries, sameWindow, windowS, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
 import { RATE_S, byAcct, forecast, kValue, liveRows, type LiveRow } from "../meter.ts";
 import { pctOf } from "../parse.ts";
 import type { DataFile, Live, LiveAccount, LiveQuota, ModelSpend, Rate, Reading, Run, Schema, Today } from "./data-files.ts";
@@ -98,21 +98,21 @@ function localHourStart(t: number): number {
 export const RUN_DROP_PCT = 7;
 
 /** True when a reading reports an unstarted window: used 0 with no reset, or reset a full window length ahead within RESET_JITTER_S (covers +-60 s provider rounding + fetch latency; host max observed offset +34 s). */
-export function windowUnstarted(t: number, used: number | null | undefined, reset: number | null | undefined, quota: QuotaKey): boolean {
-  return used === 0 && (reset == null || Math.abs(reset - t - WINDOW_S[quota]) <= RESET_JITTER_S);
+export function windowUnstarted(t: number, used: number | null | undefined, reset: number | null | undefined, quota: QuotaKey, lenS: number = WINDOW_S[quota]): boolean {
+  return used === 0 && (reset == null || Math.abs(reset - t - lenS) <= RESET_JITTER_S);
 }
 
-/** Readings of one account -> runs per quota window, never spanning a reset or a drop > RUN_DROP_PCT, cut to the step line. Shared by 5h, 7d and fable7. */
+/** Readings of one account -> runs per quota window, never spanning a reset, plan/window change, or a drop > RUN_DROP_PCT, cut to the step line. Shared by 5h, 7d and fable7. */
 export function buildRuns(rows: readonly Sample[], quota: QuotaKey, usedField: "used5" | "used7" | "fable7" = QUOTAS[quota].used): Run[] {
   const { reset } = QUOTAS[quota],
     groups: Sample[][] = [];
   for (const r of rows) {
     const u = r[usedField];
     if (u == null) continue;
-    if (windowUnstarted(r.t, u, r[reset], quota)) continue;
+    if (windowUnstarted(r.t, u, r[reset], quota, windowS(r, quota))) continue;
     const run = groups.at(-1),
       prev = run?.at(-1);
-    if (run && prev && sameWindow(r[reset], prev[reset]) && u >= prev[usedField]! - RUN_DROP_PCT) run.push(r);
+    if (run && prev && sameSeries(r, prev) && sameWindow(r[reset], prev[reset]) && u >= prev[usedField]! - RUN_DROP_PCT) run.push(r);
     else groups.push([r]);
   }
   return groups.map((run) => ({
@@ -184,20 +184,20 @@ function buildToday(recs: readonly UsageRecord[], plan: string, fits: Fits): Tod
   return { share_week: share, models, hours };
 }
 
-function buildQuota(raw: readonly Sample[], est: readonly LiveRow[], actualEst: readonly LiveRow[], acct: string, quota: QuotaKey, reset: number | null, since: number, now: number): LiveQuota {
+function buildQuota(raw: readonly Sample[], est: readonly LiveRow[], actualEst: readonly LiveRow[], acct: string, quota: QuotaKey, reset: number | null, since: number, now: number, lenS: number = WINDOW_S[quota]): LiveQuota {
   const { used: usedKey, reset: resetKey } = QUOTAS[quota],
     r = est.findLast((x) => x[usedKey] != null),
     rActual = actualEst.findLast((x) => x[usedKey] != null),
     rawUsed = !r ? null : reset !== null && reset <= now ? (rActual?.[usedKey] ?? r[usedKey]!) : r[usedKey]!,
     actualReset = rActual ? truncOrNull(rActual[resetKey]) : null,
-    unstarted = rActual != null && windowUnstarted(rActual.t, rawUsed, actualReset, quota),
+    unstarted = rActual != null && windowUnstarted(rActual.t, rawUsed, actualReset, quota, lenS),
     effectiveReset = unstarted ? null : reset,
     expired = effectiveReset !== null && effectiveReset <= now,
     used = !r ? null : expired ? (rActual?.[usedKey] ?? r[usedKey]!) : r[usedKey]!;
   return {
     used,
     reset: effectiveReset,
-    length: WINDOW_S[quota],
+    length: lenS,
     rate: rateOf(expired ? actualEst : est, acct, quota, effectiveReset),
     runs: buildRuns(
       raw.filter((x) => x.t >= since),
@@ -278,8 +278,8 @@ export async function buildLiveData(now: number = Date.now() / 1000, opts: LiveO
         stopped: a.policy === "stop",
         read: newest ? Math.trunc(newest.t) : null,
         stale_after: STALE_MIN[platform] * 60,
-        five: buildQuota(raw, est, actualEst, a.acct, "5h", truncOrNull(r5?.reset5), since5h, now),
-        week: buildQuota(raw, est, actualEst, a.acct, "7d", truncOrNull(a.week.reset), since7d, now),
+        five: a.five === null ? null : buildQuota(raw, est, actualEst, a.acct, "5h", truncOrNull(r5?.reset5), since5h, now),
+        week: buildQuota(raw, est, actualEst, a.acct, "7d", truncOrNull(a.week.reset), since7d, now, a.week.window_s),
         today: buildToday(spendBy.get(a.acct) ?? [], a.plan, fits),
         bank: a.bank && { count: a.bank.n, expires: Math.trunc(a.bank.expires), redeem: Math.trunc(a.bank.now ? now : a.bank.reset_at) },
       });

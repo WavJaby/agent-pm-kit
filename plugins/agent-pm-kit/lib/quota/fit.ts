@@ -13,7 +13,7 @@ import { doneTasks, levelLine, type LevelNow } from "../routing/accounts.ts";
 import { cellKey, taskCosts } from "../routing/bench.ts";
 import { readRows } from "../routing/log.ts";
 import { OWN_MIN_N } from "../routing/pick.ts";
-import { DEFAULT_PLATFORM, LOCAL, WINDOW_QUOTAS, byPlan, codexUsage, fit, intervals, intervalsByAcct, isWorkerSession, loadMeters, loadUsage, parseSince, planOf, policies, spendBuckets, stamp, type Buckets, type Platform, type Sample, type Session, type Usage, type UsageRecord } from "./lib.ts";
+import { DEFAULT_PLATFORM, LOCAL, WINDOW_QUOTAS, byPlan, codexUsage, fit, intervals, intervalsByAcct, isWorkerSession, latestWindowRows, loadMeters, loadUsage, parseSince, planOf, policies, spendBuckets, stamp, type Buckets, type Platform, type Sample, type Session, type Usage, type UsageRecord } from "./lib.ts";
 import { LEVEL_BOOTS, atNow, levelsOf, type Level } from "./level.ts";
 import { windowRatios, type Ratio } from "./meter.ts";
 import { FLAG_REASON, type Fit, type FlagKind, type Interval, type Weight } from "./numeric.ts";
@@ -211,8 +211,9 @@ export async function fitAll(a: FitArgs): Promise<{ doc: FitsDoc; used: Map<stri
     const { recs, sessions } = await (platform === "codex" ? codexUsage(a.since, { auth: null }) : loadUsage(a.since)); // auth null: whether a model is free depends on the sign-in, so stored costs leave such models out
     const paid = pricedOf(recs, a),
       spend = spendBuckets(localOf(paid, sessions));
-    for (const [key, rows] of byPlan(rowsOf(platform, a), pol)) {
-      const got = planFits((quota) => intervals(rows, spend, { quota, window: a.window }), a);
+    for (const [key, rawRows] of byPlan(rowsOf(platform, a), pol)) {
+      const rows = latestWindowRows(rawRows),
+        got = planFits((quota) => intervals(rows, spend, { quota, window: a.window }), a);
       plans[key] = { ...plans[key], ...got.weights };
       if (got.level) level[key] = got.level;
       const { pooled } = windowRatios(rows);
@@ -316,9 +317,10 @@ async function* accountReport(platform: Platform, quota: QuotaKey, min: number, 
   for (const [ac, minutes] of spend) yield `  acct ${ac}: ${spentLine(minutes)}`;
   yield* unpricedLine(recs);
   const pools = [...by].filter(([, v]) => v.length >= min).map(([ac, ivs]) => ({ label: `acct ${ac}`, ivs, five: five.get(ac) ?? [] }));
-  for (const [key, rs] of byPlan(rows, pol)) {
-    const accts = [...new Set(rs.map((r) => r.acct ?? null))];
-    pools.push({ label: planOf(pol, accts[0]!) ? `pooled plan ${key} (${accts.join(", ")})` : `unknown plan, not pooled: acct ${accts[0]}`, ivs: intervals(rs, spend, { quota, window: a.window }), five: intervals(rs, spend, { quota: "5h", window: a.window }) });
+  for (const [key, rawRs] of byPlan(rows, pol)) {
+    const rs = latestWindowRows(rawRs),
+      accts = [...new Set(rs.map((r) => r.acct ?? null))];
+    pools.push({ label: planOf(pol, accts[0]!, rs.at(-1)?.plan) ? `pooled plan ${key} (${accts.join(", ")})` : `unknown plan, not pooled: acct ${accts[0]}`, ivs: intervals(rs, spend, { quota, window: a.window }), five: intervals(rs, spend, { quota: "5h", window: a.window }) });
   }
   for (const p of pools) yield* fitLines(p.label, p.ivs, p.five, a);
 }

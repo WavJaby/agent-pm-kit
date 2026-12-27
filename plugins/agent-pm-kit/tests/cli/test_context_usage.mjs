@@ -144,6 +144,8 @@ test("quota lines: every account and Antigravity group with state, policy, room 
     assert.match(quota()[0], /^quota aaaa00000001 closed stop policy stop room \S+ 5h 10% 7d 80% \(7d reset in 4[12]h\d\dm, early; provider's in 3d\)$/);
     const row = { acct: "a1", name: "work", t3_provider: null, policy: "pace", closed: "", first: false, room: null, used5: 0, used7: 0, reset7: null, reset7_provider: null };
     assert.equal(quotaLine(row, t), "quota a1 [work] open room - 5h 0% 7d 0% (7d reset in ?)");
+    const free30 = { acct: "codex", name: null, t3_provider: null, policy: "pace", closed: "", first: false, room: 1, used5: null, used7: 0, window7_s: 30 * 24 * H, reset7: t + 30 * 24 * H, reset7_provider: t + 30 * 24 * H };
+    assert.equal(quotaLine(free30, t), "quota codex open room 1.00 30d 0% (30d reset in 30d)");
   }));
 
 test("--extend: normal below K, the stop rule from K, off clears; refused at or below the context; a main-thread compaction ends it, a subagent's does not", () =>

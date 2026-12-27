@@ -12,6 +12,7 @@ import { AgyError } from "../platform/antigravity-cli.ts";
 import { agyPath } from "../platform/antigravity-setup.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { Refusal } from "../project-docs/project.ts";
+import { windowLabel } from "../quota/lib.ts";
 import { HOST, JOBS, osKind, probe, type Host } from "../schedule.ts";
 import { NO_RUN, PLATFORMS, doneTasks, fitLine, fitState, readAccounts, readFits, running, type Account, type FitState, type Running } from "./accounts.ts";
 import { refresh as refreshBench } from "./bench-fetch.ts";
@@ -83,7 +84,7 @@ export type Rank = Omit<Picked, "try"> & { try: Picked["try"]; trial: TrialLine 
 export function rank(kind: string, providers: readonly string[] | null, i: Inputs, table: KindTable, accounts: readonly Account[], run: ReadonlyMap<string, Running>): Rank {
   const { spread } = i.fits,
     res = pick({ kind, cfg: i.cfg, table, spread, accounts, running: run, providers, offer: i.offer });
-  const runnable = (r: TableRow): boolean => (!providers || providers.includes(r.harness)) && (!accounts.length || accounts.some((a) => accountRuns(a, r.cell) && !place(a, r, unfitted, run.get(a.acct) ?? NO_RUN, spread).closed));
+  const runnable = (r: TableRow): boolean => (!providers || providers.includes(r.harness)) && (!accounts.length || accounts.some((a) => accountRuns(a, r.cell) && !place(a, r, (c) => unfitted(c, a.five !== null), run.get(a.acct) ?? NO_RUN, spread).closed));
   const trial = trialLine(kind, table, i.trials, runnable),
     tried = trial ? null : res.try;
   const models = [res.pick?.cell?.[0], trial?.model, tried?.cell[0]].filter((m) => m !== undefined);
@@ -123,10 +124,11 @@ export function rankText(r: Rank): string[] {
     else {
       const a = p as PickRow,
         s = r.surplus,
+        win = windowLabel(a.window7_s),
         why = `${r.fallback_used ? " [fallback]" : ""}${a.replaces ? ` [${a.replaces} is off or not trusted: first trusted model on this account]` : ""}`;
-      const cost =
-        a.c7 === null ? "uncosted (no fit)" : `${s && s.basis !== "no timed cell" ? "fastest there" : "cheapest there"} ${a.c7.toFixed(2)}${a.band7 ? ` (${a.band7.map((v) => v.toFixed(2)).join("-")})` : ""} %7d; 5h ${a.c5_p80 === null ? "-" : [a.used5, a.run5, a.c5_p80].map((v) => fixed(v)).join("+")} of 100`;
-      out.push(`PICK ${cell} @${label(a)}${why}: ${passes}; most room ${fixed(a.room, 2)} (${fixed(a.left_pct)} % left, ${fixed(a.time_left_pct)} % of the week left); ${cost}`);
+      const fivePart = a.used5 === null ? "" : `; 5h ${a.c5_p80 === null ? "-" : [a.used5, a.run5, a.c5_p80].map((v) => fixed(v)).join("+")} of 100`;
+      const cost = a.c7 === null ? "uncosted (no fit)" : `${s && s.basis !== "no timed cell" ? "fastest there" : "cheapest there"} ${a.c7.toFixed(2)}${a.band7 ? ` (${a.band7.map((v) => v.toFixed(2)).join("-")})` : ""} %${win}${fivePart}`;
+      out.push(`PICK ${cell} @${label(a)}${why}: ${passes}; most room ${fixed(a.room, 2)} (${fixed(a.left_pct)} % left, ${fixed(a.time_left_pct)} % ${win === "7d" ? "of the week left" : `of ${win} left`}); ${cost}`);
       if (s) out.push(surplusLine(a, s, cell));
     }
   }

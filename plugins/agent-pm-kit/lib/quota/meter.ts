@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // What an account's meter readings say: live fractional estimate, burn rate and run-out forecast, the 7d/5h ratio k, and the 7 d projection under the 5 h caps. Pure: rows and records in, no I/O.
 // Used by the account rows (routing/accounts.ts) and by the report's data model (pool.ts).
-import { QUOTAS, WINDOW_S, lastSpan, refilled, sameSpan, sameWindow, type Platform, type Sample, type UsageRecord } from "./lib.ts";
+import { QUOTAS, WINDOW_S, lastSpan, refilled, sameSeries, sameSpan, sameWindow, windowS, type Platform, type Sample, type UsageRecord } from "./lib.ts";
 import type { QuotaKey } from "../platform/codex-usage.ts";
 import { pctOf } from "./parse.ts";
 
@@ -63,11 +63,11 @@ function crossing(own: readonly Sample[], n: number, quota: QuotaKey): number | 
   for (let i = n - 1; i >= 0; i--) {
     const r = own[i]!,
       v = r[used]!;
-    if (!sameWindow(r[reset], end)) break;
+    if (!sameWindow(r[reset], end) || !sameSeries(r, last)) break;
     if (v < value || (i + 1 < n && refilled(r, own[i + 1]!, quota))) return 0.5 * (r.t + first.t);
     if (v === value) first = r;
   }
-  return value === 0 && end !== null ? end - WINDOW_S[quota] : null;
+  return value === 0 && end !== null ? end - windowS(last, quota) : null;
 }
 
 type LiveOptions = { quota?: QuotaKey; since?: number | null };
@@ -79,7 +79,7 @@ function crossings(own: readonly Sample[], quota: QuotaKey): (n: number) => numb
   return (n) => {
     const r = own[n - 1]!,
       prev = own[n - 2];
-    if (!(at === n - 1 && prev && prev[used] === r[used] && (prev[reset] ?? null) === (r[reset] ?? null) && !refilled(prev, r, quota))) known = crossing(own, n, quota);
+    if (!(at === n - 1 && prev && prev[used] === r[used] && (prev[reset] ?? null) === (r[reset] ?? null) && sameSeries(prev, r) && !refilled(prev, r, quota))) known = crossing(own, n, quota);
     at = n;
     return known;
   };
@@ -162,11 +162,13 @@ export function liveRows(rows: readonly Sample[], spend: readonly UsageRecord[] 
       out.push(live);
     }
     if (!past || past.t >= now) continue;
-    const r: LiveRow = { t: now, read_t: past.t, platform, acct, used5: null, reset5: null, used7: null, reset: null };
-    fill(r, now, n5, n7);
-    if (n5) r.reset5 = read["5h"][n5 - 1]!.reset5 ?? null;
-    if (n7) {
-      const last = read["7d"][n7 - 1]!;
+    const r: LiveRow = { t: now, read_t: past.t, platform, acct, used5: null, reset5: null, used7: null, reset: null, ...(past.no5h ? { no5h: true } : {}), ...(past.win7 != null ? { win7: past.win7 } : {}), ...(past.plan != null ? { plan: past.plan } : {}) };
+    const use5 = !past.no5h && n5 > 0 && sameSeries(read["5h"][n5 - 1]!, past) ? n5 : 0,
+      use7 = n7 > 0 && sameSeries(read["7d"][n7 - 1]!, past) ? n7 : 0;
+    fill(r, now, use5, use7);
+    if (use5) r.reset5 = read["5h"][use5 - 1]!.reset5 ?? null;
+    if (use7) {
+      const last = read["7d"][use7 - 1]!;
       r.reset = last.reset ?? null;
       if (last.scoped != null) r.scoped = last.scoped;
     }
@@ -244,8 +246,8 @@ export function windowRatios(rows: readonly Sample[]): { by: Map<string | null, 
 
 // ---- 7 d projection
 
-/** The windows in force at one time, hours left in each; a window over or not started reads 0 % used (5 h: none left of it, h5 0). */
-export type Windows = { used7: number; h7: number; used5: number; h5: number };
+/** The windows in force at one time, hours left in each; a window over or not started reads 0 % used (5 h: none left of it, h5 0). has5 false = plan has no 5 h window. */
+export type Windows = { used7: number; h7: number; used5: number; h5: number; has5?: boolean };
 export type Projection = {
   k: number | null;
   k_n: number;
@@ -262,13 +264,16 @@ export type Projection = {
   bind5: boolean; // even the upper rate leaves quota unused; the 5 h window fills before it resets
 };
 
-/** The windows in force at now, from an account's newest reading of each quota and its early 7 d reset (null = none): the one place that decides whether a window is over. reset = the 7 d end that counts. */
-export function windowsAt(r7: LiveRow, r5: LiveRow | undefined, resetAt: number | null, now: number): Windows & { reset: number | null; open7: boolean; open5: boolean } {
-  const reset = resetAt !== null && resetAt > now ? resetAt : (r7.reset ?? null),
-    end5 = r5?.reset5 ?? null,
+/** The windows in force at now, from an account's newest reading of each quota and its early long-window reset (null = none): the one place that decides whether a window is over. reset = the long-window end that counts. */
+export function windowsAt(r7: LiveRow, r5: LiveRow | undefined, resetAt: number | null, now: number): Windows & { reset: number | null; open7: boolean; open5: boolean; has5: boolean; win7_s: number } {
+  const win7_s = windowS(r7, "7d"),
+    has5 = !r7.no5h,
+    r5Same = has5 && r5 && sameSeries(r7, r5) ? r5 : undefined,
+    reset = resetAt !== null && resetAt > now ? resetAt : (r7.reset ?? null),
+    end5 = r5Same?.reset5 ?? null,
     open7 = reset !== null && reset > now,
-    open5 = end5 !== null && end5 > now;
-  return { reset, open7, open5, used7: open7 ? r7.used7! : 0, h7: (open7 ? Math.max(reset - now, 1) : WINDOW_S["7d"]) / 3600, used5: open5 ? r5!.used5! : 0, h5: open5 ? (end5 - now) / 3600 : 0 };
+    open5 = has5 && end5 !== null && end5 > now;
+  return { reset, open7, open5, has5, win7_s, used7: open7 ? r7.used7! : 0, h7: (open7 ? Math.max(reset - now, 1) : win7_s) / 3600, used5: open5 ? r5Same!.used5! : 0, h5: open5 ? (end5 - now) / 3600 : 0 };
 }
 
 /** 7 d % added by the reset at a 5 h rate, each 5 h window capped at 100 %. */
@@ -298,11 +303,21 @@ function fullAt7(k: number, w: Windows, rate: number, now: number): number | nul
   return null;
 }
 
-/** Pace of one account from its windows, its 5 h forecast, k and the 24 h rate of the 7 d meter (%7d/h). The present rate = the higher of the 5 h rate and the 24 h rate turned into 5 h % by k. canSurplus: policy pace and a fresh reading. */
+/** Pace of one account from its windows, its 5 h forecast, k and the 24 h rate of the long meter (%/h). Plans without a 5 h window project from r7 alone with no 5 h clamp. */
 export function projection(w: Windows, fc5: Forecast | null, k: Partial<Ratio> | null | undefined, r7: number | null, now: number, canSurplus: boolean): Projection {
+  const left7 = max0(100 - w.used7);
+  if (w.has5 === false) {
+    const out: Projection = { k: null, k_n: 0, r5: null, r5_hi: null, target7: left7 / w.h7, cap7: null, clamp7: null, pace_added7: null, at_reset7: null, full_at7: null, now7: null, surplus: false, bind5: false };
+    if (r7 === null) return out;
+    const rate = max0(r7),
+      added = rate * w.h7,
+      end = now + w.h7 * 3600,
+      full = left7 <= 0 ? (now < end ? now : null) : rate > 0 && now + (left7 / rate) * 3600 < end ? now + (left7 / rate) * 3600 : null;
+    Object.assign(out, { pace_added7: added, at_reset7: Math.min(100, w.used7 + added), full_at7: full, now7: rate, surplus: canSurplus && w.used7 < 100 && added < left7 });
+    return out;
+  }
   const kv = kValue(k),
-    r5 = fc5?.rate ?? null,
-    left7 = max0(100 - w.used7);
+    r5 = fc5?.rate ?? null;
   const hours = fc5 ? (fc5.t - fc5.t0) / 3600 : 0,
     r5_hi = r5 === null ? null : hours > 0 ? r5 + ((fc5!.err ?? METER_ERR) + (fc5!.err0 ?? METER_ERR)) / hours : r5;
   const out: Projection = { k: kv, k_n: k?.n ?? 0, r5, r5_hi, target7: left7 / w.h7, cap7: null, clamp7: null, pace_added7: null, at_reset7: null, full_at7: null, now7: null, surplus: false, bind5: w.h5 > 0 && (w.used5 >= 100 || (r5 !== null && r5 * w.h5 >= 100 - w.used5)) };

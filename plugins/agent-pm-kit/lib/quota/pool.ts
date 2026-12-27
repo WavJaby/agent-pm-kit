@@ -5,7 +5,7 @@
 // Reads: as lib.ts. Writes: the store, through loadUsage and fit.
 import { effective } from "../config.ts";
 import { CODEX_FREE, type QuotaKey } from "../platform/codex-usage.ts";
-import { DEFAULT_PLATFORM, LOCAL, bucket, byPlan, fit, intervalsByAcct, loadMeters, logByPlatform, loadSamples, loadUsage, planKey, policies, spendBuckets, splitPriced, tokenBuckets, type Buckets, type FreeRule, type Platform, type Sample, type Session, type UsageRecord } from "./lib.ts";
+import { DEFAULT_PLATFORM, LOCAL, bucket, byPlan, fit, intervalsByAcct, latestWindowRows, loadMeters, logByPlatform, loadSamples, loadUsage, planKey, policies, spendBuckets, splitPriced, tokenBuckets, type Buckets, type FreeRule, type Platform, type Sample, type Session, type UsageRecord } from "./lib.ts";
 import { LEVEL_BOOTS, atNow, levelsOf, type Level } from "./level.ts";
 import { kValue, windowRatios, type Ratio } from "./meter.ts";
 import { flag, type Fit, type FlagKind, type Flag, type Interval, type Weight } from "./numeric.ts";
@@ -347,11 +347,14 @@ export async function loadRun(opts: PoolOptions): Promise<Pool[]> {
   const usage = plans.length ? await loadUsage(Math.min(...plans.map((p) => p.since))) : null,
     pools: Pool[] = [];
   const recsOf = group(usage?.recs ?? [], (r) => planKey(pol, r.acct));
-  for (const { plan, since, rows } of plans) pools.push(poolOf({ platform: DEFAULT_PLATFORM, plan, since, rows: rows.filter((r) => r.t >= since), recs: (recsOf.get(plan) ?? []).filter((r) => r.t >= since), sessions: usage!.sessions }, opts));
+  for (const { plan, since, rows } of plans) pools.push(poolOf({ platform: DEFAULT_PLATFORM, plan, since, rows: latestWindowRows(rows.filter((r) => r.t >= since)), recs: (recsOf.get(plan) ?? []).filter((r) => r.t >= since), sessions: usage!.sessions }, opts));
   for (const platform of ["codex", "antigravity"] as const) {
     const since = opts.since ?? 0,
-      { recs, sessions } = await loadUsage(since, platform);
-    pools.push(poolOf({ platform, plan: platform, since, rows: loadMeters(since, platform, log), recs, sessions }, opts));
+      { recs, sessions } = await loadUsage(since, platform),
+      allRows = loadMeters(since, platform, log);
+    if (platform === "codex" && allRows.some((r) => r.plan)) {
+      for (const [plan, rows] of byPlan(allRows, pol)) pools.push(poolOf({ platform, plan, since, rows: latestWindowRows(rows), recs, sessions }, opts));
+    } else pools.push(poolOf({ platform, plan: platform, since, rows: latestWindowRows(allRows), recs, sessions }, opts));
   }
   return pools;
 }

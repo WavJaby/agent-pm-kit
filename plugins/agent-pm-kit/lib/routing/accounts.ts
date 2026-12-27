@@ -8,7 +8,7 @@ import { effective, policyOf } from "../config.ts";
 import { nodeRun, stateRoot, usageLog } from "../paths.ts";
 import { unreadReason } from "../platform/antigravity-usage.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
-import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan, loadMeters, loadUsage, nameOf, planKey, policies, resetPlan, sameWindow, stamp, type BankPlan, type Platform, type Sample, type UsageRecord } from "../quota/lib.ts";
+import { DEFAULT_PLATFORM, FABLE_ALLOWANCE_PCT, SCOPED_FABLE, WINDOW_S, lastSpan, loadMeters, loadUsage, nameOf, planKey, policies, resetPlan, sameSeries, sameWindow, stamp, windowLabel, type BankPlan, type Platform, type Sample, type UsageRecord } from "../quota/lib.ts";
 import { EST_ERR, METER_ERR, RATE_S, byAcct, forecast, kValue, liveRows, liveUsed, projection, windowsAt, type Projection, type Ratio, type Weights5 } from "../quota/meter.ts";
 import { isObj, parseJson, pctOf, type QuotaUsd } from "../quota/parse.ts";
 import { cellKey, taskCosts, type Listed } from "./bench.ts";
@@ -84,8 +84,8 @@ export type Account = Projection & {
   policy: string;
   name: string | null;
   t3_provider: string | null;
-  week: Meter & { left_s: number; reset: number | null; provider: number | null; fable: number | null };
-  five: Meter & { reset: number | null }; // fable: used % of Fable's own cap; null = none read
+  week: Meter & { left_s: number; window_s: number; reset: number | null; provider: number | null; fable: number | null };
+  five: (Meter & { reset: number | null }) | null; // null = plan has no 5 h window; fable: used % of Fable's own cap; null = none read
   bank: BankPlan | null;
   r7_24h: number | null;
   age_min: number;
@@ -103,7 +103,12 @@ export function buildAccounts(meters: Meters, now: number, fits: Fits, spend: Sp
   for (const platform of PLATFORMS) {
     const rows = meters[platform] ?? [],
       raw = byAcct(rows.filter((r) => r.acct));
-    const plans = new Map([...raw.keys()].map((ac) => [ac, platform === "antigravity" ? ac! : planKey(pol, ac)]));
+    const plans = new Map(
+      [...raw.keys()].map((ac) => {
+        const newest = raw.get(ac)!.findLast((r) => r.used7 != null);
+        return [ac, platform === "antigravity" ? ac! : planKey(pol, ac, newest?.plan)];
+      }),
+    );
     const live = byAcct(
       liveRows(
         rows.filter((r) => r.acct),
@@ -127,8 +132,8 @@ export function buildAccounts(meters: Meters, now: number, fits: Fits, spend: Sp
         policy: string = policyOf(pol[acct], now).policy,
         { resetAt, bank } = resetPlan(pol, acct, now, read, kValue(k));
       const w = windowsAt(r7, r5, resetAt, now);
-      const week = { ...(w.open7 ? { used: w.used7, meter: r7.meter7 ?? null, err: r7.err7 ?? null } : FRESH), left_s: w.h7 * 3600, reset: w.reset, provider: r7.reset ?? null, fable: newest.scoped?.[SCOPED_FABLE] == null ? null : w.open7 ? newest.scoped[SCOPED_FABLE]! : 0 };
-      const five = { ...(w.open5 ? { used: w.used5, meter: r5!.meter5 ?? null, err: r5!.err5 ?? null } : FRESH), reset: r5?.reset5 ?? null };
+      const week = { ...(w.open7 ? { used: w.used7, meter: r7.meter7 ?? null, err: r7.err7 ?? null } : FRESH), left_s: w.h7 * 3600, window_s: w.win7_s, reset: w.reset, provider: r7.reset ?? null, fable: newest.scoped?.[SCOPED_FABLE] == null ? null : w.open7 ? newest.scoped[SCOPED_FABLE]! : 0 };
+      const five = w.has5 ? { ...(w.open5 ? { used: w.used5, meter: r5!.meter5 ?? null, err: r5!.err5 ?? null } : FRESH), reset: r5 && sameSeries(r7, r5) ? (r5.reset5 ?? null) : null } : null;
       const age = (now - newest.t) / 60,
         stale = age > STALE_MIN[platform],
         r7_24h = forecast(est, acct, "7d")?.rate ?? null;
@@ -147,7 +152,7 @@ export function buildAccounts(meters: Meters, now: number, fits: Fits, spend: Sp
         r7_24h,
         age_min: Math.round(age * 10) / 10,
         stale,
-        ...projection(w, forecast(est, acct, "5h"), k, r7_24h, now, policy === "pace" && !stale),
+        ...projection(w, w.has5 ? forecast(est, acct, "5h") : null, k, r7_24h, now, policy === "pace" && !stale),
       });
     }
   }
@@ -203,8 +208,9 @@ export function running(accounts: readonly Account[], rows: readonly Row[], mete
       if (r.type !== "dispatch" || r.candidate.budget !== a.budget || !(r.t < now && now < r.t + RUN_MAX_H * 3600) || (r.id && reported.has(r.id)) || closed.has(pair(r))) return [];
       const model = modelKey(r.candidate.model),
         { usd } = cost(r.kind, model, r.candidate.effort),
-        w = fits.plans[a.plan]?.[model];
-      return usd === null || w?.w5 == null || w.w7 == null ? [] : [{ t: r.t, fable: model === FABLE, c7: pctOf(usd, w.w7), c5: pctOf(usd, w.w5) * fits.spread }];
+        w = fits.plans[a.plan]?.[model],
+        has5 = a.five !== null;
+      return usd === null || w?.w7 == null || (has5 && w.w5 == null) ? [] : [{ t: r.t, fable: model === FABLE, c7: pctOf(usd, w.w7), c5: has5 ? pctOf(usd, w.w5!) * fits.spread : 0 }];
     });
     if (!open.length) continue;
     const mine = (meters[a.platform] ?? []).filter((r) => r.acct === a.acct && r.t <= now),
@@ -233,10 +239,13 @@ export function running(accounts: readonly Account[], rows: readonly Row[], mete
         open.map((d) => d.c7),
         risen("7d"),
       ),
-      run5: left(
-        open.map((d) => d.c5),
-        risen("5h"),
-      ),
+      run5:
+        a.five !== null
+          ? left(
+              open.map((d) => d.c5),
+              risen("5h"),
+            )
+          : 0,
       fable: fable.length
         ? left(
             fable.map((d) => d.c7),
@@ -271,10 +280,13 @@ const NO_TASK: Task = { cell: null, P: null, pass_weight: 0, fail_weight: 0, pri
 /** The one constructor of an account row. room = deliverable 7 d quota left after running work and the task / share of the window left: 1 = on the even pace. A Fable cell reads the tighter of the week and Fable's own cap: used7, left_pct and room are that window's.
  *  closed: stop, stale <N>m, 7d full, 5h full, 5h (running work and the task pass 100 on the 5 h window; not for unlimited), unfitted; "" = open. */
 export function accountRow(a: Account, run: Running, spread: number, task: Task = NO_TASK) {
-  const costed = task.pct7d !== null && task.pct5h !== null,
-    time_left_pct = (100 * a.week.left_s) / WINDOW_S["7d"],
-    c5_p80 = task.pct5h === null ? null : task.pct5h * spread;
-  /** One 7 d cap; scale = its % per 1 % of the whole week. */
+  const has5 = a.five !== null,
+    win7_s = a.week.window_s ?? WINDOW_S["7d"],
+    costed = task.pct7d !== null && (!has5 || task.pct5h !== null),
+    time_left_pct = (100 * a.week.left_s) / win7_s,
+    c5_p80 = has5 && task.pct5h !== null ? task.pct5h * spread : null,
+    win = windowLabel(win7_s);
+  /** One long-window cap; scale = its % per 1 % of the whole window. */
   const cap = (m: Meter, scale: number, busy: number) => {
     const need = scale * (busy + (costed ? task.pct7d! : 0)),
       avail = 100 - m.used;
@@ -283,9 +295,23 @@ export function accountRow(a: Account, run: Running, spread: number, task: Task 
   const caps = [cap(a.week, 1, run.run7)];
   if (task.cell?.[0] === FABLE && a.week.fable !== null) caps.push(cap({ ...FRESH, used: a.week.fable }, 100 / FABLE_ALLOWANCE_PCT, run.fable));
   const tight = caps.reduce((x, y) => (y.room < x.room ? y : x)),
-    fit5 = costed ? a.five.used + run.run5 + c5_p80! : null;
+    fit5 = has5 && costed ? a.five!.used + run.run5 + c5_p80! : null;
   const closed =
-    a.policy === "stop" ? "stop" : a.stale ? `stale ${a.age_min.toFixed(0)}m` : caps.some((c) => c.used >= 100) ? "7d full" : a.five.used >= 100 ? "5h full" : !costed && !task.uncosted ? "unfitted" : caps.some((c) => c.left <= 0) ? "7d full" : fit5 !== null && fit5 > 100 && a.policy !== "unlimited" ? "5h" : "";
+    a.policy === "stop"
+      ? "stop"
+      : a.stale
+        ? `stale ${a.age_min.toFixed(0)}m`
+        : caps.some((c) => c.used >= 100)
+          ? `${win} full`
+          : has5 && a.five!.used >= 100
+            ? "5h full"
+            : !costed && !task.uncosted
+              ? "unfitted"
+              : caps.some((c) => c.left <= 0)
+                ? `${win} full`
+                : fit5 !== null && fit5 > 100 && a.policy !== "unlimited"
+                  ? "5h"
+                  : "";
   return {
     cell: task.cell,
     P: task.P,
@@ -315,17 +341,18 @@ export function accountRow(a: Account, run: Running, spread: number, task: Task 
     err7: tight.err,
     left_pct: 100 - tight.used,
     time_left_pct,
+    window7_s: win7_s,
     room: costed || task.uncosted ? tight.room : null,
-    used5: a.five.used,
-    meter5: a.five.meter,
-    err5: a.five.err,
+    used5: has5 ? a.five!.used : null,
+    meter5: has5 ? a.five!.meter : null,
+    err5: has5 ? a.five!.err : null,
     run5: run.run5,
     c5_p80,
     fit5,
     reset7: a.week.reset,
     reset7_provider: a.week.provider,
     bank: a.bank,
-    reset5: a.five.reset,
+    reset5: has5 ? a.five!.reset : null,
     k: a.k,
     k_n: a.k_n,
     r5: a.r5,
@@ -376,18 +403,19 @@ export async function accountRows(platforms: readonly Platform[], now: number): 
 
 const num = (v: number | null, digits = 0): string => (v === null ? "-" : v.toFixed(digits));
 const when = (t: number | null): string => (t === null ? "-" : stamp(t));
-const used = (est: number, meter: number | null, err: number | null): string => (meter !== null && err !== null && err > 0 && err < METER_ERR ? `${meter.toFixed(0)} (~${est.toFixed(1)})` : est.toFixed(0));
+const used = (est: number | null, meter: number | null, err: number | null): string => (est === null ? "-" : meter !== null && err !== null && err > 0 && err < METER_ERR ? `${meter.toFixed(0)} (~${est.toFixed(1)})` : est.toFixed(0));
 export const labelOf = (r: Pick<AccountRow, "name" | "t3_provider">): string => (r.t3_provider ? `${r.name || "-"}, ${r.t3_provider}` : (r.name ?? ""));
 
 /** One account as quota_status prints it (grammar: HELP). */
 export function line(r: AccountRow): string {
   const label = labelOf(r),
     b = r.bank,
+    win = windowLabel(r.window7_s),
     moved = r.reset7_provider !== null && r.reset7 !== null && !sameWindow(r.reset7_provider, r.reset7);
   return (
     `${r.acct}${label && ` [${label}]`} ${stateOf(r)} room ${num(r.room, 2)} left ${num(r.left_pct)} % time-left ${num(r.time_left_pct)} % used5 ${used(r.used5, r.meter5, r.err5)} used7 ${used(r.used7, r.meter7, r.err7)}` +
     ` r5 ${num(r.r5, 1)} %/h r7 ${num(r.r7_24h, 2)} %/h now7 ${num(r.now7, 2)} %/h target ${num(r.target7, 2)} %/h clamp ${num(r.clamp7, 2)} %/h at-reset ${num(r.at_reset7)} % full ${when(r.full_at7)}${r.bind5 ? " bind5" : r.surplus ? " surplus" : ""}` +
-    ` 7d reset ${when(r.reset7)}${moved ? ` (provider ${when(r.reset7_provider)})` : ""}${b ? ` bank ${b.n} redeem ${b.now ? "now" : when(b.reset_at)} (expires ${when(b.expires)})` : ""} 5h reset ${when(r.reset5)}`
+    ` ${win} reset ${when(r.reset7)}${moved ? ` (provider ${when(r.reset7_provider)})` : ""}${b ? ` bank ${b.n} redeem ${b.now ? "now" : when(b.reset_at)} (expires ${when(b.expires)})` : ""} 5h reset ${when(r.reset5)}`
   );
 }
 
