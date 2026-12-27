@@ -102,7 +102,7 @@ test("states: the lowest passing effort opens, a failed one hands over upwards, 
     Object.keys(states(run().table, "gemini-4-neon")),
     ["high", "low", "medium"].sort((a, b) => ["low", "medium", "high"].indexOf(a) - ["low", "medium", "high"].indexOf(b)),
   ); // up to its cap
-  const offer = { opus: ["claude-opus-5-5"], mythos: ["claude-mythos-5-2"], luna: ["gpt-7-luna"] },
+  const offer = { ids: { opus: ["claude-opus-5-5"], mythos: ["claude-mythos-5-2"], luna: ["gpt-7-luna"] }, listed: ["claude-code", "codex"] },
     { table } = run({ offer, cfg: cfgOf({ "route.trust": { opus: "off", "gpt-6-luna": "max" } }) });
   assert.deepEqual([states(table, "opus").low, states(table, "claude-mythos-5-2").low, states(table, "gpt-6-luna")], ["not open: off", "not trusted", {}]);
   const trial = (t) => states(run({ trials: { haiku: t } }).table, "haiku").high;
@@ -164,7 +164,7 @@ test("pick: quota left over takes the fastest timed cell; without readings the c
 
 test("TRY: a cheaper cell that a shared source scores no lower", () => {
   const scores = { "epoch-eci": { "opus low": 150, "haiku low": 150.04, "gpt-6-luna low": 149 } },
-    i = { cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, bench: bench(Z, { ...USD, "haiku low": 1 }, scores) };
+    i = { cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { ids: { opus: ["claude-opus-5-5"], haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, listed: ["claude-code", "codex"] }, bench: bench(Z, { ...USD, "haiku low": 1 }, scores) };
   assert.equal(run(i).got.try.line, "TRY haiku low claude-code instead of opus low claude-code: eci 150 vs 150, 0.40 vs 1.60 %7d, own results 0 vs 0 (not trusted: ask the manager)");
   assert.equal(run({ ...i, bench: bench(Z, { ...USD, "haiku low": 3.3 }, scores) }).got.try, null); // 82 % of the cost
   assert.match(run({ ...i, bench: bench(Z, USD, scores) }).got.try.line, /eci 150 vs 150, cost unknown,/); // unpriced: strictly higher
@@ -173,7 +173,10 @@ test("TRY: a cheaper cell that a shared source scores no lower", () => {
 test("TRY: equal savings, the higher score first", () => {
   const scores = { "epoch-eci": { "opus low": 150, "haiku low": 151, "gpt-6-luna low": 152 } },
     plans = { max5x: { ...FITS.plans.max5x, "gpt-6-luna": w(2, 0.2) } };
-  assert.deepEqual(run({ cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, fits: { ...FITS, plans }, bench: bench(Z, { "opus low": 4, "haiku low": 1, "gpt-6-luna low": 1 }, scores) }).got.try.cell, cell("gpt-6-luna low"));
+  assert.deepEqual(
+    run({ cfg: cfgOf({ "route.trust": { opus: "max" } }), offer: { ids: { opus: ["claude-opus-5-5"], haiku: ["claude-haiku-5-5"], luna: ["gpt-6-luna"] }, listed: ["claude-code", "codex"] }, fits: { ...FITS, plans }, bench: bench(Z, { "opus low": 4, "haiku low": 1, "gpt-6-luna low": 1 }, scores) }).got.try.cell,
+    cell("gpt-6-luna low"),
+  );
 });
 
 test("prior: the weights are shared among the sources that have the model", () => {
@@ -202,6 +205,30 @@ test("config text that names no cell or ladder is refused", () => {
   assert.deepEqual(p.parseFallback("claude-opus-5-5 high@codex"), ["opus", "high", "codex"]);
   for (const bad of ["opus", "opus high@vim", "grok high"]) assert.throws(() => p.parseFallback(bad), /route\.fallback/);
   for (const bad of ["", "test / ", "test test", "test / nap"]) assert.throws(() => p.ladderOf(bad), /route\.ladder/);
+});
+
+test("offer: a family its listed platform does not offer gets no row and no pick", () => {
+  const offer = { ids: { opus: ["claude-opus-5-5"], luna: ["gpt-7-luna"] }, listed: ["claude-code", "codex"] },
+    fits = { ...FITS, plans: { ...FITS.plans, pro: { "gpt-6.2-sol": w(1, 0.2) } } };
+  const { table, got } = run({
+    offer,
+    cfg: cfgOf({ "route.trust": { opus: "max", "gpt-6.2-sol": "max" } }),
+    bench: bench({ ...Z, "gpt-6.2-sol low": 1 }, { ...USD, "gpt-6.2-sol low": 0.01 }),
+    fits,
+    accounts: [account({ acct: "cx", harness: "codex", platform: "codex", plan: "pro" })],
+  });
+  assert.deepEqual(
+    table.rows.filter((r) => r.cell[0] === "gpt-6.2-sol"),
+    [],
+  );
+  assert.equal(got.pick, null);
+});
+
+test("offered: absent from a listed platform -> not offered; absent from an unlisted one, or no offer -> offered; a listed family -> its newest id only", () => {
+  const listed = { ids: { opus: ["claude-opus-5-5"], luna: ["gpt-7-luna"] }, listed: ["claude-code", "codex"] };
+  assert.deepEqual([p.offered("gpt-6.2-sol", listed), p.offered("gpt-7-luna", listed), p.offered("gpt-6-luna", listed)], [false, true, false]);
+  const unlisted = { ids: { opus: ["claude-opus-5-5"] }, listed: ["claude-code"] };
+  assert.deepEqual([p.offered("gpt-6.2-sol", unlisted), p.offered("gemini-4-neon", unlisted), p.offered("gpt-6.2-sol", null)], [true, true, true]);
 });
 
 // ---- random cases
@@ -264,7 +291,8 @@ function randomCase(r) {
           [m, e],
           [chance(5) ? 1 : u(0.1, 20), one(["task", "arena"])],
         ]),
-    offer: chance(3) ? null : { opus: ["claude-opus-5-5"], luna: [chance(2) ? "gpt-6-luna" : "gpt-7-luna"], mythos: ["claude-mythos-5-2"] },
+    // listed [] = no platform list, so no family is dropped: the decisions of this fixture stand
+    offer: chance(3) ? null : { ids: { opus: ["claude-opus-5-5"], luna: [chance(2) ? "gpt-6-luna" : "gpt-7-luna"], mythos: ["claude-mythos-5-2"] }, listed: [] },
     fits: {
       plans: chance(8) ? {} : { max5x: Object.fromEntries(MODELS.slice(0, 4).map((m) => [m, { w5: u(0.1, 1.5), w7: chance(6) ? null : u(0.02, 0.5), ...(chance(2) && { w7_band: [0.01, 0.6] }) }])), pro: { "gpt-6-luna": w(2, 0.3), "gpt-6.2-sol": w(1, 0.2) }, "Gemini Models": { "gemini-4-neon": w(3, 0.8) } },
       tasks: done.map((d) => ({ task: d.task, kind: d.kind, usd: { [d.model]: chance(6) ? 0 : u(0.2, 20) } })),

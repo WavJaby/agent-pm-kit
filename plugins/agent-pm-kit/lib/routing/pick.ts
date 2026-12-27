@@ -134,12 +134,13 @@ export function parseFallback(text: string): Cell {
   return [key, m[2]!, harness];
 }
 
-/** Model ids the platforms offer, per family, the newest first. */
-export type Offer = Record<string, string[]>;
-/** Whether the model is its family's newest offered id, or the offer has no list for it. */
+/** Model ids the platforms offer: per family the ids, newest first; listed = the harnesses whose list is usable. null = no filter. */
+export type Offer = { ids: Record<string, string[]>; listed: string[] };
+/** A listed family: its newest id is offered. An absent family: offered only when its harness gave no list. */
 export function offered(key: string, offer: Offer | null): boolean {
-  const ids = offer?.[offeredFamily(key) ?? ""];
-  return !ids?.length || modelKey(ids[0]!) === key;
+  if (!offer) return true;
+  const ids = offer.ids[offeredFamily(key) ?? ""];
+  return ids?.length ? modelKey(ids[0]!) === key : !offer.listed.includes(harnessOf(key));
 }
 const trustOf = (cfg: RouteConfig): Map<string, string> => new Map(Object.entries(cfg["route.trust"]).map(([m, cap]) => [modelKey(m), cap]));
 
@@ -193,7 +194,7 @@ export function buildTable({ kind, cfg, own = [], bench, fits, done = [], offer 
     fallback = parseFallback(cfg["route.fallback"][kind]!),
     trust = trustOf(cfg),
     level = (e: string): number => LEVELS.indexOf(e);
-  const labels = new Map(Object.values(offer ?? {}).flatMap((ids) => (ids.length ? [[modelKey(ids[0]!), ids[0]!] as const] : [])));
+  const labels = new Map(Object.values(offer?.ids ?? {}).flatMap((ids) => (ids.length ? [[modelKey(ids[0]!), ids[0]!] as const] : [])));
   for (const m of Object.keys(cfg["route.trust"])) if (offered(modelKey(m), offer) && !labels.has(modelKey(m))) labels.set(modelKey(m), m);
   /** Efforts up to the model's cap; all of them without one. */
   const allowed = (model: string): readonly string[] => {

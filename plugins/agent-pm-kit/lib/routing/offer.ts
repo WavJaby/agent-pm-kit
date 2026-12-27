@@ -101,15 +101,28 @@ function compare(a: string, b: string): number {
   return x.length - y.length || (a < b ? -1 : a > b ? 1 : 0);
 }
 
-/** Ids per family, the newest first, and the sources without a usable list. {} = no filter. */
+/** The offer (ids per family, the newest first; listed = harnesses with a usable list) and the lists it lacks, derived from listed. */
 export function discover(): { offer: Offer; missing: string[] } {
   const t3 = t3Lists(),
-    listed = (harness: string, fallback: () => string[]): string[] => others(t3.get(harness) ?? fallback());
-  const codex = listed("codex", () => codexHomes().flatMap((h) => slugs(path.join(h, "models_cache.json"), (m) => m.visibility !== "hide"))),
-    agy = listed("antigravity", () => agyCached().ids);
-  const offer: Offer = {};
-  for (const id of [...new Set([...codex, ...agy, ...(t3.get("claude-code") ?? []).filter((i) => offeredFamily(i))])].sort((a, b) => compare(b, a))) (offer[offeredFamily(id)!] ??= []).push(id);
-  return { offer, missing: [...(codex.length ? [] : ["codex (no T3 cache and no readable models_cache.json in a Codex home)"]), ...(agy.length ? [] : ["antigravity (no T3 cache and no cached list: route.mjs offer --refresh)"])] };
+    usable = (harness: string, fallback: () => string[]): string[] => others(t3.get(harness) ?? fallback());
+  const codex = usable("codex", () => codexHomes().flatMap((h) => slugs(path.join(h, "models_cache.json"), (m) => m.visibility !== "hide"))),
+    agy = usable("antigravity", () => agyCached().ids),
+    claude = (t3.get("claude-code") ?? []).filter((i) => offeredFamily(i));
+  const ids: Record<string, string[]> = {};
+  for (const id of [...new Set([...codex, ...agy, ...claude])].sort((a, b) => compare(b, a))) (ids[offeredFamily(id)!] ??= []).push(id);
+  const listed = (
+    [
+      ["codex", codex],
+      ["antigravity", agy],
+      ["claude-code", claude],
+    ] as const
+  )
+    .filter(([, v]) => v.length)
+    .map(([harness]) => harness);
+  return {
+    offer: { ids, listed },
+    missing: [...(listed.includes("codex") ? [] : ["codex (no T3 cache and no readable models_cache.json in a Codex home)"]), ...(listed.includes("antigravity") ? [] : ["antigravity (no T3 cache and no cached list: route.mjs offer --refresh)"])],
+  };
 }
 
 /** reminded = key of the stale period last shown; seen null = before the first list. */
@@ -122,7 +135,7 @@ export const writeNotices = (n: Notices): void => writeJson(noticesFile(), n);
 
 /** n with the offered ids it has not seen added to new_models. The first list only fills seen. */
 export function withNew(n: Notices): Notices {
-  const ids = Object.values(discover().offer).flat(),
+  const ids = Object.values(discover().offer.ids).flat(),
     fresh = n.seen === null ? [] : ids.filter((i) => !n.seen!.includes(i));
   return ids.length ? { ...n, new_models: [...new Set([...n.new_models, ...fresh])], seen: [...new Set([...(n.seen ?? []), ...ids])].sort() } : n;
 }

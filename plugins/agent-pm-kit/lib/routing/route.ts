@@ -319,12 +319,12 @@ async function offer(_: string[], o: Options): Promise<number> {
       failed = `antigravity refresh failed, cache unchanged: ${e.message}`;
     }
   else if (!o.cached) await freshOffer();
-  const { offer: ids, missing } = discover(),
+  const { offer, missing } = discover(),
     { fetched } = agyCached();
   if (fetched) say(`antigravity list fetched ${minute(fetched)}`);
   for (const m of missing) say(`no list from ${m}`);
-  for (const f of Object.keys(ids).sort()) say(`${f}: ${ids[f]!.join(" ")}`);
-  if (!Object.keys(ids).length) say("discovered: nothing (no filter)");
+  for (const f of Object.keys(offer.ids).sort()) say(`${f}: ${offer.ids[f]!.join(" ")}`);
+  if (!Object.keys(offer.ids).length) say("discovered: nothing (no filter)");
   if (failed) complain(failed);
   return failed ? 1 : 0;
 }
