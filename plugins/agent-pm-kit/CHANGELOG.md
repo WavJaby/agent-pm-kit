@@ -4,6 +4,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Changed
+- Two rules (when a PM uses a worker; editing tools or Bash for one file) are worded as additions to the platform's own instructions instead of overriding them. What they ask for is unchanged.
+
 ## [0.2.2] - 2026-12-27
 
 ### Added
