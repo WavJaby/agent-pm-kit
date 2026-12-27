@@ -514,6 +514,16 @@ test("no-5h plan vs failed reading and Plus -> Free -> Plus in one log", () => {
   assert.equal(q.sameSpan({ ...plus1[1], plan: "free" }, plus1[1], "7d"), false);
   assert.equal(q.sameSpan({ ...plus1[1], win7: W30 }, plus1[1], "7d"), false);
   assert.deepEqual([...q.byPlan(plusToFree, {}).keys()], ["codex-plus", "codex-free"]);
+  // rows logged without a plan stay with the plan named next to them, not with today's
+  const bare = ({ plan: _, ...r }) => r,
+    mixed = [bare(plus1[0]), plus1[1], bare(plus1[1]), free[0], bare(free[1])];
+  assert.deepEqual(
+    [...q.byPlan(mixed, {})].map(([k, rows]) => [k, rows.length]),
+    [
+      ["codex-plus", 3],
+      ["codex-free", 2],
+    ],
+  );
   const [onFree] = buildAccounts({ codex: plusToFree }, NOW, fits);
   assert.deepEqual([onFree.plan, onFree.stale, onFree.five, onFree.week.window_s], ["codex-free", false, null, W30]);
   assert.equal(accountRow(onFree, NO_RUN, 1.5).used5, null);

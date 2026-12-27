@@ -426,15 +426,22 @@ export function planKey(pol: Policies, acct: string | null, planHint?: unknown):
   return plan === null ? `unknown-${acct}` : acct === CODEX_ACCT ? `${CODEX_ACCT}-${plan}` : plan;
 }
 
-/** Rows or records by planKey, keys in order of first appearance. A row carrying its own `plan` keys on that plan so plan changes never merge into one series. */
+/** Rows (oldest first) or records by planKey, keys in order of first appearance. A row keys on its own `plan`, so plan changes never merge into one series.
+ * One without a plan keys on the account's last plan named before it, else the first named after it: never on today's plan, which would move old rows to another plan at each change. */
 export function byPlan<T extends { acct?: string | null; plan?: unknown }>(items: Iterable<T>, pol: Policies): Map<string, T[]> {
-  const keys = new Map<string | null, string>(),
+  const list = [...items],
+    keys = new Map<string | null, string>(),
     out = new Map<string, T[]>();
-  for (const x of items) {
+  for (const x of list) {
     const acct = x.acct ?? null,
-      hint = canonPlan(x.plan),
-      key = hint ? planKey(pol, acct, hint) : (keys.get(acct) ?? planKey(pol, acct));
-    if (!hint) keys.set(acct, key);
+      plan = canonPlan(x.plan);
+    if (plan && !keys.has(acct)) keys.set(acct, planKey(pol, acct, plan));
+  }
+  for (const x of list) {
+    const acct = x.acct ?? null,
+      plan = canonPlan(x.plan),
+      key = plan ? planKey(pol, acct, plan) : (keys.get(acct) ?? planKey(pol, acct));
+    keys.set(acct, key);
     const group = out.get(key);
     if (group) group.push(x);
     else out.set(key, [x]);
