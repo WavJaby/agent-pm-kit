@@ -17,7 +17,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 
 Which work goes to a worker: rule Orchestrating workers.
 
-`route.mjs rank <kind>` does 2-5; use it before dispatch. `route.mjs board [kind]` prints the read-only table.
+`route.mjs rank <kind>` does 2-5: one call per slice over every platform this session can start workers on (no `--providers` = all three; name them only to leave out one that cannot start), giving one `PICK`. Never one call per platform: each returns its own PICK, and choosing between them by hand skips the room comparison. `route.mjs board [kind]` prints the read-only table.
 
 1. **Kind.** Name the slice's kind (§3.1). Difficulty goes into the kind, never into a bigger model afterwards. A slice harder than `bounded`: first try to make it cheap-ready (§3.2).
 2. **Trusted.** Only models on the manager's list (`route.trust`), up to their effort cap, on kinds they have climbed to.
@@ -25,7 +25,7 @@ Which work goes to a worker: rule Orchestrating workers.
 4. **Most room.** The account with the most quota left for the time left to its 7 d reset, if its 5 h window also holds the task beside what already runs there.
 5. **Cheapest** good-enough cell on that account.
 
-`PICK` is the answer, with its reason on the line. Pick another cell when you know something rank does not (this slice, this model's last rounds, a wish of the manager): write `Route: <why>` in the brief. Dispatch with *Route a worker to an account*. `quota_status.mjs` (`--platform codex` or `antigravity` for the other platforms) prints the used % and both resets behind each account line; its columns: `--help`.
+`PICK` is the answer, with its reason on the line. Pick another cell only when you know something rank does not (this slice, this model's last rounds, a wish of the manager); any dispatch off the PICK, another platform or account included, carries `Route: <why>` in the brief. Dispatch with *Route a worker to an account*. `quota_status.mjs` (`--platform codex` or `antigravity` for the other platforms) prints the used % and both resets behind each account line; its columns: `--help`.
 
 - `PICK <cell> @<account> [fallback]`: no good-enough cell is open; the cell is the kind's fallback (`route.fallback.<kind>`).
 - `PICK none (<kind>): no open account`: wait for the reset that closes the accounts (`quota_status.mjs`).

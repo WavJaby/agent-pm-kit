@@ -4,7 +4,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+- Quota windows of any length: a plan whose long window is not 7 days (Codex Free: 30 days) or that has no 5-hour window is read, paced, routed and shown on the report by its own length. A change of plan starts a new series, so the weights of the earlier plan are kept and used again when it returns.
+
 ### Changed
+- Dispatch: one ranking call covers every platform and gives one pick; a worker started off that pick always carries its reason in the brief.
 - Two rules (when a PM uses a worker; editing tools or Bash for one file) are worded as additions to the platform's own instructions instead of overriding them. What they ask for is unchanged.
 - Rules checked against the system text of Claude Code, Codex and Antigravity; one text still serves all three. Programs are stopped by PID or task id only, never by name. A refused request is neither repeated nor worked around; a transient error may be retried. The text an edit replaces must occur once (Antigravity replaces every match). Platform scratch and artifact directories are not used. Commits and landing are named as the user's standing request, a push is not; the context cap holds where a platform says otherwise.
 
