@@ -357,60 +357,6 @@ test("report page from file://: every state in every layout, the same figures, u
       await until("no account", async () => !(await has("[data-account]")) && (await text("main")).includes("No account has a reading yet"));
     });
 
-    await t.test("timeline: two charts per account in every state, redrawn at another width, the download an SVG in the scheme in force", async () => {
-      await choose("timeline");
-      // details opened by an earlier test draw charts of their own: close them, so only the timeline's charts count
-      await value(`document.querySelectorAll('[data-open][aria-expanded="true"]').forEach((b) => b.click())`);
-      await until("details closed", async () => !(await has('[data-open][aria-expanded="true"]')));
-      // the quota charts only: the hours bars and the key icons are svg.chart too
-      const QUOTA = "svg.chart:not(.hours):not(.key)",
-        charts = () => value(`[...document.querySelectorAll("[data-account]")].map((s) => s.querySelectorAll("${QUOTA}").length)`),
-        widths = () => value(`[...document.querySelectorAll("${QUOTA}")].map((s) => Number(s.getAttribute("width")))`),
-        widest = async () => Math.max(...(await widths()));
-      // per account in the fixture's order: two charts where the week window is open or an old reading has runs; idle, unread, over and stopped: a verdict instead
-      for (const [state, want] of [
-        ["every", [2, 2, 2, 2, 0, 0]],
-        ["changed", [2, 2, 2, 2, 0, 0]],
-        ["late", [2, 2, 2, 2, 0, 0]],
-        ["rare", [2, 2, 2, 0, 2]], // b-over: its reading is old (2 h), so its runs are drawn
-        ["empty", []],
-      ]) {
-        put(state);
-        if (want.length) await shows("[data-account]");
-        else await until("no account", async () => (await text("main")).includes("No account has a reading yet"));
-        for (let i = 0; i < 100 && JSON.stringify(await charts()) !== JSON.stringify(want); i++) await delay(100);
-        assert.deepEqual(await charts(), want, `${state}: charts per account`);
-        assert.equal(await value(`[...document.querySelectorAll("${QUOTA}")].every((s) => s.querySelector("path, circle, rect"))`), true, `${state}: every chart is drawn`);
-      }
-      put("every");
-      await shows('[data-account="a-ok"]');
-      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-      const wide = await widest();
-      await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 1000, deviceScaleFactor: 1, mobile: false });
-      await until("narrower charts at 390", async () => (await widest()) < wide);
-      assert.ok((await widest()) <= 390, "charts fit the narrow screen");
-      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-      await until("wide charts again at 1440", async () => (await widest()) === wide);
-
-      // the download: a blob captured before the click; no file is written (downloads denied)
-      await send("Page.setDownloadBehavior", { behavior: "deny" });
-      await value(`(() => { window.__blobs = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (b) => { window.__blobs.push(b); return make(b); }; })()`);
-      for (const scheme of ["dark", "light"]) {
-        await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-        await until(`${scheme} scheme`, () => value(`document.body.classList.contains(${JSON.stringify(scheme)})`));
-        await value(`document.querySelector("[data-download]").click()`);
-        const svg = (await send("Runtime.evaluate", { expression: "window.__blobs.at(-1).text()", awaitPromise: true, returnByValue: true })).result.value;
-        const parsed = await value(`(() => { const d = new DOMParser().parseFromString(${JSON.stringify(svg)}, "image/svg+xml"); return { ok: d.documentElement.nodeName === "svg" && !d.getElementsByTagName("parsererror").length, paths: d.querySelectorAll("path").length }; })()`);
-        assert.equal(parsed.ok, true, `${scheme}: parses as SVG`);
-        assert.ok(parsed.paths > 0, `${scheme}: has the charts' paths`);
-        assert.doesNotMatch(svg, /var\(/, `${scheme}: no var() left`);
-        const [own, other] = scheme === "dark" ? [DARK, LIGHT] : [LIGHT, DARK];
-        assert.ok(svg.includes(`fill="${own.background}"`) && svg.includes(own.primary), `${scheme}: its own colours`);
-        assert.ok(!svg.includes(other.background) && !svg.includes(other.primary), `${scheme}: no colour of the other scheme`);
-      }
-      await send("Emulation.setEmulatedMedia", { features: [] });
-    });
-
     await t.test("an update changes figures in place: row, opened details, focus and scroll stay", async () => {
       for (const [layout, opened] of [
         ["timeline", '[data-details="a-ok"]'],
@@ -955,6 +901,61 @@ test("report page from file://: every state in every layout, the same figures, u
       await shows('[data-banner="late"]');
       assert.match(await text('[data-banner="late"]'), /10 min.*schedule\.mjs status --job sample/);
       assert.equal(await figure("a-ok", "usd"), "$296.61");
+    });
+
+    // after the sampler test: the writes above move the late fixture's age, and its banner rounds on it
+    await t.test("timeline: two charts per account in every state, redrawn at another width, the download an SVG in the scheme in force", async () => {
+      await choose("timeline");
+      // details opened by an earlier test draw charts of their own: close them, so only the timeline's charts count
+      await value(`document.querySelectorAll('[data-open][aria-expanded="true"]').forEach((b) => b.click())`);
+      await until("details closed", async () => !(await has('[data-open][aria-expanded="true"]')));
+      // the quota charts only: the hours bars and the key icons are svg.chart too
+      const QUOTA = "svg.chart:not(.hours):not(.key)",
+        charts = () => value(`[...document.querySelectorAll("[data-account]")].map((s) => s.querySelectorAll("${QUOTA}").length)`),
+        widths = () => value(`[...document.querySelectorAll("${QUOTA}")].map((s) => Number(s.getAttribute("width")))`),
+        widest = async () => Math.max(...(await widths()));
+      // per account in the fixture's order: two charts where the week window is open or an old reading has runs; idle, unread, over and stopped: a verdict instead
+      for (const [state, want] of [
+        ["every", [2, 2, 2, 2, 0, 0]],
+        ["changed", [2, 2, 2, 2, 0, 0]],
+        ["late", [2, 2, 2, 2, 0, 0]],
+        ["rare", [2, 2, 2, 0, 2]], // b-over: its reading is old (2 h), so its runs are drawn
+        ["empty", []],
+      ]) {
+        put(state);
+        if (want.length) await shows("[data-account]");
+        else await until("no account", async () => (await text("main")).includes("No account has a reading yet"));
+        for (let i = 0; i < 100 && JSON.stringify(await charts()) !== JSON.stringify(want); i++) await delay(100);
+        assert.deepEqual(await charts(), want, `${state}: charts per account`);
+        assert.equal(await value(`[...document.querySelectorAll("${QUOTA}")].every((s) => s.querySelector("path, circle, rect"))`), true, `${state}: every chart is drawn`);
+      }
+      put("every");
+      await shows('[data-account="a-ok"]');
+      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+      const wide = await widest();
+      await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 1000, deviceScaleFactor: 1, mobile: false });
+      await until("narrower charts at 390", async () => (await widest()) < wide);
+      assert.ok((await widest()) <= 390, "charts fit the narrow screen");
+      await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+      await until("wide charts again at 1440", async () => (await widest()) === wide);
+
+      // the download: a blob captured before the click; no file is written (downloads denied)
+      await send("Page.setDownloadBehavior", { behavior: "deny" });
+      await value(`(() => { window.__blobs = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (b) => { window.__blobs.push(b); return make(b); }; })()`);
+      for (const scheme of ["dark", "light"]) {
+        await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+        await until(`${scheme} scheme`, () => value(`document.body.classList.contains(${JSON.stringify(scheme)})`));
+        await value(`document.querySelector("[data-download]").click()`);
+        const svg = (await send("Runtime.evaluate", { expression: "window.__blobs.at(-1).text()", awaitPromise: true, returnByValue: true })).result.value;
+        const parsed = await value(`(() => { const d = new DOMParser().parseFromString(${JSON.stringify(svg)}, "image/svg+xml"); return { ok: d.documentElement.nodeName === "svg" && !d.getElementsByTagName("parsererror").length, paths: d.querySelectorAll("path").length }; })()`);
+        assert.equal(parsed.ok, true, `${scheme}: parses as SVG`);
+        assert.ok(parsed.paths > 0, `${scheme}: has the charts' paths`);
+        assert.doesNotMatch(svg, /var\(/, `${scheme}: no var() left`);
+        const [own, other] = scheme === "dark" ? [DARK, LIGHT] : [LIGHT, DARK];
+        assert.ok(svg.includes(`fill="${own.background}"`) && svg.includes(own.primary), `${scheme}: its own colours`);
+        assert.ok(!svg.includes(other.background) && !svg.includes(other.primary), `${scheme}: no colour of the other scheme`);
+      }
+      await send("Emulation.setEmulatedMedia", { features: [] });
     });
 
     await t.test("another schema: a banner, polling stops", async () => {
