@@ -55,6 +55,26 @@ export function readDataGen(file: string): number | null {
   }
 }
 
+/** The live payload of data/live.js as the page reads it; throws when absent, not that script, or of another schema. */
+export function readLiveFile(file: string): Live {
+  let src: string;
+  try {
+    src = fs.readFileSync(file, "utf8");
+  } catch {
+    throw new Error(`no data file ${file}: open the report page once (quota_report) to build it`);
+  }
+  const m = /^window\.__quotaData\("live", ([\s\S]*)\);\s*$/.exec(src);
+  let live: Live;
+  try {
+    if (!m) throw new Error("not a live payload");
+    live = JSON.parse(m[1]!) as Live;
+  } catch (e) {
+    throw new Error(`${file}: unreadable (${(e as Error).message})`);
+  }
+  if (live.schema !== LIVE_SCHEMA) throw new Error(`${file}: schema ${live.schema}, this report reads ${LIVE_SCHEMA}`);
+  return live;
+}
+
 /** Months with a data/conv/YYYY-MM.js on disk, newest first; [] when absent. */
 export function readConvMonths(dataDir: string): string[] {
   let entries: string[];

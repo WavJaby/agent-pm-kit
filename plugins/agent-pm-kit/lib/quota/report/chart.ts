@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The quota charts as SVG text, from the page's model (page/app/model.ts) and fixed px sizes. Pure: no DOM, no CSS, no class needed to draw.
 // Every colour, stroke, dash and font size is an attribute of its element, so the page (colours as var()), the download and the command draw alike.
-import { day, firstEstimate, longDays, longName, NONE, pct, shortWhen, t, verdict, type Loc } from "./format.ts";
+import { day, firstEstimate, longDays, longName, NONE, pct, readAt, shortWhen, t, verdict, type Loc } from "./format.ts";
 import type { AccountView, Model, QuotaView } from "./page/app/model.ts";
 
 export type Palette = { background: string | null; ink: string; muted: string; rule: string; outline: string; primary: string; surface: string; error: string; font: string | null };
@@ -19,7 +19,7 @@ export const CHART_HEIGHT = 132;
 const TOP = 8; // px above the 100 % line: room for half a dot
 const PLOT_H = 96; // px from 100 % to 0 %
 const LABEL_Y = TOP + PLOT_H + 18;
-const M = 8; // outer margin of board
+const M = 8; // outer margin of full and board
 const LEFT = 220; // full: account column
 const GAP = 16;
 const BLOCK = CHART_HEIGHT + 18; // full: one account's block
@@ -27,6 +27,8 @@ const FULL_HEAD = 44; // full: column titles
 const FULL_MIN_W = 640;
 const FULL_DEFAULT_W = 960;
 export const BOARD_MIN = { w: 320, h: 200 };
+export const BOARD_DEFAULT = { w: 384, h: 256 };
+const TEXT_PX = 12;
 
 type Attrs = Record<string, string | number | null | undefined>;
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -47,9 +49,8 @@ function fit(s: string, size: number, px: number): string {
   while (cut.length > 1 && widthOf(`${cut}…`, size) > px) cut = cut.slice(0, -1);
   return `${cut}…`;
 }
-const text = (x: number, y: number, s: string, a: Attrs = {}): string => el("text", { x: n(x), y: n(y), ...a }, esc(s));
+const text = (x: number, y: number, s: string, a: Attrs): string => el("text", { x: n(x), y: n(y), "font-size": TEXT_PX, ...a }, esc(s));
 const anchorOf = (f: number): "start" | "middle" | "end" => (f < 0.36 ? "start" : f > 0.6 ? "end" : "middle");
-const shortDay = (loc: Loc, s: number): string => day(loc, s);
 
 /** One quota in a w-px box: readings as steps, the even pace, the reset, the forecast. Same drawing on the page and off it. */
 function quotaBody(c: Ctx, a: AccountView, q: QuotaView, label: string, w: number): { inner: string; summary: string } {
@@ -103,7 +104,7 @@ function root(c: Ctx, w: number, h: number, label: string, inner: string, cls?: 
   const bg = c.pal.background === null ? "" : el("rect", { x: 0, y: 0, width: w, height: h, fill: c.pal.background });
   return el(
     "svg",
-    { class: cls, xmlns: "http://www.w3.org/2000/svg", role: "img", "aria-label": label, width: w, height: h, viewBox: `0 0 ${w} ${h}`, "font-family": c.pal.font, "font-size": 12, fill: "none" },
+    { class: cls, xmlns: "http://www.w3.org/2000/svg", role: "img", "aria-label": label, width: w, height: h, viewBox: `0 0 ${w} ${h}`, "font-family": c.pal.font, fill: "none" },
     el("title", {}, esc(label)) + bg + inner,
   );
 }
@@ -114,7 +115,7 @@ export function quotaChart(c: Ctx, a: AccountView, q: QuotaView, label: string, 
   return root(c, w, CHART_HEIGHT, summary, inner, a.stale ? "chart stale" : "chart");
 }
 
-/** Chart and layout of `full` for width w: each account's 5 h and long window side by side with its % left and axis marks, as on the page's timeline. h = its content height when not given. */
+/** `full`: each account's 5 h and long window side by side with its % left and axis marks, as on the page's timeline. h = its content height when not given. */
 export function fullSvg(c: Ctx, m: Model, w = FULL_DEFAULT_W, h?: number): string {
   if (w < FULL_MIN_W) throw new Error(`size ${w}x${h ?? "auto"} too small for full: width at least ${FULL_MIN_W}`);
   const { loc, pal } = c,
@@ -126,12 +127,12 @@ export function fullSvg(c: Ctx, m: Model, w = FULL_DEFAULT_W, h?: number): strin
     need = M + FULL_HEAD + m.accounts.length * BLOCK - (m.accounts.length ? 18 : 0) + M,
     out: string[] = [];
   if (h !== undefined && h < need) throw new Error(`size ${w}x${h} too small for full: height at least ${need}`);
-  const title = (x: number, s: string): string => text(x, M + 12, s, { fill: pal.ink, "font-weight": "bold" });
   const marks = (x: number, ms: [string, string, string]): string => ms.map((mk, i) => text(i === 0 ? x : i === 1 ? x + cw / 2 : x + cw, M + 30, mk, { fill: pal.muted, "font-size": 11, "text-anchor": i === 0 ? "start" : i === 1 ? "middle" : "end" })).join("");
+  const title = (x: number, s: string, ms: [string, string, string]): string => text(x, M + 12, s, { fill: pal.ink, "font-weight": "bold" }) + marks(x, ms);
   const weekDays = longDays({ length: week });
   out.push(text(M, M + 12, t(loc, "lv_account"), { fill: pal.ink, "font-weight": "bold" }));
-  out.push(title(colA, t(loc, "lv_h5")) + marks(colA, [t(loc, "lv_h_ago", { h: 5 }), t(loc, "lv_now"), t(loc, "lv_h_in", { h: 5 })]));
-  out.push(title(colB, weekDays === 7 ? t(loc, "lv_h7") : t(loc, "lv_h_d", { d: weekDays })) + marks(colB, [shortDay(loc, loc.now - week), t(loc, "lv_now"), shortDay(loc, loc.now + week)]));
+  out.push(title(colA, t(loc, "lv_h5"), [t(loc, "lv_h_ago", { h: 5 }), t(loc, "lv_now"), t(loc, "lv_h_in", { h: 5 })]));
+  out.push(title(colB, weekDays === 7 ? t(loc, "lv_h7") : t(loc, "lv_h_d", { d: weekDays }), [day(loc, loc.now - week), t(loc, "lv_now"), day(loc, loc.now + week)]));
   let y = M + FULL_HEAD;
   for (const a of m.accounts) {
     const charts = a.week.state === "open" || (a.state === "old" && a.week.runs.length > 0);
@@ -154,7 +155,7 @@ export function fullSvg(c: Ctx, m: Model, w = FULL_DEFAULT_W, h?: number): strin
   return root(c, w, h ?? need, t(loc, "lv_title"), out.join(""));
 }
 
-/** Chosen course: the account named, else the one that runs out first, else the lowest pace. */
+/** Course of `board`: the account named, else the one that runs out first, else the lowest pace. */
 function courseOf(open: AccountView[]): AccountView | undefined {
   const outAt = (a: AccountView): number => Math.min(...[a.five, a.week].flatMap((q) => (q?.forecast?.out != null ? [q.forecast.out] : [])));
   const outs = open.filter((a) => Number.isFinite(outAt(a)));
@@ -174,7 +175,7 @@ const VALUE_W = 40; // the % sits right of the bars
 const BAR_H = 8;
 
 /** `board`: one row per account (used % of the 5 h and long windows as bars, a mark at the share of the window passed, the numbers) and one account's long window against the even pace. */
-export function boardSvg(c: Ctx, m: Model, w = 384, h = 256, account?: string): string {
+export function boardSvg(c: Ctx, m: Model, w = BOARD_DEFAULT.w, h = BOARD_DEFAULT.h, account?: string): string {
   const { loc, pal } = c,
     now = loc.now;
   if (w < BOARD_MIN.w || h < BOARD_MIN.h) throw new Error(`size ${w}x${h} too small for board: at least ${BOARD_MIN.w}x${BOARD_MIN.h}`);
@@ -187,7 +188,7 @@ export function boardSvg(c: Ctx, m: Model, w = 384, h = 256, account?: string): 
     course = named ?? courseOf(shown.filter((a) => a.week.state === "open")),
     courseTop = course ? h - COURSE_H : h,
     avail = courseTop - HEAD_H - 4,
-    barW = w - 2 * 8 - VALUE_W - BAR_X;
+    barW = w - 2 * M - VALUE_W - BAR_X;
   // fewest left first; when the rows do not fit, the ones with most left are left out and a line says how many
   let rows = sorted.length,
     rh = 0;
@@ -196,16 +197,16 @@ export function boardSvg(c: Ctx, m: Model, w = 384, h = 256, account?: string): 
   if (rows) rh = Math.min(ROW_MAX, Math.floor((avail - (rows < sorted.length ? NOTE_H : 0)) / rows));
   const out: string[] = [];
   const mark = t(loc, "lv_k_even"),
-    markX = w - 8 - widthOf10(mark) - 8;
-  out.push(text(8, 16, t(loc, "svg_head"), { fill: pal.ink, "font-weight": "bold" }));
+    markX = w - M - widthOf(mark, 10) - M;
+  out.push(text(M, 16, t(loc, "svg_head"), { fill: pal.ink, "font-weight": "bold", "font-size": 13 }));
   out.push(el("line", { x1: n(markX), x2: n(markX), y1: 6, y2: 17, stroke: pal.ink, "stroke-width": 2 }));
-  out.push(text(w - 8, 16, mark, { fill: pal.muted, "font-size": 10, "text-anchor": "end" }));
-  if (!sorted.length) out.push(text(8, HEAD_H + 16, t(loc, "lv_a_nobody"), { fill: pal.muted }));
+  out.push(text(w - M, 16, mark, { fill: pal.muted, "font-size": 10, "text-anchor": "end" }));
+  if (!sorted.length) out.push(text(M, HEAD_H + 16, t(loc, "lv_a_nobody"), { fill: pal.muted }));
   sorted.slice(0, rows).forEach((a, i) => {
     const y0 = HEAD_H + i * rh,
       ink = a.stale ? pal.outline : pal.primary;
-    out.push(text(8, y0 + 12, fit(a.name, 12, NAME_W), { fill: a.stale ? pal.muted : pal.ink, "font-weight": "bold" }));
-    out.push(text(8, y0 + rh - 4, fit(a.stale ? t(loc, "svg_read", { when: shortWhen(loc, a.read!) }) : (a.plan ?? a.platform), 10, NAME_W), { fill: pal.muted, "font-size": 10 }));
+    out.push(text(M, y0 + 12, fit(a.name, 13, NAME_W), { fill: a.stale ? pal.muted : pal.ink, "font-weight": "bold", "font-size": 13 }));
+    out.push(text(M, y0 + rh - 4, fit(a.stale ? t(loc, "svg_read", { when: shortWhen(loc, a.read!) }) : (a.plan ?? a.platform), 11, NAME_W), { fill: pal.muted, "font-size": 11 }));
     const bars = a.five
       ? [
           { q: a.five, label: t(loc, "lv_dur_h", { h: 5 }), y: y0 + rh * 0.28 - BAR_H / 2 },
@@ -219,10 +220,10 @@ export function boardSvg(c: Ctx, m: Model, w = 384, h = 256, account?: string): 
       out.push(el("rect", { x: BAR_X, y: n(b.y), width: n(barW), height: BAR_H, fill: pal.rule }));
       if (usedPct) out.push(el("rect", { x: BAR_X, y: n(b.y), width: n((barW * Math.min(100, usedPct)) / 100), height: BAR_H, fill: ink }));
       if (pass !== null) out.push(el("line", { x1: n(BAR_X + pass * barW), x2: n(BAR_X + pass * barW), y1: n(b.y - 3), y2: n(b.y + BAR_H + 3), stroke: pal.ink, "stroke-width": 2 }));
-      out.push(text(w - 8, b.y + BAR_H, usedPct === null ? NONE : pct(usedPct), { fill: pal.ink, "font-weight": "bold", "font-size": 11, "text-anchor": "end" }));
+      out.push(text(w - M, b.y + BAR_H, usedPct === null ? NONE : pct(usedPct), { fill: pal.ink, "font-weight": "bold", "font-size": 12, "text-anchor": "end" }));
     }
   });
-  if (rows < sorted.length) out.push(text(8, HEAD_H + rows * rh + 11, t(loc, "svg_more", { n: sorted.length - rows }), { fill: pal.muted, "font-size": 10 }));
+  if (rows < sorted.length) out.push(text(M, HEAD_H + rows * rh + 11, t(loc, "svg_more", { n: sorted.length - rows }), { fill: pal.muted, "font-size": 10 }));
   if (course) {
     const top = courseTop,
       PX0 = 10,
@@ -234,7 +235,7 @@ export function boardSvg(c: Ctx, m: Model, w = 384, h = 256, account?: string): 
       start = (q.reset ?? now) - len,
       Xc = (s: number): number => PX0 + ((s - start) / len) * (PX1 - PX0),
       Yc = (v: number): number => PY0 + (v / 100) * (PY1 - PY0);
-    out.push(text(8, top + 12, fit(`${course.name}, ${longName(loc, q)}`, 11, w - 16), { fill: pal.ink, "font-size": 11, "font-weight": "bold" }));
+    out.push(text(M, top + 12, fit(`${course.name}, ${longName(loc, q)}`, 12, w - 2 * M), { fill: pal.ink, "font-size": 12, "font-weight": "bold" }));
     if (q.state === "open") {
       const ink = course.stale ? pal.outline : pal.primary,
         used = 100 - q.left!,
@@ -247,13 +248,7 @@ export function boardSvg(c: Ctx, m: Model, w = 384, h = 256, account?: string): 
       if (!course.stale) out.push(el("circle", { cx: n(Xc(now)), cy: n(Yc(used)), r: 4, fill: ink }));
       out.push(text(PX0, top + 66, shortWhen(loc, start), { fill: pal.muted, "font-size": 10 }));
       out.push(text(PX1, top + 66, t(loc, "fc_reset", { when: shortWhen(loc, q.reset!) }), { fill: pal.muted, "font-size": 10, "text-anchor": "end" }));
-    } else out.push(text(8, top + 40, verdict(loc, course, q), { fill: pal.muted }));
+    } else out.push(text(M, top + 40, verdict(loc, course, q), { fill: pal.muted }));
   }
   return root(c, w, h, t(loc, "lv_title"), out.join(""));
 }
-
-/** The standalone SVG of one layout. */
-export function layoutSvg(layout: Layout, c: Ctx, m: Model, size: { width?: number; height?: number; account?: string } = {}): string {
-  return layout === "board" ? boardSvg(c, m, size.width ?? 384, size.height ?? 256, size.account) : fullSvg(c, m, size.width, size.height);
-}
-const widthOf10 = (s: string): number => widthOf(s, 10);
