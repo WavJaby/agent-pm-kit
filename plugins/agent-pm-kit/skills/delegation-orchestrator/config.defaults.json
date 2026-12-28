@@ -15,6 +15,13 @@
   },
   "worker.wrap_up_pct": { "value": 70, "doc": "Start wrapping up at this percent of the cap." },
   "worker.headless_harnesses": { "value": [], "choices": ["codex", "antigravity", "claude-code"], "doc": "Harnesses allowed to start through worker_run." },
+  "worker.limit": {
+    "value": {},
+    "integer": true,
+    "min": 1,
+    "keys": "path",
+    "doc": "Most agents one project runs: its PMs plus its running workers (native, T3 and worker_run alike; lookups are not counted). Key = the project root path (any slash or drive-letter spelling, stored canonical); value = whole number >= 1; unset = no limit. A dispatch that would pass the limit is refused (PreToolUse on Agent and delegate_task, worker_run start) and the refusal names the running workers. A PM counts when it has a running worker or recorded a manager message in the last 60 min (first value, the manager's decision). A project without docs/.agent state has no ledger, so no limit there."
+  },
   "route.trust": {
     "allow_off": true,
     "value": { "opus": "max", "sonnet": "max", "haiku": "max", "fable": "max", "gpt-6-luna": "max", "gpt-6.2-sol": "max", "gemini-4-neon": "max", "gemini-4-hydrogen": "max" },

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs, type ParseArgsConfig } from "node:util";
-import { TEMP, address, applyTemp, defaults, effective, endText, endsText, isDict, live, localDate, localWhen, permanent, policyOf, readJson, skills, temps, userFile, valid } from "./config.ts";
+import { TEMP, address, applyTemp, defaults, effective, endText, endsText, entryKey, isDict, live, localDate, localWhen, permanent, policyOf, readJson, skills, temps, userFile, valid } from "./config.ts";
 import { isoSeconds } from "./iso-time.ts";
 import { locked, writeFileAtomic } from "./lockfile.ts";
 import { accountsFile } from "./paths.ts";
@@ -102,11 +102,11 @@ function skillOf(key: string, skill?: string): string {
   throw new UsageError(`${repr(key)} is shipped by ${have.join(", ")}: pass --skill`);
 }
 
-/** sub = the entry name when KEY.SUB addresses one entry of a dict-valued key, else null. */
+/** sub = the entry name when KEY.SUB addresses one entry of a dict-valued key, else null (canonical: entryKey). */
 function resolve(key: string, skill?: string): { s: string; key: string; sub: string | null } {
   for (const s of skill ? [skill] : skills()) {
     const [parent, sub] = address(defaults(s), key) ?? [];
-    if (parent !== undefined && sub) return { s: skillOf(parent, skill), key: parent, sub };
+    if (parent !== undefined && sub) return { s: skillOf(parent, skill), key: parent, sub: entryKey(defaults(s)[parent], sub) };
   }
   return { s: skillOf(key, skill), key, sub: null };
 }
@@ -121,7 +121,7 @@ function parseValue(text: string): unknown {
   }
 }
 
-const typeError = (addr: string, value: unknown, e: any): string => `${addr}: ${dumps(value)} does not match the default's type (${dumps(e.value)})`;
+const typeError = (addr: string, value: unknown, e: any): string => (e.integer ? `${addr}: ${dumps(value)} is not a whole number${e.min === undefined ? "" : ` >= ${e.min}`}` : `${addr}: ${dumps(value)} does not match the default's type (${dumps(e.value)})`);
 
 function whyIgnored(d: Record<string, any>, key: string, v: unknown): string | null {
   if (key === TEMP) return null;
@@ -214,9 +214,9 @@ function set(addr: string, given: unknown, skill: string | undefined, now: numbe
       // one entry of a dict: the others keep their permanent values, read under the lock
       const cur = permanent(s)[key];
       const whole = { ...(isDict(cur) ? cur : e.value) };
+      for (const k of Object.keys(whole)) if (entryKey(e, k) === sub) delete whole[k]; // one entry per path, whatever spelling the file holds
       if (given !== UNSET) whole[sub] = given;
       else if (Object.hasOwn(e.value, sub)) whole[sub] = e.value[sub];
-      else delete whole[sub];
       value = whole;
     }
     if (value !== UNSET && !valid(e, value)) throw new UsageError(typeError(key, value, e) + (e.choices?.length ? ` or is not one of ${e.choices.join(", ")}` : ""));
