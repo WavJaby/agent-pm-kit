@@ -31,8 +31,6 @@ jobs:
           - { os: ubuntu-latest, node: "26" }
           - { os: windows-latest, node: "22.18" }
           - { os: windows-latest, node: "26" }
-          - { os: macos-latest, node: "22.18" }
-          - { os: macos-latest, node: "26" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -58,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -72,6 +70,32 @@ jobs:
       - run: npm install -g bun@1.4.3
       - run: npm run build
       - run: node tools/test_plugin.mjs --built --runtime bun
+  test-macos: # node-test and bun-test in one job: GitHub often has no free macOS runner, and each job waits for its own
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+      - run: npm ci --ignore-scripts
+      - name: Node 22.18
+        run: node tools/test_plugin.mjs
+      # the later suites run after a failed one too: one run shows every failure
+      - name: bun
+        if: ${{ !cancelled() }}
+        run: |
+          npm install -g bun@1.4.3
+          npm run build
+          node tools/test_plugin.mjs --built --runtime bun
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
+        with:
+          node-version: "26"
+      - name: Node 26
+        if: ${{ !cancelled() }}
+        run: |
+          npm ci --ignore-scripts
+          node tools/test_plugin.mjs
   test-linux: # once, not per cell: the browser tests of the quota report
     runs-on: ubuntu-latest
     defaults:
