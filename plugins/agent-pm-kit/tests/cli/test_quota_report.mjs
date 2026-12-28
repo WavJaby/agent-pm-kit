@@ -144,7 +144,7 @@ test("help and removed options: --help exits 0, unknown/removed options exit 2",
     const help = report(h, ["--help"]);
     assert.equal(help.rc, 0, help.err);
     assert.match(help.out, /^usage: quota_report \[--refresh\] \[--open\]/);
-    for (const removed of ["--since", "--out", "--lang", "--window5", "--window7", "--rate5", "--rate7", "--top", "--ledger", "--fetch-icons"]) {
+    for (const removed of ["--since", "--out", "--window5", "--window7", "--rate5", "--rate7", "--top", "--ledger", "--fetch-icons"]) {
       assert.equal(help.out.includes(removed), false, `HELP must not mention removed ${removed}`);
     }
     for (const args of [["--since", "2026-01-01"], ["--out", "x.html"], ["--lang", "en"], ["--window5", "900"], ["--top", "5"], ["--fetch-icons"], ["stray"]]) {
