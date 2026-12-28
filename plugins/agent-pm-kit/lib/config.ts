@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account-core.ts";
-import { accountsFile, nodeRun, pluginTools, stateRoot } from "./paths.ts";
+import { accountsFile, canonPath, nodeRun, pluginTools, stateRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 const SKILLS = path.join(PLUGIN_ROOT, "skills");
@@ -48,9 +48,11 @@ export const isDict = (v: any): v is Record<string, any> => v !== null && typeof
 // v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry; allow_null also takes null (whole key off).
 const same = (a: any, b: any): boolean => JSON.stringify(a) === JSON.stringify(b);
 // choices: each element of a list (any length), each dict value or the scalar must be one of them.
+// integer (+ min): a number, or a dict of numbers where the default is a dict, each a whole number >= min. An empty dict is valid: kind() reads no kind from it.
 export const valid = (e: any, v: any): boolean => {
   if (e.allow_null && v === null) return true;
   if (Array.isArray(e.value) && Array.isArray(e.choices)) return Array.isArray(v) && v.every((x) => e.choices.includes(x));
+  if (e.integer) return isDict(v) === isDict(e.value) && (isDict(v) ? Object.values(v) : [v]).every((x) => Number.isInteger(x) && x >= (e.min ?? -Infinity));
   const typed = e.allow_off && isDict(v) && isDict(e.value) ? Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value)))) : kind(v) !== null && same(kind(v), kind(e.value));
   return typed && (!Array.isArray(e.choices) || (isDict(v) ? Object.values(v) : [v]).every((x) => e.choices.includes(x)));
 };
@@ -72,6 +74,9 @@ export function address(d: Record<string, any>, addr: string): [string, string |
   const sub = key === undefined ? "" : addr.slice(key.length + 1);
   return sub ? [key!, sub] : null;
 }
+
+/** A dict entry name as stored: a `keys: "path"` entry names a project path, kept in its canonical form (paths.ts canonPath), so one project has one entry. */
+export const entryKey = (e: any, sub: string): string => (e.keys === "path" ? canonPath(sub) : sub);
 
 /** eff with one temporary override applied -> [key, new value]; null when addr is unknown or the result loses the key's type. */
 export function applyTemp(d: Record<string, any>, eff: Record<string, any>, addr: string, value: any): [string, any] | null {

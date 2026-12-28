@@ -2,6 +2,8 @@
 // Worker dispatch and completion rows in the project ledger (docs/.agent/.ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
 // pre-tool (PreToolUse, matcher Agent|mcp__t3-code__delegate_task): denies a dispatch whose Task: already has a running dispatch in the ledger: every session of a task writes one state note (paths.ts stateNotePath).
 //   Running = runningDispatches over the ledger + the reports `stop` would write now: a completion reaches the PM before the turn's Stop records it, and its continuation goes out in that same turn. No ledger -> no completion is recorded anywhere, nothing to judge: allowed. worker_run start is no tool call: record() makes the same check.
+//   worker.limit (limitBlock, after taskBusy in pre-tool; record() for worker_run): PMs + running workers of the project may not reach the limit. A PM = the dispatching session, plus any session with a running worker or a `msg` row in the last hour (the Stop gate wants one per manager message on every platform).
+//   Known: the parallel calls of one batch are judged before either has a row, so a batch can pass the limit by its size minus one.
 // post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
 // post-tool (matcher mcp__t3-code__task_cancel): a `report` row status `cancelled` {reason?} for a dispatched task still running when T3 accepted the cancel (`cancel_requested`):
 // no relay follows a cancelled delegate (measured 2026-12-06 over the local transcripts: none after `cancel_requested`), so without the row it stays `running`. Native TaskStop
@@ -33,10 +35,11 @@
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { effective } from "./config.ts";
 import { stopBudget } from "./config-tool.ts";
 import { hookError } from "./hook-errors.ts";
 import { acquire, release, writeFileAtomic } from "./lockfile.ts";
-import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, nodeRun, pluginTools, projectRoot, stateOn } from "./paths.ts";
+import { canonPath, codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, nodeRun, pluginTools, projectRoot, stateOn } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { closedByPm, type ConsultRow, type DispatchRow, type ReportRow } from "./project-docs/ledger.ts";
 import { readLedger, runningDispatches } from "./project-docs/project.ts";
@@ -59,6 +62,8 @@ const isConsultTool = (kind: ToolKind | null | undefined): boolean => kind === "
 const POST_TOOL_KINDS = new Set<ToolKind>(["dispatch-native", "dispatch-t3", "cancel-t3", "pending-t3", "send-t3"]); // multiplexed tool wrappers (e.g. Antigravity call_mcp_tool) match hook-run by tool name and carry kind: null for unrelated tools
 const CONSULT_ANSWER = "CONSULT-ANSWER:"; // first words of a t3_thread_send answer (rules Worker, Consult / raise)
 const REVIEW_MARK = "[by review]"; // answer prefix: a review worker's answer the PM relayed (routing row by review)
+const LIMIT_SKILL = "delegation-orchestrator"; // ships worker.limit (config.defaults.json)
+const PM_ACTIVE_MS = 60 * 60_000; // first value, the manager's decision: a PM with no manager message for an hour and no running worker holds no place
 
 /** {task, role, nodes} of a brief for its dispatch row (lib/brief.ts parseBrief). */
 function dispatchFields(text: string): { task: string | null; role: string; nodes: string[] } {
@@ -316,6 +321,30 @@ function taskBusy(ledgerRows: any[], task: string | null): string {
   return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with \`${nodeRun(TOOLS.docsStateMjs, `rec close {"${d.id}": "<reason>"}`)}\`; separate work takes its own Task: name.`;
 }
 
+/** worker.limit of the project at root (its path compared canonically), null = unset. One config read. */
+export function workerLimit(root: string): number | null {
+  const limits: Record<string, number> = effective(LIMIT_SKILL)["worker.limit"] ?? {};
+  const key = canonPath(root);
+  return Object.entries(limits).find(([path]) => canonPath(path) === key)?.[1] ?? null;
+}
+
+/** Why a new dispatch in the project at root must not start under worker.limit: the count, the running workers, what to do; "" = it may (header comment).
+ *  dispatcher = the calling PM's session (null: unknown, still one PM). */
+function limitBlock(root: string, ledgerRows: any[], dispatcher: string | null, now: number): string {
+  const limit = workerLimit(root);
+  if (limit === null) return "";
+  const workers = runningDispatches(ledgerRows);
+  const pms = new Set<string>([
+    dispatcher ?? "",
+    ...workers.flatMap((w) => (w.session ? [w.session as string] : [])),
+    ...ledgerRows.flatMap((r) => (r.t === "msg" && r.session && now - Date.parse(r.ts) < PM_ACTIVE_MS ? [r.session as string] : [])),
+  ]);
+  const count = pms.size + workers.length;
+  if (count < limit) return "";
+  const list = workers.map((d) => `- ${d.task ?? "(no Task)"} ${d.id}, started ${d.ts}`).join("\n");
+  return `Project limit reached: worker.limit ${limit}, ${count} in use (${pms.size} PMs + ${workers.length} workers). Running workers:\n${list}\nWait for a worker's report. A worker listed here that already ended (check its status) is closed with \`${nodeRun(TOOLS.docsStateMjs, `rec close {"<id>": "<reason>"}`)}\`, then dispatch again. The limit changes only on the manager's word: \`${nodeRun(TOOLS.configMjs, `set "worker.limit.${canonPath(root)}" <n>`)}\`.`;
+}
+
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
 export function cancelRows(p: Pick<HookEvent, "tool" | "sessionId">, ledgerRows: any[], ts: string = new Date().toISOString()): ReportRow[] {
   const text = mcpText(p.tool?.response);
@@ -486,7 +515,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
     if (event === "dispatch") {
       if (dispatch) throw new Error(`duplicate dispatch id ${obj.id}`);
       rows = postToolRows(dispatchEvent, ts);
-      const busy = taskBusy(ledger, rows[0]!.task); // under the ledger lock: of two concurrent starts one is refused
+      const busy = taskBusy(ledger, rows[0]!.task) || limitBlock(root, ledger, obj.session ?? null, Date.now()); // under the ledger lock: of two concurrent starts one is refused
       if (busy) throw new Error(busy);
       rows[0]!.tool = "headless";
       if (obj.worktree !== undefined) rows[0]!.worktrees = [{ path: obj.worktree }];
@@ -522,7 +551,8 @@ async function runMode(mode: string, call: HookCall): Promise<string> {
     const root = projectRoot(p.cwd ?? process.cwd());
     if (root === null || !stateOn(root)) return "";
     const ledger = readLedger(docsPaths(root).ledger);
-    const busy = taskBusy([...ledger, ...stopRows(p, ledger)], parseBrief(briefText(p)).task);
+    const rows = [...ledger, ...stopRows(p, ledger)];
+    const busy = taskBusy(rows, parseBrief(briefText(p)).task) || limitBlock(root, rows, p.sessionId, Date.now());
     return busy ? denyOutput(p, busy) : "";
   }
   if (mode === "post-tool" && (!p.tool?.kind || !POST_TOOL_KINDS.has(p.tool.kind))) return "";
