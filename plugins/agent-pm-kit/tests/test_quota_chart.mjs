@@ -65,20 +65,69 @@ test("the page chart keeps its class; the standalone output never has one (asser
   assert.match(svg, /width="300" height="132"/);
 });
 
-test("board: rows fewest-left first, stopped left out; bars and marks at the worked-out places", () => {
+/** Bar fills of the board in row order, the track excluded: [width px, fill]. Bars start at x 190, 138 px = 100 %. */
+const fills = (svg) => [...svg.matchAll(/<rect x="190" y="[\d.]+" width="([\d.]+)" height="8" fill="([^"]+)"\/>/g)].filter((x) => x[2] !== LIGHT.rule).map((x) => [Number(x[1]), x[2]]);
+/** Mark lines (stroke 2, below the header): x of each. */
+const markXs = (svg) => [...svg.matchAll(/<line x1="([\d.]+)" x2="\1" y1="([\d.]+)" y2="[\d.]+" stroke-width="2" stroke="[^"]+"\/>/g)].filter((x) => Number(x[2]) >= 20).map((x) => Number(x[1]));
+const P = LIGHT.primary,
+  E = LIGHT.error,
+  O = LIGHT.outline;
+
+test("board: rows fewest-left first, stopped left out; bars are % left, marks at time left", () => {
   const svg = boardSvg(ctx(), modelOfState("every"));
-  // account names: bold at x 8 between the header (y 16) and the course (y from 178)
-  const names = [...svg.matchAll(/<text x="8" y="([\d.]+)" [^>]*font-weight="bold"[^>]*>([^<]*)<\/text>/g)].filter((x) => Number(x[1]) >= 26 && Number(x[1]) < 178).map((x) => x[2]);
+  // account names: bold at x 8 between the header and the course (course title at y 188)
+  const names = [...svg.matchAll(/<text x="8" y="([\d.]+)" [^>]*font-weight="bold"[^>]*>([^<]*)<\/text>/g)].filter((x) => Number(x[1]) >= 26 && Number(x[1]) < 176).map((x) => x[2]);
   assert.deepEqual(names.slice(0, 5), ["second", "main", "Group one", "Codex", "Group two"]);
   assert.ok(!svg.includes("retired"), "stopped account is left out");
-  // ink bars in row order, width = 170 px x used % (bar width 384 - 16 - 40 - 158)
-  const rule = LIGHT.rule;
-  const ink = [...svg.matchAll(/<rect x="158" y="[\d.]+" width="([\d.]+)" height="8" fill="([^"]+)"\/>/g)].filter((x) => x[2] !== rule).map((x) => Number(x[1]));
-  // second 46 / 33, main 27 / 19, Group one 19 / 25, Codex 15 / 2 (stale: no mark for its past), Group two 0 (idle: no bar)
-  assert.deepEqual(ink, [78.2, 56.1, 45.9, 32.3, 32.3, 42.5, 25.5, 3.4]);
-  // marks at 158 + (share of window passed) x 170: second 4.5/5 h and 66/168 h, main 4.1/5 and 34/168, Group one 4.2/5 and 147/168, Codex 1.8/5 and 2/168
-  const marks = [...svg.matchAll(/<line x1="([\d.]+)" x2="\1" y1="([\d.]+)" y2="[\d.]+" stroke="[^"]+" stroke-width="2"\/>/g)].filter((x) => Number(x[2]) >= 20).map((x) => Number(x[1]));
-  assert.deepEqual(marks, [311, 224.8, 297.4, 192.4, 300.8, 306.8, 219.2, 160]);
+  assert.ok(svg.includes(">Quota left<") && svg.includes(">left at even use to reset<"), "heading and mark legend");
+  // bar = 138 px x % left (second 54 / 67, main 73 / 81, Group one 81 / 75, Codex 85 / 98 (stale: outline), Group two 100 / 100 (idle, all left))
+  // second's 7-day forecast runs out before its reset: error colour
+  assert.deepEqual(fills(svg), [
+    [74.5, P],
+    [92.5, E],
+    [100.7, P],
+    [111.8, P],
+    [111.8, P],
+    [103.5, P],
+    [117.3, O],
+    [135.2, O],
+    [138, P],
+    [138, P],
+  ]);
+  // mark = 190 + time left x 138 (second 0.5/5 h and 102/168 h left, main 0.9/5 and 134/168, Group one 0.8/5 and 21/168, Codex 3.2/5 and 166/168; Group two idle: none)
+  assert.deepEqual(markXs(svg), [203.8, 273.8, 214.8, 300.1, 212.1, 207.3, 278.3, 326.4]);
+});
+
+test("board: a run-out window's bar in the error colour; a used-up window's number in it", () => {
+  const svg = boardSvg(ctx(), modelOfState("rare"));
+  assert.match(svg, new RegExp(`fill="${E}" font-weight="bold" text-anchor="end">0%<`), "used-up number");
+  // first estimate's 7-day runs out before its reset: its bar is 98 % of 138 px, error colour
+  assert.ok(fills(svg).some(([width, fill]) => fill === E && width === 135.2), "run-out bar");
+});
+
+test("board: course is % left: steps from 100, even pace to 0 at the reset, dashed forecast, run-out dot with its time", () => {
+  const svg = boardSvg(ctx(), modelOfState("every"));
+  // second, 7-day: window began 66 h before now, reset 102 h after; left 67 % now, runs out 268000 s after now at 0 %
+  // course: x = 10 + share of window x 364; y = 198 (100 %) .. 228 (0 %); now at x 153, run-out at x 314.3
+  assert.ok(svg.includes('d="M10 198H'), "steps start at 100 % at the window's start");
+  assert.ok(svg.includes(`<path d="M10 198L374 228" fill="none" stroke="${LIGHT.outline}" stroke-width="1" stroke-dasharray="4 3"/>`), "even pace 100 -> 0");
+  assert.ok(svg.includes(`<circle cx="153" cy="207.9" r="4" fill="${P}"/>`), "now at 67 % left");
+  assert.ok(svg.includes(`<path d="M153 207.9L314.3 228" fill="none" stroke="${P}" stroke-width="2" stroke-dasharray="5 4"/>`), "forecast from now to the run-out");
+  assert.ok(svg.includes(`<circle cx="314.3" cy="228" r="4" fill="${E}"/>`), "run-out dot at 0 %, error colour");
+  assert.match(svg, new RegExp(`<text [^>]*fill="${E}"[^>]*>runs out \\S+ \\S+</text>`), "run-out time, en");
+  assert.match(boardSvg(ctx("zh-TW"), modelOfState("every", "zh-TW")), new RegExp(`<text [^>]*fill="${E}"[^>]*>\\S+ \\S+ 用完</text>`), "run-out time, zh-TW");
+});
+
+test("board: names up to 'carbonwalker-pro' and 'Gemini Models' are not cut", () => {
+  const svg = boardSvg(
+    ctx(),
+    modelOfState("every", "en", (live) => {
+      live.accounts[0].name = "carbonwalker-pro";
+      live.accounts[3].name = "Gemini Models";
+    }),
+  );
+  assert.ok(svg.includes(">carbonwalker-pro</text>") && svg.includes(">Gemini Models</text>"), "uncut");
+  assert.ok(!svg.includes("…"), "no ellipsis");
 });
 
 test("board: default course is the account that runs out first; a named account is the course", () => {
@@ -102,19 +151,29 @@ test("board: one-window account has one bar, named by its length; a 30-day windo
   );
   assert.ok(svg.includes(">30-day<"), "named by length");
   assert.equal([...svg.matchAll(/>5 h</g)].length, 4, "five-hour labels: second, Group one, Codex, Group two");
-  const ink = [...svg.matchAll(/<rect x="158" y="[\d.]+" width="([\d.]+)" height="8" fill="([^"]+)"\/>/g)].filter((x) => x[2] !== LIGHT.rule).map((x) => Number(x[1]));
-  assert.deepEqual(ink, [78.2, 56.1, 32.3, 42.5, 34, 25.5, 3.4]);
-  const marks = [...svg.matchAll(/<line x1="([\d.]+)" x2="\1" y1="([\d.]+)" y2="[\d.]+" stroke="[^"]+" stroke-width="2"\/>/g)].filter((x) => Number(x[2]) >= 20).map((x) => Number(x[1]));
-  assert.ok(marks.includes(214.7), "10 of 30 days = 158 + 170/3");
+  // order by % left: second 54, Group one 75, main 80 (30-day, runs out: error), Codex 85, Group two 101
+  assert.deepEqual(fills(svg), [
+    [74.5, P],
+    [92.5, E],
+    [111.8, P],
+    [103.5, P],
+    [110.4, E],
+    [117.3, O],
+    [135.2, O],
+    [138, P],
+    [138, P],
+  ]);
+  // 10 of 30 days passed: 20 of 30 left = 190 + 138 x 2/3
+  assert.ok(markXs(svg).includes(282), "20 of 30 days left = 190 + 138 x 2/3");
 });
 
 test("board: too many accounts for the height: fewest left first, a line says how many are left out", () => {
   const m = modelOfState("every");
   const svg = boardSvg(ctx(), m, 384, 200);
-  assert.ok(svg.includes(">2 more not shown<"), "left-out line");
-  assert.ok(svg.includes(">second<") && svg.includes(">main<") && svg.includes(">Group one<"));
-  assert.ok(!svg.includes(">Codex<") && !svg.includes(">Group two<"));
-  assert.ok(boardSvg(ctx("zh-TW"), modelOfState("every", "zh-TW"), 384, 200).includes("另有 2 個未顯示"));
+  assert.ok(svg.includes(">3 more not shown<"), "left-out line");
+  assert.ok(svg.includes(">second<") && svg.includes(">main<"));
+  assert.ok(!svg.includes(">Group one<") && !svg.includes(">Codex<") && !svg.includes(">Group two<"));
+  assert.ok(boardSvg(ctx("zh-TW"), modelOfState("every", "zh-TW"), 384, 200).includes("另有 3 個未顯示"));
 });
 
 test("board: a name with markup is escaped", () => {
@@ -180,7 +239,7 @@ test("command: board and full print one svg on stdout and install or refresh not
 test("command: default language is the reply language; --help names --svg", () => {
   const { h } = home();
   fs.writeFileSync(path.join(h, ".agent-pm-kit", "options.json"), JSON.stringify({ reply_language: "zh-TW" }));
-  assert.ok(run(h, ["--svg", "board"]).out.includes("額度已用"));
+  assert.ok(run(h, ["--svg", "board"]).out.includes("額度剩餘"));
   assert.ok(run(h, ["--help"]).out.includes("--svg board|full"));
 });
 
