@@ -12,7 +12,7 @@ import * as q from "../lib/quota/lib.ts";
 import { antigravityCost } from "../lib/platform/antigravity-usage.ts";
 import { codexCost, contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
 import { taskRows } from "../lib/quota/fit.ts";
-import { liveUsed } from "../lib/quota/meter.ts";
+import { forecast, liveUsed } from "../lib/quota/meter.ts";
 import { cost, epoch } from "../lib/quota/parse.ts";
 import { estimate, fitRatio, refModel, termsOf } from "../lib/quota/pool.ts";
 import { lib } from "./harness.mjs";
@@ -125,7 +125,8 @@ test("a since-bounded read leaves the old part of the log unread", () =>
 test("spans end at a reset and at a refill", () => {
   const r = (t, used7, reset = T + 9 * H) => ({ t, used7, reset, acct: "a" });
   assert.equal(q.refilled(r(1, 50), r(2, 49), "7d"), false); // 1 point = rounding
-  assert.equal(q.refilled(r(1, 50), r(2, 48), "7d"), true);
+  assert.equal(q.refilled(r(1, 50), r(2, 43), "7d"), false); // 7 points = noise
+  assert.equal(q.refilled(r(1, 50), r(2, 42), "7d"), true); // 8 points = refill
   assert.equal(q.refilled(r(1, 50), r(2, 0, T + 200 * H), "7d"), false); // a reset, no refill
   const rows = [r(1, 50), r(2, 60), r(3, 0), r(4, 2, T + 9 * H + 60), r(5, 3)]; // +60 s = endpoint jitter
   assert.deepEqual(
@@ -136,6 +137,48 @@ test("spans end at a reset and at a refill", () => {
   assert.equal(q.evenShare(T + 84 * H, T), 50); // half of 168 h left
   assert.equal(q.evenShare(T + 84 * H, T, T + 16.8 * H), (100 * 84) / 100.8); // measured to an early reset
   assert.equal(q.linearPct("5h", T, T), null);
+});
+
+test("antigravity: the window keeps its highest reading through noise, starts over at a 34-point refill and at a reset", () => {
+  const R = T + 100 * H;
+  const agy = (t, used_pct, reset_t = R) => ({ t, platform: "antigravity", group: "Gemini Models", window: "weekly", used_pct, reset_t });
+  const meters = (rows) =>
+    withDir((d) => {
+      const log = path.join(d, "usage-log.jsonl");
+      fs.writeFileSync(log, lines(rows));
+      return q.loadMeters(0, "antigravity", log);
+    });
+  // 15.2 -> 14.6 -> 15.2 -> 12.7 inside one window: stays 15.2, one span, flat forecast (rate 0, not null)
+  const noisy = meters([agy(T, 15.2), agy(T + 900, 14.6), agy(T + 1800, 15.2), agy(T + 2700, 12.7)]);
+  assert.deepEqual(
+    noisy.map((r) => r.used7),
+    [15.2, 15.2, 15.2, 15.2],
+  );
+  assert.deepEqual(
+    q.lastSpan(noisy, "7d").map((r) => r.t),
+    [T, T + 900, T + 1800, T + 2700],
+  );
+  assert.equal(forecast(noisy, "Gemini Models", "7d").rate, 0);
+  // 50 -> 49 -> 16: 34 below the high of 50 is a refill; the window starts over at 16
+  const refill = meters([agy(T, 50), agy(T + 900, 49), agy(T + 1800, 16)]);
+  assert.deepEqual(
+    refill.map((r) => r.used7),
+    [50, 50, 16],
+  );
+  assert.deepEqual(
+    q.lastSpan(refill, "7d").map((r) => r.t),
+    [T + 1800],
+  );
+  // 50 -> 49 with the reset moved by 2 h: a new window, so 49 is its first reading, not 50
+  const reset = meters([agy(T, 50), agy(T + 900, 49, R + 2 * H)]);
+  assert.deepEqual(
+    reset.map((r) => r.used7),
+    [50, 49],
+  );
+  assert.deepEqual(
+    q.lastSpan(reset, "7d").map((r) => r.t),
+    [T + 900],
+  );
 });
 
 test("bank plan: codex and claude, spent banks, early reset by the manager", () => {

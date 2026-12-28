@@ -8,7 +8,7 @@ import { replyLanguage } from "../../options.ts";
 import { stateRoot, usageLog } from "../../paths.ts";
 import type { QuotaKey } from "../../platform/codex-usage.ts";
 import { PLATFORMS, STALE_MIN, buildAccounts, readFits, weights5, type Account, type Fits, type Meters, type Spend } from "../../routing/accounts.ts";
-import { QUOTAS, RESET_JITTER_S, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameSeries, sameWindow, windowS, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
+import { QUOTAS, REFILL_NOISE_PCT, RESET_JITTER_S, WINDOW_S, loadMeters, loadUsage, logRows, planOf, policies, rowPlatform, sameSeries, sameWindow, windowS, type LogByPlatform, type Platform, type Policies, type Sample, type UsageRecord, type WindowRow } from "../lib.ts";
 import { RATE_S, byAcct, forecast, kValue, liveRows, type LiveRow } from "../meter.ts";
 import { pctOf } from "../parse.ts";
 import type { DataFile, Live, LiveAccount, LiveQuota, ModelSpend, Rate, Reading, Run, Schema, Today } from "./data-files.ts";
@@ -94,15 +94,12 @@ function localHourStart(t: number): number {
   return Math.floor(d.getTime() / 1000);
 }
 
-/** In-window drop (pts) above this starts a new run. Measured on host log (Claude/Codex/Antigravity): noise drops are <= 7 pts (Codex 5h 1..6, 7d 1..7; Claude 5h 1..5, 7d 1; Antigravity <= 1.8), while real mid-window refills are >= 33 pts (33, 34.25, 97, 100). */
-export const RUN_DROP_PCT = 7;
-
 /** True when a reading reports an unstarted window: used 0 with no reset, or reset a full window length ahead within RESET_JITTER_S (covers +-60 s provider rounding + fetch latency; host max observed offset +34 s). */
 export function windowUnstarted(t: number, used: number | null | undefined, reset: number | null | undefined, quota: QuotaKey, lenS: number = WINDOW_S[quota]): boolean {
   return used === 0 && (reset == null || Math.abs(reset - t - lenS) <= RESET_JITTER_S);
 }
 
-/** Readings of one account -> runs per quota window, never spanning a reset, plan/window change, or a drop > RUN_DROP_PCT, cut to the step line. Shared by 5h, 7d and fable7. */
+/** Readings of one account -> runs per quota window, never spanning a reset, plan/window change, or a drop > REFILL_NOISE_PCT, cut to the step line. Shared by 5h, 7d and fable7. */
 export function buildRuns(rows: readonly Sample[], quota: QuotaKey, usedField: "used5" | "used7" | "fable7" = QUOTAS[quota].used): Run[] {
   const { reset } = QUOTAS[quota],
     groups: Sample[][] = [];
@@ -112,7 +109,7 @@ export function buildRuns(rows: readonly Sample[], quota: QuotaKey, usedField: "
     if (windowUnstarted(r.t, u, r[reset], quota, windowS(r, quota))) continue;
     const run = groups.at(-1),
       prev = run?.at(-1);
-    if (run && prev && sameSeries(r, prev) && sameWindow(r[reset], prev[reset]) && u >= prev[usedField]! - RUN_DROP_PCT) run.push(r);
+    if (run && prev && sameSeries(r, prev) && sameWindow(r[reset], prev[reset]) && u >= prev[usedField]! - REFILL_NOISE_PCT) run.push(r);
     else groups.push([r]);
   }
   return groups.map((run) => ({

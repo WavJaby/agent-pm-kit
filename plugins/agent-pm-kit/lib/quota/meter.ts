@@ -200,7 +200,7 @@ export function forecast(rows: readonly LiveRow[], acct: string | null, quota: Q
   if (u >= 100) return { ...f, status: "full" };
   if (last.t - base.t < MIN_RATE_SPAN_S) return { ...f, status: "short" };
   const perS = (u - u0) / (last.t - base.t),
-    rate = perS * 3600;
+    rate = Math.max(0, perS * 3600); // a noise dip below the base reading is idle, not a negative rate
   if (perS <= 0) return { ...f, rate, status: "idle", at_reset: u };
   const out = last.t + (100 - u) / perS;
   return end !== null && out >= end ? { ...f, rate, out, status: "lasts", at_reset: Math.min(100, u + perS * (end - last.t)) } : { ...f, rate, out, status: "out" };

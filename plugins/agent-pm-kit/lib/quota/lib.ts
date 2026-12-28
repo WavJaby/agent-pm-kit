@@ -158,17 +158,29 @@ export function loadSamples(since = 0, platform: Platform = DEFAULT_PLATFORM, lo
 
 export const loadWindows = (since = 0, log: string | LogByPlatform = usageLog()): WindowRow[] => rowsSince("antigravity", since, log) as WindowRow[];
 
-/** Rows of any platform in loadSamples' shape, so intervals, forecast and charts have one input. Antigravity: acct = the group; the windows of one (t, group) merge into one row, a window without a reading is null. An unknown window name throws: it would otherwise vanish. */
+/** Rows of any platform in loadSamples' shape, so intervals, forecast and charts have one input. Antigravity: acct = the group; the windows of one (t, group) merge into one row, a window without a reading is null. An unknown window name throws: it would otherwise vanish.
+ *  Antigravity used % = the highest reading of its (group, window) since the window's last reset or refill: the readings step back inside a window while usage cannot fall, so the highest is the closest. A null reading keeps the run. */
 export function loadMeters(since = 0, platform: Platform = DEFAULT_PLATFORM, log: string | LogByPlatform = usageLog()): Sample[] {
   if (platform !== "antigravity") return loadSamples(since, platform, log);
-  const out = new Map<string, Sample>();
-  for (const r of loadWindows(since, log)) {
+  const out = new Map<string, Sample>(),
+    runs = new Map<string, { high: number; reset: number | null }>();
+  for (const r of [...loadWindows(since, log)].sort((a, b) => a.t - b.t)) {
     const quota = Object.hasOwn(WINDOW_QUOTAS, r.window) ? WINDOW_QUOTAS[r.window] : undefined;
     if (!quota) throw new Error(`antigravity: window ${JSON.stringify(r.window)} has no quota key`);
     const key = `${r.t} ${r.group}`,
-      row: Sample = out.get(key) ?? { t: r.t, platform, acct: r.group, used5: null, reset5: null, used7: null, reset: null };
-    row[QUOTAS[quota].used] = r.used_pct ?? null;
-    row[QUOTAS[quota].reset] = r.reset_t ?? null;
+      row: Sample = out.get(key) ?? { t: r.t, platform, acct: r.group, used5: null, reset5: null, used7: null, reset: null },
+      runKey = `${r.group} ${quota}`,
+      run = runs.get(runKey),
+      reset = r.reset_t ?? null;
+    let used: number | null = null;
+    if (r.used_pct != null) {
+      const same = run !== undefined && sameWindow(run.reset, reset) && r.used_pct >= run.high - REFILL_NOISE_PCT;
+      const next = same ? { high: Math.max(run.high, r.used_pct), reset } : { high: r.used_pct, reset };
+      runs.set(runKey, next);
+      used = next.high;
+    }
+    row[QUOTAS[quota].used] = used;
+    row[QUOTAS[quota].reset] = reset;
     out.set(key, row);
   }
   return [...out.values()];
@@ -256,8 +268,8 @@ export function evenShare(reset: number | null | undefined, now: number, resetAt
   return clamp((100 * (now - start)) / Math.max(resetAt - start, 1));
 }
 
-/** Used % drop within one window up to this = rounding, not a refill: every in-window drop in the 2026-12-24 log (130 k rows, 3 accounts) outside a redeem was exactly 1 point; a redeem refills to ~0. */
-export const REFILL_NOISE_PCT = 1;
+/** In-window used % drop above this is a refill; at or below it, noise. One value for every platform and for the report's run split. Measured on the host log: noise drops <= 7 pts (Codex 5h 1..6, 7d 1..7; Claude 5h 1..5, 7d 1; Antigravity <= 5.4 below its running high), real mid-window refills >= 33 (33, 34.25, 97, 100). Accepted cost: a redeem at <= 7 % used is not seen. */
+export const REFILL_NOISE_PCT = 7;
 
 /** Quota refilled between consecutive readings a -> b of one account with the reset time unmoved (a redeemed Claude bank). Live rows compare meter5 / meter7: estimates step back at a crossing. */
 export function refilled(a: Sample, b: Sample, quota: QuotaKey): boolean {
@@ -267,7 +279,7 @@ export function refilled(a: Sample, b: Sample, quota: QuotaKey): boolean {
   return u0 != null && u1 != null && sameWindow(a[reset], b[reset]) && u1 < u0 - REFILL_NOISE_PCT;
 }
 
-/** Reading r continues the span of prev, the reading just before it: one account, one series, one window, no refill between. Within a span used % only rises, so every rate, rise or interval stays inside one. */
+/** Reading r continues the span of prev, the reading just before it: one account, one series, one window, no refill between. Inside a span used % may dip by noise (<= REFILL_NOISE_PCT): intervals take the rise of the span's peak, forecast rates clamp at 0. */
 export const sameSpan = (r: Sample, prev: Sample, quota: QuotaKey): boolean => (r.acct ?? null) === (prev.acct ?? null) && sameSeries(r, prev) && sameWindow(r[QUOTAS[quota].reset], prev[QUOTAS[quota].reset]) && !refilled(prev, r, quota);
 
 /** One account's readings, oldest first -> the trailing ones in the newest reading's window, from its last refill on. */
@@ -842,18 +854,21 @@ function clockHours(rows: readonly Sample[], spend: Map<number, Record<string, n
   }
   spans.forEach((span, k) => {
     const ts = span.map((r) => r.t),
+      pk = peaks(span, used),
       first = ts[0]!,
       last = ts.at(-1)!;
-    const near = (b: number): Sample => {
-      // nearest sample; a tie goes to the earlier one
+    const near = (b: number): number => {
+      // index of the nearest sample; a tie goes to the earlier one
       const i = lowerBound(ts, b);
-      return span[lowerBound(ts, i === ts.length || (i > 0 && b - ts[i - 1]! <= ts[i]! - b) ? ts[i - 1]! : ts[i]!)]!;
+      return lowerBound(ts, i === ts.length || (i > 0 && b - ts[i - 1]! <= ts[i]! - b) ? ts[i - 1]! : ts[i]!);
     };
     for (let h = Math.floor(first / 3600) * 3600; h < last; h += 3600) {
-      const a = near(h),
-        b = near(h + 3600);
+      const ia = near(h),
+        ib = near(h + 3600),
+        a = span[ia]!,
+        b = span[ib]!;
       if (Math.abs(a.t - h) <= ALIGN_TOL_S && Math.abs(b.t - h - 3600) <= ALIGN_TOL_S) {
-        out.ivs.push([h, h + 3600, spendIn(spend, h / 60, h / 60 + 60), b[used]! - a[used]!]);
+        out.ivs.push([h, h + 3600, spendIn(spend, h / 60, h / 60 + 60), pk[ib]! - pk[ia]!]);
         continue;
       }
       const why = h < first - ALIGN_TOL_S ? "partial clock hour: window starts mid-hour (reset)" : h + 3600 > last + ALIGN_TOL_S ? (k === spans.length - 1 ? "open: current clock hour" : "partial clock hour: cut by quota reset") : `sample gap > ${ALIGN_TOL_S} s at an hour boundary`;
@@ -863,12 +878,20 @@ function clockHours(rows: readonly Sample[], spend: Map<number, Record<string, n
   return out;
 }
 
-/** Stretches of at least `window` s inside one span, each from the sample that ended the last. */
+/** Running peak of used % from the span's first reading: a noise dip inside a span (<= REFILL_NOISE_PCT) does not lower it, so differences of peaks are never negative. Equals the raw used % on a span that only rises. */
+const peaks = (span: readonly Sample[], used: "used5" | "used7"): number[] => {
+  let hi = -Infinity;
+  return span.map((r) => (hi = Math.max(hi, r[used]!)));
+};
+
+/** Stretches of at least `window` s inside one span, each from the sample that ended the last. Interval used % = rise of the span's peak. */
 function stretches(rows: readonly Sample[], spend: Map<number, Record<string, number>>, quota: QuotaKey, window: number): Series {
   const { used } = QUOTAS[quota],
     out: Series = { ivs: [], skipped: [] };
   let start: Sample | null = null,
-    prev: Sample | null = null;
+    prev: Sample | null = null,
+    startPk = 0,
+    pk = 0;
   const cutShort = (why: string): void => {
     if (start && prev !== start) out.skipped.push({ t0: start.t, t1: prev!.t, why });
   };
@@ -877,12 +900,15 @@ function stretches(rows: readonly Sample[], spend: Map<number, Record<string, nu
     if (!start || !sameWindow(r[QUOTAS[quota].reset], start[QUOTAS[quota].reset]) || !sameSpan(r, prev!, quota)) {
       cutShort("cut by quota reset (< window)");
       start = prev = r;
+      startPk = pk = r[used]!;
       continue;
     }
     prev = r;
+    pk = Math.max(pk, r[used]!);
     if (r.t - start.t < window) continue;
-    out.ivs.push([start.t, r.t, spendIn(spend, Math.floor(start.t / 60), Math.floor(r.t / 60)), r[used]! - start[used]!]);
+    out.ivs.push([start.t, r.t, spendIn(spend, Math.floor(start.t / 60), Math.floor(r.t / 60)), pk - startPk]);
     start = r;
+    startPk = pk;
   }
   cutShort("open: last sample < window after start");
   return out;

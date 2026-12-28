@@ -8,11 +8,11 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { antigravityPrices } from "../lib/platform/antigravity-usage.ts";
 import { CODEX_FREE, CODEX_PRICE } from "../lib/platform/codex-usage.ts";
-import { fit } from "../lib/quota/lib.ts";
+import { REFILL_NOISE_PCT, fit } from "../lib/quota/lib.ts";
 import { PRICE } from "../lib/quota/parse.ts";
 import { POOL_DEFAULTS, estimate, faultOf, loadRun, poolOf, spendGroups, termsOf } from "../lib/quota/pool.ts";
 import { BY_HOUR_MIN_DAYS, buildConvFiles, buildHistoryData, ledgersFromRoutingLog, localDay, todTrend, writeHistoryFiles } from "../lib/quota/report/history-data.ts";
-import { RUN_DROP_PCT, buildRuns, readConvMonths, readDataGen, windowUnstarted, writeLiveData } from "../lib/quota/report/live-data.ts";
+import { buildRuns, readConvMonths, readDataGen, windowUnstarted, writeLiveData } from "../lib/quota/report/live-data.ts";
 import { conversationsOf } from "../lib/quota/report/page/app/convs.ts";
 import { pastOf, spendOf, total } from "../lib/quota/report/page/app/past.ts";
 
@@ -597,10 +597,10 @@ test("A.1 buildRuns: unstarted windows skipped, noise drops <= 7 kept, drops > 7
     { t: t0, acct: "a1", used7: 40, reset: startedReset7, fable7: 20 },
     { t: t0 + 60, acct: "a1", used7: 33, reset: startedReset7, fable7: 13 }, // drop = 7 (noise, stays)
     { t: t0 + 120, acct: "a1", used7: 45, reset: startedReset7, fable7: 25 },
-    { t: t0 + 180, acct: "a1", used7: 37, reset: startedReset7, fable7: 17 }, // drop = 8 > RUN_DROP_PCT (splits)
+    { t: t0 + 180, acct: "a1", used7: 37, reset: startedReset7, fable7: 17 }, // drop = 8 > REFILL_NOISE_PCT (splits)
     { t: t0 + 240, acct: "a1", used7: 42, reset: startedReset7 + 7 * DAY, fable7: 22 }, // reset moved (splits)
   ];
-  assert.equal(RUN_DROP_PCT, 7);
+  assert.equal(REFILL_NOISE_PCT, 7);
   assert.deepEqual(buildRuns(dropRows, "7d"), [
     {
       reset: startedReset7,
