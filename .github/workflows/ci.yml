@@ -78,24 +78,22 @@ jobs:
         with:
           node-version: "22.18"
       - run: npm ci --ignore-scripts
-      - name: Node 22.18
-        run: node tools/test_plugin.mjs
+      - run: node tools/test_plugin.mjs
       # the later suites run after a failed one too: one run shows every failure
-      - name: bun
+      - run: npm install -g bun@1.4.3
         if: ${{ !cancelled() }}
-        run: |
-          npm install -g bun@1.4.3
-          npm run build
-          node tools/test_plugin.mjs --built --runtime bun
+      - run: npm run build
+        if: ${{ !cancelled() }}
+      - run: node tools/test_plugin.mjs --built --runtime bun
+        if: ${{ !cancelled() }}
       - uses: actions/setup-node@v4
         if: ${{ !cancelled() }}
         with:
           node-version: "26"
-      - name: Node 26
+      - run: npm ci --ignore-scripts
         if: ${{ !cancelled() }}
-        run: |
-          npm ci --ignore-scripts
-          node tools/test_plugin.mjs
+      - run: node tools/test_plugin.mjs
+        if: ${{ !cancelled() }}
   test-linux: # once, not per cell: the browser tests of the quota report
     runs-on: ubuntu-latest
     defaults:

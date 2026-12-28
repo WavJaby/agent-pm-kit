@@ -30,7 +30,7 @@ const NODE_JOBS = ["typecheck", "node-test", "built-tree"];
 const JOBS = ["test-linux", "version", ...NODE_JOBS];
 const OPTIONAL_JOB = "validate";
 // bun-test builds .build/plugin too, so running it in parallel with built-tree would race on that directory.
-const SKIPPED_JOBS: Record<string, string> = { "bun-test": "left to GitHub ci (run locally: node tools/test_plugin.mjs --built --runtime bun)" };
+const SKIPPED_JOBS: Record<string, string> = { "bun-test": "left to GitHub ci (run locally: node tools/test_plugin.mjs --built --runtime bun)", "test-macos": "left to GitHub ci (needs macOS; the same suites as node-test and bun-test)" };
 const STEP_ALONE_S = 519; // slowest step (2026-12-25, Windows 11, 20 cpus): node tools/test_plugin.mjs, the slower of two runs alone, 484.9 and 519.4 s with 8 of 20 cpus busy
 const STEP_TIMEOUT_S = loadedMs(STEP_ALONE_S) / 1000; // ends a hang; no performance gate
 const SETUP_PREFIX = "npm install -g"; // validate's installer step: skipped, claude is already on PATH
