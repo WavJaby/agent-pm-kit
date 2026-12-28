@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { readJson } from "./config.ts";
 import { locked } from "./lockfile.ts";
 import { DOCS_TABLE, home, isPrivateRepo, mainCheckout, NAME, projectRoot, projectStateRoot } from "./paths.ts";
 import { generate } from "./project-rules.ts";
@@ -433,9 +434,26 @@ export function discard(set: string): void {
   });
 }
 
-const t3Worktrees = (): string => path.join(home(), ".t3", "worktrees");
+// T3's worktree dirs (its settings, T3 v0.1.19): the default, worktreesDirectory, previousWorktreesDirectories. A value may start with `~`;
+// one not absolute after that, or a drive root, is ignored. No settings file: the default only.
+const t3Dir = (value: unknown): string | null => {
+  if (typeof value !== "string" || value === "") return null;
+  const tilde = value.startsWith("~");
+  const rest = tilde ? value.slice(1) : value;
+  if (!path.isAbsolute(rest)) return null;
+  const dir = path.resolve(tilde ? path.join(home(), rest) : rest);
+  return path.parse(dir).root === dir ? null : dir;
+};
+const t3Worktrees = (): string[] => {
+  const settings = readJson(path.join(home(), ".t3", "userdata", "settings.json"));
+  const previous: unknown[] = Array.isArray(settings.previousWorktreesDirectories) ? settings.previousWorktreesDirectories : [];
+  return [path.join(home(), ".t3", "worktrees"), settings.worktreesDirectory, ...previous].map(t3Dir).filter((dir): dir is string => dir !== null);
+};
 const linkedTrees = (main: string): Tree[] => worktrees(main).filter((tree) => !samePath(tree.path, main));
-const unlockedTrees = (trees: Tree[]): string[] => trees.filter((tree) => tree.locked === null && !under(tree.path, t3Worktrees())).map((tree) => tree.path);
+const unlockedTrees = (trees: Tree[]): string[] => {
+  const t3 = t3Worktrees();
+  return trees.filter((tree) => tree.locked === null && !t3.some((dir) => under(tree.path, dir))).map((tree) => tree.path);
+};
 
 function branchList(repo: string, ...options: string[]): string[] {
   return git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", ...options, "refs/heads/")

@@ -548,6 +548,21 @@ test(
 );
 
 test(
+  "prune: T3's worktrees at its default, configured and former locations are not unlocked; the drive root is no T3 location",
+  { timeout: LIMIT },
+  fixture(({ home, project, git, ok }) => {
+    const custom = path.join(home, "custom-wt");
+    const former = path.join(home, "former-wt");
+    edit(path.join(home, ".t3", "userdata"), "settings.json", JSON.stringify({ worktreesDirectory: custom, previousWorktreesDirectories: ["~/former-wt", path.parse(home).root] }));
+    const t3 = [path.join(custom, "proj", "t3-1"), path.join(former, "proj", "t3-2"), path.join(home, ".t3", "worktrees", "proj", "t3-3")];
+    for (const [i, wt] of t3.entries()) git(project, "worktree", "add", "-q", "-b", `t3-${i + 1}`, wt);
+    const loose = path.join(home, "loose");
+    git(project, "worktree", "add", "-q", "-b", "loose", loose);
+    assert.deepEqual(JSON.parse(ok(["prune"])).unlocked.map(real), [real(loose)]);
+  }),
+);
+
+test(
   "bootstrap gives a T3 PM the main private paths to compare with trackedFolders",
   { timeout: LIMIT },
   fixture(({ project, main, env, run, create }) => {
