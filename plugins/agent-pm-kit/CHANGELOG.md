@@ -16,6 +16,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Antigravity workers no longer ask for approval file by file when they read files in WSL: the PM's brief names the command to read them with, and a project's own command form wins over the kit's default.
 - Routing no longer ranks or picks a model whose family is missing from the platform's own model list, such as `gpt-6.2-sol` on Codex Free. A platform without a readable list stays unfiltered.
 - The report's Advanced page names a plan's long window by its real length instead of always "7-day".
+- Worktrees T3 Code made at a location set in its settings (current or former) are no longer reported as unlocked by the doctor and `worktree_set prune`.
+- The T3 registration notice names the two files that keep paper sources out of T3's worktrees when a project's `docs/.agent` holds some and has no `t3.json`.
 
 ## [0.2.2] - 2026-12-27
 
