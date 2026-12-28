@@ -930,7 +930,18 @@ test("report page from file://: every state in every layout, the same figures, u
         assert.equal(await value(`[...document.querySelectorAll("${QUOTA}")].every((s) => s.querySelector("path, circle, rect"))`), true, `${state}: every chart is drawn`);
       }
       put("every");
-      await shows('[data-account="a-ok"]');
+      await until("charts drawn", async () => (await widths()).length === 8);
+      // an account goes, the others stay: its removed cells (width 0) must not blank their charts, not for one frame
+      await value(`(() => { const row = document.querySelector('[data-account="a-ok"]'); window.__blank = 0; new MutationObserver(() => { if (!row.querySelector("${QUOTA}")) window.__blank++; }).observe(row, { childList: true, subtree: true }); })()`);
+      const fewer = STATES.every(Date.now() / 1000);
+      fewer.accounts = fewer.accounts.filter((a) => a.id !== "a-left");
+      writeData(out, "live", { ...fewer, gen: fewer.gen + ++writes });
+      await until("a-left gone", async () => !(await has('[data-account="a-left"]')));
+      await delay(200);
+      assert.deepEqual(await charts(), [2, 2, 2, 0, 0], "the other accounts keep their charts");
+      assert.equal(await value("window.__blank"), 0, "never blank in between");
+      put("every");
+      await until("charts drawn again", async () => (await widths()).length === 8);
       await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
       const wide = await widest();
       await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 1000, deviceScaleFactor: 1, mobile: false });

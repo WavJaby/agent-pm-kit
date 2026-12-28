@@ -59,6 +59,11 @@ export function Timeline() {
   const [width, setWidth] = createSignal(0);
   const cells = new ResizeObserver((entries) => setWidth(Math.floor(entries.at(-1)!.contentRect.width)));
   onCleanup(() => cells.disconnect());
+  // a removed cell reports width 0: unobserved with its row, else every chart is blank for a frame
+  const cell = (el: Element): void => {
+    cells.observe(el);
+    onCleanup(() => cells.unobserve(el));
+  };
   const best = () => model().accounts.find((a) => a.id === model().best),
     lengths = () => [...new Set(model().accounts.map((a) => a.week.length))],
     week = () => (lengths().length === 1 ? lengths()[0]! : 7 * 86_400),
@@ -110,10 +115,10 @@ export function Timeline() {
                       </div>
                     }
                   >
-                    <div class="s6 m6 l4" ref={(el) => cells.observe(el)}>
+                    <div class="s6 m6 l4" ref={cell}>
                       <Show when={a.five}>{(five) => <Chart of={a} q={five()} label={t("nm5")} w={width()} />}</Show>
                     </div>
-                    <div class="s6 m6 l4" ref={(el) => cells.observe(el)}>
+                    <div class="s6 m6 l4" ref={cell}>
                       <Chart of={a} q={a.week} label={longName(a.week)} w={width()} />
                       <Bank of={a} />
                     </div>
