@@ -6,6 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - A project can have a limit of agents: its PMs and workers together (`worker.limit`, off by default), checked before each dispatch; the refusal names the running workers.
+- The quota chart as an SVG: a download button in the report's timeline layout, and `quota_report.mjs --svg board|full` for other programs (size, light or dark, language, account). `board` is a small overview readable at 384 x 256. Page, download and command draw with the same code.
 - Quota windows of any length: a plan whose long window is not 7 days (Codex Free: 30 days) or that has no 5-hour window is read, paced, routed and shown on the report by its own length. A change of plan starts a new series, so the weights of the earlier plan are kept and used again when it returns.
 
 ### Changed
