@@ -27,8 +27,8 @@ function maxMtime(p: string): number {
 }
 
 function newestPageSource(pluginRoot: string, buildTool: string): number {
-  const report = path.join(pluginRoot, "lib", "quota", "report");
-  return Math.max(maxMtime(path.join(report, "page", "app")), maxMtime(path.join(report, "strings")), maxMtime(path.join(report, "text.ts")), maxMtime(path.join(report, "data-files.ts")), maxMtime(buildTool));
+  // whole dir, no file list: the page imports files beside page/app, a list misses the next one
+  return Math.max(maxMtime(path.join(pluginRoot, "lib", "quota", "report")), maxMtime(buildTool));
 }
 
 export type InstallOptions = {
