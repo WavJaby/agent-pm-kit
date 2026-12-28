@@ -10,7 +10,7 @@ import type { SessionKind } from "../../data-files.ts";
 import type { AccountState, AccountView, QuotaView } from "./model.ts";
 import { startOf } from "./past.ts";
 
-export const here = (): f.Loc =>({ lang: lang(), now: model().now, list: lang() === "zh-TW" ? zh : en });
+export const here = (): f.Loc => ({ lang: lang(), now: model().now, list: lang() === "zh-TW" ? zh : en });
 
 export const t = (key: TextKey, fields: Fields = {}): string => f.t(here(), key, fields);
 export const hm = (s: number): string => f.hm(here(), s);

@@ -376,7 +376,7 @@ test("report page from file://: every state in every layout, the same figures, u
         ["empty", []],
       ]) {
         put(state);
-        if (want.length) await shows('[data-account]');
+        if (want.length) await shows("[data-account]");
         else await until("no account", async () => (await text("main")).includes("No account has a reading yet"));
         for (let i = 0; i < 100 && JSON.stringify(await charts()) !== JSON.stringify(want); i++) await delay(100);
         assert.deepEqual(await charts(), want, `${state}: charts per account`);

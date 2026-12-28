@@ -102,11 +102,7 @@ function quotaBody(c: Ctx, a: AccountView, q: QuotaView, label: string, w: numbe
 /** Standalone root: xmlns, size, viewBox, font, background when the palette has one. The page's root has no background and inherits its font. */
 function root(c: Ctx, w: number, h: number, label: string, inner: string, cls?: string): string {
   const bg = c.pal.background === null ? "" : el("rect", { x: 0, y: 0, width: w, height: h, fill: c.pal.background });
-  return el(
-    "svg",
-    { class: cls, xmlns: "http://www.w3.org/2000/svg", role: "img", "aria-label": label, width: w, height: h, viewBox: `0 0 ${w} ${h}`, "font-family": c.pal.font, fill: "none" },
-    el("title", {}, esc(label)) + bg + inner,
-  );
+  return el("svg", { class: cls, xmlns: "http://www.w3.org/2000/svg", role: "img", "aria-label": label, width: w, height: h, viewBox: `0 0 ${w} ${h}`, "font-family": c.pal.font, fill: "none" }, el("title", {}, esc(label)) + bg + inner);
 }
 
 /** The page's chart of one quota, w px wide and CHART_HEIGHT high; class "chart" (+ "stale") is for the page's sizing only. */
@@ -168,7 +164,7 @@ const COURSE_H = 80;
 const ROW_MIN = 26;
 const ROW_MAX = 40;
 const NOTE_H = 14;
-const NAME_W = 132; // "carbonwalker-pro" in bold 13 px, estimated 125 px
+const NAME_W = 132; // a 16-char name ("example-name-pro") in bold 13 px, estimated 125 px
 const LABEL_X = M + NAME_W + 6;
 const BAR_X = LABEL_X + 44; // window label column: "30-day" at 10 px, estimated 36 px
 const VALUE_W = 40; // the % sits right of the bars

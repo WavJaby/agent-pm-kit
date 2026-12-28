@@ -102,7 +102,10 @@ test("board: a run-out window's bar in the error colour; a used-up window's numb
   const svg = boardSvg(ctx(), modelOfState("rare"));
   assert.match(svg, new RegExp(`fill="${E}" font-weight="bold" text-anchor="end">0%<`), "used-up number");
   // first estimate's 7-day runs out before its reset: its bar is 98 % of 138 px, error colour
-  assert.ok(fills(svg).some(([width, fill]) => fill === E && width === 135.2), "run-out bar");
+  assert.ok(
+    fills(svg).some(([width, fill]) => fill === E && width === 135.2),
+    "run-out bar",
+  );
 });
 
 test("board: course is % left: steps from 100, even pace to 0 at the reset, dashed forecast, run-out dot with its time", () => {
@@ -118,15 +121,15 @@ test("board: course is % left: steps from 100, even pace to 0 at the reset, dash
   assert.match(boardSvg(ctx("zh-TW"), modelOfState("every", "zh-TW")), new RegExp(`<text [^>]*fill="${E}"[^>]*>\\S+ \\S+ 用完</text>`), "run-out time, zh-TW");
 });
 
-test("board: names up to 'carbonwalker-pro' and 'Gemini Models' are not cut", () => {
+test("board: names up to 'example-name-pro' and 'Gemini Models' are not cut", () => {
   const svg = boardSvg(
     ctx(),
     modelOfState("every", "en", (live) => {
-      live.accounts[0].name = "carbonwalker-pro";
+      live.accounts[0].name = "example-name-pro";
       live.accounts[3].name = "Gemini Models";
     }),
   );
-  assert.ok(svg.includes(">carbonwalker-pro</text>") && svg.includes(">Gemini Models</text>"), "uncut");
+  assert.ok(svg.includes(">example-name-pro</text>") && svg.includes(">Gemini Models</text>"), "uncut");
   assert.ok(!svg.includes("…"), "no ellipsis");
 });
 
@@ -216,7 +219,11 @@ function home(state = "every", lang = "en") {
   writeData(dir, "history", { schema: 1, kind: "history", gen: Math.floor(Date.now() / 1000) });
   return { h, dir, live: path.join(dir, "data", "live.js") };
 }
-const mtimes = (dir) => fs.readdirSync(path.join(dir, "data")).map((f) => fs.statSync(path.join(dir, "data", f)).mtimeMs).join(",");
+const mtimes = (dir) =>
+  fs
+    .readdirSync(path.join(dir, "data"))
+    .map((f) => fs.statSync(path.join(dir, "data", f)).mtimeMs)
+    .join(",");
 
 test("command: board and full print one svg on stdout and install or refresh nothing", () => {
   const { h, dir } = home();
