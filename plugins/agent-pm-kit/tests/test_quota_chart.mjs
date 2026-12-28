@@ -108,11 +108,12 @@ test("board: a run-out window's bar in the error colour; a used-up window's numb
   );
 });
 
-test("board: course is % left: steps from 100, even pace to 0 at the reset, dashed forecast, run-out dot with its time", () => {
+test("board: course is % left: a filled line from 100, even pace to 0 at the reset, dashed forecast, run-out dot with its time", () => {
   const svg = boardSvg(ctx(), modelOfState("every"));
   // second, 7-day: window began 66 h before now, reset 102 h after; left 67 % now, runs out 268000 s after now at 0 %
   // course: x = 10 + share of window x 364; y = 198 (100 %) .. 228 (0 %); now at x 153, run-out at x 314.3
-  assert.ok(svg.includes('d="M10 198H'), "steps start at 100 % at the window's start");
+  assert.match(svg, new RegExp(`<path d="M10 198(L[\\d.]+ [\\d.]+)*L153 207\\.9" fill="none" stroke="${P}"`), "straight pieces from 100 % at the window's start to now");
+  assert.match(svg, new RegExp(`<path d="M10 198(L[\\d.]+ [\\d.]+)*L153 207\\.9V228H10Z" fill="${P}" opacity="\\.2"/>`), "filled down to 0 %");
   assert.ok(svg.includes(`<path d="M10 198L374 228" fill="none" stroke="${LIGHT.outline}" stroke-width="1" stroke-dasharray="4 3"/>`), "even pace 100 -> 0");
   assert.ok(svg.includes(`<circle cx="153" cy="207.9" r="4" fill="${P}"/>`), "now at 67 % left");
   assert.ok(svg.includes(`<path d="M153 207.9L314.3 228" fill="none" stroke="${P}" stroke-width="2" stroke-dasharray="5 4"/>`), "forecast from now to the run-out");

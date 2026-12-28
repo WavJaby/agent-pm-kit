@@ -52,7 +52,10 @@ function fit(s: string, size: number, px: number): string {
 const text = (x: number, y: number, s: string, a: Attrs): string => el("text", { x: n(x), y: n(y), "font-size": TEXT_PX, ...a }, esc(s));
 const anchorOf = (f: number): "start" | "middle" | "end" => (f < 0.36 ? "start" : f > 0.6 ? "end" : "middle");
 
-/** One quota in a w-px box: readings as steps, the even pace, the reset, the forecast. Same drawing on the page and off it. */
+/** Readings as one line of straight pieces: a meter moves in whole points, so use between two readings is taken as even. */
+const lineOf = (pts: readonly (readonly [number, number])[]): string => pts.map(([x, y], i) => `${i ? "L" : "M"}${n(x)} ${n(y)}`).join("");
+
+/** One quota in a w-px box: readings as a filled line, the even pace, the reset, the forecast. Same drawing on the page and off it. */
 function quotaBody(c: Ctx, a: AccountView, q: QuotaView, label: string, w: number): { inner: string; summary: string } {
   const { loc, pal } = c,
     now = loc.now,
@@ -68,15 +71,14 @@ function quotaBody(c: Ctx, a: AccountView, q: QuotaView, label: string, w: numbe
     fc = q.forecast,
     end = fc ? { s: fc.out ?? q.reset!, used: 100 - fc.left, out: fc.out !== null } : null;
   const summary = [`${a.name}, ${label}: ${t(loc, "lv_left", { p: pct(q.left) })}`, verdict(loc, a, q), firstEstimate(loc, q)].filter(Boolean).join("; ");
-  // a reading holds until the next one: steps, no slopes between them
   const last = q.runs.at(-1);
   const runs = q.runs.flatMap((run) => {
     const pts: [number, number][] = run.readings.filter(([s], i) => s >= from || (run.readings[i + 1]?.[0] ?? 0) > from);
     if (run === last && open && !stale) pts.push([now, 100 - q.left!]);
     if (!pts.length) return [];
-    const steps = pts.map(([s, u], i) => (i ? `H${n(X(s))}V${n(Y(u))}` : `M${n(X(Math.max(s, from)))} ${n(Y(u))}`)).join("");
-    const area = el("path", { d: `${steps}V${n(Y(100))}H${n(X(Math.max(pts[0]![0], from)))}Z`, fill: stale ? pal.outline : pal.primary, opacity: ".12" });
-    return [area + el("path", { d: steps, fill: "none", stroke: stale ? pal.outline : pal.primary, "stroke-width": 2 })];
+    const line = lineOf(pts.map(([s, u]) => [X(Math.max(s, from)), Y(u)]));
+    const area = el("path", { d: `${line}V${n(Y(100))}H${n(X(Math.max(pts[0]![0], from)))}Z`, fill: stale ? pal.outline : pal.primary, opacity: ".12" });
+    return [area + el("path", { d: line, fill: "none", stroke: stale ? pal.outline : pal.primary, "stroke-width": 2 })];
   });
   const parts = [el("path", { d: `M0 ${n(Y(0))}H${n(w)}M0 ${n(Y(50))}H${n(w)}M0 ${n(Y(100))}H${n(w)}`, fill: "none", stroke: pal.rule, "stroke-width": 1 }), ...runs];
   if (open && q.reset !== null) {
@@ -247,7 +249,11 @@ export function boardSvg(c: Ctx, m: Model, w = BOARD_DEFAULT.w, h = BOARD_DEFAUL
       if (!course.stale) pts.push([now, q.left!]);
       out.push(el("path", { d: `M${n(PX0)} ${n(PY0)}H${n(PX1)}M${n(PX0)} ${n(PY1)}H${n(PX1)}`, fill: "none", stroke: pal.rule, "stroke-width": 1 }));
       out.push(el("path", { d: `M${n(PX0)} ${n(PY0)}L${n(PX1)} ${n(PY1)}`, fill: "none", stroke: pal.outline, "stroke-width": 1, "stroke-dasharray": "4 3" }));
-      if (pts.length) out.push(el("path", { d: pts.map(([s, l], i) => (i ? `H${n(Xc(s))}V${n(Yc(l))}` : `M${n(Xc(Math.max(s, start)))} ${n(Yc(l))}`)).join(""), fill: "none", stroke: ink, "stroke-width": 2 }));
+      if (pts.length) {
+        const line = lineOf(pts.map(([s, l]) => [Xc(s), Yc(l)]));
+        out.push(el("path", { d: `${line}V${n(PY1)}H${n(Xc(pts[0]![0]))}Z`, fill: ink, opacity: ".2" }));
+        out.push(el("path", { d: line, fill: "none", stroke: ink, "stroke-width": 2 }));
+      }
       if (end) out.push(el("path", { d: `M${n(Xc(now))} ${n(Yc(q.left!))}L${n(Xc(end.s))} ${n(Yc(end.left))}`, fill: "none", stroke: ink, "stroke-width": 2, "stroke-dasharray": "5 4" }));
       out.push(el("line", { x1: n(Xc(now)), x2: n(Xc(now)), y1: n(PY0), y2: n(PY1), stroke: pal.outline, "stroke-width": 1 }));
       if (!course.stale) out.push(el("circle", { cx: n(Xc(now)), cy: n(Yc(q.left!)), r: 4, fill: ink }));
