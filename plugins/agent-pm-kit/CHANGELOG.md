@@ -18,6 +18,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - The report's Advanced page names a plan's long window by its real length instead of always "7-day".
 - Worktrees T3 Code made at a location set in its settings (current or former) are no longer reported as unlocked by the doctor and `worktree_set prune`.
 - The T3 registration notice names the two files that keep paper sources out of T3's worktrees when a project's `docs/.agent` holds some and has no `t3.json`.
+- Antigravity's used % no longer jumps back and forth: its readings step back inside one window, so the highest one since the last reset or refill counts. Its burn rate and forecast no longer vanish after such a step. On every platform a drop inside a window counts as a refill only above 7 points.
 
 ## [0.2.2] - 2026-12-27
 
