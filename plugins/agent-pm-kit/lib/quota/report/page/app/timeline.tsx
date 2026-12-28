@@ -2,7 +2,7 @@
 // Layout "timeline": one row per account, "now" at the same place in every row; what is left falls towards the reset.
 import { Card } from "solid-beer";
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { PAGE, quotaChart, type Ctx } from "../../chart.ts";
+import { DARK, fullSvg, LIGHT, PAGE, quotaChart, type Ctx } from "../../chart.ts";
 import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
@@ -11,6 +11,20 @@ import { day, here, longName, pct, readAt, share, sumBest, t, usd, verdict } fro
 import { Views } from "./views.tsx";
 
 const ctx = (): Ctx => ({ loc: { ...here(), now: model().now }, pal: PAGE });
+
+/** The whole timeline as a standalone SVG in the scheme in force, named by the day. */
+function download(): void {
+  const now = new Date(model().now * 1000),
+    pad = (n: number): string => String(n).padStart(2, "0"),
+    name = `quota-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.svg`,
+    svg = fullSvg({ ...ctx(), pal: document.body.classList.contains("dark") ? DARK : LIGHT }, model()),
+    url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
 /** One quota from one window length ago to one ahead: the shared chart at the cell's width; redrawn when the width or the model changes. */
 const Chart = (props: { of: AccountView; q: QuotaView; label: string; w: number }) => <div innerHTML={props.w ? quotaChart(ctx(), props.of, props.q, props.label, props.w) : ""} />;
@@ -140,7 +154,12 @@ export function Timeline() {
         </section>
       </Card>
       <Legend />
-      <p class="quiet">{t("lv_k_note", { usd: usd(model().top_hour) })}</p>
+      <div class="row">
+        <p class="quiet max">{t("lv_k_note", { usd: usd(model().top_hour) })}</p>
+        <SmallButton data-download onClick={download}>
+          {t("svg_download")}
+        </SmallButton>
+      </div>
     </>
   );
 }

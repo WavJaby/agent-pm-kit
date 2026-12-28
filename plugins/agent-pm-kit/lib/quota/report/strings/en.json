@@ -107,6 +107,7 @@
   "svg_head": "Quota used",
   "svg_read": "read {when}",
   "svg_more": "{n} more not shown",
+  "svg_download": "Download SVG",
   "lv_k_reset": "reset",
   "lv_k_out": "runs out",
   "lv_k_note": "Every chart runs from 0 to 100 %. The spend bars share one scale, the highest is {usd}.",

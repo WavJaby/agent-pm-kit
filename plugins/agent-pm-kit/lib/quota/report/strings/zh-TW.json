@@ -107,6 +107,7 @@
   "svg_head": "額度已用",
   "svg_read": "讀數 {when}",
   "svg_more": "另有 {n} 個未顯示",
+  "svg_download": "下載 SVG",
   "lv_k_reset": "重置",
   "lv_k_out": "用完",
   "lv_k_note": "每格高度 0 到 100%；花費各列同刻度，最高 {usd}。",
