@@ -164,13 +164,13 @@ function courseOf(open: AccountView[]): AccountView | undefined {
 }
 
 const HEAD_H = 26;
-const COURSE_H = 78;
+const COURSE_H = 80;
 const ROW_MIN = 26;
 const ROW_MAX = 40;
 const NOTE_H = 14;
-const NAME_W = 100;
-const LABEL_X = 114;
-const BAR_X = 158;
+const NAME_W = 132; // "carbonwalker-pro" in bold 13 px, estimated 125 px
+const LABEL_X = M + NAME_W + 6;
+const BAR_X = LABEL_X + 44; // window label column: "30-day" at 10 px, estimated 36 px
 const VALUE_W = 40; // the % sits right of the bars
 const BAR_H = 8;
 
@@ -196,15 +196,13 @@ export function boardSvg(c: Ctx, m: Model, w = BOARD_DEFAULT.w, h = BOARD_DEFAUL
   if (sorted.length && rows < 1) throw new Error(`size ${w}x${h} too small for board: rows need more height`);
   if (rows) rh = Math.min(ROW_MAX, Math.floor((avail - (rows < sorted.length ? NOTE_H : 0)) / rows));
   const out: string[] = [];
-  const mark = t(loc, "lv_k_even"),
-    markX = w - M - widthOf(mark, 10) - M;
+  // the legend sits over the bars: its tick and text start at fixed places, so no text width is needed
   out.push(text(M, 16, t(loc, "svg_head"), { fill: pal.ink, "font-weight": "bold", "font-size": 13 }));
-  out.push(el("line", { x1: n(markX), x2: n(markX), y1: 6, y2: 17, stroke: pal.ink, "stroke-width": 2 }));
-  out.push(text(w - M, 16, mark, { fill: pal.muted, "font-size": 10, "text-anchor": "end" }));
+  out.push(el("line", { x1: n(BAR_X + 4), x2: n(BAR_X + 4), y1: 6, y2: 17, stroke: pal.ink, "stroke-width": 2 }));
+  out.push(text(BAR_X + 14, 16, t(loc, "svg_mark"), { fill: pal.muted, "font-size": 10 }));
   if (!sorted.length) out.push(text(M, HEAD_H + 16, t(loc, "lv_a_nobody"), { fill: pal.muted }));
   sorted.slice(0, rows).forEach((a, i) => {
-    const y0 = HEAD_H + i * rh,
-      ink = a.stale ? pal.outline : pal.primary;
+    const y0 = HEAD_H + i * rh;
     out.push(text(M, y0 + 12, fit(a.name, 13, NAME_W), { fill: a.stale ? pal.muted : pal.ink, "font-weight": "bold", "font-size": 13 }));
     out.push(text(M, y0 + rh - 4, fit(a.stale ? t(loc, "svg_read", { when: shortWhen(loc, a.read!) }) : (a.plan ?? a.platform), 11, NAME_W), { fill: pal.muted, "font-size": 11 }));
     const bars = a.five
@@ -214,13 +212,20 @@ export function boardSvg(c: Ctx, m: Model, w = BOARD_DEFAULT.w, h = BOARD_DEFAUL
         ]
       : [{ q: a.week, label: longName(loc, a.week), y: y0 + rh / 2 - BAR_H / 2 }];
     for (const b of bars) {
-      const usedPct = b.q.state === "open" || b.q.state === "idle" ? 100 - (b.q.left ?? 0) : null,
-        pass = b.q.state === "open" ? Math.min(1, Math.max(0, (now - (b.q.reset! - b.q.length)) / b.q.length)) : null;
+      const left = b.q.state === "open" || b.q.state === "idle" ? b.q.left! : null,
+        // share of the window's time still left: where even use to the reset would stand
+        timeLeft = b.q.state === "open" ? Math.min(1, Math.max(0, (b.q.reset! - now) / b.q.length)) : null,
+        fill = a.stale ? pal.outline : b.q.forecast?.out != null ? pal.error : pal.primary;
       out.push(text(LABEL_X, b.y + BAR_H, fit(b.label, 10, BAR_X - LABEL_X - 6), { fill: pal.muted, "font-size": 10 }));
       out.push(el("rect", { x: BAR_X, y: n(b.y), width: n(barW), height: BAR_H, fill: pal.rule }));
-      if (usedPct) out.push(el("rect", { x: BAR_X, y: n(b.y), width: n((barW * Math.min(100, usedPct)) / 100), height: BAR_H, fill: ink }));
-      if (pass !== null) out.push(el("line", { x1: n(BAR_X + pass * barW), x2: n(BAR_X + pass * barW), y1: n(b.y - 3), y2: n(b.y + BAR_H + 3), stroke: pal.ink, "stroke-width": 2 }));
-      out.push(text(w - M, b.y + BAR_H, usedPct === null ? NONE : pct(usedPct), { fill: pal.ink, "font-weight": "bold", "font-size": 12, "text-anchor": "end" }));
+      if (left !== null) out.push(el("rect", { x: BAR_X, y: n(b.y), width: n((barW * Math.min(100, left)) / 100), height: BAR_H, fill }));
+      if (timeLeft !== null) {
+        const x = n(BAR_X + timeLeft * barW),
+          line = { x1: x, x2: x, y1: n(b.y - 3), y2: n(b.y + BAR_H + 3), "stroke-width": 2 };
+        // a surface halo: the mark stays visible over the bar's fill and over the track
+        out.push(el("line", { ...line, stroke: pal.surface, "stroke-width": 4 }), el("line", { ...line, stroke: pal.ink }));
+      }
+      out.push(text(w - M, b.y + BAR_H, left === null ? NONE : pct(left), { fill: left === 0 ? pal.error : pal.ink, "font-weight": "bold", "font-size": 12, "text-anchor": "end" }));
     }
   });
   if (rows < sorted.length) out.push(text(M, HEAD_H + rows * rh + 11, t(loc, "svg_more", { n: sorted.length - rows }), { fill: pal.muted, "font-size": 10 }));
@@ -234,20 +239,32 @@ export function boardSvg(c: Ctx, m: Model, w = BOARD_DEFAULT.w, h = BOARD_DEFAUL
       len = q.length,
       start = (q.reset ?? now) - len,
       Xc = (s: number): number => PX0 + ((s - start) / len) * (PX1 - PX0),
-      Yc = (v: number): number => PY0 + (v / 100) * (PY1 - PY0);
+      Yc = (left: number): number => PY0 + ((100 - left) / 100) * (PY1 - PY0); // % left: 100 on top
     out.push(text(M, top + 12, fit(`${course.name}, ${longName(loc, q)}`, 12, w - 2 * M), { fill: pal.ink, "font-size": 12, "font-weight": "bold" }));
     if (q.state === "open") {
       const ink = course.stale ? pal.outline : pal.primary,
-        used = 100 - q.left!,
-        pts: [number, number][] = (q.runs.at(-1)?.readings ?? []).filter(([s]) => s >= start);
-      if (!course.stale) pts.push([now, used]);
+        fc = q.forecast,
+        end = fc && !course.stale ? { s: fc.out ?? q.reset!, left: fc.left, out: fc.out !== null } : null,
+        readings = (q.runs.at(-1)?.readings ?? []).filter(([s]) => s >= start).map(([s, u]): [number, number] => [s, 100 - u]),
+        // a window starts with all of its quota left
+        pts: [number, number][] = readings.length && readings[0]![0] > start ? [[start, 100], ...readings] : readings;
+      if (!course.stale) pts.push([now, q.left!]);
       out.push(el("path", { d: `M${n(PX0)} ${n(PY0)}H${n(PX1)}M${n(PX0)} ${n(PY1)}H${n(PX1)}`, fill: "none", stroke: pal.rule, "stroke-width": 1 }));
       out.push(el("path", { d: `M${n(PX0)} ${n(PY0)}L${n(PX1)} ${n(PY1)}`, fill: "none", stroke: pal.outline, "stroke-width": 1, "stroke-dasharray": "4 3" }));
-      if (pts.length) out.push(el("path", { d: pts.map(([s, u], i) => (i ? `H${n(Xc(s))}V${n(Yc(u))}` : `M${n(Xc(Math.max(s, start)))} ${n(Yc(u))}`)).join(""), fill: "none", stroke: ink, "stroke-width": 2 }));
+      if (pts.length) out.push(el("path", { d: pts.map(([s, l], i) => (i ? `H${n(Xc(s))}V${n(Yc(l))}` : `M${n(Xc(Math.max(s, start)))} ${n(Yc(l))}`)).join(""), fill: "none", stroke: ink, "stroke-width": 2 }));
+      if (end) out.push(el("path", { d: `M${n(Xc(now))} ${n(Yc(q.left!))}L${n(Xc(end.s))} ${n(Yc(end.left))}`, fill: "none", stroke: ink, "stroke-width": 2, "stroke-dasharray": "5 4" }));
       out.push(el("line", { x1: n(Xc(now)), x2: n(Xc(now)), y1: n(PY0), y2: n(PY1), stroke: pal.outline, "stroke-width": 1 }));
-      if (!course.stale) out.push(el("circle", { cx: n(Xc(now)), cy: n(Yc(used)), r: 4, fill: ink }));
-      out.push(text(PX0, top + 66, shortWhen(loc, start), { fill: pal.muted, "font-size": 10 }));
-      out.push(text(PX1, top + 66, t(loc, "fc_reset", { when: shortWhen(loc, q.reset!) }), { fill: pal.muted, "font-size": 10, "text-anchor": "end" }));
+      if (!course.stale) out.push(el("circle", { cx: n(Xc(now)), cy: n(Yc(q.left!)), r: 4, fill: ink }));
+      const startLab = shortWhen(loc, start),
+        resetLab = t(loc, "fc_reset", { when: shortWhen(loc, q.reset!) });
+      out.push(text(PX0, top + 76, startLab, { fill: pal.muted, "font-size": 10 }));
+      out.push(text(PX1, top + 76, resetLab, { fill: pal.muted, "font-size": 10, "text-anchor": "end" }));
+      if (end?.out) {
+        // under its dot, on the row above the start and reset labels; kept inside the plot's width
+        const lab = t(loc, "lv_c_out", { when: shortWhen(loc, end.s) });
+        out.push(el("circle", { cx: n(Xc(end.s)), cy: n(Yc(0)), r: 4, fill: pal.error }));
+        out.push(text(Math.min(Math.max(Xc(end.s) - widthOf(lab, 10) / 2, PX0), PX1 - widthOf(lab, 10)), top + 64, lab, { fill: pal.error, "font-size": 10 }));
+      }
     } else out.push(text(M, top + 40, verdict(loc, course, q), { fill: pal.muted }));
   }
   return root(c, w, h, t(loc, "lv_title"), out.join(""));
