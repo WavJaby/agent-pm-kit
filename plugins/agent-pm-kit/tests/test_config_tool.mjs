@@ -7,10 +7,45 @@ import { test } from "node:test";
 import { effective, endsText, localDate } from "../lib/config.ts";
 import { UsageError, dumps, expireStale, finishTempSub, parseEnds, parseFor, parseWhen, policyText } from "../lib/config-tool.ts";
 import { withHome } from "./harness.mjs";
+import { tool } from "./tool.mjs";
 
 const SKILL = "delegation-orchestrator";
 const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime() / 1000;
 const NOW = at(2026, 12, 1, 18, 5);
+const LIMIT_FILE = `.agent-pm-kit/${SKILL}/config.json`;
+const limitFile = (h) => path.join(h.home, LIMIT_FILE);
+const cli = (h, ...args) => {
+  const [cmd, ...pre] = tool("config");
+  return h.exec(cmd, [...pre, ...args]);
+};
+
+test("worker.limit set: a whole number >= 1 stored under the project path; a second spelling of the path replaces the entry; unset removes it", () =>
+  withHome((h) => {
+    assert.equal(cli(h, "set", "worker.limit.C:/work/proj", "3").rc, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(limitFile(h), "utf8")), { "worker.limit": { "C:/work/proj": 3 } });
+    assert.equal(cli(h, "set", "worker.limit.c:\\work\\proj", "4").rc, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(limitFile(h), "utf8")), { "worker.limit": { "C:/work/proj": 4 } }); // one entry, the later value
+    assert.equal(cli(h, "unset", "worker.limit.c:/work/proj").rc, 0);
+    assert.equal(JSON.parse(fs.readFileSync(limitFile(h), "utf8"))["worker.limit"], undefined);
+  }));
+
+test("worker.limit set: 0, -1, 1.5, text and a bare number (no path) are refused with exit 2; the file keeps its value", () =>
+  withHome((h) => {
+    assert.equal(cli(h, "set", "worker.limit.C:/work/proj", "3").rc, 0);
+    const before = fs.readFileSync(limitFile(h), "utf8");
+    for (const args of [
+      ["worker.limit.C:/work/proj", "0"],
+      ["worker.limit.C:/work/proj", "-1"],
+      ["worker.limit.C:/work/proj", "1.5"],
+      ["worker.limit.C:/work/proj", "many"],
+      ["worker.limit", "6"],
+    ]) {
+      const r = cli(h, "set", ...args);
+      assert.equal(r.rc, 2, args.join(" "));
+      assert.match(r.err, /worker\.limit/, args.join(" "));
+      assert.equal(fs.readFileSync(limitFile(h), "utf8"), before, args.join(" "));
+    }
+  }));
 
 test("parseWhen HH:MM: today, or tomorrow once passed (equal = passed); out of range refused", () => {
   for (const [text, want] of [

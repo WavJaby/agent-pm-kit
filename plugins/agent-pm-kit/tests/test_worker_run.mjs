@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { acquire, release } from "../lib/lockfile.ts";
+import { canonPath } from "../lib/paths.ts";
 import { HARNESS_TABLE } from "../lib/worker-harness.ts";
 import { killProcessTree } from "../lib/run-tool-core.ts";
 import { PLUGIN, loadedMs, rows, withHome } from "./harness.mjs";
@@ -591,6 +592,19 @@ test("concurrent starts of one Task: one runs, one is refused; starts skip occup
       assert.equal(run.network, i === 0);
       assert.ok(read(path.join(f.runDir(run.id), "call.json")).argv.includes(`sandbox_workspace_write.network_access=${i === 0}`));
     }
+  }));
+
+test("start refused by worker.limit (2 PMs + 1 worker of the project) leaves no run directory or branch", () =>
+  fixture(async (f) => {
+    f.enable();
+    f.putBrief("capped");
+    f.config("set", `worker.limit.${canonPath(f.project)}`, "2");
+    fs.writeFileSync(f.ledger, `${JSON.stringify({ t: "dispatch", ts: "2026-12-14T00:00:00.000Z", session: "other-pm", id: "w-1", task: "other", role: "implementer", nodes: [] })}\n`);
+    const refused = await f.cli(f.startArgs());
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.err, /Project limit reached: worker\.limit 2, 3 in use \(2 PMs \+ 1 workers\)\. Running workers:\n- other w-1, started 2026-12-14T00:00:00\.000Z\n/);
+    assert.equal(fs.existsSync(f.runDir("capped-1")), false);
+    assert.equal(f.git("branch", "--list", "capped-1"), "");
   }));
 
 test("start refuses a Task that already has a running dispatch, leaving no run directory or branch", () =>

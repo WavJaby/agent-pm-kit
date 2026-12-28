@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/platform/claude-transcript.ts";
 import { answerOf, cancelRows, consultBy, consultRows, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
+import { canonPath } from "../lib/paths.ts";
 import { isBillingError } from "../lib/platform/index.ts";
 import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 import { tool } from "./tool.mjs";
@@ -82,8 +83,8 @@ assert.deepEqual(routed.map(r => [r.id, r.candidate.harness, r.candidate.effort,
   }));
 
 // Project with a corpus (docs/.agent) and a repo; the hook runs from its root. ledger(): rows written so far ([] when none).
-function project(h, { corpus = true } = {}) {
-  const proj = path.join(h.home, "proj");
+function project(h, { corpus = true, name = "proj" } = {}) {
+  const proj = path.join(h.home, name);
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
   if (corpus) {
     fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
@@ -1255,6 +1256,93 @@ const preTool = (h, p, task, { tool = "Agent", platform = "claude", extra = {} }
   });
 const ledgerRows = (p, ...list) => fs.writeFileSync(p.file, list.map((r) => `${JSON.stringify(r)}\n`).join(""));
 const RUNNING = { t: "dispatch", ts: "2026-12-14T00:00:00.000Z", session: "s0", tool: "Agent", id: "w-1", task: "busy", role: "implementer", nodes: [] };
+
+// worker.limit: PMs + running workers of the project. The dispatching session is one PM; a msg row counts its session for 60 min.
+const WORKER = (id, task, session = "s1") => ({ t: "dispatch", ts: "2026-12-29T08:00:00.000Z", session, tool: "Agent", id, task, role: "implementer", nodes: [] });
+const REPORT = (id) => ({ t: "report", ts: "2026-12-29T09:00:00.000Z", id, status: "completed" });
+const MSG = (session, minutesAgo) => ({ t: "msg", key: `${session}.k`, session, ts: new Date(Date.now() - minutesAgo * 60_000).toISOString(), reqs: null });
+const limitCli = (h, ...args) => {
+  const [cmd, ...pre] = tool("config");
+  return h.exec(cmd, [...pre, ...args]);
+};
+const setLimit = (h, p, n) => limitCli(h, "set", `worker.limit.${canonPath(p.proj)}`, String(n));
+const reasonOf = (r) => JSON.parse(r.out).hookSpecificOutput.permissionDecisionReason;
+
+test("dispatch-log limit: unset -> allowed; under the limit -> allowed; at it -> refused, naming the limit, the count and the running workers", () =>
+  withHome((h) => {
+    const p = project(h);
+    ledgerRows(p, WORKER("w-1", "alpha"), WORKER("w-2", "beta"));
+    assert.equal(preTool(h, p, "gamma").out, ""); // no limit
+    assert.equal(setLimit(h, p, 4).rc, 0);
+    assert.equal(preTool(h, p, "gamma").out, ""); // 1 PM + 2 workers < 4
+    assert.equal(setLimit(h, p, 3).rc, 0);
+    const r = preTool(h, p, "gamma");
+    assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "deny");
+    assert.match(reasonOf(r), /^Project limit reached: worker\.limit 3, 3 in use \(1 PMs \+ 2 workers\)\. Running workers:\n- alpha w-1, started 2026-12-29T08:00:00\.000Z\n- beta w-2, started 2026-12-29T08:00:00\.000Z\n/);
+  }));
+
+test("dispatch-log limit: a reported worker frees its place", () =>
+  withHome((h) => {
+    const p = project(h);
+    setLimit(h, p, 2);
+    ledgerRows(p, WORKER("w-1", "alpha"));
+    assert.match(reasonOf(preTool(h, p, "gamma")), /2 in use \(1 PMs \+ 1 workers\)/);
+    ledgerRows(p, WORKER("w-1", "alpha"), REPORT("w-1"));
+    assert.equal(preTool(h, p, "gamma").out, "");
+  }));
+
+test("dispatch-log limit: a second PM counts with a msg row under 60 min old, not at 61 min; an old one with a running worker counts", () =>
+  withHome((h) => {
+    const p = project(h);
+    setLimit(h, p, 2);
+    ledgerRows(p, MSG("s2", 59));
+    assert.match(reasonOf(preTool(h, p, "gamma")), /2 in use \(2 PMs \+ 0 workers\)/);
+    ledgerRows(p, MSG("s2", 61));
+    assert.equal(preTool(h, p, "gamma").out, "");
+    ledgerRows(p, MSG("s2", 61), WORKER("w-2", "beta", "s2"));
+    assert.match(reasonOf(preTool(h, p, "gamma")), /3 in use \(2 PMs \+ 1 workers\)/);
+  }));
+
+test("dispatch-log limit: a msg row's 8-character session prefix is the same PM as the full id; a longer or unrelated 8-character id is another PM", () =>
+  withHome((h) => {
+    const p = project(h);
+    const FULL = "pm-a1b2c-main-session";
+    setLimit(h, p, 2);
+    ledgerRows(p, MSG("pm-a1b2c", 1));
+    assert.equal(preTool(h, p, "gamma", { extra: { session_id: FULL } }).out, ""); // one PM: count 1 < 2
+    ledgerRows(p, MSG("pm-a1b2c-other-session", 1));
+    assert.match(reasonOf(preTool(h, p, "gamma", { extra: { session_id: FULL } })), /2 in use \(2 PMs \+ 0 workers\)/);
+    ledgerRows(p, MSG("abcdef12", 1));
+    assert.match(reasonOf(preTool(h, p, "gamma", { extra: { session_id: FULL } })), /2 in use \(2 PMs \+ 0 workers\)/);
+  }));
+
+test("dispatch-log limit: a limit lowered under the running count -> refused, the count names every PM and worker", () =>
+  withHome((h) => {
+    const p = project(h);
+    ledgerRows(p, WORKER("w-1", "alpha"), WORKER("w-2", "beta"), WORKER("w-3", "gamma-2"));
+    setLimit(h, p, 10);
+    assert.equal(preTool(h, p, "delta").out, ""); // 4 < 10
+    setLimit(h, p, 2);
+    assert.match(reasonOf(preTool(h, p, "delta")), /worker\.limit 2, 4 in use \(1 PMs \+ 3 workers\)/);
+  }));
+
+test("dispatch-log limit: another project's workers and PMs do not count", () =>
+  withHome((h) => {
+    const p = project(h);
+    const other = project(h, { name: "other" });
+    ledgerRows(other, WORKER("w-1", "alpha"), WORKER("w-2", "beta", "s2"), MSG("s3", 1));
+    setLimit(h, p, 2);
+    assert.equal(preTool(h, p, "gamma").out, "");
+  }));
+
+test("dispatch-log limit: a key written by hand with backslashes and a lower-case drive matches the project", () =>
+  withHome((h) => {
+    const p = project(h);
+    ledgerRows(p, WORKER("w-1", "alpha"));
+    const odd = p.proj.replace(/\//g, "\\").replace(/^([A-Z]):/, (_, d) => `${d.toLowerCase()}:`); // on POSIX no drive: the same path with backslashes
+    h.write(".agent-pm-kit/delegation-orchestrator/config.json", { "worker.limit": { [odd]: 2 } });
+    assert.match(reasonOf(preTool(h, p, "gamma")), /worker\.limit 2, 2 in use \(1 PMs \+ 1 workers\)/);
+  }));
 
 test("dispatch-log pre-tool: a Task with a running dispatch is denied on every dispatch tool, naming that dispatch; another Task passes", () =>
   withHome((h) => {

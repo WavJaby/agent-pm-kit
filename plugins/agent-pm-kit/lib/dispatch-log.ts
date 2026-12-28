@@ -334,15 +334,14 @@ function limitBlock(root: string, ledgerRows: any[], dispatcher: string | null, 
   const limit = workerLimit(root);
   if (limit === null) return "";
   const workers = runningDispatches(ledgerRows);
-  const pms = new Set<string>([
-    dispatcher ?? "",
-    ...workers.flatMap((w) => (w.session ? [w.session as string] : [])),
-    ...ledgerRows.flatMap((r) => (r.t === "msg" && r.session && now - Date.parse(r.ts) < PM_ACTIVE_MS ? [r.session as string] : [])),
-  ]);
-  const count = pms.size + workers.length;
+  const pms = new Set<string>([dispatcher ?? "", ...workers.flatMap((w) => (w.session ? [w.session as string] : [])), ...ledgerRows.flatMap((r) => (r.t === "msg" && r.session && now - Date.parse(r.ts) < PM_ACTIVE_MS ? [r.session as string] : []))]);
+  const ids = [...pms];
+  // An 8-character id that starts another id of the set is that session cut short (a msg row with no session env): one PM.
+  const pmCount = ids.filter((s) => !(s.length === 8 && ids.some((t) => t !== s && t.startsWith(s)))).length;
+  const count = pmCount + workers.length;
   if (count < limit) return "";
   const list = workers.map((d) => `- ${d.task ?? "(no Task)"} ${d.id}, started ${d.ts}`).join("\n");
-  return `Project limit reached: worker.limit ${limit}, ${count} in use (${pms.size} PMs + ${workers.length} workers). Running workers:\n${list}\nWait for a worker's report. A worker listed here that already ended (check its status) is closed with \`${nodeRun(TOOLS.docsStateMjs, `rec close {"<id>": "<reason>"}`)}\`, then dispatch again. The limit changes only on the manager's word: \`${nodeRun(TOOLS.configMjs, `set "worker.limit.${canonPath(root)}" <n>`)}\`.`;
+  return `Project limit reached: worker.limit ${limit}, ${count} in use (${pmCount} PMs + ${workers.length} workers). Running workers:\n${list}\nWait for a worker's report. A worker listed here that already ended (check its status) is closed with \`${nodeRun(TOOLS.docsStateMjs, `rec close {"<id>": "<reason>"}`)}\`, then dispatch again. The limit changes only on the manager's word: \`${nodeRun(TOOLS.configMjs, `set "worker.limit.${canonPath(root)}" <n>`)}\`.`;
 }
 
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
