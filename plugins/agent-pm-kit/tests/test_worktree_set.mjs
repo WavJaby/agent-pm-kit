@@ -594,6 +594,44 @@ test(
   }),
 );
 
+// The notice line for a corpus with paper sources and no t3.json: T3 copies the e-prints into every worktree unless its sparse file says otherwise.
+const SPARSE_NOTICE =
+  'docs/.agent has paper sources and no t3.json: commit both files in docs/.agent before registering it: t3.json = {"worktreeSparsePatternsPath":".worktree-sparse"}, and .worktree-sparse with the lines /* and !/papers/*/source/** (add other large data folders workers do not need). Otherwise T3 copies the paper sources into every worktree.';
+const sparseNoticeIn = (output) => output.split("\n").filter((line) => line.startsWith("docs/.agent has paper sources"));
+
+test(
+  "bootstrap: paper sources and no t3.json -> the T3 notice names the sparse file and its lines",
+  { timeout: LIMIT },
+  fixture(({ project, main, git, put, env, run, create }) => {
+    withPapers(put, git, main);
+    const cwd = create("pm-checkout");
+    const input = startPayload(project, "startup", { cwd });
+    const result = run(hook("bootstrap.mjs"), [], { input, cwd, extraEnv: { ...env, T3CODE_THREAD_ID: "thread:pm" } });
+    assert.equal(result.rc, 0, result.err);
+    const output = JSON.parse(result.out).hookSpecificOutput.additionalContext;
+    assert.deepEqual(sparseNoticeIn(output), [SPARSE_NOTICE]);
+    assert.match(output, /^T3 worktree registration/m);
+  }),
+);
+
+test(
+  "bootstrap: a t3.json in docs/.agent or no paper sources -> no sparse line",
+  { timeout: LIMIT },
+  fixture(({ project, main, git, put, env, run, create }) => {
+    const cwd = create("pm-checkout");
+    const input = startPayload(project, "startup", { cwd });
+    const start = () => {
+      const result = run(hook("bootstrap.mjs"), [], { input, cwd, extraEnv: { ...env, T3CODE_THREAD_ID: "thread:pm" } });
+      assert.equal(result.rc, 0, result.err);
+      return JSON.parse(result.out).hookSpecificOutput.additionalContext;
+    };
+    assert.deepEqual(sparseNoticeIn(start()), []); // no papers
+    withPapers(put, git, main);
+    put("docs/.agent/t3.json", '{"worktreeSparsePatternsPath":".worktree-sparse"}\n');
+    assert.deepEqual(sparseNoticeIn(start()), []); // t3.json present
+  }),
+);
+
 test(
   "a member never writes main's ledger: a doc move that would rewrite it is refused",
   { timeout: loadedMs(40) },

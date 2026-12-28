@@ -207,6 +207,8 @@ function copyIncluded(main: string, wt: string): void {
 // The corpus member's checkout: everything but the paper e-prints (DOCS_TABLE.PAPER_SOURCE, member-relative), up to 89 % of a corpus's bytes;
 // project-docs' paper tools check one out on demand (project.ts materialize). Non-cone: cone mode names directories, not `*/source/` under each paper.
 export const SPARSE_MEMBER = ["/*", `!/${path.posix.relative(DOCS_TABLE.PRIVATE, DOCS_TABLE.PAPER_SOURCE)}`];
+// T3's sparse file for a corpus (docs/.agent root): t3.json names it; the PM commits both (bootstrap sparseNotice).
+export const SPARSE_FILE = ".worktree-sparse";
 
 // `git worktree add ...add` in repo, then added() (the branch exists from here); sparse: --no-checkout, the sparse patterns, then the checkout of branch.
 // A sparse step that fails removes the member at once: left with --no-checkout it has no index, so status lists every file as deleted,

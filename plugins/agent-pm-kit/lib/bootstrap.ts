@@ -16,7 +16,7 @@ import { hookError } from "./hook-errors.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { memoryNotice } from "./memory.ts";
 import { ownSections } from "./own-rules.ts";
-import { NAME, findRoot, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot, t3AntigravityInstances } from "./paths.ts";
+import { DOCS_TABLE, NAME, findRoot, layoutOn, mainCheckout, projectRoot, projectStateRoot, stateRoot, t3AntigravityInstances } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { t3Thread } from "./context-usage.ts";
@@ -25,7 +25,7 @@ import { skillsDue } from "./skill-links.ts";
 import { callEvent } from "./platform/index.ts";
 import type { HookCall, HookResult, HookEvent } from "./platform/types.ts";
 import { PM, contextOutput, replyIsRead, role, sticky } from "./sticky.ts";
-import { privateRepos } from "./worktree-set.ts";
+import { SPARSE_FILE, SPARSE_MEMBER, privateRepos } from "./worktree-set.ts";
 
 type Notice = { text: string; mark?: () => void };
 
@@ -168,6 +168,16 @@ function memory(state: string, cwd: string | null, root: string): Notice | null 
   return project !== null && layoutOn(project) ? memoryNotice(state, projectStateRoot(project), root) : null;
 }
 
+const isDirectory = (p: string): boolean => fs.existsSync(p) && fs.statSync(p).isDirectory();
+const hasPaperSources = (papers: string): boolean => isDirectory(papers) && fs.readdirSync(papers).some((name) => isDirectory(path.join(papers, name, "source")));
+
+/** docs/.agent with paper sources and no t3.json: T3 would copy the e-prints into every worktree; the PM commits both files before registering. */
+function sparseNotice(corpus: string): string | null {
+  if (fs.existsSync(path.join(corpus, "t3.json")) || !hasPaperSources(path.join(corpus, "papers"))) return null;
+  const json = JSON.stringify({ worktreeSparsePatternsPath: SPARSE_FILE });
+  return `docs/${DOCS_TABLE.PRIVATE} has paper sources and no t3.json: commit both files in docs/${DOCS_TABLE.PRIVATE} before registering it: t3.json = ${json}, and ${SPARSE_FILE} with the lines ${SPARSE_MEMBER.join(" and ")} (add other large data folders workers do not need). Otherwise T3 copies the paper sources into every worktree.`;
+}
+
 /** Only the PM can read T3 project settings. Give it the absolute paths expected in trackedFolders. */
 function t3Registration(cwd: string | null): Notice | null {
   if (!cwd || !t3Thread()) return null;
@@ -176,12 +186,13 @@ function t3Registration(cwd: string | null): Notice | null {
   const main = mainCheckout(checkout);
   const paths = privateRepos(main).map((repo) => path.join(main, repo));
   if (!paths.length) return null;
-  return {
-    text: [
-      `T3 worktree registration. Compare \`t3_project_read\` \`trackedFolders\` paths with these private repos of the main checkout: ${JSON.stringify(paths)}`,
-      "If every path is registered, continue. If any are missing, ask the Manager to switch this PM thread to Full access for one turn. In that turn call `t3_project_update` with the existing `trackedFolders` plus the missing repos (the field replaces the list), then ask the Manager to switch back to Auto.",
-    ].join("\n"),
-  };
+  const lines = [
+    `T3 worktree registration. Compare \`t3_project_read\` \`trackedFolders\` paths with these private repos of the main checkout: ${JSON.stringify(paths)}`,
+    "If every path is registered, continue. If any are missing, ask the Manager to switch this PM thread to Full access for one turn. In that turn call `t3_project_update` with the existing `trackedFolders` plus the missing repos (the field replaces the list), then ask the Manager to switch back to Auto.",
+  ];
+  const sparse = sparseNotice(path.join(main, "docs", DOCS_TABLE.PRIVATE));
+  if (sparse) lines.push(sparse);
+  return { text: lines.join("\n") };
 }
 
 const guarded = <T>(fn: () => T): T | null => {
