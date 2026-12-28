@@ -1,87 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Layout "timeline": one row per account, "now" at the same place in every row; what is left falls towards the reset.
 import { Card } from "solid-beer";
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, onCleanup, Show } from "solid-js";
+import { PAGE, quotaChart, type Ctx } from "../../chart.ts";
 import { Details } from "./details.tsx";
 import { model } from "./feed.ts";
 import type { AccountView, QuotaView } from "./model.ts";
 import { Axis, Bank, EVERYONE, Name, SmallButton, State, Unpriced, Value } from "./parts.tsx";
-import { day, firstEstimate, longName, pct, readAt, share, shortWhen, sumBest, t, usd, verdict } from "./text.ts";
+import { day, here, longName, pct, readAt, share, sumBest, t, usd, verdict } from "./text.ts";
 import { Views } from "./views.tsx";
 
-const TOP = 8; // px above the 100 % line: room for half a dot
-const HEIGHT = 96; // px from 100 % to 0 %
-const LABEL_Y = TOP + HEIGHT + 18;
+const ctx = (): Ctx => ({ loc: { ...here(), now: model().now }, pal: PAGE });
 
-/** One quota from one window length ago to one ahead. Lines sit in a stretched inner drawing, dots and the label outside it, so they keep their shape at any width. */
-function Chart(props: { of: AccountView; q: QuotaView; label: string }) {
-  const now = () => model().now,
-    at = (s: number): number => (s - now() + props.q.length) / (2 * props.q.length), // 0..1 across the chart
-    x = (s: number): string => (at(s) * 1000).toFixed(1);
-  // a reading holds until the next one: steps, no slopes between them
-  const measured = () => {
-    const from = now() - props.q.length,
-      last = props.q.runs.at(-1);
-    return props.q.runs.flatMap((run) => {
-      const pts = run.readings.filter(([s], i) => s >= from || (run.readings[i + 1]?.[0] ?? 0) > from);
-      if (run === last && props.q.state === "open" && !props.of.stale) pts.push([now(), 100 - props.q.left!]);
-      if (!pts.length) return [];
-      const steps = pts.map(([s, used], i) => (i ? `H${x(s)}V${used.toFixed(1)}` : `M${x(Math.max(s, from))} ${used.toFixed(1)}`)).join("");
-      return [{ steps, area: `${steps}V100H${x(Math.max(pts[0]![0], from))}Z` }];
-    });
-  };
-  const open = () => props.q.state === "open",
-    dotAt = () => (props.of.stale ? props.of.read! : now()),
-    used = () => 100 - (props.q.left ?? 0);
-  const end = () => {
-    const f = props.q.forecast;
-    return f && { s: f.out ?? props.q.reset!, used: 100 - f.left, out: f.out !== null };
-  };
-  const label = () => {
-    const e = end();
-    if (props.of.stale) return { s: dotAt(), text: t("lv_c_old", { when: shortWhen(props.of.read!) }) };
-    if (!e) return { s: props.q.reset!, text: t("fc_reset", { when: shortWhen(props.q.reset!) }) };
-    return { s: e.s, text: e.out ? t("lv_c_out", { when: shortWhen(e.s) }) : t("lv_c_end", { when: shortWhen(e.s), p: pct(props.q.forecast!.left) }) };
-  };
-  const px = (s: number): string => `${(at(s) * 100).toFixed(2)}%`,
-    y = (v: number): number => TOP + (v / 100) * HEIGHT,
-    anchor = (s: number): "start" | "middle" | "end" => (at(s) < 0.36 ? "start" : at(s) > 0.6 ? "end" : "middle");
-  const summary = () => [`${props.of.name}, ${props.label}: ${t("lv_left", { p: pct(props.q.left) })}`, verdict(props.of, props.q), firstEstimate(props.q)].filter(Boolean).join("; ");
-  return (
-    <svg class="chart" classList={{ stale: props.of.stale }} role="img" aria-label={summary()}>
-      <title>{summary()}</title>
-      <svg aria-hidden="true" y={TOP} width="100%" height={HEIGHT} viewBox="0 0 1000 100" preserveAspectRatio="none">
-        <path class="rule" d="M0 0H1000M0 50H1000M0 100H1000" />
-        <For each={measured()}>
-          {(run) => (
-            <>
-              <path class="area" d={run.area} />
-              <path class="measured" d={run.steps} />
-            </>
-          )}
-        </For>
-        <Show when={open()}>
-          <path class="even" d={`M${x(props.q.reset! - props.q.length)} 0L${x(props.q.reset!)} 100`} />
-          <path class="reset" d={`M${x(props.q.reset!)} 0V100`} />
-          <Show when={end()}>{(e) => <path class="measured rate" d={`M${x(dotAt())} ${used()}L${x(e().s)} ${e().used}`} />}</Show>
-        </Show>
-        <path class="now" d="M500 0V100" />
-      </svg>
-      <Show when={open()}>
-        <Show when={end()}>{(e) => <circle class={e().out ? "out" : "end"} cx={px(e().s)} cy={y(e().used)} r="4.5" />}</Show>
-        <circle class="dot" cx={px(dotAt())} cy={y(used())} r="5" />
-        <text x={px(label().s)} y={LABEL_Y} text-anchor={anchor(label().s)}>
-          {label().text}
-        </text>
-      </Show>
-      <Show when={props.q.state === "over"}>
-        <text x="50%" y={LABEL_Y} text-anchor="middle">
-          {t("fc_reset", { when: shortWhen(props.q.reset!) })}
-        </text>
-      </Show>
-    </svg>
-  );
-}
+/** One quota from one window length ago to one ahead: the shared chart at the cell's width; redrawn when the width or the model changes. */
+const Chart = (props: { of: AccountView; q: QuotaView; label: string; w: number }) => <div innerHTML={props.w ? quotaChart(ctx(), props.of, props.q, props.label, props.w) : ""} />;
 
 const Hours = (props: { of: AccountView }) => (
   <svg class="chart hours" role="img" aria-label={`${props.of.name}, ${t("lv_hours")}`}>
@@ -109,6 +41,10 @@ const Left = (props: { of: AccountView; q: QuotaView; f: string; label: string }
 );
 export function Timeline() {
   const [opened, setOpened] = createSignal<string>();
+  // one observer for the page: each chart cell reports its width, every chart is drawn at it
+  const [width, setWidth] = createSignal(0);
+  const cells = new ResizeObserver((entries) => setWidth(Math.floor(entries.at(-1)!.contentRect.width)));
+  onCleanup(() => cells.disconnect());
   const best = () => model().accounts.find((a) => a.id === model().best),
     lengths = () => [...new Set(model().accounts.map((a) => a.week.length))],
     week = () => (lengths().length === 1 ? lengths()[0]! : 7 * 86_400),
@@ -160,11 +96,11 @@ export function Timeline() {
                       </div>
                     }
                   >
-                    <div class="s6 m6 l4">
-                      <Show when={a.five}>{(five) => <Chart of={a} q={five()} label={t("nm5")} />}</Show>
+                    <div class="s6 m6 l4" ref={(el) => cells.observe(el)}>
+                      <Show when={a.five}>{(five) => <Chart of={a} q={five()} label={t("nm5")} w={width()} />}</Show>
                     </div>
-                    <div class="s6 m6 l4">
-                      <Chart of={a} q={a.week} label={longName(a.week)} />
+                    <div class="s6 m6 l4" ref={(el) => cells.observe(el)}>
+                      <Chart of={a} q={a.week} label={longName(a.week)} w={width()} />
                       <Bank of={a} />
                     </div>
                   </Show>

@@ -34,20 +34,15 @@ dialog.panel > button > i::before { content: "\00d7"; font: 1.5rem/1 var(--font)
 dialog.panel .grid > * { grid-column: 1 / -1; }
 
 .chart { display: block; inline-size: 100%; block-size: 8.25rem; overflow: visible; font-size: .75rem; fill: none; stroke-width: 2; }
-.chart svg, .chart path { fill: none; }
+.chart svg, .chart path:not([fill]) { fill: none; }
 .chart path { vector-effect: non-scaling-stroke; }
-.chart .rule, .chart line { stroke: var(--outline-variant); stroke-width: 1; }
+.chart line { stroke: var(--outline-variant); stroke-width: 1; }
 .chart .measured { stroke: var(--primary); }
 .chart .rate { stroke-dasharray: 5 4; }
-.chart .area { fill: var(--primary); opacity: .12; }
-.chart .even, .chart .now { stroke: var(--outline); stroke-width: 1; }
+.chart .even { stroke: var(--outline); stroke-width: 1; }
 .chart .reset { stroke: var(--on-surface); }
-.chart .dot, .chart rect { fill: var(--primary); }
-.chart .end { fill: var(--surface); stroke: var(--primary); }
+.chart rect { fill: var(--primary); }
 .chart .out { fill: var(--error); }
-.chart text { fill: var(--on-surface); }
-.chart.stale .measured { stroke: var(--outline); }
-.chart.stale .area, .chart.stale .dot { fill: var(--outline); }
 .chart.hours { block-size: 4rem; }
 .chart.key { inline-size: 1.75rem; block-size: .75rem; }
 .chart.plot { block-size: 6rem; }
