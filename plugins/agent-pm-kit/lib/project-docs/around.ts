@@ -180,26 +180,50 @@ async function intakeLines(g: Graph, n: Node): Promise<string[]> {
 
 // --- the node's lines ---
 
-const marked = (mark: string, text: string): string[] => text.split("\n").map((l) => `  ${mark} ${l}`.trimEnd());
 const day = (ts: unknown): string => (typeof ts === "string" ? ts.slice(0, 10) : "");
 
-/** A request's messages: key and date, then the words from the local transcript, or why there are none. A failed lookup never fails the call: bare keys. */
-async function messageLines(keys: readonly string[]): Promise<string[]> {
-  if (!keys.length) return [];
+export type StoredMessage = { ts: string | null; typed: string[]; quotes: string[]; answers: string[] } | { why: string; failed?: boolean };
+
+/** Reads manager-message words from local transcripts for keys in one lookup; a failed lookup records `why` and never throws. */
+export async function readStoredMessages(keys: readonly string[]): Promise<Map<string, StoredMessage>> {
+  const out = new Map<string, StoredMessage>();
+  if (!keys.length) return out;
   const { storedText, TranscriptError } = await import("../transcripts-scan.ts"); // loads the quota and platform readers: only a request needs them
   let found: Awaited<ReturnType<typeof storedText>>;
   try {
     found = await storedText(keys);
   } catch (e) {
-    if (e instanceof TranscriptError || (e as NodeJS.ErrnoException).code !== undefined) return keys.map((k) => `msg ${k}`);
+    if (e instanceof TranscriptError || (e as NodeJS.ErrnoException).code !== undefined) {
+      for (const key of keys) out.set(key, { why: (e as Error).message, failed: true });
+      return out;
+    }
     throw e;
   }
+  for (const key of keys) {
+    const entry = found.get(key)!;
+    if ("why" in entry) out.set(key, { why: entry.why });
+    else if ("notice" in entry) out.set(key, { why: "automated notice" });
+    else {
+      const { text, quotes, answers } = entry.parts;
+      out.set(key, {
+        ts: typeof entry.ts === "string" ? entry.ts : null,
+        typed: text ? text.split("\n") : [],
+        quotes: (quotes ?? []).flatMap((q) => [q.text, q.comment].filter(Boolean).join(" -- ").split("\n")),
+        answers: (answers ?? []).flatMap((a) => `${a.question} -> ${a.answer}${a.notes ? ` (notes: ${a.notes})` : ""}`.split("\n")),
+      });
+    }
+  }
+  return out;
+}
+
+/** A request's messages: key and date, then the words from the local transcript, or why there are none. A failed lookup never fails the call: bare keys. */
+async function messageLines(keys: readonly string[]): Promise<string[]> {
+  if (!keys.length) return [];
+  const found = await readStoredMessages(keys);
   return keys.flatMap((key) => {
     const entry = found.get(key)!;
-    if ("why" in entry) return [`msg ${key} (${entry.why})`];
-    if ("notice" in entry) return [`msg ${key} (automated notice)`];
-    const { text, quotes, answers } = entry.parts;
-    return [`msg ${key} ${day(entry.ts)}`.trimEnd(), ...(text ? marked("|", text) : []), ...(quotes ?? []).flatMap((q) => marked(">", [q.text, q.comment].filter(Boolean).join(" -- "))), ...(answers ?? []).flatMap((a) => marked("?", `${a.question} -> ${a.answer}${a.notes ? ` (notes: ${a.notes})` : ""}`))];
+    if ("why" in entry) return [entry.failed ? `msg ${key}` : `msg ${key} (${entry.why})`];
+    return [`msg ${key} ${day(entry.ts)}`.trimEnd(), ...entry.typed.map((l) => `  | ${l}`.trimEnd()), ...entry.quotes.map((l) => `  > ${l}`.trimEnd()), ...entry.answers.map((l) => `  ? ${l}`.trimEnd())];
   });
 }
 
@@ -227,6 +251,7 @@ async function nodeLines(g: Graph, layout: Layout, n: Node, depth: number): Prom
     };
   const out = [
     `${["node", s(n.id), n.kind ?? (n.type === "doc" ? "" : n.type), n.status, sizeOf(n)].filter(Boolean).join(" ")}${n.one_line ? ` -- ${n.one_line}` : ""}${mark(n.id)}`,
+    ...(n.type === "request" && n.title ? [`title ${JSON.stringify(n.title)}`] : []),
     ...(await intakeLines(g, n)),
     ...chain.slice(1).map((id) => `up ${s(id)}${mark(id)}`),
     ...children.map((id) => `down ${s(id)}${mark(id)}`),

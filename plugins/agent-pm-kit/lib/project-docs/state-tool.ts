@@ -7,13 +7,13 @@ import { build, lookup } from "./graph.ts";
 import { init } from "./init.ts";
 import { gitRunner, requireRoot, SEAT_UNKNOWN } from "./project.ts";
 import { record, refusal } from "./record.ts";
-import { briefProblems, CAPS, cleanReasons, MAX_CHARS, NAMES, NEXT_PER_PLAN, show, showText, type Group } from "./state.ts";
+import { briefProblems, CAPS, cleanReasons, MAX_CHARS, NAMES, NEXT_PER_PLAN, show, showData, showText, type Group } from "./state.ts";
 
 const HELP = `usage: docs_state.mjs COMMAND ...
 
 The state of the project: manager requests, item states, commits and away decisions, in the ledger (docs/${DOCS_TABLE.PRIVATE}/.ledger.jsonl, append-only). What is shown is derived from it, the docs graph and git on every call.
 
-  show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json]  one line per item, \`<group> <node> <detail>\`
+  show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json [--messages]]  one line per item, \`<group> <node> <detail>\`
   show --clean --session ID                                       is this a clean point to compact: \`clean\`, exit 0; or the reasons, exit 1
   context [--work ID] [ID...]                                     the ids of a brief's \`Nodes:\` line that name nothing, one \`<id>: <why>\` line each, \`work <id>: <why>\` for the first; no line when all resolve
   rec                                                             records what a turn decided: one call per turn, before the reply, JSON on stdin
@@ -48,9 +48,9 @@ rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or 
    "resolve": {"<dispatch id or unique suffix>": "<reason>"},
    "fold":    {"req:<duplicate>": "req:<n>"}}
   msgs     every manager message once, by key; null = it opens and decides nothing. The key must be a message of a local transcript since the opt-in. An item is one of:
-           {"text": "<request>", "new"?: "<why no earlier request covers it>"}   a new request. Refused without \`new\` when an earlier one, closed ones too, reads like it, or when it has a \`record\`
-           {"ref": "req:<n>", "text"?: "<new wording>", "record"?: "<decision>"}   an existing request; without \`record\` a question about it, which decides nothing
-           {"text": "<part>", "from": "req:<n>"}   a part of an open request, at least two per call: they take its messages and it closes
+           {"text": "<request>", "title"?: "<short title>", "new"?: "<why no earlier request covers it>"}   a new request. Refused without \`new\` when an earlier one, closed ones too, reads like it, or when it has a \`record\`
+           {"ref": "req:<n>", "text"?: "<new wording>", "title"?: "<short title>", "record"?: "<decision>"}   an existing request; without \`record\` a question about it, which decides nothing
+           {"text": "<part>", "title"?: "<short title>", "from": "req:<n>"}   a part of an open request, at least two per call: they take its messages and it closes
            each also takes "record" with "at": "<section>" (the decision becomes the last line of that section and closes nothing) and "also": ["<key>"] (earlier messages that belong to the request)
   state    null = none: landed, or no longer tracked
   away     a decision taken while the manager is away, dated today; null = reviewed
@@ -72,7 +72,8 @@ Default: mutating
   --filter GROUP  only this group, uncapped; repeatable
   --plan DOC      only the items of one doc
   --max-chars N   output bound, default ${MAX_CHARS}; 0 = none
-  --json          {groups: {group: [line]}, hidden: {group: N}, git_runner}
+  --json          {groups: {group: [line]}, hidden: {group: N}, git_runner, items: [{id, type, title, text, state, state_text, since, opened, decision, at, messages}]}
+  --messages      with --json: add ts and text (or why) from local transcripts to each item's messages
   --session ID    the full id of the calling PM session
   --gate          also install the pre-commit gate (git_hooks.mjs --init)
   --layout off    dispatch-only: requests, item states and the Stop gate; no docs corpus, drift or hidden notes
@@ -82,7 +83,7 @@ Default: mutating
 const flag = { type: "boolean" } as const,
   text = { type: "string" } as const;
 const COMMANDS = {
-  show: { usage: "docs_state.mjs show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] | --clean --session ID", options: { filter: { type: "string", multiple: true }, plan: text, "max-chars": text, json: flag, clean: flag, session: text } },
+  show: { usage: "docs_state.mjs show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json [--messages]] | --clean --session ID", options: { filter: { type: "string", multiple: true }, plan: text, "max-chars": text, json: flag, messages: flag, clean: flag, session: text } },
   context: { usage: "docs_state.mjs context [--work ID] [ID...]", args: [0, Infinity], options: { work: text } },
   init: { usage: "docs_state.mjs init [--gate] [--layout off]", options: { gate: flag, layout: text } },
   rec: { usage: "docs_state.mjs rec < input.json" },
@@ -123,6 +124,7 @@ export const main = (argv: readonly string[]): Promise<number> =>
       bound = String(v["max-chars"] ?? MAX_CHARS),
       unknown = asked.filter((n) => !NAMES.includes(n));
     if (v.clean && !session) throw new UsageError("--clean needs --session <this PM session's full id> (the SessionStart injection names it)");
+    if (v.messages && !v.json) throw new UsageError("--messages needs --json");
     if (unknown.length) throw new UsageError(`--filter ${unknown.join(", ")}: one of ${NAMES.join(", ")}`);
     if (!/^\d+$/.test(bound)) throw new UsageError(`--max-chars ${bound}: a number of characters, 0 = no bound`);
     const g = build(requireRoot());
@@ -133,8 +135,9 @@ export const main = (argv: readonly string[]): Promise<number> =>
     }
     const plan = v.plan ? lookup(g, v.plan as string) : null;
     if (v.plan && !g.is(plan, "doc")) throw new UsageError(`--plan ${v.plan}: not a doc of the graph`);
-    const shown = await show(g, asked, Number(bound), plan);
-    if (v.json) say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name }, null, 1));
-    else say(showText(shown));
+    if (v.json) {
+      const { shown, items } = await showData(g, asked, Number(bound), plan, { messages: v.messages === true });
+      say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name, items }, null, 1));
+    } else say(showText(await show(g, asked, Number(bound), plan)));
     return 0;
   });

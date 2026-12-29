@@ -34,6 +34,7 @@ export type Node = {
   away?: { date: unknown; text: string }[];
   text?: string;
   texts?: { ts: unknown; text: string }[];
+  ts?: string;
   msgs?: string[];
   at?: string;
   state?: string;
@@ -185,11 +186,14 @@ function addRequests(g: Graph, rows: readonly LedgerRow[]): void {
   for (const row of rows) {
     if (row.t !== "req" || typeof row.id !== "string") continue;
     const known = g.nodes.get(row.id);
-    if (!known) g.node(row.id, "request", { text: row.text, msgs: row.msg ? [row.msg] : undefined, at: row.at ? (lookup(g, row.at) ?? row.at) : undefined, state: "open" });
-    else if (known.type === "request" && typeof row.text === "string") {
-      // a reword: the last text wins, the earlier ones are kept
-      if (known.text !== undefined && known.text !== row.text) known.texts = [...(known.texts ?? []), { ts: row.ts, text: known.text }];
-      known.text = row.text;
+    if (!known) g.node(row.id, "request", { text: row.text, title: typeof row.title === "string" ? row.title : undefined, ts: typeof row.ts === "string" ? row.ts : undefined, msgs: row.msg ? [row.msg] : undefined, at: row.at ? (lookup(g, row.at) ?? row.at) : undefined, state: "open" });
+    else if (known.type === "request") {
+      if (typeof row.text === "string") {
+        // a reword: the last text wins, the earlier ones are kept
+        if (known.text !== undefined && known.text !== row.text) known.texts = [...(known.texts ?? []), { ts: row.ts, text: known.text }];
+        known.text = row.text;
+      }
+      if (typeof row.title === "string") known.title = row.title;
     }
   }
   for (const row of rows) {

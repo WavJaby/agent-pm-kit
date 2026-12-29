@@ -5,6 +5,7 @@ import path from "node:path";
 import { DOCS_TABLE, docsPaths, migrationMode, optInAt, stateOn } from "../paths.ts";
 import { isoSeconds } from "../iso-time.ts";
 import { leftoverNotes, openAttempts, projectOf, readRows, type Attempt } from "../routing/log.ts";
+import { readStoredMessages } from "./around.ts";
 import { branchesOf, inProgress, landedAt, sameDirKey, unpushed, worktreeSets, type Worktree } from "./git-state.ts";
 import { build, ITEM_MARK_TYPES, lookup, short, splitId, UNKNOWN_REQUEST, type Graph, type Node } from "./graph.ts";
 import { loadState, planCandidates, trunkOf, type State } from "./items.ts";
@@ -439,10 +440,23 @@ export type Group = keyof typeof GROUPS;
 export const NAMES = Object.keys(GROUPS) as Group[];
 
 type Shown = { group: Group; lines: string[]; hidden: number };
+export type StateItemMessage = { key: string; ts?: string | null; text?: string | null; why?: string };
+export type StateItem = {
+  id: string;
+  type: "request" | "section";
+  title: string | null;
+  text: string | null;
+  state: "ask" | "manager" | "decided" | "open" | "held" | "queued";
+  state_text: string | null;
+  since: string | null;
+  opened: string | null;
+  decision: { ts: string | null; key: string; text: string } | null;
+  at: string | null;
+  messages: StateItemMessage[];
+};
 export const more = ({ group, hidden }: Shown): string[] => (hidden ? [`(+${hidden}: ${TOOL} show --filter ${group})`] : []);
 
-/** The asked groups (none named: all, capped), cut from the tail until they print in maxChars (0: no bound). A line left out is counted, never dropped silently. */
-export async function show(g: Graph, asked: readonly Group[], maxChars: number, plan: string | null): Promise<Shown[]> {
+async function buildView(g: Graph, asked: readonly Group[], plan: string | null): Promise<View> {
   const state = await loadState(g);
   const reviewed = async (): ReturnType<View["review"]> => {
     const pending = byId(state.landings)
@@ -468,6 +482,10 @@ export async function show(g: Graph, asked: readonly Group[], maxChars: number, 
   };
   v.sections = g.ofType("section").filter((n) => isLive(g, n.doc!) && about(v, n.id));
   v.requests = g.ofType("request").filter((n) => n.state === "open" && about(v, n.id));
+  return v;
+}
+
+async function renderShown(v: View, asked: readonly Group[], maxChars: number): Promise<Shown[]> {
   const shown = await Promise.all(
     NAMES.filter((n) => v.capped || asked.includes(n)).map(async (group): Promise<Shown> => {
       const got: Lines = await GROUPS[group](v),
@@ -488,6 +506,72 @@ export async function show(g: Graph, asked: readonly Group[], maxChars: number, 
     }
   }
   return shown;
+}
+
+async function renderItems(v: View, asked: readonly Group[], withMessages: boolean): Promise<StateItem[]> {
+  const want = (group: Group): boolean => !asked.length || asked.includes(group);
+  const byState = (word: "ask" | "manager" | "held"): Node[] => [...v.sections, ...v.requests].filter((n) => keyword(n) === word);
+  const queuedNodes = (): Node[] => {
+    const sections = v.sections.filter(queued),
+      ordered: Node[] = [],
+      seen = new Set<string>();
+    for (const doc of new Set([...inPlanOrder(v.g, livePlans(v.g)), ...liveReports(v.g)])) {
+      for (const n of sections)
+        if (n.doc === doc && !seen.has(n.id)) {
+          seen.add(n.id);
+          ordered.push(n);
+        }
+    }
+    for (const n of sections) if (!seen.has(n.id)) ordered.push(n);
+    return [...ordered, ...v.requests.filter(queued)];
+  };
+  const nodes: [Node, StateItem["state"]][] = [
+    ...(want("ask") ? byState("ask").map((n): [Node, StateItem["state"]] => [n, "ask"]) : []),
+    ...(want("manager") ? byState("manager").map((n): [Node, StateItem["state"]] => [n, "manager"]) : []),
+    ...(want("request") ? v.requests.filter((n) => !n.item_state).map((n): [Node, StateItem["state"]] => [n, n.decided ? "decided" : "open"]) : []),
+    ...(want("held") ? byState("held").map((n): [Node, StateItem["state"]] => [n, "held"]) : []),
+    ...(want("next") ? queuedNodes().map((n): [Node, StateItem["state"]] => [n, "queued"]) : []),
+  ];
+  const keys = withMessages ? [...new Set(nodes.flatMap(([n]) => n.msgs ?? []))] : [];
+  const stored = keys.length ? await readStoredMessages(keys) : null;
+  const formatMessage = (key: string): StateItemMessage => {
+    if (!withMessages) return { key };
+    const m = stored?.get(key);
+    if (!m) return { key, ts: null, text: null, why: "not found" };
+    if ("why" in m) return { key, ts: null, text: null, why: m.why };
+    return { key, ts: m.ts, text: [...m.typed, ...m.quotes.map((l) => `> ${l}`.trimEnd()), ...m.answers.map((l) => `? ${l}`.trimEnd())].join("\n") };
+  };
+  return nodes.map(([n, state]) => {
+    const isReq = n.type === "request",
+      opened = isReq ? (n.ts ?? null) : null;
+    const stateText = state === "ask" || state === "manager" || state === "held" ? cutWord(n.item_state!)[1] || null : null;
+    const since = state === "open" ? opened : state === "decided" ? (n.decided?.ts ?? null) : (n.item_state_at ?? null);
+    return {
+      id: n.id,
+      type: isReq ? "request" : "section",
+      title: isReq ? (n.title ?? null) : headingRest(n) || null,
+      text: isReq ? (n.text ?? null) : null,
+      state,
+      state_text: stateText,
+      since,
+      opened,
+      decision: n.decided ? { ts: n.decided.ts ?? null, key: n.decided.key, text: n.decided.record } : null,
+      at: isReq ? (n.at ?? null) : null,
+      messages: (n.msgs ?? []).map(formatMessage),
+    };
+  });
+}
+
+/** The asked groups (none named: all, capped), cut from the tail until they print in maxChars (0: no bound). A line left out is counted, never dropped silently. */
+export async function show(g: Graph, asked: readonly Group[], maxChars: number, plan: string | null): Promise<Shown[]> {
+  return renderShown(await buildView(g, asked, plan), asked, maxChars);
+}
+
+/** `show` plus the uncapped structured `items` built from the same view. */
+export async function showData(g: Graph, asked: readonly Group[], maxChars: number, plan: string | null, { messages = false }: { messages?: boolean } = {}): Promise<{ shown: Shown[]; items: StateItem[] }> {
+  const v = await buildView(g, asked, plan),
+    [shown, items] = await Promise.all([renderShown(v, asked, maxChars), renderItems(v, asked, messages)]);
+  return { shown, items };
 }
 
 export const showText = (shown: readonly Shown[]): string => shown.flatMap((s) => [...s.lines, ...more(s)]).join("\n") || "no open state";

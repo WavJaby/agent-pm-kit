@@ -301,7 +301,15 @@ cases("docs_state", {
     assert.ok(cut.length <= 700, cut);
     assert.match(lines(cut).at(-1), /^\(\+\d+: .*--filter/);
     assert.equal(total(cut), total(all));
-    assert.deepEqual(JSON.parse(json), { groups: { ask: [`ask ${P}#S4 which option?`, "ask report/R8.md#R8 which way?"] }, hidden: { ask: 0 }, git_runner: "host" });
+    assert.deepEqual(JSON.parse(json), {
+      groups: { ask: [`ask ${P}#S4 which option?`, "ask report/R8.md#R8 which way?"] },
+      hidden: { ask: 0 },
+      git_runner: "host",
+      items: [
+        { id: `${N}#S4`, type: "section", title: "Ask", text: null, state: "ask", state_text: "which option?", since: old, opened: null, decision: null, at: null, messages: [] },
+        { id: ".agent/report/R8.md#R8", type: "section", title: "finding", text: null, state: "ask", state_text: "which way?", since: old, opened: null, decision: null, at: null, messages: [] },
+      ],
+    });
     assert.deepEqual(ready, [0, "clean"]);
     assert.deepEqual([bare.rc, bare.out], [2, ""]);
     has(bare.err, "--clean needs --session");
@@ -1024,5 +1032,106 @@ cases("docs_state init", {
     const archived = await off();
     assert.equal(archived.rc, 0, archived.all);
     has(marker(), "layout: off");
+  },
+
+  "show --json items: every state in order, whole texts past 100 chars, filter, plan, dropped absent, null title, --messages found/missing, --messages without --json refused": async (r) => {
+    const [P, Q] = ["plan/p.md", "plan/q.md"];
+    const [NP, NQ] = [`.agent/${P}`, `.agent/${Q}`];
+    const [T1, T2, T3, T4] = ["2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z", "2026-12-03T00:00:00.000Z", "2026-12-04T00:00:00.000Z"];
+    const longText = "L".repeat(140);
+    const longState = "S".repeat(130);
+    const longDecision = "D".repeat(125);
+    await project(r, "proj", [], {
+      [P]: planDoc(["A1 Ask Sec", "M1 Manager Sec", "H1 Held Sec", "Q1 Queued Sec", "D1 Dropped Sec"]),
+      [Q]: planDoc(["Q2 Other Plan"]),
+    });
+    const [kFound, kQuote, kMiss] = ["msgfnd00.00000011", "msgfnd00.00000012", "nomatch0.00000099"];
+    const question = { question: "Pick one?", header: "Pick", options: [{ label: "A" }, { label: "B" }] };
+    r.put(
+      ".claude/projects/t/msgfnd00.jsonl",
+      [
+        { type: "user", uuid: "00000011-1111", promptId: "00000011-0000", promptSource: "sdk", timestamp: T1, message: { role: "user", content: "hello world" } },
+        { type: "user", uuid: "00000012-1111", promptId: "00000012-0000", promptSource: "sdk", timestamp: T2, message: { role: "user", content: 'with quote\n<assistant_citations>[{"citation":{"text":"quoted line","comment":"note"}}]</assistant_citations>' } },
+        { type: "assistant", uuid: "asked", message: { role: "assistant", content: [{ type: "tool_use", id: "tu1", name: "AskUserQuestion", input: { questions: [question] } }] } },
+        { type: "user", uuid: "00000013-1111", promptId: "00000013-0000", timestamp: T3, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] }, toolUseResult: { answers: { "Pick one?": "B" } } },
+      ]
+        .map((x) => `${JSON.stringify(x)}\n`)
+        .join(""),
+    );
+    const kAns = "msgfnd00.00000013";
+    r.append(
+      "proj",
+      OPTIN,
+      { t: "req", id: "req:1", ts: T1, msg: kFound, text: longText, title: "長標題", at: `${NP}#A1` },
+      { t: "req", id: "req:2", ts: T1, msg: kQuote, text: "decided req" },
+      { t: "req", id: "req:3", ts: T1, msg: kMiss, text: "held req with decision" },
+      { t: "req", id: "req:4", ts: T1, msg: kAns, text: "queued req" },
+      { t: "req", id: "req:5", ts: T1, msg: kFound, text: "dropped req" },
+      { t: "msg", key: kFound, ts: T1, reqs: ["req:1", "req:5"] },
+      { t: "msg", key: kQuote, ts: T2, reqs: ["req:2"], records: { "req:2": longDecision } },
+      { t: "msg", key: kMiss, ts: T2, reqs: ["req:3"], records: { "req:3": "keep going" } },
+      { t: "msg", key: kAns, ts: T3, reqs: ["req:4"] },
+      state(`${NP}#A1`, `ask ${longState}`, T3),
+      state(`${NP}#M1`, "manager approve", T3),
+      state(`${NP}#H1`, "held blocker", T3),
+      state(`${NP}#Q1`, "queued", T3),
+      state(`${NP}#D1`, "dropped 2026-12-03 done", T3),
+      state(`${NQ}#Q2`, "queued", T3),
+      state("req:3", "held waiting on host", T4),
+      state("req:4", "queued", T4),
+      state("req:5", "dropped 2026-12-04 dupe", T4),
+    );
+    const bad = await r.run("docs_state", "proj", "show", "--messages");
+    assert.equal(bad.rc, 2);
+    has(bad.err, "--messages needs --json");
+
+    const all = JSON.parse(await show(r, "proj", "--json", "--max-chars", "120"));
+    assert.deepEqual(
+      all.items.map((x) => [x.id, x.state]),
+      [
+        [`${NP}#A1`, "ask"],
+        [`${NP}#M1`, "manager"],
+        ["req:1", "open"],
+        ["req:2", "decided"],
+        [`${NP}#H1`, "held"],
+        ["req:3", "held"],
+        [`${NP}#Q1`, "queued"],
+        [`${NQ}#Q2`, "queued"],
+        ["req:4", "queued"],
+      ],
+    );
+    const byId = Object.fromEntries(all.items.map((x) => [x.id, x]));
+    assert.deepEqual(byId[`${NP}#A1`], { id: `${NP}#A1`, type: "section", title: "Ask Sec", text: null, state: "ask", state_text: longState, since: T3, opened: null, decision: null, at: null, messages: [] });
+    assert.deepEqual(byId["req:1"], { id: "req:1", type: "request", title: "長標題", text: longText, state: "open", state_text: null, since: T1, opened: T1, decision: null, at: `${NP}#A1`, messages: [{ key: kFound }] });
+    assert.deepEqual(byId["req:2"], { id: "req:2", type: "request", title: null, text: "decided req", state: "decided", state_text: null, since: T2, opened: T1, decision: { ts: T2, key: kQuote, text: longDecision }, at: null, messages: [{ key: kQuote }] });
+    assert.deepEqual(byId["req:3"], { id: "req:3", type: "request", title: null, text: "held req with decision", state: "held", state_text: "waiting on host", since: T4, opened: T1, decision: { ts: T2, key: kMiss, text: "keep going" }, at: null, messages: [{ key: kMiss }] });
+    assert.equal(byId[`${NP}#D1`], undefined);
+    assert.equal(byId["req:5"], undefined);
+
+    const [fReq, fNext, fGit, fPlan, withMsg] = await Promise.all([
+      show(r, "proj", "--json", "--filter", "request").then(JSON.parse),
+      show(r, "proj", "--json", "--filter", "next").then(JSON.parse),
+      show(r, "proj", "--json", "--filter", "git").then(JSON.parse),
+      show(r, "proj", "--json", "--plan", P).then(JSON.parse),
+      show(r, "proj", "--json", "--messages").then(JSON.parse),
+    ]);
+    assert.deepEqual(
+      fReq.items.map((x) => x.id),
+      ["req:1", "req:2"],
+    );
+    assert.deepEqual(
+      fNext.items.map((x) => x.id),
+      [`${NP}#Q1`, `${NQ}#Q2`, "req:4"],
+    );
+    assert.deepEqual(fGit.items, []);
+    assert.deepEqual(
+      fPlan.items.map((x) => x.id),
+      [`${NP}#A1`, `${NP}#M1`, "req:1", `${NP}#H1`, `${NP}#Q1`],
+    );
+    const msgsOf = (id) => withMsg.items.find((x) => x.id === id).messages;
+    assert.deepEqual(msgsOf("req:1"), [{ key: kFound, ts: T1, text: "hello world" }]);
+    assert.deepEqual(msgsOf("req:2"), [{ key: kQuote, ts: T2, text: "with quote\n> quoted line -- note" }]);
+    assert.deepEqual(msgsOf("req:3"), [{ key: kMiss, ts: null, text: null, why: "no transcript on this host" }]);
+    assert.deepEqual(msgsOf("req:4"), [{ key: kAns, ts: T3, text: "? Pick one? -> B" }]);
   },
 });
