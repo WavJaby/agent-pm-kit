@@ -23,10 +23,10 @@ import { clip, contradictions, INCREMENTAL, itemOf, OPT_IN, owedLines, TOOL } fr
 /** Input or project state a write refuses: exit 2, nothing written. */
 export const refusal = (why: string): UsageError => new UsageError(`refused: ${why}`);
 
-const PARTS = ["msgs", "state", "away", "commits", "close", "resolve", "fold"] as const;
+const PARTS = ["msgs", "title", "state", "away", "commits", "close", "resolve", "fold"] as const;
 const REQUEST_KEYS = ["text", "title", "at", "record", "new"],
   SPLIT_KEYS = ["text", "title", "from", "at", "record"],
-  REF_KEYS = ["ref", "text", "title", "at", "record"]; // `also` goes on each
+  REF_KEYS = ["ref", "text", "at", "record"]; // `also` goes on each
 
 // --- requests near a new one ---
 
@@ -122,6 +122,7 @@ type Item = { ref: string | null; text: string; title: string | null; reword: bo
 /** The input with canonical node ids. close, resolve: dispatch id -> reason; requests: request -> outcome; fold: request -> its target. */
 type Plan = {
   msgs: Map<string, Item[]>;
+  title: Map<string, string>;
   state: Map<string, string | null>;
   away: Map<string, string | null>;
   commits: Map<string, string>;
@@ -153,7 +154,7 @@ async function managerMessages(keys: readonly string[], since: string | null): P
 async function validate(input: unknown, g: Graph, rows: readonly LedgerRow[]): Promise<Plan> {
   if (!isObject(input) || Object.keys(input).some((k) => !(PARTS as readonly string[]).includes(k))) throw refusal(`input must be a JSON object with keys from ${PARTS.join(", ")}`);
   const errors: string[] = [],
-    plan: Plan = { msgs: new Map(), state: new Map(), away: new Map(), commits: new Map(), close: new Map(), resolve: new Map(), requests: new Map(), fold: new Map() };
+    plan: Plan = { msgs: new Map(), title: new Map(), state: new Map(), away: new Map(), commits: new Map(), close: new Map(), resolve: new Map(), requests: new Map(), fold: new Map() };
   const part = (name: (typeof PARTS)[number]): [string, unknown][] => {
     const value = input[name];
     if (value === undefined) return [];
@@ -196,7 +197,6 @@ async function validate(input: unknown, g: Graph, rows: readonly LedgerRow[]): P
         item.ref = req.ref;
         if (item.reword && !oneLine(text)) errors.push(`${where}: \`text\` (a reword) must be one non-empty line`);
         else if (item.reword && item.text.trim() === (g.nodes.get(req.ref)!.text ?? "").trim()) errors.push(`${where}: \`text\` is the current text of ${req.ref}: nothing to reword`);
-        if (item.title !== null && item.title.trim() === (g.nodes.get(req.ref)!.title ?? "").trim()) errors.push(`${where}: \`title\` is the current title of ${req.ref}: nothing to change`);
       }
     } else {
       if (!oneLine(text)) errors.push(`${where}: \`text\` must be one non-empty line`);
@@ -234,6 +234,13 @@ async function validate(input: unknown, g: Graph, rows: readonly LedgerRow[]): P
         key,
         (reqs ?? []).flatMap((req: unknown, i: number) => readItem(`msgs ${key}[${i}]`, req) ?? []),
       );
+  }
+
+  for (const [key, value] of given.title) {
+    if (!isRequest(key)) errors.push(`title ${quote(key)}: not a request of the ledger`);
+    else if (!oneLine(value)) errors.push(`title ${quote(key)}: must be one non-empty line`);
+    else if (value.trim() === (g.nodes.get(key)!.title ?? "").trim()) errors.push(`title ${quote(key)}: already the current title: nothing to change`);
+    else plan.title.set(key, value.trim());
   }
 
   /** The node a key of `state`, `away` or `commits` names, once per part. */
@@ -335,14 +342,12 @@ async function validate(input: unknown, g: Graph, rows: readonly LedgerRow[]): P
 
   const all = [...plan.msgs.values()].flat(),
     rewords = counts(all.flatMap((it) => (it.ref !== null && it.reword ? [it.ref] : []))),
-    retitles = counts(all.flatMap((it) => (it.ref !== null && it.title !== null ? [it.ref] : []))),
     splits = counts(all.flatMap((it) => it.from ?? []));
   for (const [id, n] of rewords) if (n > 1) errors.push(`reword ${id}: given twice in this call`);
-  for (const [id, n] of retitles) if (n > 1) errors.push(`retitle ${id}: given twice in this call`);
   for (const [id, n] of splits) {
     if (n < 2) errors.push(`split of ${id}: one part is no split: at least two parts in one call (a rename is \`ref\` + \`text\`)`);
     if (plan.requests.has(id) || rewords.has(id) || [...plan.fold].flat().includes(id)) errors.push(`split of ${id}: the request is also closed, folded or reworded in this call`);
-    else if (retitles.has(id)) errors.push(`split of ${id}: the request is also retitled in this call`);
+    else if (plan.title.has(id)) errors.push(`split of ${id}: the request is also retitled in this call`);
   }
 
   for (const [key, reason] of given.resolve) {
@@ -472,13 +477,10 @@ function write(plan: Plan, g: Graph, now: Date): { out: string[]; touched: Set<s
             [`+ ${req} ${key} ${text} open`, ...(it.at !== null ? [`@${short(g, it.at)}`] : []), ...(it.from !== null ? [`from ${it.from}`] : [])].join(" "),
             ...it.near.map((c) => `? ${req} near ${c.id} ${c.kind === "lexical" ? c.score.toFixed(2) : c.kind} ${c.state} ${JSON.stringify(clip(c.text, NEAR_CHARS))}`),
           );
-        } else if (it.reword || it.title !== null) {
-          add.push({ t: "req", id: req, ts, session: seat(key), ...(it.reword && { text: it.text }), ...(it.title !== null && { title: it.title }) } as Row);
-          if (it.reword) {
-            checkTitle.add(req);
-            out.push(`~ ${req} text: ${JSON.stringify(clip(g.nodes.get(req)!.text))} -> ${text}`);
-          }
-          if (it.title !== null) out.push(`~ ${req} title: ${g.nodes.get(req)!.title ?? "(none)"} -> ${it.title}`);
+        } else if (it.reword) {
+          add.push({ t: "req", id: req, ts, session: seat(key), text: it.text } as Row);
+          checkTitle.add(req);
+          out.push(`~ ${req} text: ${JSON.stringify(clip(g.nodes.get(req)!.text))} -> ${text}`);
         }
         if (it.record === null) continue;
         if (it.at !== null) {
@@ -497,6 +499,11 @@ function write(plan: Plan, g: Graph, now: Date): { out: string[]; touched: Set<s
       if (!reqs.size) out.push(`= ${key} null`);
       else if (!fresh.length) out.push(`= ${key} -> ${[...reqs].join(",")}`);
       else if (linked.length) out.push(`+ ${key} -> ${linked.join(",")}`);
+    }
+    for (const [id, title] of plan.title) {
+      touched.add(id);
+      add.push({ t: "req", id, title, ts, session });
+      out.push(`~ ${id} title: ${g.nodes.get(id)!.title ?? "(none)"} -> ${title}`);
     }
     for (const [node, value] of plan.state) {
       const old = g.nodes.get(node)?.item_state ?? null,
@@ -587,7 +594,7 @@ export async function record(root: string, input: unknown, now = new Date()): Pr
     if (n.state === "open" && !n.item_state) out.push(`= ${id} stays open: close {${id}} if answered, state queued if work follows`);
   }
   const lang = replyLanguage() || "the Manager's language";
-  for (const id of checkTitle) if (!g.nodes.get(id)?.title) out.push(`= ${id} no title: {"ref": "${id}", "title": "<about 20 full-width characters, in ${lang}>"}`);
+  for (const id of checkTitle) if (!g.nodes.get(id)?.title) out.push(`= ${id} no title: {"title": {"${id}": "<about 20 full-width characters, in ${lang}>"}}`);
   out.push(`open requests: ${g.ofType("request").filter((n) => n.state === "open").length} (${TOOL} show --filter request)`);
   out.push(...(await contradictions(g, state)).filter((a) => !/^\S+: /.test(a) || [...touched].some((id) => a.startsWith(`${id}:`))).map((a) => `! ${a}`));
   const owed = owedLines(g, state).length + planCandidates(g, state).length;

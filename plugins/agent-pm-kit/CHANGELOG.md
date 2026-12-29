@@ -4,7 +4,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 ### Action needed
-- Requests can carry a title for the Manager. Open ones have none: the PM of each project adds them with `docs_state.mjs rec` (`{"ref": "req:<n>", "title": "..."}` on an item of a message), about 20 full-width characters in the reply language. Until then readers show the text.
+- Requests can carry a title for the Manager. Open ones have none: the PM of each project adds them with `docs_state.mjs rec` (`{"title": {"req:<n>": "..."}}`, several in one call), about 20 full-width characters in the reply language. Until then readers show the text.
 
 ### Added
 - `docs_state.mjs rec` takes a `title` for a request beside its English `text`, and names each new or reworded request that has none.

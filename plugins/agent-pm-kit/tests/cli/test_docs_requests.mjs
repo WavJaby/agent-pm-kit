@@ -108,8 +108,8 @@ cases("docs requests", {
       `- ${P}#S3 state: queued`,
       `> ${P}#S1 ${sha.slice(0, 7)} landed`,
       "= req:1 stays open: close {req:1} if answered, state queued if work follows",
-      '= req:1 no title: {"ref": "req:1", "title": "<about 20 full-width characters, in the Manager\'s language>"}',
-      '= req:2 no title: {"ref": "req:2", "title": "<about 20 full-width characters, in the Manager\'s language>"}',
+      '= req:1 no title: {"title": {"req:1": "<about 20 full-width characters, in the Manager\'s language>"}}',
+      '= req:2 no title: {"title": {"req:2": "<about 20 full-width characters, in the Manager\'s language>"}}',
       open(2),
     ]); // S1's state is newer than its landing: no anomaly line
     const rows = r.ledger("proj").slice(3);
@@ -264,7 +264,7 @@ cases("docs requests", {
     await seed(r, ask(1, "first wording"), linked(1));
     const item = (...x) => ({ msgs: { [key("reword00")]: x } });
     await refused(r, ["unknown", item({ ref: "req:99", text: "x" }), "no such request"], ["same text", item({ ref: "req:1", text: "first wording" }), "nothing to reword"], ["twice", item({ ref: "req:1", text: "a" }, { ref: "req:1", text: "b" }), "given twice"]);
-    assert.deepEqual(await said(r, "reword00", { ref: "req:1", text: "second wording" }), ['~ req:1 text: "first wording" -> "second wording"', `+ ${key("reword00")} -> req:1`, '= req:1 no title: {"ref": "req:1", "title": "<about 20 full-width characters, in the Manager\'s language>"}', open(1)]);
+    assert.deepEqual(await said(r, "reword00", { ref: "req:1", text: "second wording" }), ['~ req:1 text: "first wording" -> "second wording"', `+ ${key("reword00")} -> req:1`, '= req:1 no title: {"title": {"req:1": "<about 20 full-width characters, in the Manager\'s language>"}}', open(1)]);
     const rows = r.ledger("proj").slice(-2);
     assert.deepEqual(bare(rows), [
       { t: "req", id: "req:1", session: "reword00", text: "second wording" },
@@ -297,10 +297,10 @@ cases("docs requests", {
       `+ req:7 ${k} "four" open from req:2`,
       "x req:1 split into req:4,req:5",
       "x req:2 split into req:6,req:7",
-      '= req:4 no title: {"ref": "req:4", "title": "<about 20 full-width characters, in the Manager\'s language>"}',
-      '= req:5 no title: {"ref": "req:5", "title": "<about 20 full-width characters, in the Manager\'s language>"}',
-      '= req:6 no title: {"ref": "req:6", "title": "<about 20 full-width characters, in the Manager\'s language>"}',
-      '= req:7 no title: {"ref": "req:7", "title": "<about 20 full-width characters, in the Manager\'s language>"}',
+      '= req:4 no title: {"title": {"req:4": "<about 20 full-width characters, in the Manager\'s language>"}}',
+      '= req:5 no title: {"title": {"req:5": "<about 20 full-width characters, in the Manager\'s language>"}}',
+      '= req:6 no title: {"title": {"req:6": "<about 20 full-width characters, in the Manager\'s language>"}}',
+      '= req:7 no title: {"title": {"req:7": "<about 20 full-width characters, in the Manager\'s language>"}}',
       open(4),
     ]);
     const rows = bare(r.ledger("proj"));
@@ -621,47 +621,57 @@ cases("docs requests", {
     assert.deepEqual(marks(split), []);
   },
 
-  "title: new, split, ref, title-only leaves texts alone, keeps on reword, equal/bad/duplicate/split refused, hint uses reply_language or fallback": async (r) => {
-    await seed(r, ask(1, "first request"), linked(1));
+  "title: new, split, top-level part without msgs, keeps on reword, reword + title prints no hint, refusals, hint uses reply_language or fallback": async (r) => {
+    await seed(r, ask(1, "first request"), linked(1), ask(2, "closed request"), linked(2), { t: "close", node: "req:2", reason: "done", ts: DAY, session: null });
     const item = (...x) => ({ msgs: { [key("title000")]: x } });
     // new without title prints hint with fallback language; ref alone does not
     const noLang = await said(r, "title001", { text: "alpha task" });
-    assert.ok(noLang.includes('= req:2 no title: {"ref": "req:2", "title": "<about 20 full-width characters, in the Manager\'s language>"}'), noLang.join("\n"));
-    const refOnly = await said(r, "title002", { ref: "req:2" });
+    assert.ok(noLang.includes('= req:3 no title: {"title": {"req:3": "<about 20 full-width characters, in the Manager\'s language>"}}'), noLang.join("\n"));
+    const refOnly = await said(r, "title002", { ref: "req:3" });
     assert.ok(!refOnly.some((l) => l.includes("no title")), refOnly.join("\n"));
     // reply_language in options.json appears in hint
     r.put(".agent-pm-kit/options.json", JSON.stringify({ reply_language: "zh-TW" }));
     const withLang = await said(r, "title003", { text: "beta task" });
-    assert.ok(withLang.includes('= req:3 no title: {"ref": "req:3", "title": "<about 20 full-width characters, in zh-TW>"}'), withLang.join("\n"));
+    assert.ok(withLang.includes('= req:4 no title: {"title": {"req:4": "<about 20 full-width characters, in zh-TW>"}}'), withLang.join("\n"));
     // new with title prints no hint; around shows title line right after node line
     const titled = await said(r, "title004", { text: "gamma task", title: "Gamma 標題" });
     assert.ok(!titled.some((l) => l.includes("no title")), titled.join("\n"));
-    const ar4 = await around(r, "req:4");
-    assert.deepEqual(ar4.slice(0, 2), ["node req:4 request", 'title "Gamma 標題"']);
-    // ref title-only sets title without touching texts; reword without title keeps old title
-    const set1 = await said(r, "title005", { ref: "req:1", title: "第一需求" });
-    assert.ok(set1.includes("~ req:1 title: (none) -> 第一需求"), set1.join("\n"));
-    const change1 = await said(r, "title006", { ref: "req:1", title: "第一需求新版" });
+    const ar5 = await around(r, "req:5");
+    assert.deepEqual(ar5.slice(0, 2), ["node req:5 request", 'title "Gamma 標題"']);
+    // top-level title part sets several titles (open and closed) without msgs; no msg row written, msgs unchanged, texts untouched
+    const msgCountBefore = r.ledger("proj").filter((x) => x.t === "msg").length;
+    const batch = await recorded(r, { title: { "req:1": "第一需求", "req:2": "已結案需求" } });
+    assert.ok(batch.includes("~ req:1 title: (none) -> 第一需求"), batch.join("\n"));
+    assert.ok(batch.includes("~ req:2 title: (none) -> 已結案需求"), batch.join("\n"));
+    assert.equal(r.ledger("proj").filter((x) => x.t === "msg").length, msgCountBefore);
+    const change1 = await recorded(r, { title: { "req:1": "第一需求新版" } });
     assert.ok(change1.includes("~ req:1 title: 第一需求 -> 第一需求新版"), change1.join("\n"));
-    const gBefore = nodes(await r.graph("proj"))["req:1"];
-    assert.deepEqual([gBefore.title, gBefore.text, gBefore.texts], ["第一需求新版", "first request", undefined]);
-    const reword1 = await said(r, "title007", { ref: "req:1", text: "first request reworded" });
+    const gBefore = nodes(await r.graph("proj"));
+    assert.deepEqual([gBefore["req:1"].title, gBefore["req:1"].text, gBefore["req:1"].texts, gBefore["req:1"].msgs], ["第一需求新版", "first request", undefined, [key("opener01")]]);
+    assert.equal(gBefore["req:2"].title, "已結案需求");
+    // reword without title keeps old title and prints no hint; reword + title in one call prints no hint
+    const reword1 = await said(r, "title005", { ref: "req:1", text: "first request reworded" });
     assert.ok(!reword1.some((l) => l.includes("no title")), reword1.join("\n"));
-    const gAfter = nodes(await r.graph("proj"))["req:1"];
-    assert.deepEqual([gAfter.title, gAfter.text, gAfter.texts.length], ["第一需求新版", "first request reworded", 1]);
+    const reword4 = await recorded(r, { msgs: { [key("title006")]: [{ ref: "req:4", text: "beta task reworded" }] }, title: { "req:4": "Beta 新標題" } });
+    assert.ok(!reword4.some((l) => l.includes("no title")), reword4.join("\n"));
+    const gAfter = nodes(await r.graph("proj"));
+    assert.deepEqual([gAfter["req:1"].title, gAfter["req:1"].text, gAfter["req:1"].texts.length], ["第一需求新版", "first request reworded", 1]);
+    assert.deepEqual([gAfter["req:4"].title, gAfter["req:4"].text], ["Beta 新標題", "beta task reworded"]);
     // split parts with title print no hint
-    const splitOut = await said(r, "title008", { text: "part one", title: "部分一", from: "req:2" }, { text: "part two", title: "部分二", from: "req:2" });
+    const splitOut = await said(r, "title007", { text: "part one", title: "部分一", from: "req:3" }, { text: "part two", title: "部分二", from: "req:3" });
     assert.ok(!splitOut.some((l) => l.includes("no title")), splitOut.join("\n"));
     const gSplit = nodes(await r.graph("proj"));
-    assert.deepEqual([gSplit["req:5"].title, gSplit["req:6"].title], ["部分一", "部分二"]);
-    // refusals: empty, multiline, equal title, twice in one call, split of retitled request
+    assert.deepEqual([gSplit["req:6"].title, gSplit["req:7"].title], ["部分一", "部分二"]);
+    // refusals: unknown request, empty, multiline, equal title, title on ref item, split of retitled request
     await refused(
       r,
-      ["empty title", item({ text: "delta", title: "   " }), "`title` must be one non-empty line"],
-      ["multiline title", item({ text: "delta", title: "a\nb" }), "`title` must be one non-empty line"],
-      ["equal title", item({ ref: "req:1", title: "第一需求新版" }), "nothing to change"],
-      ["twice", item({ ref: "req:1", title: "A" }, { ref: "req:1", title: "B" }), "given twice"],
-      ["split retitled", item({ text: "x", from: "req:3" }, { text: "y", from: "req:3" }, { ref: "req:3", title: "新標題" }), "retitled in this call"],
+      ["unknown req", { title: { "req:99": "X" } }, "not a request of the ledger"],
+      ["empty title", { title: { "req:1": "   " } }, "must be one non-empty line"],
+      ["multiline title", { title: { "req:1": "a\nb" } }, "must be one non-empty line"],
+      ["equal title", { title: { "req:1": "第一需求新版" } }, "nothing to change"],
+      ["title on ref", item({ ref: "req:1", title: "不允許" }), "keys from ref, text, at, record, also"],
+      ["empty new title", item({ text: "delta", title: "   " }), "`title` must be one non-empty line"],
+      ["split retitled", { ...item({ text: "x", from: "req:4" }, { text: "y", from: "req:4" }), title: { "req:4": "衝突標題" } }, "retitled in this call"],
     );
   },
 });

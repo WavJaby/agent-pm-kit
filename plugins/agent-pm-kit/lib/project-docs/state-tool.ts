@@ -41,6 +41,7 @@ its manager messages since the opt-in without a \`msg\` row. A check that could 
 
 rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or \`req:<n>\`:
   {"msgs":    {"<session8>.<record8>": null | [<item>, ...]},
+   "title":   {"req:<n>": "<short title>"},
    "state":   {"<node>": "queued" | "held <blocker>" | "ask <question>" | "manager <action>" | "dropped <date> <why>" | null},
    "away":    {"<doc or node>": "<what -- why -- evidence>" | null},
    "commits": {"<node>": "<sha or unique prefix>"},
@@ -49,9 +50,10 @@ rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or 
    "fold":    {"req:<duplicate>": "req:<n>"}}
   msgs     every manager message once, by key; null = it opens and decides nothing. The key must be a message of a local transcript since the opt-in. An item is one of:
            {"text": "<request>", "title"?: "<short title>", "new"?: "<why no earlier request covers it>"}   a new request. Refused without \`new\` when an earlier one, closed ones too, reads like it, or when it has a \`record\`
-           {"ref": "req:<n>", "text"?: "<new wording>", "title"?: "<short title>", "record"?: "<decision>"}   an existing request; without \`record\` a question about it, which decides nothing
+           {"ref": "req:<n>", "text"?: "<new wording>", "record"?: "<decision>"}   an existing request; without \`record\` a question about it, which decides nothing
            {"text": "<part>", "title"?: "<short title>", "from": "req:<n>"}   a part of an open request, at least two per call: they take its messages and it closes
            each also takes "record" with "at": "<section>" (the decision becomes the last line of that section and closes nothing) and "also": ["<key>"] (earlier messages that belong to the request)
+  title    sets or replaces an existing request's title; needs no message
   state    null = none: landed, or no longer tracked
   away     a decision taken while the manager is away, dated today; null = reviewed
   commits  the latest row of a node wins. A landed one closes the item's routing attempt when it has one handed-back implementer task of one dispatch
