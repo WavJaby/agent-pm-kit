@@ -23,7 +23,7 @@ var HANDLERS = {
   "docs-snap": { run: async (c) => (await import("./docs-snap-C62HROTY.mjs")).main(c), blocks: always },
   pace: { run: async (c) => (await import("./pace-RPPA3MQQ.mjs")).main(c), blocks: async (ev, [mode]) => (await import("./pace-RPPA3MQQ.mjs")).measures(ev, mode) },
   "dispatch-log": { run: async (c) => (await import("./dispatch-log-NCEOOYHV.mjs")).main(c), blocks: (ev, [mode]) => mode !== "prompt" || promptCompletions(ev.prompt?.text ?? "").length > 0 },
-  "notes-stop": { run: async (c) => (await import("./notes-stop-core-LQEQJYEK.mjs")).main(c), blocks: (_ev, [mode]) => mode !== "prompt" },
+  "notes-stop": { run: async (c) => (await import("./notes-stop-core-7HZHJEBD.mjs")).main(c), blocks: (_ev, [mode]) => mode !== "prompt" },
   "notes-context": { run: async (c) => (await import("./notes-context-core-XNAR7E5Z.mjs")).main(c) },
   "last-stop": { run: async (c) => (await import("./last-stop-PU5NZT2W.mjs")).main(c) },
   "lang-check": { run: async (c) => (await import("./lang-check-TEIS7CSX.mjs")).main(c), blocks: (ev) => ev.lastAssistantText === null }
@@ -73,4 +73,4 @@ export {
   HOOKS,
   runHandler
 };
-//# sourceMappingURL=chunk-S47YO7PQ.mjs.map
+//# sourceMappingURL=chunk-63SWJJIT.mjs.map

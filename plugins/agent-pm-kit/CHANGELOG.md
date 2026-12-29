@@ -4,6 +4,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-29
+### Action needed
+- Nothing by hand.
+
+### Added
+- Nothing.
+
+### Fixed
+- Sending a prompt no longer waits for a sweep of the project files for unextracted notes. The sweep runs at the end of the turn and the next prompt shows its result. Since 0.2.4 a large project outside git (16,304 files) waited about 12 s per prompt, and the project state, dispatch and quota notes of that prompt timed out.
+
 ## [0.2.4] - 2026-12-29
 ### Action needed
 - Nothing by hand. Update before 2027-01-12, or the report prices Gemini 4 calls from that day too low until you do. The first report after the update takes longer: it reads all kept usage again.

@@ -308,10 +308,8 @@ function notesPrompt(root, ev, ctx) {
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return void 0;
   const stamp = stampPath(root, ctx.prefix);
   const state = existsSync(stamp) ? readStamp(stamp) : {};
-  const msg = pendingMarkersMessage(root, ev) ?? gateMessage(root);
-  const candidates = [state.staleNotice, msg].filter((s) => typeof s === "string" && s.length > 0);
-  const hadStaleNotice = state.staleNotice !== void 0;
-  if (!candidates.length && !hadStaleNotice) return void 0;
+  const candidates = (Array.isArray(state.notices) ? state.notices : []).filter((s) => typeof s === "string" && s.length > 0);
+  if (!candidates.length) return void 0;
   const sid = ev.sessionId || "_";
   const nextSeen = state.prompt?.session === sid ? [...state.prompt.seen] : [];
   const fresh = [];
@@ -322,33 +320,38 @@ function notesPrompt(root, ev, ctx) {
       fresh.push(text);
     }
   }
-  if (fresh.length || hadStaleNotice) {
-    const { staleNotice: _, ...rest } = state;
-    writeFileSync(stamp, JSON.stringify({ ...rest, prompt: { session: sid, seen: nextSeen } }));
-  }
+  if (fresh.length) writeFileSync(stamp, JSON.stringify({ ...state, prompt: { session: sid, seen: nextSeen } }));
   return fresh.length ? tell(fresh.join("\n\n")) : void 0;
 }
 async function notesCheck(root, ev, ctx) {
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return void 0;
+  let openNotice;
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
     const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.mjs stale", run: async (ms) => ran(await runInWorker("lib/project-docs/notes.ts", "staleReport", [root], ms)), inputs: () => staleInputs(root) });
-    if (failure) return blockOnce(root, failure, `project-docs: \`notes.mjs stale\` failed, so no note is being checked. Repair what it names.
+    let staleOutcome;
+    if (failure) {
+      staleOutcome = blockOnce(root, failure, `project-docs: \`notes.mjs stale\` failed, so no note is being checked. Repair what it names.
 
 ${failure}`, ctx);
-    if (/^(STALE|STRANDED|LOST)/m.test(report)) {
-      return blockOnce(root, report, `project-docs: notes need attention.
+    } else if (/^(STALE|STRANDED|LOST)/m.test(report)) {
+      staleOutcome = blockOnce(root, report, `project-docs: notes need attention.
 
 ${report}`, ctx);
     }
+    if (staleOutcome) {
+      if (staleOutcome.kind === "block" || ctx.worker) return staleOutcome;
+      openNotice = staleOutcome.message;
+    }
   }
   if (!ctx.worker) {
+    const notices = [openNotice, pendingMarkersMessage(root, ev) ?? gateMessage(root)].filter((s) => typeof s === "string" && s.length > 0);
     const stamp = stampPath(root, ctx.prefix);
-    if (existsSync(stamp)) {
-      const state = readStamp(stamp);
-      if (state.staleNotice !== void 0) {
-        const { staleNotice: _, ...rest } = state;
-        writeFileSync(stamp, JSON.stringify(rest));
-      }
+    const state = existsSync(stamp) ? readStamp(stamp) : {};
+    if (notices.length) {
+      writeFileSync(stamp, JSON.stringify({ ...state, notices }));
+    } else if (state.notices !== void 0) {
+      const { notices: _, ...rest } = state;
+      writeFileSync(stamp, JSON.stringify(rest));
     }
     return void 0;
   }
@@ -677,12 +680,9 @@ function blockOnce(root, key, reason, ctx) {
   const blocked = state.blocked ?? [];
   const id = createHash("sha1").update(key).digest("hex").slice(0, 16);
   if (blocked.includes(id)) {
-    const msg = `project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`;
-    if (ctx.worker) return say(msg);
-    writeFileSync(stamp, JSON.stringify({ ...state, staleNotice: msg }));
-    return void 0;
+    return say(`project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`);
   }
-  const { staleNotice: _, ...rest } = state;
+  const { notices: _, ...rest } = state;
   writeFileSync(stamp, JSON.stringify({ ...rest, blocked: [...blocked, id] }));
   return { kind: "block", reason };
 }
@@ -714,4 +714,4 @@ export {
   codeFilesJson,
   main
 };
-//# sourceMappingURL=chunk-ITF34IS5.mjs.map
+//# sourceMappingURL=chunk-DOMPWHGU.mjs.map
