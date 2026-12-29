@@ -3,6 +3,8 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+### Changed
+- The report prices Gemini 4 cache writes from 2027-01-12, when Google starts to charge them (1.25 x the input price). Antigravity records no cache-write count, so the uncached input of a call with 4,096 or more input tokens counts as written: at most about $0.0015 per call too high on Neon.
 
 ## [0.2.3] - 2026-12-29
 ### Action needed
