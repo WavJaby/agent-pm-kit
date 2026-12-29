@@ -4,12 +4,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-29
+### Action needed
+- Nothing by hand. Sessions open during the update take the new rules and worker definitions after a restart.
+
 ### Added
 - A project can have a limit of agents: its PMs and workers together (`worker.limit`, off by default), checked before each dispatch; the refusal names the running workers.
 - The quota chart as an SVG: a download button in the report's timeline layout, and `quota_report.mjs --svg board|full` for other programs (size, light or dark, language, account). `board` is a small overview readable at 384 x 256. Page, download and command draw with the same code.
 - Quota windows of any length: a plan whose long window is not 7 days (Codex Free: 30 days) or that has no 5-hour window is read, paced, routed and shown on the report by its own length. A change of plan starts a new series, so the weights of the earlier plan are kept and used again when it returns.
 
 ### Changed
+- The report's quota charts join readings with a sloped, filled line instead of steps.
 - Dispatch: one ranking call covers every platform and gives one pick; a worker started off that pick always carries its reason in the brief.
 - The PM says when quota holds work back, also while quota is left but used too fast: which items wait, which account limits them, when work goes on and what you can do. With no open account it does what it can itself instead of only waiting.
 - Two rules (when a PM uses a worker; editing tools or Bash for one file) are worded as additions to the platform's own instructions instead of overriding them. What they ask for is unchanged.
