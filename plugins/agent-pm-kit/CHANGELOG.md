@@ -4,6 +4,20 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-29
+### Action needed
+- Nothing by hand. Update before 2027-01-12, or the report prices Gemini 4 calls from that day too low until you do. The first report after the update takes longer: it reads all kept usage again.
+
+### Added
+- Each row of `hook-errors.log` names its project, and the session-start note tells the PM which one; issue reports leave it out.
+
+### Changed
+- Every worker report ends with a `Reusable:` line that names each script another task would need, or `none`, so the PM sees when the same script is written twice and can make it a project tool.
+- The report prices Gemini 4 cache writes from 2027-01-12, when Google starts to charge them (1.25 x the input price). Antigravity records no cache-write count, so the uncached input of a call with 4,096 or more input tokens counts as written: at most about $0.0015 per call too high on Neon.
+
+### Fixed
+- The project-docs notices "no pre-commit hook is installed" and "files carry unextracted notes" reach the PM with the next prompt, once per session. On Antigravity they were dropped at the end of every turn and logged as hook errors. Workers no longer get the first one.
+
 ## [0.2.3] - 2026-12-29
 ### Action needed
 - Nothing by hand. Sessions open during the update take the new rules and worker definitions after a restart.
