@@ -627,7 +627,8 @@ syncBuiltinESMExports();
 test("session-start: a git that hangs ends at the bound, is named in the block, and does not hold the hook process", () =>
   withHome((h) => {
     const p = project(h, []),
-      done = path.join(h.home, "hang-over"),
+      [began, done] = ["hang-began", "hang-over"].map((n) => path.join(h.home, n)),
+      count = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").length : 0),
       tree = path.join(h.home, "tree");
     fs.rmSync(path.join(p.proj, ".git"), { recursive: true });
     const git = (...args) => {
@@ -637,7 +638,7 @@ test("session-start: a git that hangs ends at the bound, is named in the block, 
     git("init", "-q");
     git("commit", "-q", "--allow-empty", "-m", "x");
     git("worktree", "add", "-q", tree);
-    git("config", "core.fsmonitor", `sh -c 'sleep 10; : > "${done.replaceAll("\\", "/")}"'`); // git status waits for this command
+    git("config", "core.fsmonitor", `sh -c 'echo x >> "${began.replaceAll("\\", "/")}"; sleep 10; echo x >> "${done.replaceAll("\\", "/")}"'`); // git status waits for this command, once per worktree
     const script = h.write(
       "hang.mjs",
       `import { docsState } from ${JSON.stringify(pathToFileURL(lib("project-state.ts")).href)};
@@ -645,7 +646,7 @@ test("session-start: a git that hangs ends at the bound, is named in the block, 
     );
     const r = h.run(script, [p.proj], { cwd: h.home }),
       early = !fs.existsSync(done);
-    for (let i = 0; i < 300 && !fs.existsSync(done); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // the left-over git holds the directories
+    for (let i = 0; i < 300 && (!count(done) || count(done) < count(began)); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // every left-over git holds its directory, and its last write into home would race the clean-up
     for (const dir of [tree, p.proj]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     assert.equal(r.out.trim(), "docs_state failed: timed out after 3000 ms", r.err);
     assert.ok(early, "the process outlived the hanging git");
