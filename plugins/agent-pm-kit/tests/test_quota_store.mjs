@@ -91,7 +91,7 @@ test("a parser, numeric or transcript analysis change moves its version", () => 
   // Fails: the code changed. Raise the version in store.ts (stored entries of the old code are then misses) and set the new hash here. Comments or layout only: the hash alone.
   assert.deepEqual(
     { parser: [PARSER_VERSION, sha(parsers.map(code).join("") + SENDER_LINE.source)], numeric: [NUMERIC_VERSION, sha(code("quota/numeric.ts"))], transcript: [TRANSCRIPT_VERSION, sha(transcripts.map(code).join(""))] },
-    { parser: [5, "d8ec3939567cdf9e"], numeric: [2, "129a98f9fed79333"], transcript: [3, "82232f9c475942e6"] },
+    { parser: [6, "748c70f44167e3c8"], numeric: [2, "129a98f9fed79333"], transcript: [3, "82232f9c475942e6"] },
   );
 });
 
@@ -381,7 +381,7 @@ test("antigravity WAL: a row added through -wal invalidates memoOfFile even when
       const stBefore = fs.statSync(file, { bigint: true });
       assert.deepEqual(
         antigravityUsage(0, { roots: [root] }).recs.map((r) => r.usd),
-        [3],
+        [3.75],
       );
       // Add a second row in WAL mode with autocheckpoint disabled: .db size and mtime stay unchanged, only -wal grows
       w.prepare("insert into steps values (2, 5, ?, null, 0)").run(pbB(1, pbV(1, SINCE + 2)));
@@ -390,7 +390,7 @@ test("antigravity WAL: a row added through -wal invalidates memoOfFile even when
       assert.deepEqual([stAfter.size, stAfter.mtimeNs], [stBefore.size, stBefore.mtimeNs]);
       assert.deepEqual(
         antigravityUsage(0, { roots: [root] }).recs.map((r) => r.usd),
-        [3, 6],
+        [3.75, 7.5],
       );
     } finally {
       w.close();

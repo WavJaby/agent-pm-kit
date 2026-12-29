@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Antigravity local SQLite DBs -> calls, metadata and session facts of one conversation, across both homes (T3 Code ACP instances and agy CLI).
 // Databases are live in WAL mode: opened read-only with busy_timeout, never immutable=1 (which ignores -wal). Memoised through store.ts#memoOfFile stamped on both <db> and <db>-wal.
-// Tokens (gen_metadata f1.f4): f2 = uncached input, f3 = output (reasoning included), f5 = cached input; cache writes 0. f6 is a backend enum, never tokens.
+// Tokens (gen_metadata f1.f4): f2 = uncached input, f3 = output (reasoning included), f5 = cached input; f6 is a backend enum, never tokens.
+// Gemini 4 calls from 2027-01-12T00:00Z with f2 + f5 >= 4,096 carry f2 in cache_write_5m, since the DBs hold no cache-write count.
+// Upper bound: follow-ups adding < 2,050 tokens recompute a trailing 2,050-token window at the standard rate (at most 2,050 x 0.25 x input price, ~$0.0015/call on Neon).
 import fs from "node:fs";
 import path from "node:path";
 import { SENDER_LINE } from "../brief.ts";
@@ -15,14 +17,23 @@ const BUSY_MS = 5000; // wait for a lock: Antigravity writes in short WAL transa
 const FIRST_CHARS = 4000; // first-prompt characters kept: the brief's header lines stand at its top; bounds the store entry
 const WAL_SIDECAR = ["-wal"] as const;
 
-/** model -> $/MTok in TOKEN_TYPES order; API list price, not a bill; no entry = unpriced. aistudio.google.com/docs/pricing, read 2026-12-27; Gemini caching is implicit only: cache write 0 (from 2027-01-12 the page charges Gemini 4 cache writes 1.25 x input; the databases name no such tokens). */
+export const GEMINI4_CACHE_WRITE_FROM = Date.UTC(2027, 0, 12) / 1000;
+export const GEMINI4_CACHE_MIN_TOKENS = 4096;
+export const GEMINI4_CACHE_WRITE_MULT = 1.25;
+const GEMINI4 = /^gemini-4(?:[-.]|$)/;
+
+/** model -> $/MTok in TOKEN_TYPES order; API list price, not a bill; no entry = unpriced. aistudio.google.com/docs/pricing and /docs/caching, read 2026-12-29: Gemini 4 cache writes are 0 in the base table and 1.25 x input in PRICE_CHANGES from 2027-01-12T00:00Z. */
 export const ANTIGRAVITY_PRICE: Readonly<Record<string, Readonly<Tokens>>> = {
   "gemini-4-neon": [3, 15, 0.15, 0, 0],
   "gemini-4-hydrogen": [1.5, 7.5, 0.075, 0, 0],
   "gemini-3.8-flash": [0.75, 3.75, 0.075, 0, 0], // introductory, see PRICE_CHANGES
 }; // Carbon, Argon not listed: price change 2026-12-01, not used
 /** Announced changes: a call keeps the price of its own time. The page names no time zone: UTC. */
-const PRICE_CHANGES: readonly { from: number; model: string; price: Readonly<Tokens> }[] = [{ from: Date.UTC(2027, 0, 1) / 1000, model: "gemini-3.8-flash", price: [1.5, 7.5, 0.15, 0, 0] }];
+const PRICE_CHANGES: readonly { from: number; model: string; price: Readonly<Tokens> }[] = [
+  { from: Date.UTC(2027, 0, 1) / 1000, model: "gemini-3.8-flash", price: [1.5, 7.5, 0.15, 0, 0] },
+  { from: GEMINI4_CACHE_WRITE_FROM, model: "gemini-4-neon", price: [3, 15, 0.15, 3 * GEMINI4_CACHE_WRITE_MULT, 0] },
+  { from: GEMINI4_CACHE_WRITE_FROM, model: "gemini-4-hydrogen", price: [1.5, 7.5, 0.075, 1.5 * GEMINI4_CACHE_WRITE_MULT, 0] },
+];
 /** The price table in force at a time (epoch s). */
 export const antigravityPrices = (t: number): Readonly<Record<string, Readonly<Tokens>>> => ({ ...ANTIGRAVITY_PRICE, ...Object.fromEntries(PRICE_CHANGES.filter((c) => c.from <= t).map((c) => [c.model, c.price])) });
 
@@ -35,6 +46,16 @@ const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/;
 
 /** Normalize serving-variant model ids to their parent model at read time. */
 export const normalizeModel = (model: string | null): string | null => (model ? (MODEL_ALIAS[model] ?? model) : null);
+
+/** Gemini 4 calls from GEMINI4_CACHE_WRITE_FROM with total input >= GEMINI4_CACHE_MIN_TOKENS carry uncached input in cache_write_5m; all others unchanged. */
+export function antigravityTokens(model: string | null, tokens: Tokens, t: number): Tokens {
+  const norm = normalizeModel(model),
+    [input, output, cached, w5m, w1h] = tokens;
+  if (t >= GEMINI4_CACHE_WRITE_FROM && norm !== null && GEMINI4.test(norm) && input + cached >= GEMINI4_CACHE_MIN_TOKENS) {
+    return [0, output, cached, w5m + input, w1h];
+  }
+  return tokens;
+}
 
 /** $ of one Antigravity model call at time t: Gemini list price, else Claude price (effort suffixes do not matter), else Codex rate (with effort suffix stripped if needed); null = unpriced. */
 export function antigravityCost(model: string | null, tokens: Tokens, t: number): Dollars | null {
@@ -304,7 +325,8 @@ function readConvRaw(file: string): AntigravityConv | undefined {
     for (const r of db.prepare("select idx, data from gen_metadata order by idx").all() as { idx: number; data: Uint8Array }[]) {
       const d = decodeGenMeta(r.data);
       if (!d) continue;
-      calls.push({ t: stepTimes.get(r.idx) ?? fallbackTime, model: d.model, tokens: d.tokens });
+      const t = stepTimes.get(r.idx) ?? fallbackTime;
+      calls.push({ t, model: d.model, tokens: antigravityTokens(d.model, d.tokens, t) });
     }
     return { id: path.basename(file, ".db"), start, project, cwd, first, sender, calls };
   } catch {

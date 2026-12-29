@@ -719,3 +719,46 @@ test("A.2 + A.3 + A.4: token_share in 0..100, empty accounts omitted, dispatches
   near(stI.token_share, 30, "A.2: I token_share in 0..100 (30%)");
   near(stE.token_share, 70, "A.2: E token_share in 0..100 (70%)");
 });
+
+test("report price table and token_types unit prices before and after 2027-01-12T00:00Z", () => {
+  const cacheDate = 1_799_712_000; // 2027-01-12T00:00:00Z
+  const { pol, pools } = makeSyntheticPools();
+  const byModel = (hist) => Object.fromEntries(hist.prices.map((p) => [p.model, p]));
+
+  const before = byModel(buildHistoryData(pools, cacheDate - 1, { pol, ledger: null }));
+  assert.deepEqual(before["gemini-4-neon"], { model: "gemini-4-neon", input: 3, output: 15, cache_read: 0.15, cache_write_5m: null, cache_write_1h: null });
+  assert.deepEqual(before["gemini-4-hydrogen"], { model: "gemini-4-hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write_5m: null, cache_write_1h: null });
+  assert.deepEqual(before["gemini-3.8-flash"], { model: "gemini-3.8-flash", input: 1.5, output: 7.5, cache_read: 0.15, cache_write_5m: null, cache_write_1h: null });
+
+  const after = byModel(buildHistoryData(pools, cacheDate, { pol, ledger: null }));
+  assert.deepEqual(after["gemini-4-neon"], { model: "gemini-4-neon", input: 3, output: 15, cache_read: 0.15, cache_write_5m: 3.75, cache_write_1h: null });
+  assert.deepEqual(after["gemini-4-hydrogen"], { model: "gemini-4-hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write_5m: 1.875, cache_write_1h: null });
+  assert.deepEqual(after["gemini-3.8-flash"], { model: "gemini-3.8-flash", input: 1.5, output: 7.5, cache_read: 0.15, cache_write_5m: null, cache_write_1h: null });
+
+  // unitPrices via buildTokenTypes: cache_write_5m expected column present at cacheDate, absent before
+  const t0 = cacheDate - 10 * DAY;
+  const rows = [],
+    recs = [],
+    sessions = new Map();
+  const file = "/syn/agy/cw-pool.db";
+  sessions.set(file, { project: "p", machine: "local", child: false, parent: null, title: "t", prompt: "t", first: "t", delegated: false, scope: "main", id: "cw-1", acct: "Gemini Models", task: null, phase: null, task_kind: null });
+  for (let i = 0; i < 24; i++) {
+    const start = t0 + i * 3 * H,
+      end = start + 3600;
+    const outM = 0.2 * (1 + (i % 3)),
+      cwM = 0.4 * (1 + (i % 4));
+    const usd = outM * 15 + cwM * 3.75; // $/MTok: output 15, cache_write_5m 3.75
+    const du5 = Math.round(usd * 2.0); // exact integer: 2.0 %/$ -> expected cache_write_5m = 2.0 * 3.75 = 7.5
+    rows.push({ t: start, platform: "antigravity", acct: "Gemini Models", used5: 10, reset5: start + 5 * H, used7: 10, reset: t0 + 7 * DAY });
+    rows.push({ t: end, platform: "antigravity", acct: "Gemini Models", used5: 10 + du5, reset5: start + 5 * H, used7: 10, reset: t0 + 7 * DAY });
+    recs.push({ t: start + 600, fam: "gemini-4-neon", path: file, tokens: [0, outM * 1e6, 0, cwM * 1e6, 0], usd, quotaUsd: usd, acct: "Gemini Models" });
+  }
+  const cwPool = poolOf({ platform: "antigravity", plan: "antigravity", since: rows[0].t, rows, recs, sessions }, POOL_DEFAULTS);
+  const histBefore = buildHistoryData([cwPool], cacheDate - 1, { pol: {}, ledger: null });
+  const histAfter = buildHistoryData([cwPool], cacheDate, { pol: {}, ledger: null });
+  const typesBefore = histBefore.plans[0].token_types.types.map((x) => x.type);
+  const cwAfter = histAfter.plans[0].token_types.types.find((x) => x.type === "cache_write_5m");
+  assert.equal(typesBefore.includes("cache_write_5m"), false);
+  assert.ok(cwAfter, "cache_write_5m present in token_types from 2027-01-12");
+  near(cwAfter.expected, 7.5, "expected = 2.0 %/$ * 3.75 $/MTok");
+});

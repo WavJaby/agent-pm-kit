@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { linesBackward } from "../lib/lines-backward.ts";
 import * as q from "../lib/quota/lib.ts";
-import { antigravityCost } from "../lib/platform/antigravity-usage.ts";
+import { antigravityCost, antigravityTokens } from "../lib/platform/antigravity-usage.ts";
 import { codexCost, contextOf, isFree, latestReading } from "../lib/platform/codex-usage.ts";
 import { taskRows } from "../lib/quota/fit.ts";
 import { forecast, liveUsed } from "../lib/quota/meter.ts";
@@ -53,6 +53,93 @@ test("an Antigravity call keeps the list price of its own time", () => {
   assert.ok(Math.abs(antigravityCost("gemini-3.8-flash", million, newYear).usd - 9.15) < 1e-9); // 1.5 + 7.5 + 0.15
   assert.ok(Math.abs(antigravityCost("gemini-4-neon", million, newYear).usd - 18.15) < 1e-9); // unchanged: 3 + 15 + 0.15
 });
+
+test("Gemini 4 cache writes from 2027-01-12T00:00Z: boundary, 4096 threshold, other models, parsed DB across date", { skip: !process.getBuiltinModule?.("node:sqlite") && "needs node:sqlite" }, () =>
+  withDir(async (d) => {
+    const cacheDate = 1_799_712_000; // 2027-01-12T00:00:00Z
+    const millionWrite = [0, 1e6, 1e6, 1e6, 0];
+    // Pure token-classification rule: boundary, 4095 vs 4096, serving variant, other models
+    assert.deepEqual(antigravityTokens("gemini-4-neon", [1096, 100, 3000, 0, 0], cacheDate - 1), [1096, 100, 3000, 0, 0]);
+    assert.deepEqual(antigravityTokens("gemini-4-neon", [1096, 100, 3000, 0, 0], cacheDate), [0, 100, 3000, 1096, 0]);
+    assert.deepEqual(antigravityTokens("gemini-4-neon", [1095, 100, 3000, 0, 0], cacheDate), [1095, 100, 3000, 0, 0]);
+    assert.deepEqual(antigravityTokens("gemini-4-neon-d", [4096, 0, 0, 0, 0], cacheDate), [0, 0, 0, 4096, 0]);
+    assert.deepEqual(antigravityTokens("gemini-4-hydrogen", [1096, 100, 3000, 0, 0], cacheDate - 1), [1096, 100, 3000, 0, 0]);
+    assert.deepEqual(antigravityTokens("gemini-4-hydrogen", [1096, 100, 3000, 0, 0], cacheDate), [0, 100, 3000, 1096, 0]);
+    assert.deepEqual(antigravityTokens("gemini-3.8-flash", [10_000, 100, 0, 0, 0], cacheDate), [10_000, 100, 0, 0, 0]);
+    assert.deepEqual(antigravityTokens("claude-sonnet-5-5-medium", [10_000, 100, 0, 0, 0], cacheDate), [10_000, 100, 0, 0, 0]);
+
+    // List prices one second before vs at the date (when cache_write_5m slot is populated)
+    near(antigravityCost("gemini-4-neon", [1e6, 1e6, 1e6, 0, 0], cacheDate - 1).usd, 18.15); // 3 + 15 + 0.15
+    near(antigravityCost("gemini-4-neon", millionWrite, cacheDate).usd, 18.9); // 3.75 + 15 + 0.15
+    near(antigravityCost("gemini-4-hydrogen", [1e6, 1e6, 1e6, 0, 0], cacheDate - 1).usd, 9.075); // 1.5 + 7.5 + 0.075
+    near(antigravityCost("gemini-4-hydrogen", millionWrite, cacheDate).usd, 9.45); // 1.875 + 7.5 + 0.075
+    near(antigravityCost("gemini-3.8-flash", [1e6, 1e6, 1e6, 0, 0], cacheDate).usd, 9.15); // 1.5 + 7.5 + 0.15
+    near(antigravityCost("claude-sonnet-5-5-medium", [1e6, 1e6, 1e6, 0, 0], cacheDate).usd, 12.1); // 2 + 10 + 0.1
+
+    // Parsed conversation DB with calls before and at/after the date, 4095 vs 4096 total input, and non-Gemini-4 models
+    const { DatabaseSync } = await import("node:sqlite");
+    const varint = (n) => {
+      let v = BigInt(n);
+      const out = [];
+      do {
+        let b = Number(v & 0x7fn);
+        v >>= 7n;
+        if (v) b |= 0x80;
+        out.push(b);
+      } while (v);
+      return Buffer.from(out);
+    };
+    const pbV = (f, n) => Buffer.concat([varint((f << 3) | 0), varint(n)]);
+    const pbB = (f, buf) => {
+      const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8");
+      return Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
+    };
+    const pbGen = (model, [inp, out, cached]) => pbB(1, Buffer.concat([pbB(19, model), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, out), pbV(5, cached)]))]));
+
+    const root = path.join(d, "agy");
+    const dbFile = path.join(root, "conversations", "cache-boundary.db");
+    fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+    const db = new DatabaseSync(dbFile);
+    db.exec("create table trajectory_metadata_blob (id text, data blob); create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
+    const calls = [
+      [1, cacheDate - 1, "gemini-4-neon", [1096, 100, 3000]], // 1s before: uncached in input -> (1096*3 + 100*15 + 3000*0.15)/1e6 = 0.005238
+      [2, cacheDate, "gemini-4-neon", [1096, 100, 3000]], // at date, 4096 total input -> (1096*3.75 + 100*15 + 3000*0.15)/1e6 = 0.00606
+      [3, cacheDate, "gemini-4-neon", [1095, 100, 3000]], // at date, 4095 total input -> (1095*3 + 100*15 + 3000*0.15)/1e6 = 0.005235
+      [4, cacheDate - 1, "gemini-4-hydrogen", [1096, 100, 3000]], // 1s before: (1096*1.5 + 100*7.5 + 3000*0.075)/1e6 = 0.002619
+      [5, cacheDate, "gemini-4-hydrogen", [1096, 100, 3000]], // at date, 4096 total input -> (1096*1.875 + 100*7.5 + 3000*0.075)/1e6 = 0.00303
+      [6, cacheDate, "gemini-4-hydrogen", [1095, 100, 3000]], // at date, 4095 total input -> (1095*1.5 + 100*7.5 + 3000*0.075)/1e6 = 0.0026175
+      [7, cacheDate + 10, "gemini-3.8-flash-n", [10_000, 100, 0]], // Flash unchanged: (10000*1.5 + 100*7.5)/1e6 = 0.01575
+      [8, cacheDate + 20, "claude-sonnet-5-5-medium", [10_000, 100, 0]], // Claude on Antigravity unchanged: (10000*2 + 100*10)/1e6 = 0.021
+    ];
+    for (const [idx, ts, model, tokens] of calls) {
+      db.prepare("insert into steps values (?, 5, ?, null, 0)").run(idx, pbB(1, pbV(1, ts)));
+      db.prepare("insert into gen_metadata values (?, ?)").run(idx, pbGen(model, tokens));
+    }
+    db.close();
+
+    const { recs } = q.antigravityUsage(0, { roots: [root] });
+    assert.equal(recs.length, 8);
+    assert.deepEqual(
+      recs.map((r) => r.tokens),
+      [
+        [1096, 100, 3000, 0, 0],
+        [0, 100, 3000, 1096, 0],
+        [1095, 100, 3000, 0, 0],
+        [1096, 100, 3000, 0, 0],
+        [0, 100, 3000, 1096, 0],
+        [1095, 100, 3000, 0, 0],
+        [10_000, 100, 0, 0, 0],
+        [10_000, 100, 0, 0, 0],
+      ],
+    );
+    const wantUsd = [0.005238, 0.00606, 0.005235, 0.002619, 0.00303, 0.0026175, 0.01575, 0.021];
+    recs.forEach((r, i) => near(r.usd, wantUsd[i]));
+    assert.deepEqual(
+      recs.map((r) => r.tokens.reduce((a, b) => a + b, 0)),
+      [4196, 4196, 4195, 4196, 4196, 4195, 10_100, 10_100],
+    );
+  }),
+);
 
 test("linesBackward: every line once, newest first, over block borders, a BOM and multi-byte text", () =>
   withDir((d) => {
