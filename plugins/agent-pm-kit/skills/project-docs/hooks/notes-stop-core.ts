@@ -1,6 +1,6 @@
 // Three checks after a turn: @@ markers out of source comments and into the notes store, the docs corpus against what is true,
 // and a reminder to re-check the one_line of a doc or module this turn grew (oneLineCheck). One hook, deliberately.
-// Worker session: blocking stale check + pending markers (no missing-gate message) + drift + one_line at Stop. PM session: blocking stale check at Stop; pending markers / missing gate, still-open blocked notes, drift and one_line at the next UserPromptSubmit (`notes-stop.mjs prompt`), see notesStop.
+// Worker session: blocking stale check + pending markers (no missing-gate message) + drift + one_line at Stop. PM session: blocking stale check and pending markers / missing gate sweep (stored in state for the next prompt) at Stop; stored notices (pending markers / missing gate, still-open blocked notes), drift and one_line at the next UserPromptSubmit (`notes-stop.mjs prompt`), see notesStop.
 //
 // Stop is the right checkpoint rather than PostToolUse on Edit: a bulk rename or a `sed -i`
 // run through Bash produces no Edit event at all, so a per-edit hook would miss exactly the
@@ -46,7 +46,7 @@ type StopState = {
   baseline?: string[];
   failed?: Record<string, { inputs: string; text: string }>;
   blocked?: string[];
-  staleNotice?: string;
+  notices?: string[];
   prompt?: { session: string; seen: string[] };
   oneLine?: Record<string, OneLineSnapshot>;
   oneLineSkip?: string;
@@ -374,7 +374,7 @@ function say(message: string): NoticeOutcome {
 
 // First outcome or undefined. Importable by other agent adapters.
 // statePrefix: basename prefix for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
-// mode: "stop" | "prompt". Drift, one_line, pending markers / missing gate and still-open blocked notes are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn): at Stop notices cannot show on Antigravity and drift/one_line started an extra model turn. A worker gets one prompt (its brief) -> its checks stay at Stop, without missing-gate. Blocking stale checks stay at Stop for both: they can lose data.
+// mode: "stop" | "prompt". PM Stop runs the stale check and sweeps pending markers / missing gate into state (with any still-open blocked note); PM "prompt" (UserPromptSubmit context riding the manager's next turn) delivers those stored notices (no file sweep, no git) plus drift and one_line: at Stop notices cannot show on Antigravity and drift/one_line started an extra model turn. A worker gets one prompt (its brief) -> its checks stay at Stop, without missing-gate. Blocking stale checks stay at Stop for both: they can lose data.
 export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { statePrefix?: string; mode?: "stop" | "prompt" } = {}): Promise<Outcome | undefined> {
   const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return undefined;
@@ -439,10 +439,8 @@ function notesPrompt(root: string, ev: HookEvent, ctx: StopContext): ContextOutc
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return undefined;
   const stamp = stampPath(root, ctx.prefix);
   const state = existsSync(stamp) ? readStamp(stamp) : {};
-  const msg = pendingMarkersMessage(root, ev) ?? gateMessage(root);
-  const candidates = [state.staleNotice, msg].filter((s): s is string => typeof s === "string" && s.length > 0);
-  const hadStaleNotice = state.staleNotice !== undefined;
-  if (!candidates.length && !hadStaleNotice) return undefined;
+  const candidates = (Array.isArray(state.notices) ? state.notices : []).filter((s): s is string => typeof s === "string" && s.length > 0);
+  if (!candidates.length) return undefined;
 
   const sid = ev.sessionId || "_";
   const nextSeen = state.prompt?.session === sid ? [...state.prompt.seen] : [];
@@ -454,10 +452,7 @@ function notesPrompt(root: string, ev: HookEvent, ctx: StopContext): ContextOutc
       fresh.push(text);
     }
   }
-  if (fresh.length || hadStaleNotice) {
-    const { staleNotice: _, ...rest } = state;
-    writeFileSync(stamp, JSON.stringify({ ...rest, prompt: { session: sid, seen: nextSeen } }));
-  }
+  if (fresh.length) writeFileSync(stamp, JSON.stringify({ ...state, prompt: { session: sid, seen: nextSeen } }));
   return fresh.length ? tell(fresh.join("\n\n")) : undefined;
 }
 
@@ -467,30 +462,38 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
   // Drift in notes that already exist is the half that loses data, so it still blocks, and it
   // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
   // reminder.
+  let openNotice: string | undefined;
   if (annotatedFilesMoved(root) || indexOutdated(root)) {
     const { out: report, failure } = await runCheck(root, ctx, { id: "stale", label: "notes.mjs stale", run: async (ms) => ran(await runInWorker("lib/project-docs/notes.ts", "staleReport", [root], ms)), inputs: () => staleInputs(root) });
     // A run that fails checks nothing, so it is a notes state to repair, never silence.
-    if (failure) return blockOnce(root, failure, `project-docs: \`notes.mjs stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
-    // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
-    // the only copy of every note in it. LOST: a symbol renamed in place, which is neither
-    // stale nor stranded.
-    if (/^(STALE|STRANDED|LOST)/m.test(report)) {
+    let staleOutcome: Outcome | undefined;
+    if (failure) {
+      staleOutcome = blockOnce(root, failure, `project-docs: \`notes.mjs stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
+    } else if (/^(STALE|STRANDED|LOST)/m.test(report)) {
+      // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
+      // the only copy of every note in it. LOST: a symbol renamed in place, which is neither
+      // stale nor stranded.
       // A note describing code that no longer exists is worse than no note, and an
       // unreachable one is worse still -- and blocking the stop is the only channel that
       // carries text back. Once per distinct report, so one you choose not to fix cannot
       // trap the turn in a loop.
-      return blockOnce(root, report, `project-docs: notes need attention.\n\n${report}`, ctx);
+      staleOutcome = blockOnce(root, report, `project-docs: notes need attention.\n\n${report}`, ctx);
+    }
+    if (staleOutcome) {
+      if (staleOutcome.kind === "block" || ctx.worker) return staleOutcome;
+      openNotice = staleOutcome.message;
     }
   }
 
   if (!ctx.worker) {
+    const notices = [openNotice, pendingMarkersMessage(root, ev) ?? gateMessage(root)].filter((s): s is string => typeof s === "string" && s.length > 0);
     const stamp = stampPath(root, ctx.prefix);
-    if (existsSync(stamp)) {
-      const state = readStamp(stamp);
-      if (state.staleNotice !== undefined) {
-        const { staleNotice: _, ...rest } = state;
-        writeFileSync(stamp, JSON.stringify(rest));
-      }
+    const state = existsSync(stamp) ? readStamp(stamp) : {};
+    if (notices.length) {
+      writeFileSync(stamp, JSON.stringify({ ...state, notices }));
+    } else if (state.notices !== undefined) {
+      const { notices: _, ...rest } = state;
+      writeFileSync(stamp, JSON.stringify(rest));
     }
     return undefined;
   }
@@ -935,12 +938,9 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
   const blocked = state.blocked ?? [];
   const id = createHash("sha1").update(key).digest("hex").slice(0, 16);
   if (blocked.includes(id)) {
-    const msg = `project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`;
-    if (ctx.worker) return say(msg);
-    writeFileSync(stamp, JSON.stringify({ ...state, staleNotice: msg }));
-    return undefined;
+    return say(`project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`);
   }
-  const { staleNotice: _, ...rest } = state;
+  const { notices: _, ...rest } = state;
   writeFileSync(stamp, JSON.stringify({ ...rest, blocked: [...blocked, id] }));
   return { kind: "block", reason };
 }

@@ -218,12 +218,15 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
     assert.match(gateOf(), /no pre-commit hook is installed/);
     assert.equal(gateOf(), ""); // delivered once per session
     fs.writeFileSync(hookFile, "#!/bin/sh\necho other-tool\n");
+    assert.equal(stopRun(run, home, { cwd: wt }).out, ""); // Stop updates the stored notice
     assert.match(gateOf(), /the pre-commit hook has no project-docs gate/); // changed text delivered again
     const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs");
     const inst = spawnSync(process.execPath, [installer, "--init"], { cwd: wt, encoding: "utf8", env });
     assert.equal(inst.status, 0, inst.stderr);
     assert.match(fs.readFileSync(hookFile, "utf8"), /project-docs pre-commit/); // the installer wrote the same dir the status reads
+    assert.equal(stopRun(run, home, { cwd: wt }).out, ""); // Stop clears the stored notice
     assert.doesNotMatch(gateOf(), /pre-commit/);
+    assert.doesNotMatch(contextOf(promptRun(run, home, { cwd: wt, session_id: "clean-session" })), /pre-commit/);
   }));
 
 // P2b: one shared .project-docs for every checkout of the repo; `owner: <name> [<checkout>]` names whose PM each line is (no checkout = the project root's).
@@ -373,11 +376,12 @@ test("notes-stop: a marker in a code-root worktree file this session edited is r
     const stop = stopSpied(h, proj);
     assert.equal(stop.rc, 0, stop.err);
     assert.equal(stop.out, ""); // PM Stop: no pending-markers notice
+    assert.ok(stop.reads.includes(edited), "the edited file is read at Stop");
     const r = promptSpied(h, proj);
     assert.equal(r.rc, 0, r.err);
     assert.match(contextOf(r), /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
     assert.match(contextOf(r), /--checkout <worktree>/); // extract reads the primary by default: a worktree's marker needs its checkout
-    assert.ok(r.reads.includes(edited), "the edited file is read");
+    assert.equal(r.reads.slice(stop.reads.length).includes(edited), false, "prompt does not read code files");
     assert.deepEqual(
       r.spawns.filter((s) => /wsl/i.test(s)),
       [],
@@ -397,11 +401,16 @@ test("notes-stop: a code-root file this session did not edit (never named, only 
     logRow(h, edited, proj);
     logRow(h, readOnly, proj, "Read", "PostToolUse");
     logRow(h, elsewhere, proj, "Edit", "PreToolUse", "another-session");
+    const stop = stopSpied(h, proj);
+    assert.equal(stop.rc, 0, stop.err);
+    assert.equal(stop.out, "");
+    assert.ok(stop.reads.includes(edited));
+    for (const f of [untouched, readOnly, elsewhere]) assert.equal(stop.reads.includes(f), false, `read: ${f}`);
     const r = promptSpied(h, proj);
     assert.equal(r.rc, 0, r.err);
     assert.match(contextOf(r), /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
-    assert.ok(r.reads.includes(edited));
-    for (const f of [untouched, readOnly, elsewhere]) assert.equal(r.reads.includes(f), false, `read: ${f}`);
+    const promptReads = r.reads.slice(stop.reads.length);
+    for (const f of [edited, untouched, readOnly, elsewhere]) assert.equal(promptReads.includes(f), false, `prompt read: ${f}`);
     assert.doesNotMatch(r.out, /untouched|read\.py|elsewhere/);
   }));
 
@@ -655,13 +664,14 @@ test("notes-stop: a failing `notes.mjs stale` blocks once with its error, logs o
     assert.equal(again.staleRuns - first.staleRuns, 0, "the spy log accumulates: no further stale run");
     const p = promptSpied(h, proj);
     assert.match(contextOf(p), /notes\.mjs stale failed .*still open/, p.out);
+    assert.match(contextOf(p), /no pre-commit hook is installed/, p.out);
     assert.equal(p.staleRuns - first.staleRuns, 0, "no stale run at prompt");
     assert.equal(errors().length, 1);
     fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", "src", "n.py.note"));
     const fixed = stopSpied(h, proj);
     assert.equal(fixed.staleRuns - first.staleRuns, 1);
     assert.doesNotMatch(fixed.out, /failed/);
-    assert.doesNotMatch(promptSpied(h, proj, { session_id: "clean-session" }).out, /still open/); // clean Stop cleared staleNotice
+    assert.doesNotMatch(promptSpied(h, proj, { session_id: "clean-session" }).out, /still open/); // clean Stop cleared the still-open notice
     assert.ok(fs.existsSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-index.json")), "the missing index was rebuilt");
   }));
 
@@ -800,7 +810,7 @@ test("notes-stop: PM Stop with missing gate or pending markers emits nothing and
     assert.match(agyText(p1), /no pre-commit hook is installed/);
     assert.doesNotMatch(agyText(agyPrompt()), /pre-commit/);
 
-    // Pending markers: Stop is silent with zero hook errors; Claude prompt gets it once; adding a 2nd marked file changes text and delivers again.
+    // Pending markers: Stop stores the notice with zero hook errors; Claude prompt gets it once; a marker added after Stop is not found at the prompt (no sweep); after the next Stop the changed text delivers again; removing markers before Stop clears the notice.
     h.write("proj/src/a.py", "# @@ note a\n");
     assert.equal(claudeStop().out, "");
     assert.equal(agyStop().out, "");
@@ -809,7 +819,42 @@ test("notes-stop: PM Stop with missing gate or pending markers emits nothing and
     assert.match(cp1, /1 file\(s\) carry unextracted `@@` notes \(src\/a\.py\)/);
     assert.doesNotMatch(contextOf(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, hook_event_name: "UserPromptSubmit", prompt: "hi2" }), cwd: proj, platform: "claude" })), /unextracted/);
     h.write("proj/src/b.py", "# @@ note b\n");
+    assert.equal(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, hook_event_name: "UserPromptSubmit", prompt: "hi-nosweep" }), cwd: proj, platform: "claude" }).out, ""); // no sweep at prompt: src/b.py added after Stop is not found
+    assert.equal(claudeStop().out, "");
     const cp2 = contextOf(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, hook_event_name: "UserPromptSubmit", prompt: "hi3" }), cwd: proj, platform: "claude" }));
     assert.match(cp2, /2 file\(s\) carry unextracted `@@` notes/);
+
+    // Removing the markers before the next Stop clears the pending-markers notice; installing the gate clears notices altogether.
+    h.write("proj/src/a.py", "a = 1\n");
+    h.write("proj/src/b.py", "b = 2\n");
+    assert.equal(claudeStop().out, "");
+    const cpClearedMarkers = contextOf(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, session_id: "after-clear", hook_event_name: "UserPromptSubmit", prompt: "hi4" }), cwd: proj, platform: "claude" }));
+    assert.doesNotMatch(cpClearedMarkers, /carry unextracted/);
+    assert.match(cpClearedMarkers, /no pre-commit hook is installed/);
+
+    // Still-open blocked note + pending marker both arrive at the prompt; a blocking Stop clears any earlier stored notice.
+    h.write("proj/src/c.py", "# @@ note c\n");
+    assert.equal(claudeStop().out, "");
+    h.write("proj/docs/.agent/hidden-note/.notes-hashes.json", { files: { "src/gone.py": sha16("gone") }, symbols: {}, bodies: {} });
+    h.write("proj/docs/.agent/hidden-note/src/gone.py.note", "## f\nthe note\n");
+    const blk = JSON.parse(claudeStop().out);
+    assert.equal(blk.decision, "block");
+    assert.match(blk.reason, /STRANDED/);
+    assert.equal(promptSpied(h, proj, { session_id: "after-block" }).out, ""); // blocking Stop cleared the earlier pending-marker notice
+    assert.equal(claudeStop().out, ""); // already blocked: still open
+    const stillOpenPrompt = contextOf(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, session_id: "still-open-session", hook_event_name: "UserPromptSubmit", prompt: "hi5" }), cwd: proj, platform: "claude" }));
+    assert.match(stillOpenPrompt, /STRANDED.*still open/);
+    assert.match(stillOpenPrompt, /1 file\(s\) carry unextracted `@@` notes \(src\/c\.py\)/);
+
+    // Clearing every source of notices removes `notices` from state and makes the next session's prompt silent.
+    h.write("proj/src/c.py", "c = 3\n");
+    fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", "src", "gone.py.note"));
+    fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-hashes.json"));
+    const inst = h.exec(process.execPath, [path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs"), "--init"], { cwd: proj });
+    assert.equal(inst.rc, 0, inst.err);
+    assert.equal(claudeStop().out, "");
+    const stopState = JSON.parse(fs.readFileSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-stop-state"), "utf8"));
+    assert.equal("notices" in stopState, false);
+    assert.equal(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, session_id: "fully-clean", hook_event_name: "UserPromptSubmit", prompt: "hi6" }), cwd: proj, platform: "claude" }).out, "");
     assert.equal(fs.existsSync(errLog), false);
   }));
