@@ -81,7 +81,7 @@ export function at(home) {
         child.stderr.setEncoding("utf8").on("data", (d) => {
           err += d;
         });
-        child.on("error", reject).on("close", (rc) => resolve({ rc, out, err }));
+        child.on("error", reject).on("close", (rc, signal) => resolve({ rc, out, err: signal ? `${err}\nended by ${signal}` : err }));
       });
     },
     /** Every entry under rel but the backups and `skip`: a dir, a file's hash, a link's target (never followed). */

@@ -261,11 +261,11 @@ async function fixture(body) {
         if (child.pid) killProcessTree(child.pid);
       }, LIMIT);
       child.once("error", reject);
-      child.once("close", (code) => {
+      child.once("close", (code, signal) => {
         clients.delete(child);
         clearTimeout(timer);
         if (timeout) reject(new Error(`CLI timeout: ${args.join(" ")}\n${err}`));
-        else resolve({ out, err, code });
+        else resolve({ out, err: signal ? `${err}\nended by ${signal}` : err, code });
       });
     });
   const exec = (file, args, cwd = project) => {
@@ -577,12 +577,12 @@ test("concurrent starts of one Task: one runs, one is refused; starts skip occup
     f.enable();
     f.putBrief("parallel");
     f.git("branch", "parallel-1");
-    const both = await Promise.all([f.cli(f.startArgs(["--network"])), f.cli(f.startArgs(["--network"]))]);
+    const both = await Promise.all([f.cli(f.startArgs(["--network"]), { mode: "hold" }), f.cli(f.startArgs(["--network"]), { mode: "hold" })]); // hold: a worker already done when the second start asks would let it in
     const refused = both.filter((r) => r.code !== 0);
     assert.equal(refused.length, 1);
     assert.match(refused[0].err, /Task: parallel already has a running dispatch/);
     const first = f.run(both.find((r) => r.code === 0).out.split(" ")[0]);
-    assert.equal((await f.wait(first.id)).code, 0);
+    assert.equal((await f.cli(["stop", first.id])).code, 0);
     await f.join(first);
     const launched = [first, await f.start()];
     assert.equal((await f.wait(launched[1].id)).code, 0);
