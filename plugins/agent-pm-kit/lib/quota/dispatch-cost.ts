@@ -5,7 +5,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { NODES_SEP, NODES_LINE, parseBrief } from "../brief.ts";
 import { effective } from "../config.ts";
-import { docsPaths, projectRoot } from "../paths.ts";
+import { canonPath, docsPaths, nodeRun, pluginTools, projectRoot, projectStateRoot } from "../paths.ts";
+import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { antigravityResponses } from "../platform/antigravity-responses.ts";
 import { antigravitySession } from "../platform/antigravity-transcript.ts";
 import { antigravityCost, findAntigravityDb, readAntigravityConv } from "../platform/antigravity-usage.ts";
@@ -23,12 +24,14 @@ import { TRANSCRIPT_VERSION, memoOfFile, parses } from "./store.ts";
 
 export const STAGES = ["I", "E", "T", "G", "W"] as const;
 export type Stage = (typeof STAGES)[number];
-/** ctx = prompt tokens of the first and the last response; wall = s between them. */
+/** ctx = prompt tokens of the first and the last response; model_s / wait_s = s spent waiting on model output vs tools/commands. */
 type Sum = { n: number; tok: number; usd: number | null };
-type StageSum = Sum & { calls: number; ctx: [first: number, last: number]; wall: number };
-/** Cost of one worker run: the `cost` of its ledger report row, and what costBlock renders. stages null = the platform's record has none; total null = no usage found either. wall_I = s from the first record to the first work write, null = no write. gaps = what the platform's record cannot say (non-Claude only). */
-export type Cost = { role: string; model: string | null; platform: PlatformName; total: Sum | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; notes: string[]; gaps?: string[] };
-type CostConfig = { gate_responses_n: number; read_chars_n: number; repeat_n: number; reread_n: number; repeat_min_n: number; output_max_k: number; top_n: number; test_re: string };
+type StageSum = Sum & { calls: number; ctx: [first: number, last: number]; model_s: number; wait_s: number };
+/** Cost of one worker run: the `cost` of its ledger report row, and what costBlock renders. stages null = the platform's record has none; total null = no usage found either. wall_I = s from the first record to the first work write, null = no write. gaps = what the platform's record cannot say (non-Claude only, or untimed records). */
+export type Cost = { role: string; model: string | null; platform: PlatformName; total: (Sum & { model_s?: number; wait_s?: number }) | null; stages: Record<Stage, StageSum | null> | null; wall_I: number | null; anoms: string[]; top: string[]; slow?: string[]; notes: string[]; gaps?: string[] };
+type CostConfig = { gate_responses_n: number; read_chars_n: number; repeat_n: number; reread_n: number; repeat_min_n: number; output_max_k: number; top_n: number; slow_cmd_min: number; slow_cmd_min_project: Record<string, number>; test_re: string };
+
+const CONFIG_MJS = pluginTools(PLUGIN_ROOT).configMjs;
 
 const COST_PREFIX = "cost.";
 const costConfig = (): CostConfig =>
@@ -119,10 +122,19 @@ function stagesOf(rs: readonly Response[], notes: ReadonlySet<string>, gate: str
 }
 
 const prompt = ([input, , read, w5m, w1h]: Tokens): number => input + read + w5m + w1h;
-function sumOf(rs: readonly Response[]): StageSum | null {
+function sumOf(rs: readonly Response[], extraWait = 0): StageSum | null {
   const a = rs[0],
     z = rs.at(-1);
-  return a && z ? { n: rs.length, tok: sum(rs.flatMap((r) => r.tokens)), usd: rs.some((r) => r.usd === null) ? null : sum(rs.map((r) => r.usd!)), calls: sum(rs.map((r) => r.tools.length)), ctx: [prompt(a.tokens), prompt(z.tokens)], wall: z.t - a.t } : null;
+  if (!a || !z) return extraWait > 0 ? { n: 0, tok: 0, usd: 0, calls: 0, ctx: [0, 0], model_s: 0, wait_s: extraWait } : null;
+  return {
+    n: rs.length,
+    tok: sum(rs.flatMap((r) => r.tokens)),
+    usd: rs.some((r) => r.usd === null) ? null : sum(rs.map((r) => r.usd!)),
+    calls: sum(rs.map((r) => r.tools.length)),
+    ctx: [prompt(a.tokens), prompt(z.tokens)],
+    model_s: sum(rs.map((r) => r.model_s)),
+    wait_s: sum(rs.map((r) => r.wait_s)) + extraWait,
+  };
 }
 
 /** Repeat key of a shell command: program + first two non-option words of its first segment that is not cd, export or an assignment. */
@@ -169,17 +181,42 @@ function rereads(rs: readonly Response[]): string[] {
   return out;
 }
 
+const cmdLabel = (cmd: string): string => {
+  const rest = segments(cmd).filter((s) => {
+    const t = s.trim();
+    return t && !/^(cd\s|export\s|\w+=\S*$)/.test(t);
+  });
+  const s = words(rest.length ? rest.join(" && ") : cmd).join(" ");
+  return s.length > 60 ? `${s.slice(0, 57)}...` : s;
+};
+const fmtMin = (s: number): string => (s / 60).toFixed(1);
+const fmtDur = (s: number): string => (s >= 60 ? `${fmtMin(s)} min` : `${Math.round(s)}s`);
+const fmtOver = (s: number, thresholdMin: number): string => {
+  const m = s / 60,
+    one = m.toFixed(1);
+  if (Number(one) <= thresholdMin) return m.toFixed(2);
+  return one.endsWith(".0") ? String(Math.round(m)) : one;
+};
+
 /** One Claude worker transcript -> its cost. */
-function analyze(file: string, brief: string, cfg: CostConfig = costConfig()): Cost {
-  return analyzeWorker("claude", readResponses(file), brief, cfg, []);
+function analyze(file: string, brief: string, cfg: CostConfig = costConfig(), project: string | null = null): Cost {
+  return analyzeWorker("claude", readResponses(file), brief, cfg, [], project);
 }
 
 /** A worker's responses -> its cost, the same for every platform. brief: its Role:, Gate:, State note and Nodes: lines steer the stages and the anomalies. gaps: what the platform's record cannot say. */
-function analyzeWorker(platform: PlatformName, { first, responses: rs, chars }: Responses, brief: string, cfg: CostConfig, gaps: string[]): Cost {
+function analyzeWorker(platform: PlatformName, { first, responses: rs, chars, pre_wait_s, cmds, gaps: readGaps }: Responses, brief: string, cfg: CostConfig, gaps: string[], project: string | null = null): Cost {
   const gate = GATE_LINE.exec(brief)?.[1] ?? null,
     { role } = parseBrief(brief);
   const lab = stagesOf(rs, stateNotes(brief), gate, cfg.test_re ? new RegExp(cfg.test_re) : null);
-  const stages = Object.fromEntries(STAGES.map((s) => [s, sumOf(rs.filter((_, i) => lab[i] === s))])) as Record<Stage, StageSum | null>;
+  const stages = Object.fromEntries(
+    STAGES.map((s) => [
+      s,
+      sumOf(
+        rs.filter((_, i) => lab[i] === s),
+        s === "I" ? pre_wait_s : 0,
+      ),
+    ]),
+  ) as Record<Stage, StageSum | null>;
   const write = rs[lab.indexOf("E")],
     gated = role === "implementer" || role === "tester",
     nGate = stages.G?.n ?? 0,
@@ -208,9 +245,36 @@ function analyzeWorker(platform: PlatformName, { first, responses: rs, chars }: 
     if (k && !readOnly(k.split(" "))) runs.set(k, [...(runs.get(k) ?? []), c.length]);
   }
   for (const [k, v] of runs) if (v.length >= cfg.repeat_n && sum(v) / v.length >= cfg.repeat_min_n) anoms.push(`repeat ${k} x${v.length}`);
+  const cmdGroups = new Map<string, { label: string; maxS: number; count: number; totalS: number }>();
+  for (const { command, s } of cmds) {
+    const key = commandKey(command) ?? words(command).join(" ");
+    if (!key) continue;
+    const cur = cmdGroups.get(key),
+      lbl = cmdLabel(command);
+    if (!cur) cmdGroups.set(key, { label: lbl, maxS: s, count: 1, totalS: s });
+    else {
+      if (s > cur.maxS) {
+        cur.maxS = s;
+        cur.label = lbl;
+      }
+      cur.count++;
+      cur.totalS += s;
+    }
+  }
+  const rankedCmds = [...cmdGroups.values()].filter((g) => g.maxS > 0).sort((a, b) => b.maxS - a.maxS || b.totalS - a.totalS || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  const slow = rankedCmds.slice(0, cfg.top_n).map((g) => `${g.label} ${fmtDur(g.maxS)}${g.count > 1 ? ` (x${g.count}, ${fmtDur(g.totalS)})` : ""}`);
+  const rawCwd = rs.find((r) => r.cwd)?.cwd ?? null,
+    resolvedRoot = project ?? (rawCwd ? (projectRoot(rawCwd) ?? rawCwd) : null),
+    rootKey = resolvedRoot ? canonPath(resolvedRoot) : null;
+  const slowMin = (rootKey ? Object.entries(cfg.slow_cmd_min_project ?? {}).find(([p]) => canonPath(p) === rootKey)?.[1] : undefined) ?? cfg.slow_cmd_min;
+  const slowest = rankedCmds[0];
+  if (slowest && slowest.maxS > slowMin * 60) {
+    anoms.push(`slow command: ${slowest.label} ${fmtOver(slowest.maxS, slowMin)} min (> ${slowMin}): see references/slow-checks.md of skill delegation-orchestrator; really needs that long -> ${nodeRun(CONFIG_MJS, `set "cost.slow_cmd_min_project.${rootKey ?? "<root>"}" <min>`)}`);
+  }
   const top = bySize.slice(0, cfg.top_n).map(({ x, k, n }) => `${short(x.name)} ${label(x)} ${(n / 1000).toFixed(0)}K ch (${lab[k]}, ~${ktok((n / CHARS_PER_TOKEN) * (rs.length - 1 - k))} re-read)`);
   const notes = rs.flatMap((r, k) => r.text.flatMap((t) => [...t.matchAll(NOW_LINE)].map((m) => `${lab[k]}@${k + 1} "${m[1]}"`)));
-  return { role, model: rs[0]?.model ?? null, platform, total: sumOf(rs), stages, wall_I: write && first !== null ? write.t - first : null, anoms, top, notes, ...(gaps.length ? { gaps } : {}) };
+  const allGaps = [...new Set([...gaps, ...readGaps])];
+  return { role, model: rs[0]?.model ?? null, platform, total: sumOf(rs, pre_wait_s), stages, wall_I: write && first !== null ? write.t - first : null, anoms, top, ...(slow.length ? { slow } : {}), notes, ...(allGaps.length ? { gaps: allGaps } : {}) };
 }
 
 /** What each platform's record cannot say about a worker: printed with its cost, never estimated. */
@@ -221,25 +285,32 @@ const GAPS: Readonly<Record<PlatformName, string[]>> = {
 };
 
 /** A Codex or Antigravity worker's cost from its own record (file = rollout, or conversation database). Antigravity without an aligned transcript: stages null. */
-export function workerAnalysis(platform: Exclude<PlatformName, "claude">, file: string, cfg: CostConfig = costConfig()): Cost {
+export function workerAnalysis(platform: Exclude<PlatformName, "claude">, file: string, cfg: CostConfig = costConfig(), project: string | null = null): Cost {
   if (platform === "codex") {
     const r = codexResponses(file);
-    return analyzeWorker("codex", r, briefCore(r.brief), cfg, GAPS.codex);
+    return analyzeWorker("codex", r, briefCore(r.brief), cfg, GAPS.codex, project);
   }
   const r = antigravityResponses(file);
   if (!r.aligned) return { role: parseBrief(briefCore(r.brief)).role, model: r.responses[0]?.model ?? null, platform: "antigravity", total: sumOf(r.responses), stages: null, wall_I: null, anoms: [], top: [], notes: [], gaps: [...GAPS.antigravity, "transcript not aligned with the model calls: stages not derivable"] };
-  return analyzeWorker("antigravity", r, briefCore(r.brief), cfg, GAPS.antigravity);
+  return analyzeWorker("antigravity", r, briefCore(r.brief), cfg, GAPS.antigravity, project);
 }
 
-/** The PM's cost block of one worker, 1-4 lines. */
+const hasTiming = (a: unknown): a is { model_s: number; wait_s: number } => Boolean(a && typeof (a as any).model_s === "number" && typeof (a as any).wait_s === "number");
+
+/** The PM's cost block of one worker, 1-5 lines. */
 export function costBlock(name: string, c: Cost): string {
   const t = c.total,
-    share = (s: Stage): string => {
-      const a = c.stages![s];
-      return a && t?.tok ? `${s} ${a.n}r ${ktok(a.tok)} ${((100 * a.tok) / t.tok).toFixed(0)}%` : `${s} -`;
-    };
-  const head = `cost ${name} (${[c.role, c.model ?? "?", ...(t ? [`${t.n} resp`, `D ${ktok(t.tok)}`, t.usd === null ? "unpriced" : `$${t.usd.toFixed(2)}`] : [])].join(", ")}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform}${c.platform === "claude" ? ", no transcript here" : ""})`}`;
-  return [head, c.top.length && `top: ${c.top.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`, c.gaps?.length && `gaps: ${c.gaps.join("; ")}`].filter(Boolean).join("\n");
+    stageList = c.stages ? STAGES.map((s) => c.stages![s]).filter((a): a is StageSum => Boolean(a)) : [];
+  const totalTiming = hasTiming(t) ? t : c.stages && stageList.every(hasTiming) && (stageList.length > 0 || t?.n === 0) ? { model_s: sum(stageList.map((a) => a.model_s)), wait_s: sum(stageList.map((a) => a.wait_s)) } : null;
+  const share = (s: Stage): string => {
+    const a = c.stages![s];
+    if (!a || !t?.tok) return `${s} -`;
+    const time = hasTiming(a) ? ` ${fmtMin(a.model_s + a.wait_s)}m (wait ${fmtMin(a.wait_s)}m)` : "";
+    return `${s} ${a.n}r ${ktok(a.tok)} ${((100 * a.tok) / t.tok).toFixed(0)}%${time}`;
+  };
+  const meta = [c.role, c.model ?? "?", ...(t ? [`${t.n} resp`, `D ${ktok(t.tok)}`, t.usd === null ? "unpriced" : `$${t.usd.toFixed(2)}`] : []), ...(totalTiming ? [`${fmtMin(totalTiming.model_s + totalTiming.wait_s)} min (wait ${fmtMin(totalTiming.wait_s)})`] : [])].join(", ");
+  const head = `cost ${name} (${meta}): ${c.stages ? STAGES.map(share).join(" | ") : `stages: not derivable (${c.platform}${c.platform === "claude" ? ", no transcript here" : ""})`}`;
+  return [head, c.top.length && `top: ${c.top.join("; ")}`, c.slow?.length && `slow: ${c.slow.join("; ")}`, c.anoms.length && `! ${c.anoms.join("; ")}`, c.notes.length && `notes: ${c.notes.join("; ")}`, c.gaps?.length && `gaps: ${c.gaps.join("; ")}`].filter(Boolean).join("\n");
 }
 
 // ---- the worker of a ledger row
@@ -276,22 +347,24 @@ async function usageTotal(platform: PlatformName, file: string | undefined, row:
 
 const HARNESS_PLATFORM: Readonly<Record<string, PlatformName>> = { "claude-code": "claude", codex: "codex", antigravity: "antigravity" };
 /** Stages and anomalies of a Codex rollout or an Antigravity transcript (its conversation database found by id); null = no record to read. */
-function analysisOf(platform: PlatformName, file: string): Cost | null {
+function analysisOf(platform: PlatformName, file: string, project: string | null = null): Cost | null {
   if (platform === "claude") return null;
-  if (platform === "codex") return workerAnalysis("codex", file);
+  if (platform === "codex") return workerAnalysis("codex", file, costConfig(), project);
   const db = findAntigravityDb(antigravitySession(file));
-  return db ? workerAnalysis("antigravity", db) : null;
+  return db ? workerAnalysis("antigravity", db, costConfig(), project) : null;
 }
 
 /** Cost of a ledger dispatch row's worker. Its transcript or rollout gives stages where the platform records them; total from the platform's own usage record. null = neither a transcript nor a routing row tells what ran. */
-export async function workerCost(row: LedgerRow, pm: string | null): Promise<Cost | null> {
+export async function workerCost(row: LedgerRow, pm: string | null, project: string | null = null): Promise<Cost | null> {
   const hit = await transcriptOfWorker(row, pm);
-  if (hit?.platform === "claude") return analyze(hit.file, briefCore(firstPrompt(hit.file) ?? null));
+  if (hit?.platform === "claude") return analyze(hit.file, briefCore(firstPrompt(hit.file) ?? null), costConfig(), project);
   const harness = hit ? undefined : dispatchCandidate(row.id)?.harness,
     platform = hit?.platform ?? (harness && HARNESS_PLATFORM[harness]);
   if (!platform) return null;
-  const a = hit ? analysisOf(hit.platform, hit.file) : null;
-  return { role: row.role ?? "?", model: row.model ?? null, platform, total: await usageTotal(platform, hit?.file, row), stages: a?.stages ?? null, wall_I: a?.wall_I ?? null, anoms: a?.anoms ?? [], top: a?.top ?? [], notes: a?.notes ?? [], ...(a?.gaps ? { gaps: a.gaps } : {}) };
+  const a = hit ? analysisOf(hit.platform, hit.file, project) : null;
+  const base = await usageTotal(platform, hit?.file, row);
+  const total = base && a?.total && hasTiming(a.total) ? { ...base, model_s: a.total.model_s, wait_s: a.total.wait_s } : base;
+  return { role: row.role ?? "?", model: row.model ?? null, platform, total, stages: a?.stages ?? null, wall_I: a?.wall_I ?? null, anoms: a?.anoms ?? [], top: a?.top ?? [], ...(a?.slow?.length ? { slow: a.slow } : {}), notes: a?.notes ?? [], ...(a?.gaps ? { gaps: a.gaps } : {}) };
 }
 
 // ---- per dispatch, from the ledger
@@ -360,7 +433,7 @@ function workerFile(row: LedgerRow, files: Files, brief: string): string | null 
 }
 
 // A finished worker's transcript and most PM transcripts no longer change: read in full once, not at every report.
-const analyzed = memoOfFile("dispatch cost", TRANSCRIPT_VERSION, (file: string, platform: PlatformName, brief: string, cfg: CostConfig): Cost => (platform === "claude" ? analyze(file, brief, cfg) : workerAnalysis(platform, file, cfg)));
+const analyzed = memoOfFile("dispatch cost", TRANSCRIPT_VERSION, (file: string, platform: PlatformName, brief: string, cfg: CostConfig, project: string | null): Cost => (platform === "claude" ? analyze(file, brief, cfg, project) : workerAnalysis(platform, file, cfg, project)));
 const callsOf = memoOfFile("dispatch calls", TRANSCRIPT_VERSION, (file, ids: string[], keys: string[]) => {
   const { calls, stamps } = dispatchCalls(file, ids, new Set(keys));
   return { calls: [...calls], stamps: [...stamps] };
@@ -370,7 +443,7 @@ const callsOf = memoOfFile("dispatch calls", TRANSCRIPT_VERSION, (file, ids: str
 export function measure(
   rows: readonly LedgerRow[],
   { recs, sessions }: Pick<Usage, "recs" | "sessions">,
-  { threads = sessionThreads(), cfg = costConfig(), routed = [], platforms = new Map() }: { threads?: Map<string, string>; cfg?: CostConfig; routed?: readonly Attempt[]; platforms?: ReadonlyMap<string, PlatformName> } = {},
+  { threads = sessionThreads(), cfg = costConfig(), routed = [], platforms = new Map(), project = null }: { threads?: Map<string, string>; cfg?: CostConfig; routed?: readonly Attempt[]; platforms?: ReadonlyMap<string, PlatformName>; project?: string | null } = {},
 ): Dispatched[] {
   const platformOf = (file: string): PlatformName => platforms.get(file) ?? "claude";
   const byPath = new Map<string, Timed[]>(),
@@ -410,7 +483,7 @@ export function measure(
         own = (worker && byPath.get(worker)) || [],
         running = !reports.has(r.id),
         attempt = attemptAt(routed, r.task, t);
-      const cost = worker ? analyzed(worker, platformOf(worker), platformOf(worker) === "claude" ? (use?.brief ?? "") : "", cfg) : (reports.get(r.id)?.cost ?? null),
+      const cost = worker ? analyzed(worker, platformOf(worker), platformOf(worker) === "claude" ? (use?.brief ?? "") : "", cfg, project) : (reports.get(r.id)?.cost ?? null),
         subs = worker ? (files.children.get(sessions.get(worker)!.id) ?? []).flatMap((p) => byPath.get(p) ?? []) : [];
       const I = (cost?.stages?.I ?? null) as Part | null,
         D = worker ? partOf([...own, ...subs]) : ((cost?.total ?? null) as Part | null);
@@ -477,7 +550,7 @@ const HELP = `usage: dispatch_cost [--cwd DIR] [--days N] [--json]
 
 Cost of dispatched workers by part and stage, from the project ledger and the transcripts (token sums of every type, list-price $).
   plain         = one line per ledger dispatch, then medians
-  --id          = one worker: stages, largest tool results, anomalies, notes; the block the dispatch hook gives the PM. The transcript gone: the cost stored on its report row
+  --id          = one worker: stages, largest tool results, slowest commands, anomalies, notes; the block the dispatch hook gives the PM. The transcript gone: the cost stored on its report row
   --transcript  = the same for one Claude transcript; --brief-file = its brief (Gate:, Role:, Nodes:, state note lines)
   --json        = the same as JSON; plain: with each dispatch's routing kind, candidate and outcome, joined by its Task: name
 Parts of a dispatch:
@@ -494,7 +567,8 @@ Stages of a worker's responses. A work write = an edit tool outside the run's .t
   T  no write, before that point, a shell call matching cost.test_re
 Platforms: Claude, Codex and Antigravity workers get stages from their own records; a record without the tool calls (Antigravity transcript not aligned with its model calls) gives none. gaps = what a record cannot say, never estimated.
   A and B of a Codex or Antigravity PM's dispatch: null (its dispatch call is read from Claude PMs only); the dispatch keeps its ledger time.
-Anomalies (thresholds: config keys cost.*):no Gate: line, no gate call, many gate responses, large whole-file reads, re-reads, whole reads where the brief gave a span, large outputs, repeated commands.
+Stage time: records sorted chronologically; each gap is model time (ends in model output, to that response's stage) or wait time (otherwise, to the response whose call it followed; a wait before the first response goes to I). Stage model_s + wait_s sum to the run's span. slow: top cost.top_n shell commands by longest single run (background commands count until completion); a single run above cost.slow_cmd_min (or cost.slow_cmd_min_project for the project root) adds a slow command reminder to !. A record without a timestamp adds to gaps, never estimated.
+Anomalies (thresholds: config keys cost.*): no Gate: line, no gate call, many gate responses, large whole-file reads, re-reads, whole reads where the brief gave a span, large outputs, repeated commands, slow command.
 Options:
   --cwd DIR   a directory of the project whose ledger is read (default: the working directory)
   --days N    dispatches and transcripts of the last N days (default 7)
@@ -547,7 +621,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     since = Date.now() / 1000 - days * 86400,
     rows = readLedger(ledger);
   const { usage, platforms } = await usageOfAll(since),
-    ds = measure(rows, usage, { routed: attempts(readRows()).filter((a) => a.project === project), platforms }).filter((d) => d.t === null || d.t >= since);
+    ds = measure(rows, usage, { routed: attempts(readRows()).filter((a) => a.project === project), platforms, project: projectStateRoot(root) }).filter((d) => d.t === null || d.t >= since);
   if (v.id !== undefined) {
     const d = ds.find((x) => x.id === v.id),
       c: Cost | null = d?.cost ?? rows.findLast((r) => r.t === "report" && r.id === v.id)?.cost ?? null;

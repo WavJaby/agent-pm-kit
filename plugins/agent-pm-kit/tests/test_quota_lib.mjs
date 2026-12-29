@@ -94,7 +94,7 @@ test("Gemini 4 cache writes from 2027-01-12T00:00Z: boundary, 4096 threshold, ot
       const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf, "utf8");
       return Buffer.concat([varint((f << 3) | 2), varint(b.length), b]);
     };
-    const pbGen = (model, [inp, out, cached]) => pbB(1, Buffer.concat([pbB(19, model), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, out), pbV(5, cached)]))]));
+    const pbGen = (idx, model, [inp, out, cached]) => Buffer.concat([pbB(1, Buffer.concat([pbB(19, model), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, out), pbV(5, cached)]))])), pbB(2, varint(idx))]);
 
     const root = path.join(d, "agy");
     const dbFile = path.join(root, "conversations", "cache-boundary.db");
@@ -113,7 +113,7 @@ test("Gemini 4 cache writes from 2027-01-12T00:00Z: boundary, 4096 threshold, ot
     ];
     for (const [idx, ts, model, tokens] of calls) {
       db.prepare("insert into steps values (?, 5, ?, null, 0)").run(idx, pbB(1, pbV(1, ts)));
-      db.prepare("insert into gen_metadata values (?, ?)").run(idx, pbGen(model, tokens));
+      db.prepare("insert into gen_metadata values (?, ?)").run(idx, pbGen(idx, model, tokens));
     }
     db.close();
 

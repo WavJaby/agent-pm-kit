@@ -4,10 +4,34 @@ import fs from "node:fs";
 import { cost, epoch, isObj, parseJson, type Tokens } from "../quota/parse.ts";
 
 export type ToolUse = { id: string | null; name: string; input: Record<string, any> };
+export type CmdRun = { command: string; s: number };
 /** One request: the records sharing (message id, requestId); usage from the first, content blocks from all. usd null = unpriced (Codex, Antigravity). */
-export type Response = { t: number; cwd: string | null; model: string | null; tokens: Tokens; usd: number | null; tools: ToolUse[]; text: string[] };
-/** first = epoch s of the first record; chars = tool_use id -> characters of its result. */
-export type Responses = { first: number | null; responses: Response[]; chars: Map<string, number> };
+export type Response = { t: number; cwd: string | null; model: string | null; tokens: Tokens; usd: number | null; tools: ToolUse[]; text: string[]; model_s: number; wait_s: number };
+/** first = epoch s of the first timed record; chars = tool_use id -> characters of its result; pre_wait_s = waiting s before the first response; cmds = shell command runs; gaps = untimed/unaligned notes. */
+export type Responses = { first: number | null; responses: Response[]; chars: Map<string, number>; pre_wait_s: number; cmds: CmdRun[]; gaps: string[] };
+
+export type TimelineEvent = { t: number; seq: number; kind: "model"; resp: Response } | { t: number; seq: number; kind: "wait" };
+
+/** Stable-sort timed events by timestamp and attribute each gap to model_s (ending in model output) or wait_s (following the prior response, or pre_wait_s before the first). */
+export function applyTimeline(responses: Response[], events: TimelineEvent[]): { first: number | null; pre_wait_s: number } {
+  if (!events.length) return { first: null, pre_wait_s: 0 };
+  events.sort((a, b) => a.t - b.t || a.seq - b.seq);
+  const firstModel = new Map<Response, number>();
+  for (const e of events) if (e.kind === "model" && !firstModel.has(e.resp)) firstModel.set(e.resp, e.t);
+  responses.sort((a, b) => (firstModel.get(a) ?? a.t) - (firstModel.get(b) ?? b.t));
+  let pre_wait_s = 0,
+    lastResp: Response | null = events[0]!.kind === "model" ? events[0]!.resp : null;
+  for (let i = 1; i < events.length; i++) {
+    const e = events[i]!,
+      dt = e.t - events[i - 1]!.t;
+    if (e.kind === "model") {
+      e.resp.model_s += dt;
+      lastResp = e.resp;
+    } else if (lastResp) lastResp.wait_s += dt;
+    else pre_wait_s += dt;
+  }
+  return { first: events[0]!.t, pre_wait_s };
+}
 
 /** Records of the lines keep accepts: a PM transcript of ~70 MB is parsed only where it matters. A missing file holds none. */
 function* records(file: string, keep: (line: string) => boolean): Generator<[record: Record<string, any>, line: string]> {
@@ -37,36 +61,87 @@ function tokensOf(u: Record<string, any>): Tokens {
   return [u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, (u.cache_creation_input_tokens ?? 0) - w1h, w1h];
 }
 
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+const EVENT_TYPES = new Set(["user", "assistant", "attachment", "system", "progress"]);
+const TASK_ID_RE = /<task-id>([^<]+)<\/task-id>/;
+const BG_TASK_RE = /\b(?:backgroundTaskId|background(?: task)? with (?:task )?id|running in background with ID)[:\s]+([^\s.,;)'"`]+)/i;
+const resultText = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (typeof x?.text === "string" ? x.text : "")).join(" ") : "");
+
 /** A tool_use block logged in several records (same id) counts once, in the response of its first record. */
 export function readResponses(file: string): Responses {
-  const out: Responses = { first: null, responses: [], chars: new Map() },
+  const responses: Response[] = [],
+    chars = new Map<string, number>(),
+    cmds: CmdRun[] = [],
+    gaps: string[] = [],
+    events: TimelineEvent[] = [],
     byKey = new Map<string, Response>(),
-    seen = new Set<string>();
+    seen = new Set<string>(),
+    pendingShell = new Map<string, { command: string; t_call: number }>(),
+    bgShell = new Map<string, { command: string; t_call: number; t_res: number }>();
+  let seq = 0,
+    hasUntimed = false;
   for (const [o] of records(file, (l) => l !== "")) {
-    const t = epoch(o.timestamp),
+    if (!EVENT_TYPES.has(o.type)) continue;
+    const t = epoch(o.timestamp ?? o.attachment?.timestamp),
       msg = isObj(o.message) ? o.message : {};
-    out.first ??= t;
-    for (const b of blocks(o)) if (b.type === "tool_result" && typeof b.tool_use_id === "string") out.chars.set(b.tool_use_id, charsOf(b.content));
-    if (o.type !== "assistant" || t === null) continue;
-    const key = `${msg.id} ${o.requestId}`;
-    let r = byKey.get(key);
-    if (!r) {
-      if (!isObj(msg.usage) || !Object.keys(msg.usage).length) continue;
-      const tokens = tokensOf(msg.usage),
-        $ = cost(msg.model, tokens);
-      if (!$) continue;
-      r = { t, cwd: o.cwd ?? null, model: msg.model, tokens, usd: $.usd, tools: [], text: [] };
-      byKey.set(key, r);
-      out.responses.push(r);
+    for (const b of blocks(o)) if (b.type === "tool_result" && typeof b.tool_use_id === "string") chars.set(b.tool_use_id, charsOf(b.content));
+    if (t === null) {
+      hasUntimed = true;
+      continue;
     }
-    for (const b of blocks(o)) {
-      if (b.type === "text") r.text.push(b.text ?? "");
-      if (b.type !== "tool_use" || seen.has(b.id)) continue;
-      if (typeof b.id === "string") seen.add(b.id);
-      r.tools.push({ id: b.id ?? null, name: b.name ?? "", input: isObj(b.input) ? b.input : {} });
+    if (o.type === "assistant") {
+      const key = `${msg.id} ${o.requestId}`;
+      let r = byKey.get(key);
+      if (!r) {
+        if (!isObj(msg.usage) || !Object.keys(msg.usage).length) continue;
+        const tokens = tokensOf(msg.usage),
+          $ = cost(msg.model, tokens);
+        if (!$) continue;
+        r = { t, cwd: o.cwd ?? null, model: msg.model, tokens, usd: $.usd, tools: [], text: [], model_s: 0, wait_s: 0 };
+        byKey.set(key, r);
+        responses.push(r);
+      }
+      events.push({ t, seq: seq++, kind: "model", resp: r });
+      for (const b of blocks(o)) {
+        if (b.type === "text") r.text.push(b.text ?? "");
+        if (b.type !== "tool_use" || seen.has(b.id)) continue;
+        if (typeof b.id === "string") seen.add(b.id);
+        const tool: ToolUse = { id: b.id ?? null, name: b.name ?? "", input: isObj(b.input) ? b.input : {} };
+        r.tools.push(tool);
+        if (tool.id && SHELL_TOOLS.has(tool.name)) pendingShell.set(tool.id, { command: String(tool.input.command ?? ""), t_call: t });
+      }
+      continue;
+    }
+    events.push({ t, seq: seq++, kind: "wait" });
+    const notice = o.type === "user" ? resultText(o.message?.content) : o.type === "attachment" && typeof o.attachment?.prompt === "string" ? o.attachment.prompt : "";
+    if (notice.includes("<task-notification>")) {
+      const tid = TASK_ID_RE.exec(notice)?.[1];
+      if (tid && bgShell.has(tid)) {
+        const bg = bgShell.get(tid)!;
+        cmds.push({ command: bg.command, s: Math.max(0, t - bg.t_call) });
+        bgShell.delete(tid);
+      }
+    }
+    if (o.type === "user") {
+      const gapSeen = new Set<number>();
+      for (const b of blocks(o)) {
+        if (b.type !== "tool_result" || typeof b.tool_use_id !== "string") continue;
+        const call = pendingShell.get(b.tool_use_id);
+        if (!call) continue;
+        pendingShell.delete(b.tool_use_id);
+        const bgId = (typeof o.toolUseResult?.backgroundTaskId === "string" && o.toolUseResult.backgroundTaskId) || BG_TASK_RE.exec(resultText(b.content))?.[1] || null;
+        if (bgId) bgShell.set(bgId, { ...call, t_res: t });
+        else if (!gapSeen.has(call.t_call)) {
+          gapSeen.add(call.t_call);
+          cmds.push({ command: call.command, s: Math.max(0, t - call.t_call) });
+        }
+      }
     }
   }
-  return out;
+  for (const bg of bgShell.values()) cmds.push({ command: bg.command, s: Math.max(0, bg.t_res - bg.t_call) });
+  if (hasUntimed) gaps.push("record without timestamp: stage times exclude untimed gaps");
+  const { first, pre_wait_s } = applyTimeline(responses, events);
+  return { first, responses, chars, pre_wait_s, cmds, gaps };
 }
 
 const BRIEF_KEY: Readonly<Record<string, string>> = { Agent: "prompt", "mcp__t3-code__delegate_task": "task" }; // the dispatch tools and where each holds the brief

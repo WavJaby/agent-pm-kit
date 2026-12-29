@@ -195,7 +195,7 @@ async function reportCosts(file: string, lock: string, rows: any[], ledgerRows: 
     const d = ledgerRows.findLast((x) => x.t === "dispatch" && x.id === r.id);
     if (!d) continue;
     try {
-      const cost = await workerCost(d, pm);
+      const cost = await workerCost(d, pm, dirname(dirname(dirname(file))));
       if (!cost) continue;
       costs.set(JSON.stringify(r), cost);
       out.push(costBlock(d.task ?? r.id, cost));

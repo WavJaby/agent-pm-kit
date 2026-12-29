@@ -163,17 +163,22 @@ function firstUserText(payload: Uint8Array | null | undefined, format: number | 
   }
 }
 
-function decodeGenMeta(blob: Uint8Array | null | undefined): { model: string | null; tokens: Tokens } | null {
+function decodeGenMeta(blob: Uint8Array | null | undefined): { model: string | null; tokens: Tokens; stepIdx: number | null } | null {
   if (!blob) return null;
   try {
-    const f1 = firstBuf(parseFields(toBuf(blob)), 1);
+    const top = parseFields(toBuf(blob)),
+      f1 = firstBuf(top, 1);
     if (!f1) return null;
     const m1 = parseFields(f1),
       f4 = firstBuf(m1, 4);
     if (!f4) return null;
     const u = parseFields(f4),
       num = (k: number): number => Number(firstVarint(u, k) ?? 0n);
-    return { model: normalizeModel(firstBuf(m1, 19)?.toString("utf8") ?? null), tokens: [num(2), num(3), num(5), 0, 0] };
+    // Field 2 holds step indices (packed varints in proto3, wt=2; or unpacked wt=0); first entry is the planner step index.
+    const f2b = firstBuf(top, 2),
+      f2v = firstVarint(top, 2);
+    const stepIdx = f2b?.length ? Number(decodeVarint(f2b, 0)[0]) : f2v !== undefined ? Number(f2v) : null;
+    return { model: normalizeModel(firstBuf(m1, 19)?.toString("utf8") ?? null), tokens: [num(2), num(3), num(5), 0, 0], stepIdx };
   } catch {
     return null;
   }
@@ -255,7 +260,7 @@ export const unreadReason = (roots: readonly string[] = antigravityUsageRoots())
 
 // ---- readers (memoised through store.ts#memoOfFile with -wal stamp)
 
-export type AntigravityCall = { t: number; model: string | null; tokens: Tokens };
+export type AntigravityCall = { t: number; model: string | null; tokens: Tokens; untimed?: boolean };
 export type AntigravityConv = { id: string; start: number | null; project: string; cwd: string; first: string; sender: string; calls: AntigravityCall[] };
 export type AntigravitySummary = { title: string; project: string; cwd: string; parent: string | null; subagent: boolean };
 
@@ -322,11 +327,14 @@ function readConvRaw(file: string): AntigravityConv | undefined {
     const start = tmbStart ?? minStepTs,
       fallbackTime = start ?? Math.floor(dbMtime(file));
     const calls: AntigravityCall[] = [];
+    let prevTime: number | null = null;
     for (const r of db.prepare("select idx, data from gen_metadata order by idx").all() as { idx: number; data: Uint8Array }[]) {
       const d = decodeGenMeta(r.data);
       if (!d) continue;
-      const t = stepTimes.get(r.idx) ?? fallbackTime;
-      calls.push({ t, model: d.model, tokens: antigravityTokens(d.model, d.tokens, t) });
+      const stepT = d.stepIdx !== null ? stepTimes.get(d.stepIdx) : undefined,
+        t: number = stepT ?? prevTime ?? fallbackTime;
+      prevTime = t;
+      calls.push({ t, model: d.model, tokens: antigravityTokens(d.model, d.tokens, t), ...(stepT === undefined ? { untimed: true } : {}) });
     }
     return { id: path.basename(file, ".db"), start, project, cwd, first, sender, calls };
   } catch {

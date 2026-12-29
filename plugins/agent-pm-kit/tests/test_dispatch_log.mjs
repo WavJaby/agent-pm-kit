@@ -1617,7 +1617,10 @@ test("dispatch-log prompt: two workers ending in one message -> a report row wit
     assert.equal(out.hookEventName, "UserPromptSubmit");
     assert.deepEqual(
       out.additionalContext.split("\n").filter((l) => l.startsWith("cost ")),
-      ["cost task-a (implementer, claude-haiku-5-5, 2 resp, D 4K, $0.00): I 1r 1K 25% | E 1r 3K 75% | T - | G - | W -", "cost task-b (implementer, claude-haiku-5-5, 2 resp, D 8K, $0.00): I 1r 2K 25% | E 1r 6K 75% | T - | G - | W -"],
+      [
+        "cost task-a (implementer, claude-haiku-5-5, 2 resp, D 4K, $0.00, 0.3 min (wait 0.0)): I 1r 1K 25% 0.2m (wait 0.0m) | E 1r 3K 75% 0.2m (wait 0.0m) | T - | G - | W -",
+        "cost task-b (implementer, claude-haiku-5-5, 2 resp, D 8K, $0.00, 0.3 min (wait 0.0)): I 1r 2K 25% 0.2m (wait 0.0m) | E 1r 6K 75% 0.2m (wait 0.0m) | T - | G - | W -",
+      ],
     );
     assert.deepEqual(
       w.reports().map((r) => [r.id, r.status, r.cost.total.tok, r.cost.stages.I.tok, r.cost.stages.E.tok]),
