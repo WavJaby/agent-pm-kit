@@ -3,6 +3,11 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+
+## [0.2.6] - 2026-12-30
+### Action needed
+- Nothing by hand.
+
 ### Added
 - The cost block a PM gets with each worker report says where the time went: per stage and in total, with the part spent waiting for commands, and the slowest commands with how often they ran.
 - A command that ran longer than `cost.slow_cmd_min` (10 minutes) adds a reminder to the block. `cost.slow_cmd_min_project` sets another limit for one project; the reminder prints the command for it.
