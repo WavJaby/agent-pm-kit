@@ -181,7 +181,11 @@ function errorLine(): string {
   }
   const hooks = [...new Set(f.rows.map((r) => r.hook))].join(", ");
   const last = f.rows[f.rows.length - 1]!;
-  return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
+  const projOf = (r: { project?: unknown }): string => (typeof r.project === "string" ? r.project : "");
+  const projects = new Set(f.rows.map(projOf).filter(Boolean));
+  const lastProj = projOf(last);
+  const projNote = !projects.size ? "" : lastProj ? ` (project: ${lastProj}${projects.size > 1 ? `; ${projects.size} projects` : ""})` : ` (no project; ${projects.size} ${projects.size === 1 ? "project" : "projects"})`;
+  return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}${projNote}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
 
 /** Routing notices (lib/routing/route.ts sessionNotices): each new offered model once, a stale-inputs reminder once per stale period. "" with no routing state or nothing to say.

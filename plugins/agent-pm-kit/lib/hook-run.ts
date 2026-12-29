@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Hook dispatcher of every platform: one process per event. Selects the event's entries from HOOKS, translates tool matchers via ToolKind, runs the handlers together, each under its own guard and time limit, and joins their outputs through the platform adapter.
-import { hookError } from "./hook-errors.ts";
+import { hookError, setHookCwd } from "./hook-errors.ts";
 import { HANDLERS, HOOKS, runHandler, type Handler, type HandlerName, type HookEntry, type HookGroup } from "./hook-handlers.ts";
 import { callEvent, platformAdapter, platformOf, platformTools, readHookStdin } from "./platform/index.ts";
 import type { HookCall, HookEvent, HookEventName, HookResult, MappedHookEvent, Platform, PlatformName, ToolKind } from "./platform/types.ts";
@@ -168,12 +168,14 @@ function parsePayloadObject(stdin: string): Record<string, unknown> {
 
 /** Entry body of hooks/run.mjs: `<PlatformEvent> [<alone entry>]` in argv (platformOf removed `--platform <name>`), the platform's hook JSON on stdin. */
 export async function main(platform: PlatformName, argv: string[] = []): Promise<void> {
+  setHookCwd(undefined);
   try {
     const [platformEvent, only] = argv;
     if (!platformEvent) throw new Error("missing hook event");
     const adapter = platformAdapter(platform);
     const rawStdin = readHookStdin();
     const rawPayload = parsePayloadObject(rawStdin);
+    if (typeof rawPayload.cwd === "string" && rawPayload.cwd) setHookCwd(rawPayload.cwd);
     const mapped = adapter.eventOf(platformEvent, rawPayload);
     if (mapped === null) throw new Error(`unknown hook event ${platformEvent}`);
     if (mapped.length === 0) return;

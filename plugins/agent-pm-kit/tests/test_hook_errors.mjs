@@ -20,12 +20,13 @@ test("hook error: a forced throw logs one row and the stderr note; exit 0, no st
     assert.equal(r.out, "");
     assert.match(r.err, /^session-acct hook: E[A-Z]+: .* \(ignored; logged to .*hook-errors\.log\)\n$/);
     const [row] = rows(path.join(state, "hook-errors.log"));
-    assert.deepEqual(Object.keys(row).sort(), ["frame", "hook", "msg", "t", "version"]);
+    assert.deepEqual(Object.keys(row).sort(), ["frame", "hook", "msg", "project", "t", "version"]);
     assert.equal(row.hook, "session-acct");
     assert.match(row.msg, /^E[A-Z]+: /);
     assert.match(row.frame, /^at /);
     assert.match(row.t, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     assert.equal(row.version, PLUGIN_VERSION);
+    assert.equal(row.project, "");
   }));
 
 test("hook error: a malformed Stop payload is logged and never blocks the turn", () =>
@@ -112,4 +113,53 @@ test("issue follow-up: an unreadable issues.json does not break session-note; th
     const [row] = rows(path.join(state, "hook-errors.log"));
     assert.equal(row.hook, "session-note:issues");
     assert.match(row.msg, /issues\.json is not readable/);
+  }));
+
+test("hook error: errorLine names the newest row's project, counts several projects, and still reads old rows without project", () =>
+  withHome(({ home, state, run, write }) => {
+    const projA = path.dirname(write("projA/pyproject.toml", '[project]\nname = "a"\n'));
+    const projB = path.dirname(write("projB/pyproject.toml", '[project]\nname = "b"\n'));
+    const note = () => context(run(hook("session-note.mjs"), [], { input: startPayload(home) }));
+
+    // Single project + legacy row without project field -> names projA, no plural count.
+    const oldRow = { t: "2026-12-28T00:00:00.000Z", hook: "legacy", msg: "old err", frame: "", version: PLUGIN_VERSION };
+    const rowA = { t: "2026-12-28T00:00:01.000Z", hook: "pace", msg: "err A", frame: "", version: PLUGIN_VERSION, project: projA };
+    write(".agent-pm-kit/hook-errors.log", `${JSON.stringify(oldRow)}\n${JSON.stringify(rowA)}\n`);
+    const one = note();
+    assert.match(one, new RegExp(`Hook errors: 2 new since the last session start \\(legacy, pace\\)\\. Newest, pace: "err A" at 2026-12-28T00:00:01\\.000Z \\(project: ${projA.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)\\.`));
+
+    // Multiple projects -> names newest project and count of projects.
+    const rowA2 = { t: "2026-12-28T00:00:02.000Z", hook: "pace", msg: "err A2", frame: "", version: PLUGIN_VERSION, project: projA };
+    const rowB = { t: "2026-12-28T00:00:03.000Z", hook: "notes-stop", msg: "err B", frame: "", version: PLUGIN_VERSION, project: projB };
+    fs.appendFileSync(path.join(state, "hook-errors.log"), `${JSON.stringify(rowA2)}\n${JSON.stringify(rowB)}\n`);
+    const many = note();
+    assert.match(many, new RegExp(`Newest, notes-stop: "err B" at 2026-12-28T00:00:03\\.000Z \\(project: ${projB.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}; 2 projects\\)\\.`));
+  }));
+
+test("hook error: main-thread and worker-thread hook failures record the payload cwd's project root, and root-lookup failure never loses the row", () =>
+  withHome(({ home, state, run, write }) => {
+    const projA = path.dirname(write("projA/pyproject.toml", '[project]\nname = "a"\n'));
+    const projB = path.dirname(write("projB/pyproject.toml", '[project]\nname = "b"\n'));
+    const subA = path.join(projA, "sub");
+    fs.mkdirSync(subA, { recursive: true });
+    breakSessionAcct(state);
+
+    // Main-thread handler via run.mjs (session-acct has no `blocks`).
+    const rMain = run(hook("run.mjs"), ["SessionStart"], { input: startPayload(subA), cwd: home });
+    assert.equal(rMain.rc, 0, rMain.err);
+
+    // Worker-thread handler via run.mjs (session-note has `blocks: always`).
+    write(".agent-pm-kit/issues.json", "{torn");
+    const rWorker = run(hook("run.mjs"), ["SessionStart"], { input: startPayload(projB), cwd: home });
+    assert.equal(rWorker.rc, 0, rWorker.err);
+
+    // Null-byte cwd causes projectRoot to throw; hookError must still log the row with project: "".
+    const url = pathToFileURL(lib("hook-errors.ts")).href;
+    const probe = write("bad-cwd.mjs", `import { hookError, setHookCwd } from ${JSON.stringify(url)};\nsetHookCwd("bad\\0cwd");\nhookError("bad-cwd", new Error("boom"));\n`);
+    assert.equal(run(probe, [], { cwd: home }).rc, 0);
+
+    const logged = rows(path.join(state, "hook-errors.log"));
+    assert.equal(logged.find((r) => r.hook === "session-acct")?.project, projA);
+    assert.equal(logged.find((r) => r.hook === "session-note:issues")?.project, projB);
+    assert.equal(logged.find((r) => r.hook === "bad-cwd")?.project, "");
   }));

@@ -1296,7 +1296,7 @@ test("debug facts: failure text + age, later success, privacy of planted names/p
     write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "fit.refresh_h": 12 }));
     write(".agent-pm-kit/accounts.json", JSON.stringify({ accounts: { aabbccddeeff: { policy: "burn" }, [acct2]: { policy: "pace" }, codex: { policy: "pace" } } }));
     write(".agent-pm-kit/plugin-version.prev", JSON.stringify({ version: "0.1.9", updated_at: "2026-12-20T00:00:00.000Z" }));
-    const hookRows = Array.from({ length: 12 }, (_, i) => JSON.stringify({ t: `2026-12-26T00:00:${String(i).padStart(2, "0")}Z`, hook: "pace", msg: `err-${String(i).padStart(2, "0")}`, version: "0.2.0" }));
+    const hookRows = Array.from({ length: 12 }, (_, i) => JSON.stringify({ t: `2026-12-26T00:00:${String(i).padStart(2, "0")}Z`, hook: "pace", msg: `err-${String(i).padStart(2, "0")}`, version: "0.2.0", ...(i === 11 ? { project: "/secret-proj-xyz/sub" } : {}) }));
     write(".agent-pm-kit/hook-errors.log", `${hookRows.join("\n")}\n`);
     const routeRows = [
       JSON.stringify({

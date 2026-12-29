@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { PLUGIN, SID, SOURCE_PLUGIN, loadedMs, stopPayload, withHome } from "./harness.mjs";
+import { PLUGIN, SID, SOURCE_PLUGIN, hook, loadedMs, stopPayload, withHome } from "./harness.mjs";
 
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
 const CORE = path.join(SOURCE_PLUGIN, "skills", "project-docs", "hooks", "notes-stop-core.ts"); // library tests import the core, hook tests run the entry
@@ -208,14 +208,17 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
     fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true }); // the notes tree, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
     fs.writeFileSync(path.join(main, "docs", ".agent", ".project-docs"), ""); // layout on, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
     const gateOf = () => {
-      const r = run(HOOK, [], { input: stopPayload(home, { cwd: wt }) });
+      const r = promptRun(run, home, { cwd: wt });
       assert.equal(r.rc, 0, r.err);
-      return r.out;
+      return contextOf(r);
     };
     const hookFile = path.join(main, ".git", "hooks", "pre-commit"); // git reads hooks from the common dir, not the worktree's .git file
+    assert.equal(stopRun(run, home, { cwd: wt }).out, ""); // PM Stop: no missing-gate notice
+    assert.equal(stopRun(run, home, { cwd: wt, ...W }).out, ""); // Worker Stop: no missing-gate message
     assert.match(gateOf(), /no pre-commit hook is installed/);
+    assert.equal(gateOf(), ""); // delivered once per session
     fs.writeFileSync(hookFile, "#!/bin/sh\necho other-tool\n");
-    assert.match(gateOf(), /the pre-commit hook has no project-docs gate/);
+    assert.match(gateOf(), /the pre-commit hook has no project-docs gate/); // changed text delivered again
     const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.mjs");
     const inst = spawnSync(process.execPath, [installer, "--init"], { cwd: wt, encoding: "utf8", env });
     assert.equal(inst.status, 0, inst.stderr);
@@ -343,10 +346,10 @@ function worktreeFixture(h) {
   return repo;
 }
 // One hook run under the spy: exit, output, and the paths it read and the commands it spawned.
-function spied(h, file, input) {
+function spied(h, file, input, args = []) {
   const spy = h.write("spy.mjs", SPY),
     log = path.join(h.home, "spy.log");
-  const r = h.run(file, [], { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}`, SPY_LOG: log } });
+  const r = h.run(file, args, { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}`, SPY_LOG: log } });
   const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
   return {
     ...r,
@@ -358,7 +361,8 @@ function spied(h, file, input) {
 }
 // The PreToolUse / PostToolUse notes-context run that logs one row, as Claude delivers it.
 const logRow = (h, file, cwd, tool = "Edit", event = "PreToolUse", session = SID) => h.run(CONTEXT, [], { input: { session_id: session, cwd, hook_event_name: event, tool_name: tool, tool_input: { file_path: file } } });
-const stopSpied = (h, proj) => spied(h, HOOK, stopPayload(h.home, { cwd: proj }));
+const stopSpied = (h, proj, extra = {}) => spied(h, HOOK, stopPayload(h.home, { cwd: proj, ...extra }));
+const promptSpied = (h, proj, extra = {}) => spied(h, HOOK, stopPayload(h.home, { cwd: proj, hook_event_name: "UserPromptSubmit", ...extra }), ["prompt"]);
 
 test("notes-stop: a marker in a code-root worktree file this session edited is reported by its @code/ key; that file is read, and nothing spawns wsl", () =>
   withHome((h) => {
@@ -366,15 +370,21 @@ test("notes-stop: a marker in a code-root worktree file this session edited is r
     const proj = projFixture(h, repo);
     const edited = h.write("code/wt/land/src/x.py", "def run():\n    return 1  # @@ marker\n");
     assert.equal(logRow(h, edited, proj).rc, 0);
-    const r = stopSpied(h, proj);
+    const stop = stopSpied(h, proj);
+    assert.equal(stop.rc, 0, stop.err);
+    assert.equal(stop.out, ""); // PM Stop: no pending-markers notice
+    const r = promptSpied(h, proj);
     assert.equal(r.rc, 0, r.err);
-    assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
-    assert.match(JSON.parse(r.out).systemMessage, /--checkout <worktree>/); // extract reads the primary by default: a worktree's marker needs its checkout
+    assert.match(contextOf(r), /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
+    assert.match(contextOf(r), /--checkout <worktree>/); // extract reads the primary by default: a worktree's marker needs its checkout
     assert.ok(r.reads.includes(edited), "the edited file is read");
     assert.deepEqual(
       r.spawns.filter((s) => /wsl/i.test(s)),
       [],
     );
+    assert.equal(promptSpied(h, proj).out, ""); // once per session
+    const workerStop = stopSpied(h, proj, W);
+    assert.match(JSON.parse(workerStop.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/); // Worker Stop keeps pending markers
   }));
 
 test("notes-stop: a code-root file this session did not edit (never named, only read, or edited in another session) is not read and not reported", () =>
@@ -387,9 +397,9 @@ test("notes-stop: a code-root file this session did not edit (never named, only 
     logRow(h, edited, proj);
     logRow(h, readOnly, proj, "Read", "PostToolUse");
     logRow(h, elsewhere, proj, "Edit", "PreToolUse", "another-session");
-    const r = stopSpied(h, proj);
+    const r = promptSpied(h, proj);
     assert.equal(r.rc, 0, r.err);
-    assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
+    assert.match(contextOf(r), /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
     assert.ok(r.reads.includes(edited));
     for (const f of [untouched, readOnly, elsewhere]) assert.equal(r.reads.includes(f), false, `read: ${f}`);
     assert.doesNotMatch(r.out, /untouched|read\.py|elsewhere/);
@@ -422,11 +432,20 @@ test("notes-stop: an annotated code-root file that moved is STRANDED: `stale` re
     const out = JSON.parse(r.out);
     assert.equal(out.decision, "block", r.out);
     assert.match(out.reason, /STRANDED .*x\.py\.note/);
-    // Same finding: blocked once, ever -- a later Stop, a new prompt or a new session gets it as systemMessage, never a block.
-    for (const extra of [{}, { prompt_id: "p2" }, { session_id: "other-session", prompt_id: "p3" }]) {
-      const again = spied(h, HOOK, stopPayload(h.home, { cwd: proj, ...extra }));
-      assert.match(JSON.parse(again.out).systemMessage, /STRANDED .*x\.py\.note.*still open/, again.out);
-    }
+    // Same finding: blocked once, ever -- a PM's later Stop emits nothing (no dropped notice on Antigravity) and delivers still-open at the next prompt (once per session, no stale check at prompt); a worker's later Stop still emits systemMessage.
+    const againStop = stopSpied(h, proj, { prompt_id: "p2" });
+    assert.equal(againStop.out, "");
+    const p1 = promptSpied(h, proj, { prompt_id: "p2" });
+    assert.match(contextOf(p1), /STRANDED .*x\.py\.note.*still open/, p1.out);
+    assert.equal(p1.staleRuns, againStop.staleRuns, "no stale run at prompt");
+    assert.equal(promptSpied(h, proj, { prompt_id: "p3" }).out, ""); // once per session
+    const s2Stop = stopSpied(h, proj, { session_id: "other-session", prompt_id: "p4" });
+    assert.equal(s2Stop.out, "");
+    const p2 = promptSpied(h, proj, { session_id: "other-session", prompt_id: "p4" });
+    assert.match(contextOf(p2), /STRANDED .*x\.py\.note.*still open/, p2.out);
+    assert.equal(p2.staleRuns, s2Stop.staleRuns, "no stale run at prompt");
+    const workerAgain = stopSpied(h, proj, W);
+    assert.match(JSON.parse(workerAgain.out).systemMessage, /STRANDED .*x\.py\.note.*still open/, workerAgain.out);
   }));
 
 // Write-time one_line check: a doc created, a `##`/`###` heading added, a top-level symbol added to a .py with a module docstring -> one
@@ -632,13 +651,17 @@ test("notes-stop: a failing `notes.mjs stale` blocks once with its error, logs o
     assert.equal(first.staleRuns, 1);
     assert.ok(!first.spawns.some((s) => /notes\.(py|mjs)/.test(s)), "no process of its own");
     const again = stopSpied(h, proj);
-    assert.match(JSON.parse(again.out).systemMessage, /notes\.mjs stale failed .*still open/, again.out);
+    assert.equal(again.out, "");
     assert.equal(again.staleRuns - first.staleRuns, 0, "the spy log accumulates: no further stale run");
+    const p = promptSpied(h, proj);
+    assert.match(contextOf(p), /notes\.mjs stale failed .*still open/, p.out);
+    assert.equal(p.staleRuns - first.staleRuns, 0, "no stale run at prompt");
     assert.equal(errors().length, 1);
     fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", "src", "n.py.note"));
     const fixed = stopSpied(h, proj);
     assert.equal(fixed.staleRuns - first.staleRuns, 1);
     assert.doesNotMatch(fixed.out, /failed/);
+    assert.doesNotMatch(promptSpied(h, proj, { session_id: "clean-session" }).out, /still open/); // clean Stop cleared staleNotice
     assert.ok(fs.existsSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-index.json")), "the missing index was rebuilt");
   }));
 
@@ -647,8 +670,8 @@ test("notes-stop: a worker's notes notice does not skip its drift check: the blo
     corpus(h.write, true);
     const proj = path.join(h.home, "proj");
     fs.mkdirSync(path.join(privDir(h.home), "hidden-note"), { recursive: true });
-    h.write("proj/src/n.py", "# @@ pending\n");
     assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds the drift baseline
+    h.write("proj/src/n.py", "# @@ pending\n");
     logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
     h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
     const reason = blockReason(stopRun(h.run, h.home, { cwd: proj, session_id: WORKER, agent_id: "w1", transcript_path: h.write("worker.jsonl", "{}\n") }));
@@ -751,4 +774,42 @@ test("notes-stop: a one_line snapshot taken with another skip set is re-seeded: 
     h.write("proj/docs/.agent/reference/src/mod.md", "---\none_line: mod\n---\n# Mod\n");
     assert.doesNotMatch(promptRun(h.run, h.home).out, REMINDER);
     assert.ok("docs/.agent/reference/src/mod.md" in driftState(h.home).oneLine);
+  }));
+
+test("notes-stop: PM Stop with missing gate or pending markers emits nothing and logs no hook error on Antigravity and Claude; next prompt carries each once; changed text delivers again", () =>
+  withHome((h) => {
+    const { proj } = plainWorktree(h);
+    const errLog = path.join(h.state, "hook-errors.log");
+    const agyTp = h.write("brain/44444444-4444-4444-8444-444444444444/.system_generated/logs/transcript_full.jsonl", `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\nPlease check.\n</USER_REQUEST>" })}\n`);
+    const agyBase = { conversationId: "44444444-4444-4444-8444-444444444444", rootConversationId: "44444444-4444-4444-8444-444444444444", cwd: proj, lastUserInput: "Please check.", transcriptPath: agyTp, workspacePaths: [proj] };
+    const claudeStop = () => h.run(hook("run.mjs"), ["Stop"], { input: stopPayload(h.home, { cwd: proj }), cwd: proj, platform: "claude" });
+    const agyStop = () => h.run(hook("run.mjs"), ["Stop"], { input: { ...agyBase, hookEventName: "Stop", continuationActive: false }, cwd: proj, platform: "antigravity" });
+    const agyPrompt = (input = "next") => h.run(hook("run.mjs"), ["PreInvocation"], { input: { ...agyBase, hookEventName: "PreInvocation", invocationNum: 0, lastUserInput: input }, cwd: proj, platform: "antigravity" });
+    const agyText = (r) =>
+      r.out
+        ? (JSON.parse(r.out)
+            .injectSteps?.map((s) => s.systemMessage?.systemMessage ?? "")
+            .join("\n") ?? "")
+        : "";
+
+    // Missing gate: Stop is silent with zero hook errors on both platforms; Antigravity prompt gets it once.
+    assert.equal(claudeStop().out, "");
+    assert.equal(agyStop().out, "");
+    assert.equal(fs.existsSync(errLog), false);
+    const p1 = agyPrompt();
+    assert.match(agyText(p1), /no pre-commit hook is installed/);
+    assert.doesNotMatch(agyText(agyPrompt()), /pre-commit/);
+
+    // Pending markers: Stop is silent with zero hook errors; Claude prompt gets it once; adding a 2nd marked file changes text and delivers again.
+    h.write("proj/src/a.py", "# @@ note a\n");
+    assert.equal(claudeStop().out, "");
+    assert.equal(agyStop().out, "");
+    assert.equal(fs.existsSync(errLog), false);
+    const cp1 = contextOf(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, hook_event_name: "UserPromptSubmit", prompt: "hi" }), cwd: proj, platform: "claude" }));
+    assert.match(cp1, /1 file\(s\) carry unextracted `@@` notes \(src\/a\.py\)/);
+    assert.doesNotMatch(contextOf(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, hook_event_name: "UserPromptSubmit", prompt: "hi2" }), cwd: proj, platform: "claude" })), /unextracted/);
+    h.write("proj/src/b.py", "# @@ note b\n");
+    const cp2 = contextOf(h.run(hook("run.mjs"), ["UserPromptSubmit"], { input: stopPayload(h.home, { cwd: proj, hook_event_name: "UserPromptSubmit", prompt: "hi3" }), cwd: proj, platform: "claude" }));
+    assert.match(cp2, /2 file\(s\) carry unextracted `@@` notes/);
+    assert.equal(fs.existsSync(errLog), false);
   }));

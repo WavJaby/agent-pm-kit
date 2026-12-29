@@ -1,6 +1,6 @@
 // Three checks after a turn: @@ markers out of source comments and into the notes store, the docs corpus against what is true,
 // and a reminder to re-check the one_line of a doc or module this turn grew (oneLineCheck). One hook, deliberately.
-// Worker session: all three at Stop. PM session: notes at Stop; drift + one_line at the next UserPromptSubmit (`notes-stop.mjs prompt`), see notesStop.
+// Worker session: blocking stale check + pending markers (no missing-gate message) + drift + one_line at Stop. PM session: blocking stale check at Stop; pending markers / missing gate, still-open blocked notes, drift and one_line at the next UserPromptSubmit (`notes-stop.mjs prompt`), see notesStop.
 //
 // Stop is the right checkpoint rather than PostToolUse on Edit: a bulk rename or a `sed -i`
 // run through Bash produces no Edit event at all, so a per-edit hook would miss exactly the
@@ -46,6 +46,8 @@ type StopState = {
   baseline?: string[];
   failed?: Record<string, { inputs: string; text: string }>;
   blocked?: string[];
+  staleNotice?: string;
+  prompt?: { session: string; seen: string[] };
   oneLine?: Record<string, OneLineSnapshot>;
   oneLineSkip?: string;
   [key: string]: any;
@@ -126,11 +128,11 @@ function gateStatus(root: string): GateStatus | null {
   return classify(text);
 }
 
-function gateCheck(root: string): Outcome | undefined {
+function gateMessage(root: string): string | undefined {
   const s = gateStatus(root);
   if (s === null || s === "ok") return undefined;
   const why = s === "missing" ? "no pre-commit hook is installed" : s === "stale" ? "the project-docs gate in pre-commit is out of date" : "the pre-commit hook has no project-docs gate, so the gate may not run";
-  return say(`project-docs: ${why}. An unextracted \`@@\` note may get ` + `committed. Install it: \`${nodeRun(GATE_TOOL, "--init")}\``);
+  return `project-docs: ${why}. An unextracted \`@@\` note may get committed. Install it: \`${nodeRun(GATE_TOOL, "--init")}\``;
 }
 
 const keptParts = (parts: string[]): boolean => !parts.some((p) => PRUNED.has(p) || (p.startsWith(".") && !DOT_DIRS_KEPT.has(p)));
@@ -372,9 +374,7 @@ function say(message: string): NoticeOutcome {
 
 // First outcome or undefined. Importable by other agent adapters.
 // statePrefix: basename prefix for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
-// mode: "stop" | "prompt". Drift + one_line are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn):
-// at Stop they started an extra model turn the UI collapses. A worker gets one prompt (its brief) -> its checks stay at Stop, so it fixes its own
-// links before handing back. Notes stay at Stop for both: they can lose data.
+// mode: "stop" | "prompt". Drift, one_line, pending markers / missing gate and still-open blocked notes are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn): at Stop notices cannot show on Antigravity and drift/one_line started an extra model turn. A worker gets one prompt (its brief) -> its checks stay at Stop, without missing-gate. Blocking stale checks stay at Stop for both: they can lose data.
 export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { statePrefix?: string; mode?: "stop" | "prompt" } = {}): Promise<Outcome | undefined> {
   const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return undefined;
@@ -390,7 +390,7 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
     own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
   };
   if (mode === "prompt") {
-    const parts = [await driftCheck(root, ev, ctx), await oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
+    const parts = [notesPrompt(root, ev, ctx), await driftCheck(root, ev, ctx), await oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
     return parts.length ? tell(parts.join("\n\n")) : undefined;
   }
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
@@ -424,6 +424,43 @@ export async function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop"
 // reaches a stopping point. This reports; it does not act.
 //
 // ! do not defer indefinitely. A marker sits in a human-facing doc block (docstring, Javadoc) and is one `--no-verify` from shipping. A session is fine; a month is not.
+function pendingMarkersMessage(root: string, ev: HookEvent): string | undefined {
+  // Pending markers: a plain substring sweep, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
+  const own = worktreeMarked(root, ev.cwd);
+  const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId, ev.platform)])];
+  if (!marked.length) return undefined;
+  const shown = marked.slice(0, 3).join(", ");
+  const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.` : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
+  return `project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes (${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). They are still readable in the source. Run \`${nodeRun(NOTES_TOOL, "extract --write")}\` at a stopping point -- before a commit or a compact.${worktree}`;
+}
+
+// PM prompt-side notes: still-open blocked notice from Stop, plus pending markers or missing gate. Each distinct text is delivered once per session (no stale check at prompt).
+function notesPrompt(root: string, ev: HookEvent, ctx: StopContext): ContextOutcome | undefined {
+  if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return undefined;
+  const stamp = stampPath(root, ctx.prefix);
+  const state = existsSync(stamp) ? readStamp(stamp) : {};
+  const msg = pendingMarkersMessage(root, ev) ?? gateMessage(root);
+  const candidates = [state.staleNotice, msg].filter((s): s is string => typeof s === "string" && s.length > 0);
+  const hadStaleNotice = state.staleNotice !== undefined;
+  if (!candidates.length && !hadStaleNotice) return undefined;
+
+  const sid = ev.sessionId || "_";
+  const nextSeen = state.prompt?.session === sid ? [...state.prompt.seen] : [];
+  const fresh: string[] = [];
+  for (const text of candidates) {
+    const id = createHash("sha1").update(text).digest("hex").slice(0, 16);
+    if (!nextSeen.includes(id)) {
+      nextSeen.push(id);
+      fresh.push(text);
+    }
+  }
+  if (fresh.length || hadStaleNotice) {
+    const { staleNotice: _, ...rest } = state;
+    writeFileSync(stamp, JSON.stringify({ ...rest, prompt: { session: sid, seen: nextSeen } }));
+  }
+  return fresh.length ? tell(fresh.join("\n\n")) : undefined;
+}
+
 async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promise<Outcome | undefined> {
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return undefined;
 
@@ -446,13 +483,21 @@ async function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Promis
     }
   }
 
-  // Pending markers: a plain substring sweep, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
-  const own = worktreeMarked(root, ev.cwd);
-  const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId, ev.platform)])];
-  if (!marked.length) return gateCheck(root);
-  const shown = marked.slice(0, 3).join(", ");
-  const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.` : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
-  return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes ` + `(${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). ` + `They are still readable in the source. Run \`${nodeRun(NOTES_TOOL, "extract --write")}\` at a ` + "stopping point -- before a commit or a compact." + worktree);
+  if (!ctx.worker) {
+    const stamp = stampPath(root, ctx.prefix);
+    if (existsSync(stamp)) {
+      const state = readStamp(stamp);
+      if (state.staleNotice !== undefined) {
+        const { staleNotice: _, ...rest } = state;
+        writeFileSync(stamp, JSON.stringify(rest));
+      }
+    }
+    return undefined;
+  }
+
+  // Worker at Stop: pending markers only (a worker may not install hooks).
+  const msg = pendingMarkersMessage(root, ev);
+  return msg ? say(msg) : undefined;
 }
 
 // What a `stale` run reads, as a signature: note and source file sets, the code root, the annotated files. A failed run repeats until one of them changes.
@@ -883,14 +928,20 @@ function readStamp(stamp: string): StopState {
 // Blocking the stop is what makes this a "tidy up before you stop" hook rather than a note for next session: the turn does not end, the reason lands in context, the model fixes it and stops again.
 // Each finding blocks once, ever (manager rule req:95): a finding may wait on a manager decision that cannot be made at once, so a repeated block only burns turns.
 // Keyed on the report text (sha1), across prompts, stop chains and sessions; a new report = new key = one block. Rounds stay possible: fixing one report can uncover the next.
-// Never blocked again != dropped: the report keeps coming as systemMessage, and nothing lives in the block itself (unstripped @@ markers stay in the source, stranded .note files on disk, a digest is re-stamped only by an explicit affirmation).
-function blockOnce(root: string, key: string, reason: string, ctx: StopContext): Outcome {
+// Never blocked again != dropped: worker repeats go as systemMessage, PM repeats wait in state for the next prompt; nothing lives in the block itself (unstripped @@ markers stay in the source, stranded .note files on disk, a digest is re-stamped only by an explicit affirmation).
+function blockOnce(root: string, key: string, reason: string, ctx: StopContext): Outcome | undefined {
   const stamp = stampPath(root, ctx.prefix);
   const state = readStamp(stamp);
   const blocked = state.blocked ?? [];
   const id = createHash("sha1").update(key).digest("hex").slice(0, 16);
-  if (blocked.includes(id)) return say(`project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`);
-  writeFileSync(stamp, JSON.stringify({ ...state, blocked: [...blocked, id] }));
+  if (blocked.includes(id)) {
+    const msg = `project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`;
+    if (ctx.worker) return say(msg);
+    writeFileSync(stamp, JSON.stringify({ ...state, staleNotice: msg }));
+    return undefined;
+  }
+  const { staleNotice: _, ...rest } = state;
+  writeFileSync(stamp, JSON.stringify({ ...rest, blocked: [...blocked, id] }));
   return { kind: "block", reason };
 }
 

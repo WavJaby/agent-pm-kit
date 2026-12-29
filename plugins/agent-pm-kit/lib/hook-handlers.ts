@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // What runs at each hook event, on every platform: lib/hook-run.ts selects from HOOKS and runs the handlers in one process. hooks/hooks.json only starts that process for Claude Code.
 // Matchers name Claude tools; hook-run translates them per platform. Order = order of the joined output.
+import { setHookCwd } from "./hook-errors.ts";
 import { promptCompletions } from "./platform/claude-transcript.ts";
 import { WORKER, role } from "./sticky.ts";
 import type { HookCall, HookEvent, HookEventName, HookResult } from "./platform/types.ts";
@@ -78,5 +79,17 @@ export const HOOKS: Readonly<Record<HookEventName, readonly HookGroup[]>> = {
   Stop: [{ hooks: [h("notes-stop", 130), h("last-stop", 10), h("dispatch-log", 10, "stop"), h("project-state", 10, "stop"), h("docs-snap", 35)] }, { hooks: [h("config-links", 10, "stop"), h("lang-check", 10), h("state-note", 10)] }],
 };
 
+function payloadCwd(stdin: string): string | undefined {
+  try {
+    const o = JSON.parse(stdin || "{}") as { cwd?: unknown } | null;
+    return typeof o?.cwd === "string" && o.cwd ? o.cwd : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Worker-thread side of a handler call that `blocks` (hook-run.ts names it by path). */
-export const runHandler = (name: HandlerName, call: HookCall): Promise<HookResult> => HANDLERS[name].run(call);
+export const runHandler = (name: HandlerName, call: HookCall): Promise<HookResult> => {
+  setHookCwd(payloadCwd(call.stdin));
+  return HANDLERS[name].run(call);
+};

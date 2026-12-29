@@ -2,10 +2,10 @@
 // Hook failures made visible. A hook still exits 0 and never blocks a prompt, tool or compaction; each swallowed error gets a stderr note and one row in <state>/hook-errors.log.
 // session-note.mjs (SessionStart, PM only) reports the rows newer than the mark <state>/cache/hook-errors.mark once, then moves the mark.
 // KEEP = 200 rows: the report reads only rows since the mark, and a failure on every prompt (the 0.1.9 pace bug) writes one row per prompt, so the newest 200 hold a crash loop's tail.
-// Row = ~110 fixed bytes + msg <= 300 + frame <= 200 chars: ~610 bytes of ASCII, so 200 rows ~ 125 KB. Non-ASCII takes up to 3 bytes a char: the row count, not the byte size, is the bound.
+// Row = ~125 fixed bytes + msg <= 300 + frame <= 200 chars + project path (~50 chars typical, uncapped): ~680 bytes of ASCII, so 200 rows ~ 140 KB. Non-ASCII takes up to 3 bytes a char: the row count, not the byte size, is the bound.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { hookErrorLog, hookErrorMark } from "./paths.ts";
+import { hookErrorLog, hookErrorMark, projectRoot } from "./paths.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 
 const KEEP = 200;
@@ -13,15 +13,30 @@ const MSG_MAX = 300;
 const FRAME_MAX = 200;
 const PLUGIN_JSON = join(PLUGIN_ROOT, ".claude-plugin", "plugin.json");
 
-type HookErrorRow = { t: string; [key: string]: unknown };
+type HookErrorRow = { t: string; project?: string; [key: string]: unknown };
 
-/** Stderr note + one row {t, hook, msg, frame, version}. Never throws; the note says whether the row was written. */
+let hookCwd: string | undefined;
+
+/** Sets the cwd used to resolve `project` on later hookError rows in this thread; undefined falls back to process.cwd(). */
+export function setHookCwd(cwd: string | undefined): void {
+  hookCwd = cwd || undefined;
+}
+
+function currentProject(): string {
+  try {
+    return projectRoot(hookCwd || process.cwd()) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Stderr note + one row {t, hook, msg, frame, version, project}. Never throws; the note says whether the row was written. */
 export function hookError(hook: string, e: unknown): void {
   let msg = "";
   let logged = false;
   try {
     msg = oneLine((e as { message?: unknown } | null | undefined)?.message ?? e).slice(0, MSG_MAX);
-    append(hookErrorLog(), `${JSON.stringify({ t: new Date().toISOString(), hook, msg, frame: frameOf(e).slice(0, FRAME_MAX), version: pluginVersion() })}\n`);
+    append(hookErrorLog(), `${JSON.stringify({ t: new Date().toISOString(), hook, msg, frame: frameOf(e).slice(0, FRAME_MAX), version: pluginVersion(), project: currentProject() })}\n`);
     logged = true;
   } catch {} // no channel left: the note below says "log not written"
   try {
