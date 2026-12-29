@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 // own-rules apply: the person's answers per section. shared | pm | worker moves it into <state>/rules/<audience>/<slug>.md, from where setup delivers it to every platform; any other answer leaves it where it is. Every answer is recorded in setup.json own_rules, so an unchanged section is asked about once.
-import fs from "node:fs";
 import path from "node:path";
 import { isDict } from "./config.ts";
 import { type Section, type Target, filePrefix, keysOf, ownSections, targets } from "./own-rules.ts";
 import { setup as antigravity } from "./platform/antigravity-setup.ts";
 import { setup as codex } from "./platform/codex-setup.ts";
-import { Refusal, allOrNothing, backupFiles, canon, cutLines, message, norm, present, readText, record, recordFile, withRecordLock, writeRecord, writeSet, type Json, type Plan } from "./setup-files.ts";
+import { Refusal, allOrNothing, backupFiles, canon, cutLines, message, norm, present, readText, real, record, recordFile, withRecordLock, writeRecord, writeSet, type Json, type Plan } from "./setup-files.ts";
 import { platformRecord, syncPlatform } from "./setup-platform.ts";
 import { installedPath, kitStems, pickKeep, recordedModules, rulesLinked, sharedDelivered } from "./setup-rules.ts";
 
@@ -86,7 +85,7 @@ function cutsOf(moved: readonly Section[]): Plan {
       t.paths[0]!,
       moved.filter((r) => r.target === t),
     );
-    return t.paths.map((p) => [fs.realpathSync.native(p), data] as const);
+    return t.paths.map((p) => [real(p), data] as const);
   });
 }
 /** own_rules after the cuts. Rows of a section that is gone go; those of a file this session does not see (another CODEX_HOME) stay. */

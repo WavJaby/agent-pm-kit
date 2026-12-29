@@ -23,7 +23,10 @@ export const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 
 export const keyOf = (p: string): string => fold(path.resolve(p));
 /** Path as setup.json keys it: links resolved as far as they exist, case-folded on Windows. */
 export const canon = (p: string): string => fold(real(path.resolve(p)));
-function real(p: string): string {
+/** p with its links resolved. A file with several hard links keeps the name asked for: on macOS realpath may answer with another of them. */
+export function real(p: string): string {
+  const s = lstat(p);
+  if (s?.isFile() && s.nlink > 1) return path.join(real(path.dirname(p)), path.basename(p));
   try {
     return fs.realpathSync.native(p);
   } catch (e) {

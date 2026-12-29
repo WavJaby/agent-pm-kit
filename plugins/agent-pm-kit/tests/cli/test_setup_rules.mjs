@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../../lib/paths.ts";
+import { canon } from "../../lib/setup-files.ts";
 import { PLUGIN_VERSION } from "../harness.mjs";
 import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, readRule, RULES, rulesSha, samePlace, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
 
@@ -620,6 +621,19 @@ const recorded = (h) => Object.fromEntries(Object.entries(h.record().own_rules).
 const AGY_SHELL = `${AGY_RULES}/${NAME}-shell.md`;
 
 cases("own-rules apply", {
+  "a hard-linked file is known by the name asked for, whichever was opened last": async (h) => {
+    h.write("a/CLAUDE.md", "x\n");
+    h.write("b/other", "");
+    const [a, b] = ["a/CLAUDE.md", "b/CLAUDE.md"].map((f) => h.p(f));
+    fs.linkSync(a, b);
+    for (const opened of [a, b, a]) {
+      fs.readFileSync(opened);
+      assert.deepEqual(
+        [a, b].map((f) => slash(canon(f)).slice(-12)),
+        ["a/CLAUDE.md", "b/CLAUDE.md"].map((f) => (NT ? `/${f.toLowerCase()}` : `/${f}`)),
+      );
+    }
+  },
   "a section moves to shared/ and reaches every platform; only answered ones are cut; the hard link stays; restore and sync undo it": async (h) => {
     await ownHome(h);
     const [ca, cx, ag, tone] = [ownKey(h, 0, "shell"), ownKey(h, 1, "shell"), ownKey(h, 2, "shell"), ownKey(h, 0, "tone")];

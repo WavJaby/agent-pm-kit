@@ -10,6 +10,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `docs_state.mjs rec` takes a `title` for a request beside its English `text`, and names each new or reworded request that has none.
 - `docs_state.mjs show --json` gives `items`: every open request and every section with a state, with title, whole text, state, times, latest decision, section and message keys as fields. `--messages` adds the words of those messages. The finished lines in `groups` stay.
 
+### Fixed
+- macOS: setup could take one name of a hard-linked `CLAUDE.md` (several Claude config dirs) for another, ask again about sections already answered, and cut a moved section under one name only.
+
 ## [0.2.6] - 2026-12-30
 ### Action needed
 - Nothing by hand.
