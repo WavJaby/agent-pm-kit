@@ -41,6 +41,7 @@ export function withHome(fn) {
     const argv = [...args];
     if (isHookEntry(file) && platform !== null && !argv.includes("--platform")) argv.push("--platform", platform);
     const r = spawnSync(process.execPath, [file, ...argv], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
+    if (r.signal) throw new Error(`${path.basename(file)} ${argv.join(" ")} ended by ${r.signal}: ${r.stderr}`); // else a crash reads as a silent hook
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
   const exec = (cmd, args = [], { input, extraEnv = {}, cwd } = {}) => {
