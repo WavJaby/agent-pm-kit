@@ -39,4 +39,4 @@ Web search needs no request on any platform.
 - Done: run the project's definition of done (rule Project rules) before handing back, and report its verdict line, not an expectation. Exception: a stop at the context cap, below.
 - Context cap, soft: the session-start note's cap line (by the brief's `Kind:`); start wrapping up at its %, also where the platform says there is no need to wrap up early.
 - At the cap: commit your work, write the state note (done / next / traps) at `.tmp/<Task>/state.md`, then stop, or, when finishing in this context beats a fresh worker's restart, hand back `need <K>K: <reason>` (K = total context to finish, thousand tokens; with the id the cap message names). The PM extends and resumes you, or declines and continues with a fresh worker; never extend yourself. Do not run the definition of done: the worker that finishes runs it.
-- End the report with a `Status:` line and the verdict lines.
+- End the report with `Reusable: <script path>: <what it does>` for each script another task would need, else `Reusable: none`, then a `Status:` line and the verdict lines.
