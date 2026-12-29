@@ -3,6 +3,13 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+### Added
+- The cost block a PM gets with each worker report says where the time went: per stage and in total, with the part spent waiting for commands, and the slowest commands with how often they ran.
+- A command that ran longer than `cost.slow_cmd_min` (10 minutes) adds a reminder to the block. `cost.slow_cmd_min_project` sets another limit for one project; the reminder prints the command for it.
+- `references/slow-checks.md` of the delegation skill: what to do about a slow check, from fewer runs to a separate landing check and landing several finished branches as one batch. The rule on the definition of done allows a project to name two checks, one for the worker and one for the landing.
+
+### Fixed
+- Antigravity model calls get their real time. They were dated too early, by up to the length of the conversation, in the cost block and the quota report. The first report after the update takes longer: it reads all kept usage again.
 
 ## [0.2.5] - 2026-12-29
 ### Action needed
