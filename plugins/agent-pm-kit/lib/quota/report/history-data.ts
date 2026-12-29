@@ -125,10 +125,16 @@ function mapExclusion(e: Excluded): Exclusion {
 }
 
 function unitPrices(p: Platform, model: string, now: number): Partial<Record<string, number>> | null {
-  const price = p === DEFAULT_PLATFORM ? PRICE[model] : p === "codex" ? CODEX_PRICE[model]?.[0] : antigravityPrices(now)[model];
-  if (!price) return null;
-  const [input, output, cache_read] = price;
-  return { input, output, cache_read, ...(p === DEFAULT_PLATFORM ? { cache_write_5m: input * CACHE_WRITE_5M_MULT, cache_write_1h: input * CACHE_WRITE_1H_MULT } : {}) };
+  if (p === DEFAULT_PLATFORM) {
+    const r = PRICE[model];
+    return r ? { input: r[0], output: r[1], cache_read: r[2], cache_write_5m: r[0] * CACHE_WRITE_5M_MULT, cache_write_1h: r[0] * CACHE_WRITE_1H_MULT } : null;
+  }
+  if (p === "codex") {
+    const r = CODEX_PRICE[model]?.[0];
+    return r ? { input: r[0], output: r[1], cache_read: r[2] } : null;
+  }
+  const r = antigravityPrices(now)[model];
+  return r ? { input: r[0], output: r[1], cache_read: r[2], ...(r[3] > 0 ? { cache_write_5m: r[3] } : {}) } : null;
 }
 
 /** Per-model median quota $ (it is multiplied with the model's weight) of delegated sessions whose dominant priced model is that model (ties by name). */
@@ -395,7 +401,7 @@ function buildPrices(pools: readonly Pool[], now: number): Price[] {
     if (!present.has(p)) continue;
     if (p === "claude") for (const [m, [i, o, cr]] of [...Object.entries(PRICE), ...Object.entries(VERSION_PRICE)]) add(m, i, o, cr, i * CACHE_WRITE_5M_MULT, i * CACHE_WRITE_1H_MULT);
     else if (p === "codex") for (const [m, [[i, o, cr]]] of Object.entries(CODEX_PRICE)) add(m, i, o, cr, null, null);
-    else for (const [m, [i, o, cr]] of Object.entries(antigravityPrices(now))) add(m, i, o, cr, null, null);
+    else for (const [m, [i, o, cr, cw5]] of Object.entries(antigravityPrices(now))) add(m, i, o, cr, cw5 > 0 ? cw5 : null, null);
   }
   return out;
 }

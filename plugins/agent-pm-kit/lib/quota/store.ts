@@ -13,7 +13,7 @@ import { stateRoot } from "../paths.ts";
 import { isObj, parseJson, update, type Parsed, type Parser } from "./parse.ts";
 
 // Constants, since a bundle has no source file to hash. tests/test_quota_store.mjs holds the hash of the code each one stands for: raise the number with the code.
-export const PARSER_VERSION = 5; // parse.ts, platform/{claude,codex,antigravity}-usage.ts, brief.ts SENDER_LINE
+export const PARSER_VERSION = 6; // parse.ts, platform/{claude,codex,antigravity}-usage.ts, brief.ts SENDER_LINE
 export const NUMERIC_VERSION = 2; // numeric.ts
 export const TRANSCRIPT_VERSION = 3; // dispatch-cost.ts, platform/claude-responses.ts, brief.ts, parse.ts
 
