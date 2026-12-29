@@ -5,7 +5,7 @@ description: Install or refresh the live HTML quota report page and print its pa
 
 # Quota report
 
-Run this command once, as written, with a tool timeout of 10 minutes (the first run parses the full history; later runs with fresh data finish in seconds):
+Run this command once, as written, with a 10-minute tool timeout (the first run parses the full history; later runs with fresh data finish in seconds):
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.mjs"
