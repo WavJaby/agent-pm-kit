@@ -1043,7 +1043,7 @@ cases("docs_state init", {
     const longDecision = "D".repeat(125);
     await project(r, "proj", [], {
       [P]: planDoc(["A1 Ask Sec", "M1 Manager Sec", "H1 Held Sec", "Q1 Queued Sec", "D1 Dropped Sec"]),
-      [Q]: planDoc(["Q2 Other Plan"]),
+      [Q]: planDoc(["Q2 `other` plan"]),
     });
     const [kFound, kQuote, kMiss] = ["msgfnd00.00000011", "msgfnd00.00000012", "nomatch0.00000099"];
     const question = { question: "Pick one?", header: "Pick", options: [{ label: "A" }, { label: "B" }] };
@@ -1101,6 +1101,7 @@ cases("docs_state init", {
       ],
     );
     const byId = Object.fromEntries(all.items.map((x) => [x.id, x]));
+    assert.equal(byId[`${NQ}#Q2`].title, "`other` plan");
     assert.deepEqual(byId[`${NP}#A1`], { id: `${NP}#A1`, type: "section", title: "Ask Sec", text: null, state: "ask", state_text: longState, since: T3, opened: null, decision: null, at: null, messages: [] });
     assert.deepEqual(byId["req:1"], { id: "req:1", type: "request", title: "長標題", text: longText, state: "open", state_text: null, since: T1, opened: T1, decision: null, at: `${NP}#A1`, messages: [{ key: kFound }] });
     assert.deepEqual(byId["req:2"], { id: "req:2", type: "request", title: null, text: "decided req", state: "decided", state_text: null, since: T2, opened: T1, decision: { ts: T2, key: kQuote, text: longDecision }, at: null, messages: [{ key: kQuote }] });

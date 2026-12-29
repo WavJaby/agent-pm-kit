@@ -348,7 +348,7 @@ function headingRest(n: Node): string {
   const id = splitId(n.id)[1],
     title = n.title ?? "",
     bare = title.replace(/^[*_`~ ]+/, "");
-  return bare.startsWith(id) ? bare.slice(id.length).replace(/^[*_`~ :.-]+/, "") : title;
+  return bare.startsWith(id) ? bare.slice(id.length).replace(/^[*_`~]*[ :.-]*/, "") : title; // marks that close around the id go; one after the space opens the text
 }
 function next(v: View): { lines: string[]; hidden: number } {
   const { g, state } = v,
