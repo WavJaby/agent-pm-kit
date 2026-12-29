@@ -3,6 +3,8 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+### Fixed
+- Sending a prompt no longer waits for a sweep of the project files for unextracted notes. The sweep runs at the end of the turn and the next prompt shows its result. Since 0.2.4 a large project outside git (16,304 files) waited about 12 s per prompt, and the project state, dispatch and quota notes of that prompt timed out.
 
 ## [0.2.4] - 2026-12-29
 ### Action needed
