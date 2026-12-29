@@ -31,9 +31,10 @@ export function codexResponses(file: string): Responses & { brief: string } {
   const into = rolloutParser.empty(),
     chars = new Map<string, number>(),
     done: { t: number; groups: Group[]; text: string[] }[] = [],
-    rawEvents: { t: number; seq: number; kind: "model" | "wait"; respIdx?: number; cmd?: string }[] = [],
+    rawEvents: { t: number; seq: number; kind: "model" | "wait"; respIdx?: number; ownerIdx?: number; cmd?: string }[] = [],
     cmds: CmdRun[] = [],
     pendingFnShell = new Map<string, { command: string; t_call: number }>(),
+    fnOwner = new Map<string, number>(),
     gaps: string[] = [];
   let groups: Group[] = [],
     current: Group | undefined,
@@ -69,23 +70,30 @@ export function codexResponses(file: string): Responses & { brief: string } {
         const name = CALL_NAME[p.name] ?? String(p.name ?? ""),
           input = argsOf(p.arguments);
         open().tools.push({ id: p.call_id ?? null, name, input });
+        if (typeof p.call_id === "string") fnOwner.set(p.call_id, done.length);
         if ((name === "Bash" || name === "PowerShell") && typeof p.call_id === "string") pendingFnShell.set(p.call_id, { command: String(input.command ?? ""), t_call: t });
         rawEvents.push({ t, seq: seq++, kind: "model", respIdx: done.length });
       } else if (p.type === "custom_tool_call") {
         open();
+        if (typeof p.call_id === "string") fnOwner.set(p.call_id, done.length);
         rawEvents.push({ t, seq: seq++, kind: "model", respIdx: done.length });
       } else if (p.type === "reasoning" || (p.type === "message" && p.role === "assistant")) {
         rawEvents.push({ t, seq: seq++, kind: "model", respIdx: done.length });
-      } else if (p.type === "function_call_output") {
+      } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
+        let ownerIdx: number | undefined;
         if (typeof p.call_id === "string") {
-          chars.set(p.call_id, size(textOf(p.output)));
-          const fn = pendingFnShell.get(p.call_id);
-          if (fn) {
-            pendingFnShell.delete(p.call_id);
-            cmds.push({ command: fn.command, s: Math.max(0, t - fn.t_call) });
+          ownerIdx = fnOwner.get(p.call_id);
+          fnOwner.delete(p.call_id);
+          if (p.type === "function_call_output") {
+            chars.set(p.call_id, size(textOf(p.output)));
+            const fn = pendingFnShell.get(p.call_id);
+            if (fn) {
+              pendingFnShell.delete(p.call_id);
+              cmds.push({ command: fn.command, s: Math.max(0, t - fn.t_call) });
+            }
           }
         }
-        rawEvents.push({ t, seq: seq++, kind: "wait" });
+        rawEvents.push({ t, seq: seq++, kind: "wait", ...(ownerIdx !== undefined ? { ownerIdx } : {}) });
       } else rawEvents.push({ t, seq: seq++, kind: "wait" });
     } else if (d.type === "event_msg" && p?.type === "item_completed" && isObj(p.item)) {
       const it = p.item;
@@ -121,7 +129,9 @@ export function codexResponses(file: string): Responses & { brief: string } {
     model_s: 0,
     wait_s: 0,
   }));
-  const timeline: TimelineEvent[] = rawEvents.map((e) => (e.kind === "model" && e.respIdx !== undefined && e.respIdx < responses.length ? { t: e.t, seq: e.seq, kind: "model", resp: responses[e.respIdx]! } : { t: e.t, seq: e.seq, kind: "wait" }));
+  const timeline: TimelineEvent[] = rawEvents.map((e) =>
+    e.kind === "model" && e.respIdx !== undefined && e.respIdx < responses.length ? { t: e.t, seq: e.seq, kind: "model", resp: responses[e.respIdx]! } : { t: e.t, seq: e.seq, kind: "wait", ...(e.ownerIdx !== undefined && e.ownerIdx < responses.length ? { owner: responses[e.ownerIdx]! } : {}) },
+  );
   const { first, pre_wait_s } = applyTimeline(responses, timeline);
   rawEvents.sort((a, b) => a.t - b.t || a.seq - b.seq);
   for (let i = 1; i < rawEvents.length; i++) {

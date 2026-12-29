@@ -103,26 +103,28 @@ export function antigravityResponses(db: string): Responses & { aligned: boolean
   type AgyEv = TimelineEvent & { type?: string; content?: unknown; sender?: unknown };
   const events: AgyEv[] = [...responses.map((resp, k): AgyEv => ({ t: resp.t, seq: tr.steps[k]!.seq, kind: "model", resp })), ...tr.others.map((o): AgyEv => ({ t: o.t, seq: o.seq, kind: "wait", type: o.type, content: o.content, sender: o.sender }))];
   if (conv.start !== null && !tr.others.some((o) => o.type === "USER_INPUT")) events.push({ t: conv.start, seq: -1, kind: "wait", type: "START" });
-  const { first, pre_wait_s } = applyTimeline(responses, events);
+  events.sort((a, b) => a.t - b.t || a.seq - b.seq);
   const cmds: CmdRun[] = [];
-  let pending: { command: string; t_call: number }[] = [];
-  const bgMap = new Map<string, { command: string; t_call: number; t_gen: number }>();
+  let pending: { shell: boolean; command: string; t_call: number; resp: Response }[] = [];
+  const bgMap = new Map<string, { command: string; t_call: number; t_gen: number; resp: Response }>();
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
     if (e.kind === "model") {
-      pending = e.resp.tools.filter((x) => x.name === "Bash" || x.name === "PowerShell").map((x) => ({ command: String(x.input.command ?? ""), t_call: e.t }));
+      pending = e.resp.tools.map((x) => ({ shell: x.name === "Bash" || x.name === "PowerShell", command: String(x.input.command ?? ""), t_call: e.t, resp: e.resp }));
       continue;
     }
     if (e.type === "GENERIC" && pending.length > 0) {
       const text = typeof e.content === "string" ? e.content : "",
         m = BG_NOTICE.exec(text),
         c = pending.shift()!;
-      if (m) bgMap.set(m[1]!, { ...c, t_gen: e.t });
+      if (!c.shell) continue;
+      if (m) bgMap.set(m[1]!, { command: c.command, t_call: c.t_call, t_gen: e.t, resp: c.resp });
       else if (i > 0) cmds.push({ command: c.command, s: Math.max(0, e.t - events[i - 1]!.t) });
     } else if (e.type === "SYSTEM_MESSAGE" && bgMap.size > 0) {
       const text = typeof e.content === "string" ? e.content : "";
       for (const [id, bg] of bgMap) {
         if (e.sender === id || text.includes(`sender=${id}`) || text.includes(`Task id "${id}"`)) {
+          e.owner = bg.resp;
           cmds.push({ command: bg.command, s: Math.max(0, e.t - bg.t_call) });
           bgMap.delete(id);
         }
@@ -130,5 +132,6 @@ export function antigravityResponses(db: string): Responses & { aligned: boolean
     }
   }
   for (const bg of bgMap.values()) cmds.push({ command: bg.command, s: Math.max(0, bg.t_gen - bg.t_call) });
+  const { first, pre_wait_s } = applyTimeline(responses, events);
   return { first, responses, chars: new Map(), pre_wait_s, cmds, gaps, aligned: true, brief: conv.first };
 }

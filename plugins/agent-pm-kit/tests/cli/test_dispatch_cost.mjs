@@ -78,7 +78,7 @@ test("dispatch_cost: the block is one stage line, then the largest results, slow
   withHome((h) => {
     const lines = ofRows(h, transcript(MAIN), BRIEF).out.trim().split(/\r?\n/);
     assert.equal(lines[0], "cost w (implementer, claude-opus-5-5, 12 resp, D 78K, $0.31, 2.0 min (wait 0.2)): I 4r 10K 13% 0.7m (wait 0.1m) | E 3r 23K 29% 0.5m (wait 0.1m) | T - | G 4r 34K 44% 0.7m (wait 0.1m) | W 1r 11K 14% 0.2m (wait 0.0m)");
-    assert.deepEqual(lines.slice(1), ["top: Read a.py 0K ch (I, ~0K re-read)", "slow: bash .tmp/t/gate.sh 1s; cat notes/w-state.md 1s; git commit -m x 1s", 'notes: E@5 "first edit"']);
+    assert.deepEqual(lines.slice(1), ["top: Read a.py 0K ch (I, ~0K re-read)", "slow: bash gate.sh 1s; cat w-state.md 1s; git commit -m x 1s", 'notes: E@5 "first edit"']);
   }));
 
 test("dispatch_cost: no work write is all intake; a test run counts only before the last write; a two-word reader stays in the gate", () => {
@@ -340,7 +340,7 @@ test("dispatch_cost: Claude interleaved stages with pre-response wait and out-of
   assert.equal(sumStageS(c), 474);
   assert.equal(c.total.model_s + c.total.wait_s, 474);
   assert.equal(c.wall_I, 96);
-  assert.deepEqual(c.slow, ["node --test tests/x.mjs 3.0 min", "bash .tmp/t/gate.sh 1.0 min", "cat a.py 6s"]);
+  assert.deepEqual(c.slow, ["node --test x.mjs 3.0 min", "bash gate.sh 1.0 min", "cat a.py 6s"]);
 });
 
 test("dispatch_cost: Codex interleaved stages add up to the span", () =>
@@ -380,7 +380,7 @@ test("dispatch_cost: Codex interleaved stages add up to the span", () =>
     assert.equal(sumStageS(c), 305);
     assert.equal(c.total.model_s + c.total.wait_s, 305);
     assert.equal(c.wall_I, 60);
-    assert.deepEqual(c.slow, ["node --test tests/x.mjs 2.0 min", "bash .tmp/t/gate.sh 1.0 min", "ls 25s"]);
+    assert.deepEqual(c.slow, ["node --test x.mjs 2.0 min", "bash gate.sh 1.0 min", "ls 25s"]);
   }));
 
 test("dispatch_cost: Antigravity with more steps than calls uses gen_metadata field 2 and interleaved stages add up to the span", () =>
@@ -431,7 +431,7 @@ test("dispatch_cost: Antigravity with more steps than calls uses gen_metadata fi
     assert.equal(sumStageS(c), 474);
     assert.equal(c.total.model_s + c.total.wait_s, 474);
     assert.equal(c.wall_I, 96);
-    assert.deepEqual(c.slow, ["node --test tests/x.mjs 3.0 min", "bash .tmp/t/gate.sh 1.0 min", "cat a.py 6s"]);
+    assert.deepEqual(c.slow, ["node --test x.mjs 3.0 min", "bash gate.sh 1.0 min", "cat a.py 6s"]);
 
     // Missing gen_metadata field 2 falls back to previous call / conversation start and adds a gap
     const d2 = new DatabaseSync(db);
@@ -472,7 +472,7 @@ test("dispatch_cost: background commands count until completion notice and multi
       { type: "user", timestamp: iso(190), origin: { kind: "task-notification" }, message: { role: "user", content: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>" } },
     ];
     const cc = analyzed(claudeRows);
-    assert.deepEqual(cc.slow, ["node tools/slow.mjs 3.0 min", "first-cmd 30s"]);
+    assert.deepEqual(cc.slow, ["node slow.mjs 3.0 min", "first-cmd 30s"]);
 
     // Antigravity: run_command -> GENERIC background notice -> SYSTEM_MESSAGE sender=task-9
     const id = "conv-bg",
@@ -497,7 +497,72 @@ test("dispatch_cost: background commands count until completion notice and multi
       ]),
     );
     const ca = workerAnalysis("antigravity", db);
-    assert.deepEqual(ca.slow, ["node tools/bg.mjs 3.0 min"]);
+    assert.deepEqual(ca.slow, ["node bg.mjs 3.0 min"]);
+  }));
+
+test("dispatch_cost: background command completion notice attributes wait to the starting T response across an empty response", () =>
+  withHome((h) => {
+    // Claude: E[10,2] -> T starts bg at 20, notice at 22 -> empty E at 30 (+8m) -> task-notification at 210 (+180w -> T) -> G[10,10]
+    const claudeRows = [
+      { type: "user", timestamp: iso(0), message: { role: "user", content: BRIEF } },
+      { type: "assistant", timestamp: iso(10), requestId: "q0", cwd: "/wt", message: { id: "m0", model: "claude-opus-5-5", usage: { input_tokens: 100 }, content: [edit("e0")] } },
+      { type: "user", timestamp: iso(12), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "e0", content: "ok" }] } },
+      { type: "assistant", timestamp: iso(20), requestId: "q1", cwd: "/wt", message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 200 }, content: [sh("t1", "node tools/test_plugin.mjs plugins/agent-pm-kit/tests/test_a.mjs")] } },
+      { type: "user", timestamp: iso(22), toolUseResult: { backgroundTaskId: "b1" }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "running" }] } },
+      { type: "assistant", timestamp: iso(30), requestId: "q2", cwd: "/wt", message: { id: "m2", model: "claude-opus-5-5", usage: { input_tokens: 300 }, content: [] } },
+      { type: "user", timestamp: iso(210), origin: { kind: "task-notification" }, message: { role: "user", content: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>" } },
+      { type: "assistant", timestamp: iso(220), requestId: "q3", cwd: "/wt", message: { id: "m3", model: "claude-opus-5-5", usage: { input_tokens: 400 }, content: [sh("g3", GATE)] } },
+      { type: "user", timestamp: iso(230), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "g3", content: "ok" }] } },
+    ];
+    const cc = analyzed(claudeRows);
+    assert.deepEqual(stageTimes(cc), { I: null, E: [18, 2], T: [8, 182], G: [10, 10], W: null });
+    assert.equal(sumStageS(cc), 230);
+    assert.equal(cc.total.model_s + cc.total.wait_s, 230);
+
+    // Antigravity: same timeline with GENERIC background notice at 22, empty PLANNER_RESPONSE at 30, SYSTEM_MESSAGE at 210
+    const id = "conv-bg-owner",
+      db = path.join(h.home, ".gemini", "antigravity-cli", "conversations", `${id}.db`);
+    fs.mkdirSync(path.dirname(db), { recursive: true });
+    const d = new DatabaseSync(db);
+    d.exec("create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
+    const addStep = (idx, type, tSec, payload = null) => d.prepare("insert into steps values (?, ?, ?, ?, 0)").run(idx, type, pbB(1, pbV(1, T0 / 1000 + tSec)), payload);
+    addStep(0, 14, 0, pbB(19, pbB(2, BRIEF)));
+    addStep(1, 15, 10);
+    addStep(3, 15, 20);
+    addStep(5, 15, 30);
+    addStep(7, 15, 220);
+    [1, 3, 5, 7].forEach((stepIdx, k) => {
+      d.prepare("insert into gen_metadata values (?, ?)").run(k, pbGen("gemini-4-neon", [1000 * (k + 1), 0, 0], [stepIdx]));
+    });
+    d.close();
+    h.write(
+      `.gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
+      jsonl([
+        { type: "USER_INPUT", step_index: 0, created_at: iso(0), content: BRIEF },
+        { type: "PLANNER_RESPONSE", step_index: 1, created_at: iso(10), content: "", tool_calls: [{ name: "edit_file", args: { Path: "a.py" } }] },
+        { type: "GENERIC", step_index: 2, created_at: iso(12), content: "ok" },
+        {
+          type: "PLANNER_RESPONSE",
+          step_index: 3,
+          created_at: iso(20),
+          content: "",
+          tool_calls: [
+            { name: "read_file", args: { Path: "a.py" } },
+            { name: "run_command", args: { CommandLine: "node tools/test_plugin.mjs plugins/agent-pm-kit/tests/test_a.mjs" } },
+          ],
+        },
+        { type: "GENERIC", step_index: 4, created_at: iso(21), content: "ok" },
+        { type: "GENERIC", step_index: 4, created_at: iso(22), content: "Tool is running as a background task with task id: bg-1" },
+        { type: "PLANNER_RESPONSE", step_index: 5, created_at: iso(30), content: "waiting", tool_calls: [] },
+        { type: "SYSTEM_MESSAGE", step_index: 6, created_at: iso(210), sender: "bg-1", content: "[Message] sender=bg-1 finished" },
+        { type: "PLANNER_RESPONSE", step_index: 7, created_at: iso(220), content: "", tool_calls: [{ name: "run_command", args: { CommandLine: GATE } }] },
+        { type: "GENERIC", step_index: 8, created_at: iso(230), content: "ok" },
+      ]),
+    );
+    const ca = workerAnalysis("antigravity", db);
+    assert.deepEqual(stageTimes(ca), { I: null, E: [18, 2], T: [8, 182], G: [10, 10], W: null });
+    assert.equal(sumStageS(ca), 230);
+    assert.equal(ca.total.model_s + ca.total.wait_s, 230);
   }));
 
 test("dispatch_cost: slow command reminder is absent at threshold, present above it, follows project override, and old ledger wall rows render safely", () =>
@@ -529,8 +594,18 @@ test("dispatch_cost: slow command reminder is absent at threshold, present above
     const cOver = JSON.parse(overLimit.out);
     const slowAnoms = cOver.anoms.filter((a) => a.startsWith("slow command:"));
     assert.equal(slowAnoms.length, 1);
-    assert.match(slowAnoms[0], /^slow command: node tools\/test_plugin\.mjs plugins\/agent-pm-kit\/tests\/slo\.\.\. 14 min \(> 10\): see references\/slow-checks\.md of skill delegation-orchestrator; really needs that long -> node ".*config\.mjs" set "cost\.slow_cmd_min_project\.[^"]+" <min>$/);
+    assert.match(slowAnoms[0], /^slow command: node test_plugin\.mjs slow\.mjs --case 0 14 min \(> 10\): see references\/slow-checks\.md of skill delegation-orchestrator; really needs that long -> node ".*config\.mjs" set "cost\.slow_cmd_min_project\.[^"]+" <min>$/);
     assert.ok(cOver.slow[0].includes("14.0 min (x3, 16.0 min)"), cOver.slow[0]);
+
+    // Two commands sharing a long path prefix keep their distinct filenames after shortening
+    const twoSlow = analyzed([
+      { type: "user", timestamp: iso(0), message: { role: "user", content: BRIEF } },
+      { type: "assistant", timestamp: iso(10), requestId: "q0", cwd: proj, message: { id: "m0", model: "claude-opus-5-5", usage: { input_tokens: 100 }, content: [sh("s1", "node tools/test_plugin.mjs plugins/agent-pm-kit/tests/test_notes_stop.mjs")] } },
+      { type: "user", timestamp: iso(190), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "s1", content: "ok" }] } },
+      { type: "assistant", timestamp: iso(200), requestId: "q1", cwd: proj, message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 100 }, content: [sh("s2", "node tools/test_plugin.mjs plugins/agent-pm-kit/tests/test_quota_store.mjs")] } },
+      { type: "user", timestamp: iso(320), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "s2", content: "ok" }] } },
+    ]);
+    assert.deepEqual(twoSlow.slow, ["node test_plugin.mjs test_notes_stop.mjs 3.0 min", "node test_plugin.mjs test_quota_store.mjs 2.0 min"]);
 
     // Project override: 20 min suppresses 14 min, fires at 21 min with (> 20)
     h.write(".agent-pm-kit/delegation-orchestrator/config.json", { "cost.slow_cmd_min_project": { [proj.split(path.sep).join("/")]: 20 } });

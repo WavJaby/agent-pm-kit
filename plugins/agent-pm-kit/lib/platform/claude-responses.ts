@@ -10,9 +10,9 @@ export type Response = { t: number; cwd: string | null; model: string | null; to
 /** first = epoch s of the first timed record; chars = tool_use id -> characters of its result; pre_wait_s = waiting s before the first response; cmds = shell command runs; gaps = untimed/unaligned notes. */
 export type Responses = { first: number | null; responses: Response[]; chars: Map<string, number>; pre_wait_s: number; cmds: CmdRun[]; gaps: string[] };
 
-export type TimelineEvent = { t: number; seq: number; kind: "model"; resp: Response } | { t: number; seq: number; kind: "wait" };
+export type TimelineEvent = { t: number; seq: number; kind: "model"; resp: Response } | { t: number; seq: number; kind: "wait"; owner?: Response };
 
-/** Stable-sort timed events by timestamp and attribute each gap to model_s (ending in model output) or wait_s (following the prior response, or pre_wait_s before the first). */
+/** Stable-sort timed events by timestamp and attribute each gap to model_s (ending in model output) or wait_s (following the prior response or explicit owner, or pre_wait_s before the first). */
 export function applyTimeline(responses: Response[], events: TimelineEvent[]): { first: number | null; pre_wait_s: number } {
   if (!events.length) return { first: null, pre_wait_s: 0 };
   events.sort((a, b) => a.t - b.t || a.seq - b.seq);
@@ -27,8 +27,11 @@ export function applyTimeline(responses: Response[], events: TimelineEvent[]): {
     if (e.kind === "model") {
       e.resp.model_s += dt;
       lastResp = e.resp;
-    } else if (lastResp) lastResp.wait_s += dt;
-    else pre_wait_s += dt;
+    } else {
+      const target = e.owner ?? lastResp;
+      if (target) target.wait_s += dt;
+      else pre_wait_s += dt;
+    }
   }
   return { first: events[0]!.t, pre_wait_s };
 }
@@ -76,8 +79,8 @@ export function readResponses(file: string): Responses {
     events: TimelineEvent[] = [],
     byKey = new Map<string, Response>(),
     seen = new Set<string>(),
-    pendingShell = new Map<string, { command: string; t_call: number }>(),
-    bgShell = new Map<string, { command: string; t_call: number; t_res: number }>();
+    pendingShell = new Map<string, { command: string; t_call: number; resp: Response }>(),
+    bgShell = new Map<string, { command: string; t_call: number; t_res: number; resp: Response }>();
   let seq = 0,
     hasUntimed = false;
   for (const [o] of records(file, (l) => l !== "")) {
@@ -108,16 +111,18 @@ export function readResponses(file: string): Responses {
         if (typeof b.id === "string") seen.add(b.id);
         const tool: ToolUse = { id: b.id ?? null, name: b.name ?? "", input: isObj(b.input) ? b.input : {} };
         r.tools.push(tool);
-        if (tool.id && SHELL_TOOLS.has(tool.name)) pendingShell.set(tool.id, { command: String(tool.input.command ?? ""), t_call: t });
+        if (tool.id && SHELL_TOOLS.has(tool.name)) pendingShell.set(tool.id, { command: String(tool.input.command ?? ""), t_call: t, resp: r });
       }
       continue;
     }
-    events.push({ t, seq: seq++, kind: "wait" });
+    const waitEv: TimelineEvent = { t, seq: seq++, kind: "wait" };
+    events.push(waitEv);
     const notice = o.type === "user" ? resultText(o.message?.content) : o.type === "attachment" && typeof o.attachment?.prompt === "string" ? o.attachment.prompt : "";
     if (notice.includes("<task-notification>")) {
       const tid = TASK_ID_RE.exec(notice)?.[1];
       if (tid && bgShell.has(tid)) {
         const bg = bgShell.get(tid)!;
+        waitEv.owner = bg.resp;
         cmds.push({ command: bg.command, s: Math.max(0, t - bg.t_call) });
         bgShell.delete(tid);
       }

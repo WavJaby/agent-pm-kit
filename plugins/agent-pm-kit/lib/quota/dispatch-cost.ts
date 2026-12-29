@@ -181,12 +181,25 @@ function rereads(rs: readonly Response[]): string[] {
   return out;
 }
 
+const shortToken = (w: string): string => {
+  if (/^https?:\/\//.test(w) || !/[\\/]/.test(w)) return w;
+  const q = (w.startsWith('"') && w.endsWith('"')) || (w.startsWith("'") && w.endsWith("'")) ? w[0]! : "";
+  const inner = q ? w.slice(1, -1) : w;
+  const eq = inner.startsWith("-") ? inner.indexOf("=") : -1;
+  const head = eq > 0 ? inner.slice(0, eq + 1) : "",
+    val = eq > 0 ? inner.slice(eq + 1) : inner;
+  const trimmed = val.replace(/[\\/]+$/, "");
+  if (!trimmed) return w;
+  return `${q}${head}${trimmed.split(/[\\/]/).pop()!}${q}`;
+};
 const cmdLabel = (cmd: string): string => {
   const rest = segments(cmd).filter((s) => {
     const t = s.trim();
     return t && !/^(cd\s|export\s|\w+=\S*$)/.test(t);
   });
-  const s = words(rest.length ? rest.join(" && ") : cmd).join(" ");
+  const s = words(rest.length ? rest.join(" && ") : cmd)
+    .map(shortToken)
+    .join(" ");
   return s.length > 60 ? `${s.slice(0, 57)}...` : s;
 };
 const fmtMin = (s: number): string => (s / 60).toFixed(1);
