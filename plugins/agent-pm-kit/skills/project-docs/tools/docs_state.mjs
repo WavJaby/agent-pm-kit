@@ -17,7 +17,7 @@ import {
   owedLines,
   show,
   showText
-} from "../../../chunks/chunk-VTOLS3F5.mjs";
+} from "../../../chunks/chunk-VDYTCHSY.mjs";
 import {
   corpusIgnored,
   excludeFile,
@@ -65,17 +65,17 @@ import "../../../chunks/chunk-DXTSBKDS.mjs";
 import {
   isoSeconds
 } from "../../../chunks/chunk-ZR7IVQEX.mjs";
-import "../../../chunks/chunk-GFM2N2GI.mjs";
-import "../../../chunks/chunk-QQC43CCD.mjs";
-import "../../../chunks/chunk-IOKLVRTY.mjs";
-import "../../../chunks/chunk-ZI2NHLBN.mjs";
+import "../../../chunks/chunk-I6NISNLJ.mjs";
+import "../../../chunks/chunk-LKQ4JCSK.mjs";
+import "../../../chunks/chunk-6KAPMJOL.mjs";
+import "../../../chunks/chunk-G2V65TJN.mjs";
 import {
   candStr,
   openAttempts,
   projectOf,
   readRows,
   recordOutcome
-} from "../../../chunks/chunk-6A3Y65LM.mjs";
+} from "../../../chunks/chunk-5SQO2MOD.mjs";
 import {
   REQ_ID,
   Refusal,
@@ -94,15 +94,15 @@ import {
   withLedgerLock,
   writeDoc
 } from "../../../chunks/chunk-GU7OSSWG.mjs";
-import "../../../chunks/chunk-RQO7BFYG.mjs";
-import "../../../chunks/chunk-QVB5OIDE.mjs";
-import "../../../chunks/chunk-4QDT3O73.mjs";
+import "../../../chunks/chunk-SJGHPX3U.mjs";
+import "../../../chunks/chunk-NNQ42KBT.mjs";
+import "../../../chunks/chunk-E43IWXP2.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
 import {
   MESSAGE_KEY,
   ownSession,
   readHookStdin
-} from "../../../chunks/chunk-EYDZAYJN.mjs";
+} from "../../../chunks/chunk-2IGRJFAA.mjs";
 import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-MSMOFQSU.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
@@ -203,7 +203,7 @@ var quote = (v) => typeof v !== "string" ? JSON.stringify(v) ?? "none" : v.inclu
 var dispatchHits = (key, ids) => ids.includes(key) ? [key] : key ? ids.filter((id) => id.endsWith(key)) : [];
 async function managerMessages(keys, since) {
   if (!keys.length) return /* @__PURE__ */ new Map();
-  const { scan, TranscriptError } = await import("../../../chunks/transcripts-scan-PQJLUCF3.mjs");
+  const { scan, TranscriptError } = await import("../../../chunks/transcripts-scan-FEUXJVNP.mjs");
   try {
     return await scan(keys, since ?? void 0);
   } catch (e) {

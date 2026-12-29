@@ -2,7 +2,7 @@ import "../chunks/chunk-ADJ62FA4.mjs";
 import {
   platformAdapter,
   transcriptPlatform
-} from "../chunks/chunk-EYDZAYJN.mjs";
+} from "../chunks/chunk-2IGRJFAA.mjs";
 import {
   PLATFORM_NAMES
 } from "../chunks/chunk-NZAMWIVQ.mjs";

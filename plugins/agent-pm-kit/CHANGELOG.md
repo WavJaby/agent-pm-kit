@@ -4,6 +4,31 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-29
+### Action needed
+- Nothing by hand. Sessions open during the update take the new rules and worker definitions after a restart.
+
+### Added
+- A project can have a limit of agents: its PMs and workers together (`worker.limit`, off by default), checked before each dispatch; the refusal names the running workers.
+- The quota chart as an SVG: a download button in the report's timeline layout, and `quota_report.mjs --svg board|full` for other programs (size, light or dark, language, account). `board` is a small overview readable at 384 x 256. Page, download and command draw with the same code.
+- Quota windows of any length: a plan whose long window is not 7 days (Codex Free: 30 days) or that has no 5-hour window is read, paced, routed and shown on the report by its own length. A change of plan starts a new series, so the weights of the earlier plan are kept and used again when it returns.
+
+### Changed
+- The report's quota charts join readings with a sloped, filled line instead of steps.
+- Dispatch: one ranking call covers every platform and gives one pick; a worker started off that pick always carries its reason in the brief.
+- The PM says when quota holds work back, also while quota is left but used too fast: which items wait, which account limits them, when work goes on and what you can do. With no open account it does what it can itself instead of only waiting.
+- Two rules (when a PM uses a worker; editing tools or Bash for one file) are worded as additions to the platform's own instructions instead of overriding them. What they ask for is unchanged.
+- Claude: native implementer, tester and researcher subagents keep their prompt cache for 1 hour instead of 5 minutes, so a wait for a build or test no longer makes them write their context again (Claude Code 2.1.248 or later). `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` still overrides it.
+- Rules checked against the system text of Claude Code, Codex and Antigravity; one text still serves all three. Programs are stopped by PID or task id only, never by name. A refused request is neither repeated nor worked around; a transient error may be retried. The text an edit replaces must occur once (Antigravity replaces every match). Platform scratch and artifact directories are not used. Commits and landing are named as the user's standing request, a push is not; the context cap holds where a platform says otherwise.
+
+### Fixed
+- Antigravity workers no longer ask for approval file by file when they read files in WSL: the PM's brief names the command to read them with, and a project's own command form wins over the kit's default.
+- Routing no longer ranks or picks a model whose family is missing from the platform's own model list, such as `gpt-6.2-sol` on Codex Free. A platform without a readable list stays unfiltered.
+- The report's Advanced page names a plan's long window by its real length instead of always "7-day".
+- Worktrees T3 Code made at a location set in its settings (current or former) are no longer reported as unlocked by the doctor and `worktree_set prune`.
+- The T3 registration notice names the two files that keep paper sources out of T3's worktrees when a project's `docs/.agent` holds some and has no `t3.json`.
+- Antigravity's used % no longer jumps back and forth: its readings step back inside one window, so the highest one since the last reset or refill counts. Its burn rate and forecast no longer vanish after such a step. On every platform a drop inside a window counts as a refill only above 7 points.
+
 ## [0.2.2] - 2026-12-27
 
 ### Added

@@ -2,28 +2,28 @@
 import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   OWN_MIN_N
-} from "../../../chunks/chunk-7DL6K7P2.mjs";
+} from "../../../chunks/chunk-TSNN6EQ5.mjs";
 import {
   LEVEL_BOOTS,
   atNow,
   fitRatio,
   levelsOf,
   refModel
-} from "../../../chunks/chunk-63NYQ3NN.mjs";
+} from "../../../chunks/chunk-HREEI4CC.mjs";
 import {
   doneTasks,
   levelLine
-} from "../../../chunks/chunk-M77CHI25.mjs";
+} from "../../../chunks/chunk-UQGASYDG.mjs";
 import {
   windowRatios
-} from "../../../chunks/chunk-RA4IEVDM.mjs";
+} from "../../../chunks/chunk-ONS622AP.mjs";
 import {
   cellKey,
   taskCosts
-} from "../../../chunks/chunk-7J5FELLG.mjs";
+} from "../../../chunks/chunk-LH2LVB2B.mjs";
 import {
   readRows
-} from "../../../chunks/chunk-6A3Y65LM.mjs";
+} from "../../../chunks/chunk-5SQO2MOD.mjs";
 import "../../../chunks/chunk-GU7OSSWG.mjs";
 import {
   DEFAULT_PLATFORM,
@@ -38,6 +38,7 @@ import {
   intervals,
   intervalsByAcct,
   isWorkerSession,
+  latestWindowRows,
   loadMeters,
   loadUsage,
   parseSince,
@@ -46,17 +47,17 @@ import {
   policies,
   spendBuckets,
   stamp
-} from "../../../chunks/chunk-RQO7BFYG.mjs";
+} from "../../../chunks/chunk-SJGHPX3U.mjs";
 import {
   effective
-} from "../../../chunks/chunk-QVB5OIDE.mjs";
-import "../../../chunks/chunk-4QDT3O73.mjs";
+} from "../../../chunks/chunk-NNQ42KBT.mjs";
+import "../../../chunks/chunk-E43IWXP2.mjs";
 import {
   writeFileAtomic
 } from "../../../chunks/chunk-ENPIDIIG.mjs";
 import {
   QUOTA_GROUPS
-} from "../../../chunks/chunk-EYDZAYJN.mjs";
+} from "../../../chunks/chunk-2IGRJFAA.mjs";
 import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-MSMOFQSU.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
@@ -190,8 +191,8 @@ async function fitAll(a) {
   for (const platform of ["claude", "codex"]) {
     const { recs, sessions } = await (platform === "codex" ? codexUsage(a.since, { auth: null }) : loadUsage(a.since));
     const paid2 = pricedOf(recs, a), spend2 = spendBuckets(localOf(paid2, sessions));
-    for (const [key, rows2] of byPlan(rowsOf(platform, a), pol)) {
-      const got = planFits((quota) => intervals(rows2, spend2, { quota, window: a.window }), a);
+    for (const [key, rawRows] of byPlan(rowsOf(platform, a), pol)) {
+      const rows2 = latestWindowRows(rawRows), got = planFits((quota) => intervals(rows2, spend2, { quota, window: a.window }), a);
       plans[key] = { ...plans[key], ...got.weights };
       if (got.level) level[key] = got.level;
       const { pooled } = windowRatios(rows2);
@@ -265,9 +266,9 @@ async function* accountReport(platform, quota, min, a) {
   for (const [ac, minutes] of spend) yield `  acct ${ac}: ${spentLine(minutes)}`;
   yield* unpricedLine(recs);
   const pools = [...by].filter(([, v]) => v.length >= min).map(([ac, ivs]) => ({ label: `acct ${ac}`, ivs, five: five.get(ac) ?? [] }));
-  for (const [key, rs] of byPlan(rows, pol)) {
-    const accts = [...new Set(rs.map((r) => r.acct ?? null))];
-    pools.push({ label: planOf(pol, accts[0]) ? `pooled plan ${key} (${accts.join(", ")})` : `unknown plan, not pooled: acct ${accts[0]}`, ivs: intervals(rs, spend, { quota, window: a.window }), five: intervals(rs, spend, { quota: "5h", window: a.window }) });
+  for (const [key, rawRs] of byPlan(rows, pol)) {
+    const rs = latestWindowRows(rawRs), accts = [...new Set(rs.map((r) => r.acct ?? null))];
+    pools.push({ label: planOf(pol, accts[0], rs.at(-1)?.plan) ? `pooled plan ${key} (${accts.join(", ")})` : `unknown plan, not pooled: acct ${accts[0]}`, ivs: intervals(rs, spend, { quota, window: a.window }), five: intervals(rs, spend, { quota: "5h", window: a.window }) });
   }
   for (const p of pools) yield* fitLines(p.label, p.ivs, p.five, a);
 }
