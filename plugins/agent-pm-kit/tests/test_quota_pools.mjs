@@ -296,7 +296,7 @@ async function antigravityFixture() {
     db.exec("create table trajectory_metadata_blob (id text, data blob); create table steps (idx integer, step_type integer, metadata blob, step_payload blob, step_format integer); create table gen_metadata (idx integer, data blob);");
     if (first) db.prepare("insert into steps values (0, 14, ?, ?, 0)").run(pbB(1, pbV(1, T)), pbB(19, pbB(2, first)));
     db.prepare("insert into steps values (1, 5, ?, null, 0)").run(pbB(1, pbV(1, ts)));
-    db.prepare("insert into gen_metadata values (1, ?)").run(pbB(1, Buffer.concat([model ? pbB(19, model) : Buffer.alloc(0), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, 70), pbV(5, 300)]))])));
+    db.prepare("insert into gen_metadata values (1, ?)").run(Buffer.concat([pbB(1, Buffer.concat([model ? pbB(19, model) : Buffer.alloc(0), pbB(4, Buffer.concat([pbV(2, inp), pbV(3, 70), pbV(5, 300)]))])), pbB(2, Buffer.from([1]))])); // field 2: the call came from step 1
     db.close();
   }
 }
