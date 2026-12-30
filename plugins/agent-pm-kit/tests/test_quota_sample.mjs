@@ -523,7 +523,7 @@ let tick = 0;
 beforeEach(() => {
   tick = 0;
 });
-const samplePass = () => pass(quiet, { now: now() + 100 * ++tick }); // each pass due again
+const samplePass = (from = now()) => pass(quiet, { now: from + 100 * ++tick }); // each pass due again
 
 test("window reset: ends a 7d_reset override and a reset-at, fills a missing reset_ref, keeps the rest", async () => {
   const R = now() + 3 * DAY,
@@ -556,8 +556,9 @@ test("stop without an end: kept while ahead of the even rate, dropped once behin
   assert.deepEqual(accounts(), {});
 });
 
+const NOON = new Date().setHours(12, 0, 0, 0) / 1000; // passes run ahead of the clock: from now they could cross midnight
 const date = (days) => {
-  const d = new Date(Date.now() + days * DAY * 1000);
+  const d = new Date((NOON + days * DAY) * 1000);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
@@ -565,17 +566,17 @@ test("subscription end: past its last day an account is stopped once, with one l
   setAccounts({ [KEY]: { plan: "pro", ends: date(-1) }, [KEY_X]: { plan: "pro", ends: date(1) }, codex: { policy: "burn" }, today: { ends: date(0) } });
   const rest = { [KEY_X]: { plan: "pro", ends: date(1) }, codex: { policy: "burn" }, today: { ends: date(0) } },
     ended = /subscription ended/g;
-  const first = await samplePass(),
+  const first = await samplePass(NOON),
     stopped = { ...rest, [KEY]: { plan: "pro", ends: date(-1), policy: "stop" } };
   assert.deepEqual([first.rc, first.said.match(ended)?.length], [0, 1]);
   assert.ok(first.said.includes(`accounts: default: subscription ended ${date(-1)} -> policy stop`), first.said);
   assert.deepEqual(accounts(), stopped);
-  const second = await samplePass();
+  const second = await samplePass(NOON);
   assert.deepEqual([second.said.match(ended), accounts()], [null, stopped]);
   setAccounts({ ...rest, [KEY]: { ends: date(-1), policy: "pace" } }); // the manager's later choice stands
-  assert.deepEqual([(await samplePass()).said.match(ended), accounts()[KEY].policy], [null, "pace"]);
+  assert.deepEqual([(await samplePass(NOON)).said.match(ended), accounts()[KEY].policy], [null, "pace"]);
   setAccounts({ ...rest, [KEY]: { ends: date(-2) } }); // another date is another end
-  assert.deepEqual([(await samplePass()).said.match(ended).length, accounts()[KEY].policy], [1, "stop"]);
+  assert.deepEqual([(await samplePass(NOON)).said.match(ended).length, accounts()[KEY].policy], [1, "stop"]);
 });
 
 test("subscription end: a stop that has its own end is made permanent when that end comes", async () => {
