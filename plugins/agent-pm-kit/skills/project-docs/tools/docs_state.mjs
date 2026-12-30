@@ -16,8 +16,9 @@ import {
   itemOf,
   owedLines,
   show,
+  showData,
   showText
-} from "../../../chunks/chunk-WNAHITEO.mjs";
+} from "../../../chunks/chunk-SZIIXYKR.mjs";
 import {
   corpusIgnored,
   excludeFile,
@@ -28,12 +29,13 @@ import {
 } from "../../../chunks/chunk-RFGJ6ZPY.mjs";
 import {
   drainNext
-} from "../../../chunks/chunk-6M2WQ2OI.mjs";
-import "../../../chunks/chunk-DCLSME34.mjs";
-import "../../../chunks/chunk-5CF3I3FM.mjs";
+} from "../../../chunks/chunk-HSPBKD6P.mjs";
+import "../../../chunks/chunk-4R64RR3L.mjs";
+import "../../../chunks/chunk-4Z4QVRMT.mjs";
+import "../../../chunks/chunk-JZ5DADWM.mjs";
 import {
   Layout
-} from "../../../chunks/chunk-KVNIKE5K.mjs";
+} from "../../../chunks/chunk-FIP272H7.mjs";
 import {
   ITEM_MARK_TYPES,
   build,
@@ -44,7 +46,7 @@ import {
   short,
   splitId,
   trunkOf
-} from "../../../chunks/chunk-JMXD4LL6.mjs";
+} from "../../../chunks/chunk-T2UGDODK.mjs";
 import "../../../chunks/chunk-PDNCWIBT.mjs";
 import "../../../chunks/chunk-2UETUM4C.mjs";
 import "../../../chunks/chunk-VLGYXELY.mjs";
@@ -60,11 +62,14 @@ import {
   resolved,
   rowsOf,
   running
-} from "../../../chunks/chunk-KC6JQ3FG.mjs";
+} from "../../../chunks/chunk-6AB4GHDM.mjs";
 import "../../../chunks/chunk-DXTSBKDS.mjs";
 import {
   isoSeconds
 } from "../../../chunks/chunk-ZR7IVQEX.mjs";
+import {
+  replyLanguage
+} from "../../../chunks/chunk-Y7BH2DLB.mjs";
 import "../../../chunks/chunk-23JT6LOL.mjs";
 import "../../../chunks/chunk-KK3ZN3FM.mjs";
 import "../../../chunks/chunk-JQOVGNNW.mjs";
@@ -126,9 +131,9 @@ import path2 from "node:path";
 import fs from "node:fs";
 import path from "node:path";
 var refusal = (why) => new UsageError(`refused: ${why}`);
-var PARTS = ["msgs", "state", "away", "commits", "close", "resolve", "fold"];
-var REQUEST_KEYS = ["text", "at", "record", "new"];
-var SPLIT_KEYS = ["text", "from", "at", "record"];
+var PARTS = ["msgs", "title", "state", "away", "commits", "close", "resolve", "fold"];
+var REQUEST_KEYS = ["text", "title", "at", "record", "new"];
+var SPLIT_KEYS = ["text", "title", "from", "at", "record"];
 var REF_KEYS = ["ref", "text", "at", "record"];
 var SIMILAR_SHOW = 0.3;
 var SIMILAR_REFUSE = 0.35;
@@ -212,7 +217,7 @@ async function managerMessages(keys, since) {
 }
 async function validate(input, g, rows) {
   if (!isObject(input) || Object.keys(input).some((k) => !PARTS.includes(k))) throw refusal(`input must be a JSON object with keys from ${PARTS.join(", ")}`);
-  const errors = [], plan = { msgs: /* @__PURE__ */ new Map(), state: /* @__PURE__ */ new Map(), away: /* @__PURE__ */ new Map(), commits: /* @__PURE__ */ new Map(), close: /* @__PURE__ */ new Map(), resolve: /* @__PURE__ */ new Map(), requests: /* @__PURE__ */ new Map(), fold: /* @__PURE__ */ new Map() };
+  const errors = [], plan = { msgs: /* @__PURE__ */ new Map(), title: /* @__PURE__ */ new Map(), state: /* @__PURE__ */ new Map(), away: /* @__PURE__ */ new Map(), commits: /* @__PURE__ */ new Map(), close: /* @__PURE__ */ new Map(), resolve: /* @__PURE__ */ new Map(), requests: /* @__PURE__ */ new Map(), fold: /* @__PURE__ */ new Map() };
   const part = (name) => {
     const value = input[name];
     if (value === void 0) return [];
@@ -236,10 +241,11 @@ async function validate(input, g, rows) {
       errors.push(`${where}: an object with keys from ${allowed.join(", ")}, also`);
       return null;
     }
-    const { text: text2, record: record2 = null, at = null, new: reason = null, also = [] } = req, isRef = "ref" in req, isNew = !isRef && !("from" in req);
-    const item = { ref: null, text: text2, reword: isRef && "text" in req, from: null, at: null, record: record2, also: [], reason, near: [] };
+    const { text: text2, title, record: record2 = null, at = null, new: reason = null, also = [] } = req, isRef = "ref" in req, isNew = !isRef && !("from" in req), hasTitle = "title" in req;
+    const item = { ref: null, text: text2, title: hasTitle && oneLine(title) ? title : null, reword: isRef && "text" in req, from: null, at: null, record: record2, also: [], reason, near: [] };
     if (Array.isArray(also) && also.every((k) => known.has(k))) item.also = also;
     else errors.push(`${where}: \`also\` must list message keys recorded already or in this call's \`msgs\`, got ${quote(also)}`);
+    if (hasTitle && !oneLine(title)) errors.push(`${where}: \`title\` must be one non-empty line`);
     if (isRef) {
       if (!isRequest(req.ref)) errors.push(`${where}: \`ref\` ${quote(req.ref)}: no such request in the ledger`);
       else {
@@ -282,6 +288,12 @@ async function validate(input, g, rows) {
         key,
         (reqs ?? []).flatMap((req, i) => readItem(`msgs ${key}[${i}]`, req) ?? [])
       );
+  }
+  for (const [key, value] of given.title) {
+    if (!isRequest(key)) errors.push(`title ${quote(key)}: not a request of the ledger`);
+    else if (!oneLine(value)) errors.push(`title ${quote(key)}: must be one non-empty line`);
+    else if (value.trim() === (g.nodes.get(key).title ?? "").trim()) errors.push(`title ${quote(key)}: already the current title: nothing to change`);
+    else plan.title.set(key, value.trim());
   }
   const target = (kind, name, types, what) => {
     const id = lookup(g, name);
@@ -374,6 +386,7 @@ async function validate(input, g, rows) {
   for (const [id, n] of splits) {
     if (n < 2) errors.push(`split of ${id}: one part is no split: at least two parts in one call (a rename is \`ref\` + \`text\`)`);
     if (plan.requests.has(id) || rewords.has(id) || [...plan.fold].flat().includes(id)) errors.push(`split of ${id}: the request is also closed, folded or reworded in this call`);
+    else if (plan.title.has(id)) errors.push(`split of ${id}: the request is also retitled in this call`);
   }
   for (const [key, reason] of given.resolve) {
     if (!oneLine(reason)) {
@@ -450,7 +463,7 @@ function write(plan, g, now) {
     const rows = readLedger(ledger), messages = rowsOf(rows, "msg"), taken = [...plan.msgs.keys()].filter((key) => messages.some((r) => r.key === key)).sort();
     if (taken.length) throw refusal(`msgs ${taken.map(quote).join(", ")}: already recorded (to link it: \`also\` on an item of a new message)`);
     let id = Math.max(0, ...rowsOf(rows, "req").map((r) => isRequestId(r.id) ? Number(r.id.slice(4)) : 0));
-    const out = [], add = [], touched = /* @__PURE__ */ new Set(), decided = /* @__PURE__ */ new Set();
+    const out = [], add = [], touched = /* @__PURE__ */ new Set(), decided = /* @__PURE__ */ new Set(), checkTitle = /* @__PURE__ */ new Set();
     const links = new Map([...plan.msgs.keys()].map((key) => [key, /* @__PURE__ */ new Set()])), created = /* @__PURE__ */ new Set();
     const records = /* @__PURE__ */ new Map(), sectionLines = [], parts = /* @__PURE__ */ new Map();
     for (const [key, items] of plan.msgs)
@@ -460,7 +473,8 @@ function write(plan, g, now) {
         touched.add(req);
         if (it.ref === null) {
           created.add(`${key} ${req}`);
-          add.push({ t: "req", id: req, ts, session: seat(key), msg: key, text: it.text, ...it.at !== null && { at: it.at }, ...it.from !== null && { from: it.from }, ...it.reason !== null && { new: it.reason } });
+          checkTitle.add(req);
+          add.push({ t: "req", id: req, ts, session: seat(key), msg: key, text: it.text, ...it.title !== null && { title: it.title }, ...it.at !== null && { at: it.at }, ...it.from !== null && { from: it.from }, ...it.reason !== null && { new: it.reason } });
           if (it.from !== null) parts.set(it.from, [...parts.get(it.from) ?? [], req]);
           out.push(
             [`+ ${req} ${key} ${text2} open`, ...it.at !== null ? [`@${short(g, it.at)}`] : [], ...it.from !== null ? [`from ${it.from}`] : []].join(" "),
@@ -468,6 +482,7 @@ function write(plan, g, now) {
           );
         } else if (it.reword) {
           add.push({ t: "req", id: req, ts, session: seat(key), text: it.text });
+          checkTitle.add(req);
           out.push(`~ ${req} text: ${JSON.stringify(clip(g.nodes.get(req).text))} -> ${text2}`);
         }
         if (it.record === null) continue;
@@ -484,6 +499,11 @@ function write(plan, g, now) {
       if (!reqs.size) out.push(`= ${key} null`);
       else if (!fresh.length) out.push(`= ${key} -> ${[...reqs].join(",")}`);
       else if (linked.length) out.push(`+ ${key} -> ${linked.join(",")}`);
+    }
+    for (const [id2, title] of plan.title) {
+      touched.add(id2);
+      add.push({ t: "req", id: id2, title, ts, session });
+      out.push(`~ ${id2} title: ${g.nodes.get(id2).title ?? "(none)"} -> ${title}`);
     }
     for (const [node, value] of plan.state) {
       const old = g.nodes.get(node)?.item_state ?? null, name = short(g, node);
@@ -539,12 +559,12 @@ function write(plan, g, now) {
     }
     if (add.length) appendRows(ledger, add);
     for (const [doc, { text: text2, newline }] of docs) writeDoc(path.join(g.docs, doc), text2, newline);
-    return { out, touched, decided };
+    return { out, touched, decided, checkTitle };
   });
 }
 async function record(root, input, now = /* @__PURE__ */ new Date()) {
   if (!stateOn(root)) throw refusal(`project not opted in: no docs/${DOCS_TABLE.OPT_IN}; run \`${TOOL} init\` (after the manager's yes)`);
-  const before = build(root), plan = await validate(input, before, readLedger(docsPaths(root).ledger)), { out, touched, decided } = write(plan, before, now);
+  const before = build(root), plan = await validate(input, before, readLedger(docsPaths(root).ledger)), { out, touched, decided, checkTitle } = write(plan, before, now);
   const g = build(root), state = await loadState(g), trunk = await trunkOf(g.code);
   const branches = await branchesOf(
     g.code,
@@ -559,6 +579,8 @@ async function record(root, input, now = /* @__PURE__ */ new Date()) {
     const n = g.nodes.get(id);
     if (n.state === "open" && !n.item_state) out.push(`= ${id} stays open: close {${id}} if answered, state queued if work follows`);
   }
+  const lang = replyLanguage() || "the Manager's language";
+  for (const id of checkTitle) if (!g.nodes.get(id)?.title) out.push(`= ${id} no title: {"title": {"${id}": "<about 20 full-width characters, in ${lang}>"}}`);
   out.push(`open requests: ${g.ofType("request").filter((n) => n.state === "open").length} (${TOOL} show --filter request)`);
   out.push(...(await contradictions(g, state)).filter((a) => !/^\S+: /.test(a) || [...touched].some((id) => a.startsWith(`${id}:`))).map((a) => `! ${a}`));
   const owed = owedLines(g, state).length + planCandidates(g, state).length;
@@ -658,7 +680,7 @@ var HELP = `usage: docs_state.mjs COMMAND ...
 
 The state of the project: manager requests, item states, commits and away decisions, in the ledger (docs/${DOCS_TABLE.PRIVATE}/.ledger.jsonl, append-only). What is shown is derived from it, the docs graph and git on every call.
 
-  show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json]  one line per item, \`<group> <node> <detail>\`
+  show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json [--messages]]  one line per item, \`<group> <node> <detail>\`
   show --clean --session ID                                       is this a clean point to compact: \`clean\`, exit 0; or the reasons, exit 1
   context [--work ID] [ID...]                                     the ids of a brief's \`Nodes:\` line that name nothing, one \`<id>: <why>\` line each, \`work <id>: <why>\` for the first; no line when all resolve
   rec                                                             records what a turn decided: one call per turn, before the reply, JSON on stdin
@@ -686,6 +708,7 @@ its manager messages since the opt-in without a \`msg\` row. A check that could 
 
 rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or \`req:<n>\`:
   {"msgs":    {"<session8>.<record8>": null | [<item>, ...]},
+   "title":   {"req:<n>": "<short title>"},
    "state":   {"<node>": "queued" | "held <blocker>" | "ask <question>" | "manager <action>" | "dropped <date> <why>" | null},
    "away":    {"<doc or node>": "<what -- why -- evidence>" | null},
    "commits": {"<node>": "<sha or unique prefix>"},
@@ -693,10 +716,11 @@ rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or 
    "resolve": {"<dispatch id or unique suffix>": "<reason>"},
    "fold":    {"req:<duplicate>": "req:<n>"}}
   msgs     every manager message once, by key; null = it opens and decides nothing. The key must be a message of a local transcript since the opt-in. An item is one of:
-           {"text": "<request>", "new"?: "<why no earlier request covers it>"}   a new request. Refused without \`new\` when an earlier one, closed ones too, reads like it, or when it has a \`record\`
+           {"text": "<request>", "title"?: "<short title>", "new"?: "<why no earlier request covers it>"}   a new request. Refused without \`new\` when an earlier one, closed ones too, reads like it, or when it has a \`record\`
            {"ref": "req:<n>", "text"?: "<new wording>", "record"?: "<decision>"}   an existing request; without \`record\` a question about it, which decides nothing
-           {"text": "<part>", "from": "req:<n>"}   a part of an open request, at least two per call: they take its messages and it closes
+           {"text": "<part>", "title"?: "<short title>", "from": "req:<n>"}   a part of an open request, at least two per call: they take its messages and it closes
            each also takes "record" with "at": "<section>" (the decision becomes the last line of that section and closes nothing) and "also": ["<key>"] (earlier messages that belong to the request)
+  title    sets or replaces an existing request's title; needs no message
   state    null = none: landed, or no longer tracked
   away     a decision taken while the manager is away, dated today; null = reviewed
   commits  the latest row of a node wins. A landed one closes the item's routing attempt when it has one handed-back implementer task of one dispatch
@@ -717,7 +741,8 @@ Default: mutating
   --filter GROUP  only this group, uncapped; repeatable
   --plan DOC      only the items of one doc
   --max-chars N   output bound, default ${MAX_CHARS}; 0 = none
-  --json          {groups: {group: [line]}, hidden: {group: N}, git_runner}
+  --json          {groups: {group: [line]}, hidden: {group: N}, git_runner, items: [{id, type, title, text, state, state_text, since, opened, decision, at, messages}]}
+  --messages      with --json: add ts and text (or why) from local transcripts to each item's messages
   --session ID    the full id of the calling PM session
   --gate          also install the pre-commit gate (git_hooks.mjs --init)
   --layout off    dispatch-only: requests, item states and the Stop gate; no docs corpus, drift or hidden notes
@@ -726,7 +751,7 @@ Default: mutating
 var flag = { type: "boolean" };
 var text = { type: "string" };
 var COMMANDS = {
-  show: { usage: "docs_state.mjs show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] | --clean --session ID", options: { filter: { type: "string", multiple: true }, plan: text, "max-chars": text, json: flag, clean: flag, session: text } },
+  show: { usage: "docs_state.mjs show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json [--messages]] | --clean --session ID", options: { filter: { type: "string", multiple: true }, plan: text, "max-chars": text, json: flag, messages: flag, clean: flag, session: text } },
   context: { usage: "docs_state.mjs context [--work ID] [ID...]", args: [0, Infinity], options: { work: text } },
   init: { usage: "docs_state.mjs init [--gate] [--layout off]", options: { gate: flag, layout: text } },
   rec: { usage: "docs_state.mjs rec < input.json" }
@@ -762,6 +787,7 @@ var main = (argv) => exitCode(async () => {
   }
   const session = v.session, asked = v.filter ?? [], bound = String(v["max-chars"] ?? MAX_CHARS), unknown = asked.filter((n) => !NAMES.includes(n));
   if (v.clean && !session) throw new UsageError("--clean needs --session <this PM session's full id> (the SessionStart injection names it)");
+  if (v.messages && !v.json) throw new UsageError("--messages needs --json");
   if (unknown.length) throw new UsageError(`--filter ${unknown.join(", ")}: one of ${NAMES.join(", ")}`);
   if (!/^\d+$/.test(bound)) throw new UsageError(`--max-chars ${bound}: a number of characters, 0 = no bound`);
   const g = build(requireRoot());
@@ -772,9 +798,10 @@ var main = (argv) => exitCode(async () => {
   }
   const plan = v.plan ? lookup(g, v.plan) : null;
   if (v.plan && !g.is(plan, "doc")) throw new UsageError(`--plan ${v.plan}: not a doc of the graph`);
-  const shown = await show(g, asked, Number(bound), plan);
-  if (v.json) say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name }, null, 1));
-  else say(showText(shown));
+  if (v.json) {
+    const { shown, items } = await showData(g, asked, Number(bound), plan, { messages: v.messages === true });
+    say(JSON.stringify({ groups: Object.fromEntries(shown.map((s) => [s.group, s.lines])), hidden: Object.fromEntries(shown.map((s) => [s.group, s.hidden])), git_runner: (await gitRunner(g.code)).name, items }, null, 1));
+  } else say(showText(await show(g, asked, Number(bound), plan)));
   return 0;
 });
 

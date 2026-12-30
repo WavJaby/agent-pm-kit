@@ -10,13 +10,13 @@ import {
   scan,
   targets,
   tomlFlat
-} from "../chunks/chunk-WYKFSTDM.mjs";
+} from "../chunks/chunk-QRVRPLGV.mjs";
 import {
   editable,
   setKey,
   setup as setup2
-} from "../chunks/chunk-GOHSIMAQ.mjs";
-import "../chunks/chunk-3SQBRBID.mjs";
+} from "../chunks/chunk-ZZFPR3AW.mjs";
+import "../chunks/chunk-5OCYKVCC.mjs";
 import {
   dumps
 } from "../chunks/chunk-YAVM4K34.mjs";
@@ -28,7 +28,7 @@ import {
 import {
   agyPath,
   setup
-} from "../chunks/chunk-R5ZCWLDJ.mjs";
+} from "../chunks/chunk-WTHDDNCR.mjs";
 import {
   applyPlatform,
   backupPlatform,
@@ -38,7 +38,7 @@ import {
   removePlatform,
   syncPlatform,
   updatePlatform
-} from "../chunks/chunk-O3NKRSHX.mjs";
+} from "../chunks/chunk-F5VXVDXF.mjs";
 import {
   Refusal,
   allOrNothing,
@@ -68,6 +68,7 @@ import {
   readBytes,
   readManifest,
   readText,
+  real,
   record,
   recordFile,
   recordedModules,
@@ -85,7 +86,7 @@ import {
   writeIfChanged,
   writeRecord,
   writeSet
-} from "../chunks/chunk-DIXLJPTE.mjs";
+} from "../chunks/chunk-6L25ELVU.mjs";
 import "../chunks/chunk-E4ME4FE5.mjs";
 import "../chunks/chunk-JQOVGNNW.mjs";
 import {
@@ -127,7 +128,6 @@ import path6 from "node:path";
 import { parseArgs } from "node:util";
 
 // plugins/agent-pm-kit/lib/own-rules-apply.ts
-import fs from "node:fs";
 import path from "node:path";
 var MOVES = ["shared", "pm", "worker"];
 var STAYS = ["platform", "model", "contradicts", "stays"];
@@ -192,7 +192,7 @@ function cutsOf(moved) {
       t.paths[0],
       moved.filter((r) => r.target === t)
     );
-    return t.paths.map((p) => [fs.realpathSync.native(p), data]);
+    return t.paths.map((p) => [real(p), data]);
   });
 }
 function recordOf(answers2, files, left) {
@@ -268,7 +268,7 @@ function antigravity(yes) {
 }
 
 // plugins/agent-pm-kit/lib/setup-links.ts
-import fs2 from "node:fs";
+import fs from "node:fs";
 import path3 from "node:path";
 var FILES = ["CLAUDE.md", "settings.json"];
 var DIRS = ["plugins", "skills", "agents", "commands"];
@@ -279,8 +279,8 @@ var fake = /* @__PURE__ */ new Set();
 var fakeVolume = (p) => {
   fake.add(canon(p));
 };
-var volume = (p) => fake.has(canon(p)) ? canon(p) : fs2.statSync(p, { bigint: true }).dev;
-var same = (a, b) => fs2.existsSync(a) && fs2.existsSync(b) && sameFile(a, b);
+var volume = (p) => fake.has(canon(p)) ? canon(p) : fs.statSync(p, { bigint: true }).dev;
+var same = (a, b) => fs.existsSync(a) && fs.existsSync(b) && sameFile(a, b);
 function linkRow(primary, mirror, item) {
   const kind = FILES.includes(item) ? "file" : "dir", src = path3.join(primary, item), dst = path3.join(mirror, item);
   const row = (status, detail) => ({ item, kind, primary: src, mirror: dst, status, detail });
@@ -289,7 +289,7 @@ function linkRow(primary, mirror, item) {
   if (same(src, dst)) return row("linked", "already shared");
   if (isLink(dst)) return row("foreign-link", "points elsewhere: not touched; this dir is excluded");
   if (isDir(dst) !== (kind === "dir")) return row("type-mismatch", "file/dir kind differs: not touched; this dir is excluded");
-  if (kind === "dir") return fs2.readdirSync(dst).length ? row("real-dir", "has contents: not touched; move them into the primary, then rerun") : row("empty-dir", "empty: removed, then linked");
+  if (kind === "dir") return fs.readdirSync(dst).length ? row("real-dir", "has contents: not touched; move them into the primary, then rerun") : row("empty-dir", "empty: removed, then linked");
   const a = readBytes(src), b = readBytes(dst);
   if (a.equals(b)) return row("identical", "same bytes: backed up, then linked");
   return { ...row("differs", "different bytes: not touched; keep one, copy it over the other, then rerun"), primary_text: a.toString("utf8"), mirror_text: b.toString("utf8") };
@@ -322,14 +322,14 @@ function applyLinks(primary, dirs, share) {
   const due = plan.flatMap((m, k) => m.excluded ? [] : m.items.filter((r) => ["new", "identical", "empty-dir"].includes(r.status)).map((r) => ({ k, mirror: m.dir, r })));
   const manifest_changed = readBytes(file)?.toString("utf8") !== text2, backup = due.length || manifest_changed ? backupLinks(primary, due) : null;
   try {
-    for (const { r } of due) if (r.status === "empty-dir") fs2.rmdirSync(r.mirror);
+    for (const { r } of due) if (r.status === "empty-dir") fs.rmdirSync(r.mirror);
     writeSet([[file, text2]]);
     const done = relink();
     return { primary, backup, manifest_changed, mirrors: plan.map((m) => ({ ...m, items: m.items.map(({ item, status, detail }) => ({ item, status, detail })) })), relink: { rc: done.not_fixed.length ? 1 : 0, ...done } };
   } catch (e) {
     if (backup)
       try {
-        restoreLinks(backup, JSON.parse(fs2.readFileSync(path3.join(backup, "manifest.json"), "utf8")));
+        restoreLinks(backup, JSON.parse(fs.readFileSync(path3.join(backup, "manifest.json"), "utf8")));
       } catch (r) {
         throw new Error(`${message(e)}; rollback incomplete, backup ${backup}: ${message(r)}`);
       }
@@ -368,7 +368,7 @@ function restoreLinks(dir, m) {
             acts.push("restored");
           }
           if (!present(dst) && r.before === "empty-dir") {
-            fs2.mkdirSync(dst);
+            fs.mkdirSync(dst);
             acts.push("empty dir restored");
           }
           return acts.length ? acts : ["unchanged"];
@@ -385,7 +385,7 @@ function restoreLinks(dir, m) {
             return ["restored"];
           }
           if (!present(p)) return ["unchanged"];
-          fs2.unlinkSync(p);
+          fs.unlinkSync(p);
           return ["removed"];
         }
       ]
@@ -507,7 +507,7 @@ function memoryDelete(root, files) {
 }
 
 // plugins/agent-pm-kit/lib/setup-settings.ts
-import fs3 from "node:fs";
+import fs2 from "node:fs";
 import path5 from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 var fileOf = (cfg) => path5.join(cfg, "settings.json");
@@ -541,7 +541,7 @@ function merge(cur, snip, keys, take, out) {
   }
 }
 function mergeSettings(cfg, keys, take) {
-  const snippets = JSON.parse(fs3.readFileSync(path5.join(PLUGIN_ROOT, "settings", "snippets.json"), "utf8")), missing = keys.filter((k) => !Object.hasOwn(snippets, k));
+  const snippets = JSON.parse(fs2.readFileSync(path5.join(PLUGIN_ROOT, "settings", "snippets.json"), "utf8")), missing = keys.filter((k) => !Object.hasOwn(snippets, k));
   if (missing.length) throw new Refusal(`no snippet for: ${missing.join(", ")}; have: ${Object.keys(snippets).join(", ")}`);
   const m = manifest(), owner = new Map(Object.entries(m).flatMap(([n, e]) => e.settings_keys.map((k) => [k, n])));
   const wanted = keys.length ? keys : Object.keys(snippets), off = wanted.filter((k) => owner.has(k) && !moduleOn(owner.get(k), stateRoot(), PLUGIN_ROOT, m));
@@ -579,7 +579,7 @@ function revertSettings(cfg, only) {
     if (only && rest.length === mine.ops.length) return rec;
     const cur = read(cfg), orig = structuredClone(cur);
     for (const op of mine.ops.filter(due).reverse()) out[undo(cur, op) ? "reverted" : "kept"].push(op.path.join(".") + (op.op === "append" ? `[]=${dumps(op.item)}` : ""));
-    if (mine.created && equal(cur, {})) fs3.rmSync(fileOf(cfg), { force: true });
+    if (mine.created && equal(cur, {})) fs2.rmSync(fileOf(cfg), { force: true });
     else if (!equal(cur, orig)) save(cfg, cur);
     const { [id]: _, ...others } = rec.settings, settings = rest.length ? { ...others, [id]: { ...mine, ops: rest } } : others, { settings: __, ...bare } = rec;
     return Object.keys(settings).length ? { ...bare, settings } : bare;
