@@ -3,6 +3,8 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+
+## [0.2.7] - 2026-12-30
 ### Action needed
 - Requests can carry a title for the Manager. Open ones have none: the PM of each project adds them with `docs_state.mjs rec` (`{"title": {"req:<n>": "..."}}`, several in one call), about 20 full-width characters in the reply language. Until then readers show the text.
 
