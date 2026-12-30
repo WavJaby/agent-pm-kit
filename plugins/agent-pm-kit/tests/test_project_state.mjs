@@ -517,6 +517,34 @@ test("prompt hint: an equal text sent earlier does not win over the current reco
     assert.equal(promptMessage(unwritten.transcript, undefined, claudeEvent({ prompt_id: uuid("c0000009"), prompt: "好" }).prompt).key, "de5340d9.c0000009");
   }));
 
+test("promptMessage reads the prompt's own turn only, from the transcript's end", (t) =>
+  withHome((h) => {
+    const user = (id, content) => ({ type: "user", uuid: uuid("ffffffff"), promptId: uuid(id), promptSource: "sdk", message: { role: "user", content } });
+    const steer = { type: "attachment", attachment: { type: "queued_command", prompt: "also this", commandMode: "prompt", source_uuid: uuid("d0000009") } };
+    const result = (id) => user(id, [{ type: "tool_result", tool_use_id: "t1", content: "x".repeat(200_000) }]); // longer than one read block: the turn's start lies blocks back
+    const old = Array.from({ length: 40 }, (_, i) => [user(`e00000${10 + i}`, "earlier"), result(`e00000${10 + i}`)]).flat(); // 8 MB of earlier turns
+    const p = project(h, [...old, user("d0000001", "go"), result("d0000001"), steer, result("d0000001")]);
+    const ask = (id, prompt) => promptMessage(p.transcript, undefined, claudeEvent({ prompt_id: uuid(id), prompt }).prompt)?.key;
+    let read = 0;
+    const real = fs.readSync;
+    t.mock.method(fs, "readSync", (...a) => {
+      const n = real(...a);
+      read += n;
+      return n;
+    });
+    const bytes = (f) => ((read = 0), f(), read);
+    assert.equal(ask("d0000001", "go"), "de5340d9.d0000001"); // written prompt, tool results after it
+    assert.equal(ask("d0000001", "also this"), "de5340d9.d0000009"); // steer in the running turn
+    assert.equal(ask("d0000001", "not written"), undefined); // steer without its attachment yet
+    assert.equal(ask("d0000002", "next"), "de5340d9.d0000002"); // new prompt, no record yet
+    assert.equal(ask("d0000002", "also this"), "de5340d9.d0000002"); // equal text to the older turn's steer
+    // the turn is 400 KB; + the older turn's 200 KB last line and one 64 KiB block
+    const turnRead = bytes(() => ask("d0000001", "go"));
+    assert.ok(turnRead > 400_000 && turnRead < 700_000, `read ${turnRead}`);
+    const newRead = bytes(() => ask("d0000002", "next"));
+    assert.ok(newRead > 0 && newRead < 300_000, `read ${newRead}`);
+  }));
+
 // --- clean-point check: docs_state.mjs derives the session's unrecorded keys with the Stop gate's classifier
 test("show --clean: a session without a local transcript is not clean; with one, exit 1 names the unrecorded keys, exit 0 once recorded", () =>
   withHome((h) => {

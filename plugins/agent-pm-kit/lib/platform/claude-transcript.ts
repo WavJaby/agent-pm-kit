@@ -40,15 +40,36 @@ function* transcriptRecords(path: string | null | undefined): Generator<Transcri
     throw e;
   }
   for (const l of text.split("\n")) {
-    if (!l.includes('"user"') && !l.includes('"queued_command"') && !l.includes(`"${ASK_TOOL}"`)) continue; // cheap filter before the parse: transcripts hold mostly assistant and tool records
-    let o: TranscriptRecord;
-    try {
-      o = JSON.parse(l);
-    } catch {
-      continue;
-    }
-    if (isInput(o) || asksQuestion(o)) yield o;
+    const o = lineRecord(l);
+    if (o) yield o;
   }
+}
+
+/** The record of a line when transcriptRecords yields it, else undefined. */
+function lineRecord(l: string): TranscriptRecord | undefined {
+  if (!l.includes('"user"') && !l.includes('"queued_command"') && !l.includes(`"${ASK_TOOL}"`)) return undefined; // cheap filter before the parse: transcripts hold mostly assistant and tool records
+  try {
+    const o: TranscriptRecord = JSON.parse(l);
+    return isInput(o) || asksQuestion(o) ? o : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** transcriptRecords of promptId's turn, read from the file's end: everything after the newest record of another prompt, in transcript order. A turn's records are contiguous (4,969 turns of 8 transcripts, none resumed after another prompt), so nothing of it lies further back; a prompt not written yet costs the last block only. */
+function turnRecords(path: string, promptId: string): TranscriptRecord[] {
+  const out: TranscriptRecord[] = [];
+  try {
+    for (const { line } of linesBackward(path)) {
+      const o = lineRecord(line);
+      if (!o) continue;
+      if (typeof o.promptId === "string" && o.promptId !== promptId) break;
+      out.push(o);
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  return out.reverse();
 }
 
 /** Records that carry text into the session, in transcript order: every `user` record and every `queued_command` attachment (a message absorbed mid-turn has no `user` record). */
@@ -206,12 +227,13 @@ export function textReason(text: string): string | null {
  * key = session (transcript file name, = the hook's session_id) first 8 + the message id first 8: a typed prompt's `promptId` (= the UserPromptSubmit payload `prompt_id`, so the hint keys it before its record is written), an option answer's own record `uuid` (it shares the turn's promptId, one per answer), a steer attachment's `source_uuid` (it shares the running turn's promptId and no `user` record follows it).
  * Records with `forkedFrom` (history copied into a forked / side-chat session) are not this session's messages. A compaction or resume continues the same session id and file, no `forkedFrom`: its keys are unchanged.
  * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped, citation blocks removed; an option answer as answerLine); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text); parts = messageParts. A record without an id cannot be keyed or recorded: skipped.
+ * records: a part of the transcript already read (turnRecords); default the whole file.
  */
-export function managerMessages(path: string | null | undefined, sinceTs?: string): ManagerMessage[] {
+export function managerMessages(path: string | null | undefined, sinceTs?: string, records: Iterable<TranscriptRecord> = transcriptRecords(path)): ManagerMessage[] {
   const session = basename(path ?? "", ".jsonl").slice(0, 8);
   const out = [];
   const asked = new Map<string, any>();
-  for (const o of transcriptRecords(path)) {
+  for (const o of records) {
     if (o.type === "assistant") {
       for (const x of o.message.content) if (x?.type === "tool_use" && x.name === ASK_TOOL) asked.set(x.id, x.input?.questions);
       continue;
@@ -243,25 +265,26 @@ export function automatedNotices(path: string | null | undefined): Notice[] {
   return out;
 }
 
-/** The message a UserPromptSubmit payload {prompt_id, prompt} announces, or undefined: a `user` record of that prompt_id whose text is the prompt, else (a steer shares the running turn's prompt_id) a queued_command attachment with that text; the later of the two in the transcript wins (an equal text sent in an earlier turn is older). No record of prompt_id at all -> a new typed prompt whose record is not written yet (UserPromptSubmit runs before the write, P0 live run 2026-12-07): its key from the payload, classified on its text alone. Else nothing found -> undefined (a steer whose attachment is not written: the Stop gate is the authority). */
+/** The message a UserPromptSubmit payload {prompt_id, prompt} announces, or undefined: a `user` record of that prompt_id whose text is the prompt, else (a steer shares the running turn's prompt_id) a queued_command attachment with that text; the later of the two in the transcript wins (an equal text sent in an earlier turn is older). No record of prompt_id at all -> a new typed prompt whose record is not written yet (UserPromptSubmit runs before the write, P0 live run 2026-12-07): its key from the payload, classified on its text alone. Else nothing found -> undefined (a steer whose attachment is not written: the Stop gate is the authority). Reads promptId's turn only: it runs at every prompt, and a long session's transcript reaches hundreds of MB. */
 export function promptMessage(path: string | null | undefined, sinceTs: string | undefined, prompt: HookEvent["prompt"]): ManagerMessage | undefined {
   const promptId = prompt?.id;
+  if (!path || typeof promptId !== "string") return undefined;
   const text = (prompt?.text ?? "").trim();
-  const all = managerMessages(path, sinceTs);
+  const turn = turnRecords(path, promptId);
+  const all = managerMessages(path, sinceTs, turn);
   const own = all.findLast((m) => !m.steer && m.promptId === promptId && m.raw === text);
   // A steer counts only inside promptId's running turn: transcript order after its first record. Unscoped, an equal-text steer of an older turn won for a new typed prompt whose record was not written yet -> a long-recorded key.
   let running = false;
   const turnSteers = new Set();
-  if (typeof promptId === "string")
-    for (const o of transcriptRecords(path)) {
-      if (o.promptId === promptId) running = true;
-      else if (running && o.type === "attachment" && typeof o.attachment?.source_uuid === "string") turnSteers.add(o.attachment.source_uuid.slice(0, 8));
-    }
+  for (const o of turn) {
+    if (o.promptId === promptId) running = true;
+    else if (running && o.type === "attachment" && typeof o.attachment?.source_uuid === "string") turnSteers.add(o.attachment.source_uuid.slice(0, 8));
+  }
   const steer = all.findLast((m) => m.steer && m.raw === text && turnSteers.has(m.key.split(".")[1]));
   if (own && steer) return all.indexOf(steer) > all.indexOf(own) ? steer : own;
-  if (own || steer || typeof promptId !== "string" || running) return own ?? steer; // running: a steer not written yet, or not a manager message
+  if (own || steer || running) return own ?? steer; // running: a steer not written yet, or not a manager message
   if (notManager({ type: "user", message: { role: "user", content: text } }, text, undefined)) return undefined;
-  return { key: `${basename(path ?? "", ".jsonl").slice(0, 8)}.${promptId.slice(0, 8)}`, text: text.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), raw: text, promptId, steer: false };
+  return { key: `${basename(path, ".jsonl").slice(0, 8)}.${promptId.slice(0, 8)}`, text: text.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), raw: text, promptId, steer: false };
 }
 
 /** First prompt of a transcript, read in chunks up to the first hit (pasted or meta records can push it past any fixed head). */

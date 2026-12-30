@@ -3,6 +3,8 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+### Fixed
+- Claude: the hook that runs when you send a message read the whole transcript twice, so a long session (150 MB and more) waited seconds and could hit its 10 s limit. It now reads the current turn only.
 
 ## [0.2.7] - 2026-12-30
 ### Action needed
