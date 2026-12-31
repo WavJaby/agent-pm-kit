@@ -1033,7 +1033,9 @@ test("report page from file://: every state in every layout, the same figures, u
     });
 
     // a file that is not there is one of the states; the browser logs it by itself
-    const errors = events.filter((e) => e.method === "Runtime.exceptionThrown" || (e.method === "Runtime.consoleAPICalled" && e.params.type === "error") || (e.method === "Log.entryAdded" && e.params.entry.level === "error" && !/ERR_FILE_NOT_FOUND/.test(e.params.entry.text)));
+    // Chrome takes a file's size, then opens it: a data file replaced in between by a longer one is cut at the old length (31 of 16,445 loads; 0 of 12,534 with equal lengths). The page reads it again after RETRY_MS
+    const cut = ({ text, url }) => /SyntaxError/.test(text) && /\/data\/[^?]+\.js\?t=/.test(url ?? "");
+    const errors = events.filter((e) => (e.method === "Runtime.exceptionThrown" && !cut(e.params.exceptionDetails)) || (e.method === "Runtime.consoleAPICalled" && e.params.type === "error") || (e.method === "Log.entryAdded" && e.params.entry.level === "error" && !/ERR_FILE_NOT_FOUND/.test(e.params.entry.text)));
     assert.deepEqual(errors, []);
     const urls = events.filter((e) => e.method === "Network.requestWillBeSent").map((e) => e.params.request.url);
     assert.ok(
