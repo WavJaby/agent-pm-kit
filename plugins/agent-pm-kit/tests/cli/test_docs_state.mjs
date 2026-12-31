@@ -247,6 +247,7 @@ cases("docs_state", {
       '! -: dispatch agent-nonode brief has no `Nodes:` line (clear: rec {"resolve": {"agent-nonode": "<reason>"}})',
       unmet("agent-bad", `${N}#S13`),
       `! ${N}:${p.split("\n").indexOf("Cites (req:3) and `req:99`.") + 1}: cites \`req:99\`: no such request in the ledger`,
+      "backlog 12 docs/evidence nothing names: docs_drift.mjs --only orphan --only plan-closed", // ahead of the long lists: the bound cuts from the tail
       `running ${P}#S2 implementer agent-run build thing sonnet`,
       "running - implementer agent-nonode no nodes",
       `review ${P}#S11 ${f7} feat`,
@@ -287,7 +288,7 @@ cases("docs_state", {
         .slice(expected.length)
         .map((l) => l.replace(/ (?:[A-Z]:)?\/.*\//, " "))
         .sort(),
-      ["backlog 12 docs/evidence nothing names: docs_drift.mjs --only orphan --only plan-closed", "git worktree done wt-done removable", "git worktree feat wt feat unmerged"],
+      ["git worktree done wt-done removable", "git worktree feat wt feat unmerged"],
     );
     assert.ok(all.length <= 6000, `${all.length}`);
     assert.deepEqual(

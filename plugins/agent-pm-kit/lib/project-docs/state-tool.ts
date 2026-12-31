@@ -23,6 +23,7 @@ Groups, in print order:
   anomaly    \`! <text>\`: an open state on a landed commit and not rewritten since; a \`state\` or \`away\` row that names no item, or a state outside the grammar; a recorded commit git does not have;
              a dispatch without a \`Nodes:\` line, one that names nothing, or an implementer's hand-back without a commit (cleared by a \`resolve\`); an unknown \`req:<n>\`; a queued section no live plan holds
   migration  while \`migration: incremental\` is on: the count of legacy docs, each with its reason under --filter; with \`migration-drain: on\` the module to migrate next. An item of a legacy doc is marked \` legacy\` in every group
+  backlog    plain show or --filter backlog only: how many docs and evidence/ data nothing names (drift \`orphan\`), how many live plans are archive candidates (\`plan-closed\`), and the command that lists them; none: no line
   running    dispatches without a report: \`<item> <role> <id> <task> [model]\`
   routing    this project's open routing attempts, and state notes no live task needs
   review     items whose recorded commit is on an unmerged branch: \`<node> <sha7> <branches>\`
@@ -32,7 +33,6 @@ Groups, in print order:
   away       decisions taken while the manager was away, to be reviewed
   next       queued items not running, in review or landed: live plans (\`relations: {type: after}\` first), then reports, then requests
   report     live reports without an item state, newest first
-  backlog    plain show or --filter backlog only: how many docs and evidence/ data nothing names (drift \`orphan\`), how many live plans are archive candidates (\`plan-closed\`), and the command that lists them; none: no line
   git        operations in progress, worktree sets (in use, dirty, unknown, removable, unmerged) with their private members, unlanded private branches, unpushed branches
 Landed = the commit an item's \`commit\` row records is on the default branch; without a row nothing is judged.
 Capped: next ${NEXT_PER_PLAN} per plan and ${CAPS.next} in all, report ${CAPS.report}, git ${CAPS.git}. What a cap or --max-chars leaves out is counted: \`(+N: ... --filter <group>)\`.

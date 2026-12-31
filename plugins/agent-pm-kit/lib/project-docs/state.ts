@@ -431,6 +431,7 @@ type Lines = string[] | { lines: string[]; hidden: number };
 const GROUPS = {
   anomaly,
   migration,
+  backlog: unfiled,
   running: runningLines,
   routing,
   review,
@@ -442,7 +443,6 @@ const GROUPS = {
   away,
   next,
   report,
-  backlog: unfiled,
   git: gitLines,
 } satisfies Record<string, (v: View) => Lines | Promise<Lines>>;
 export type Group = keyof typeof GROUPS;
