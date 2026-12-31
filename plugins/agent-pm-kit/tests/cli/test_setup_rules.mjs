@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// setup: the rule set. backup, compare, apply, restore, remove on Claude homes; the rules link; rule modules and groups; kept and foreign files; sync; the own-rules scan and apply; the record's lock; the shipped rules tree.
+// setup: the rule set. backup, compare, apply, restore, remove on Claude homes; the rules link; rule modules and groups; kept and foreign files; sync; the own-rules scan and apply; the record's lock; the recorded answers; the shipped rules tree.
 // Black-box through tests/tool.mjs on temp homes. Expected values are literals or worked out from the shipped files (setup_home.mjs), never a run of the tool.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -7,8 +7,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../../lib/paths.ts";
+import { ANSWER_HOMES, openQuestions, questions } from "../../lib/setup-answers.ts";
 import { canon } from "../../lib/setup-files.ts";
-import { PLUGIN_VERSION } from "../harness.mjs";
+import { PLUGIN, PLUGIN_VERSION } from "../harness.mjs";
 import { cases, CORE, dirLink, exists, fixtureModules, FRESH, FRESH_RULES, linkTarget, MANIFEST, MODULES, normal, NT, readRule, RULES, rulesSha, samePlace, sha, sharedOf, shippedRule, slash, STATE } from "../setup_home.mjs";
 
 const IMPORT = ["apply", "--choice", "import"],
@@ -752,6 +753,100 @@ cases("concurrent record updates", {
     assert.deepEqual(await answer, { t3: true });
     assert.deepEqual(h.record(), { antigravity: false, t3: true, platforms: { codex: { choice: "skip" } } });
     assert.ok(!exists(lock));
+  },
+});
+
+// ---- the answers to the setup skill's questions
+
+const QUESTIONS = [...fs.readFileSync(path.join(PLUGIN, "skills", "setup", "SKILL.md"), "utf8").matchAll(/`([a-z0-9-]+)@(\d*)`/g)].map((m) => [m[1], m[2]]);
+test("setup skill: every question id is there once, with a revision; every answer with a home has its question", () => {
+  const ids = QUESTIONS.map(([id]) => id);
+  assert.ok(ids.length > 0);
+  assert.deepEqual(ids, [...new Set(ids)]);
+  assert.deepEqual(
+    QUESTIONS.filter(([, rev]) => !(Number(rev) >= 1)),
+    [],
+  );
+  assert.deepEqual(questions(), Object.fromEntries(QUESTIONS.map(([id, rev]) => [id, Number(rev)])));
+  assert.deepEqual(
+    Object.keys(ANSWER_HOMES).filter((id) => !ids.includes(id)),
+    [],
+  );
+});
+test("open questions: unanswered, or answered to an earlier revision; an answer without a revision was given to revision 1", () => assert.deepEqual(openQuestions({ a: 1, b: 2, c: 2, d: 1, e: 2 }, { b: { rev: 1 }, c: { rev: 2 }, d: { rev: null }, e: { rev: null } }), ["a", "b", "e"]));
+cases("recorded answers", {
+  "yes and no: recorded with revision, date and version, no longer open, kept by a later apply": async (h) => {
+    h.mkdir(".claude");
+    const fresh = await h.run(["answers"]);
+    assert.deepEqual([fresh.answers, fresh.setup_version, fresh.open], [{}, null, QUESTIONS.map(([id]) => id)]);
+    assert.ok(!exists(h.p(STATE, "setup.json"))); // printing writes nothing
+    const out = await h.run(["answers", "bench=no", "job-sample=yes"]);
+    for (const [id, answer] of [
+      ["bench", "no"],
+      ["job-sample", "yes"],
+    ]) {
+      assert.match(out.answers[id].date, /^\d{4}-\d\d-\d\d$/);
+      assert.deepEqual({ ...out.answers[id], date: "" }, { answer, rev: Number(Object.fromEntries(QUESTIONS)[id]), date: "", version: PLUGIN_VERSION });
+      assert.ok(!out.open.includes(id));
+    }
+    await h.run(SKIP);
+    assert.deepEqual(Object.keys(h.record().answers), ["bench", "job-sample"]);
+  },
+  "an answer to an earlier revision is open again until answered": async (h) => {
+    h.write(`${STATE}/setup.json`, { answers: { bench: { rev: 0, answer: "no" } } });
+    const old = await h.run(["answers"]);
+    assert.equal(old.answers.bench.answer, "no");
+    assert.ok(old.open.includes("bench"));
+    assert.ok(!(await h.run(["answers", "bench=no"])).open.includes("bench"));
+  },
+  "an answer with a home: read there, never stored twice; a worker's no only once stamped": async (h) => {
+    h.write(`${STATE}/setup.json`, { t3: false, platforms: { codex: { choice: "skip" } } });
+    h.write(`${STATE}/delegation-orchestrator/config.json`, { "worker.headless_harnesses": ["codex"] });
+    const seen = await h.run(["answers"]);
+    assert.deepEqual(seen.answers, { "rules-codex": { rev: null, answer: "skip" }, t3: { rev: null, answer: "no" }, "worker-codex": { rev: null, answer: "yes" } });
+    assert.ok(seen.open.includes("worker-claude"));
+    assert.match(await h.run(["answers", "bench=yes", "t3=yes"], { rc: 1 }), /stored by `t3 yes\|no`/);
+    assert.match(await h.run(["answers", "language"], { rc: 1 }), /no answer stored yet/);
+    assert.equal(h.record().answers, undefined); // all or none
+    const out = await h.run(["answers", "t3", "worker-claude"]);
+    assert.deepEqual([out.answers.t3.answer, out.answers["worker-claude"].answer], ["no", "no"]);
+    assert.deepEqual(Object.keys(h.record().answers.t3).sort(), ["date", "rev", "version"]);
+    await h.run(["t3", "yes"]);
+    assert.equal((await h.run(["answers"])).answers.t3.answer, "yes");
+  },
+  "an unknown id or another value than yes and no is refused": async (h) => {
+    assert.match(await h.run(["answers", "benhc=yes"], { rc: 1 }), /no such question/);
+    for (const item of ["bench", "bench=maybe", "bench=yes=no"]) assert.match(await h.run(["answers", item], { rc: 1 }), /want bench=yes or bench=no/);
+    assert.ok(!exists(h.p(STATE, "setup.json")));
+  },
+  "new modules and changed rules are named": async (h) => {
+    h.mkdir(".claude");
+    const [first, ...rest] = MODULES;
+    await h.run(IMPORT);
+    const now = await h.run(["answers"]);
+    assert.deepEqual([now.setup_version, now.rules_changed, now.new_modules], [PLUGIN_VERSION, false, []]);
+    h.write(`${STATE}/setup.json`, { ...h.record(), offered: rest, rules_sha: "0" });
+    const later = await h.run(["answers"]);
+    assert.deepEqual([later.rules_changed, later.new_modules], [true, [first]]);
+  },
+  "a damaged setup.json or answers entry counts as no answer, and recording works": async (h) => {
+    for (const damaged of ["{", { answers: [1] }, { answers: { bench: "no" } }]) {
+      h.write(`${STATE}/setup.json`, damaged);
+      const out = await h.run(["answers"]);
+      assert.deepEqual([out.answers, out.open.includes("bench")], [{}, true]);
+      assert.equal((await h.run(["answers", "bench=no"])).answers.bench.answer, "no");
+    }
+  },
+  "recording waits for the lock and keeps the other writer's answer": async (h) => {
+    const file = h.write(`${STATE}/setup.json`, {}),
+      lock = h.write(`${file}.lock`, "");
+    const mine = h.run(["answers", "bench=no"]);
+    await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
+    h.write(file, { t3: true, answers: { linger: { rev: 1, answer: "no" } } });
+    fs.rmSync(lock);
+    await mine;
+    assert.equal(h.record().t3, true);
+    assert.deepEqual(Object.keys(h.record().answers), ["linger", "bench"]);
   },
 });
 

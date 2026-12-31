@@ -20,7 +20,7 @@ import { DOCS_TABLE, NAME, findRoot, layoutOn, mainCheckout, projectRoot, projec
 import { syncIfStale } from "./personal.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { t3Thread } from "./context-usage.ts";
-import { codexStale, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
+import { codexStale, rulesChanged, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { skillsDue } from "./skill-links.ts";
 import { callEvent } from "./platform/index.ts";
 import type { HookCall, HookResult, HookEvent } from "./platform/types.ts";
@@ -51,9 +51,8 @@ const readJson = (f: string): any => {
 function nudge(state: string, root: string): Notice | null {
   const version = readJson(path.join(root, ".claude-plugin", "plugin.json")).version ?? "";
   const done = readJson(path.join(state, "setup.json"));
+  if (!rulesChanged(root, done)) return null;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
-  if (done.rules_sha === shipped) return null;
-  if (done.choice === "import" && setUnchanged(root, done)) return null; // texts only: syncRules applies them
   const mark = path.join(state, "setup-nudged");
   let last = "";
   try {
@@ -66,7 +65,7 @@ function nudge(state: string, root: string): Notice | null {
     : done.rules === "declined"
       ? `The rules shipped by agent-pm-kit (version ${version}) changed since the Manager reviewed and declined them.`
       : `The rules shipped by agent-pm-kit (version ${version}) changed since setup last recorded them.`;
-  const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and cuts from CLAUDE.md only sections they choose to move). Do not run setup yourself.`;
+  const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and cuts from CLAUDE.md only sections they choose to move${done.rules_sha ? "; recorded answers are kept, only what is new is asked" : ""}). Do not run setup yourself.`;
   return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
 }
 
@@ -121,7 +120,7 @@ function platformNudge(state: string, root: string): Notice | null {
     for (const id of t3HooksLacking(t3AntigravityInstances())) details.add(`Antigravity: T3 Code instance ${id.slice(0, 8)} does not have the agent-pm-kit hooks`);
   }
   const list = [...details].join("; ");
-  return oncePer(path.join(state, "platform-nudged"), list, `The rules agent-pm-kit installed for Codex or Antigravity are stale: ${list}. Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to refresh them. Do not run setup yourself.`);
+  return oncePer(path.join(state, "platform-nudged"), list, `The rules agent-pm-kit installed for Codex or Antigravity are stale: ${list}. Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to refresh them (recorded answers are kept). Do not run setup yourself.`);
 }
 
 /** Sections of the person's own instruction files, on every platform, that are new or changed since their last answer (setup.json own_rules). Never answered: once for all sections together, whatever changes later. Before setup ran its own nudge covers this step. */
@@ -131,7 +130,11 @@ function ownRulesNudge(state: string): Notice | null {
   const open = ownSections().filter((s) => s.state !== "answered"),
     files = [...new Set(open.map((s) => s.target.paths[0]))].join(", ");
   const basis = !open.length ? "" : done.own_rules ? open.map((s) => `${s.key} ${s.sha}`).join("\n") : "never answered";
-  return oncePer(path.join(state, "own-rules-nudged"), basis, `Own rules: ${open.length} section(s) of the Manager's own instruction files new or changed since their last answer (${files}). Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` (own rules step). Do not run setup yourself.`);
+  return oncePer(
+    path.join(state, "own-rules-nudged"),
+    basis,
+    `Own rules: ${open.length} section(s) of the Manager's own instruction files new or changed since their last answer (${files}). Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` (own rules step; recorded answers are kept). Do not run setup yourself.`,
+  );
 }
 
 /** Action needed items since the version recorded at the last PM session start. mark records the installed version, items or not; nothing recorded (first install) -> no text. */

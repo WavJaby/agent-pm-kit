@@ -95,6 +95,8 @@ function pickModules(names: readonly string[]): string[] {
       return n;
     });
 }
+/** Modules no recorded setup has offered: new questions. */
+export const newModules = (): string[] => Object.keys(manifest()).filter((n) => !list(record().offered).includes(n));
 /** The set setup.json counts, one per person and every platform; no record -> the fresh-install default. */
 export function recordedModules(): string[] {
   const m = manifest(),
@@ -320,7 +322,7 @@ export function unlink(cfg: string, kind: Kind): { removed: string[]; kept: Json
 
 // ---- apply (Claude) and sync
 
-const OTHER_STEPS = ["installed", "own_rules", "settings", "t3", "antigravity", "platforms"]; // records that outlive a rules choice
+const OTHER_STEPS = ["installed", "own_rules", "settings", "t3", "antigravity", "platforms", "answers"]; // records that outlive a rules choice
 /** Installs and records the set, then links it (import) or takes our links away (skip). modules, keep null = as recorded. */
 export function applyClaude(cfg: string, choice: "import" | "skip", modules: readonly string[] | null, keepNames: readonly string[] | null): Json {
   const mods = modules === null ? recordedModules() : pickModules(modules),

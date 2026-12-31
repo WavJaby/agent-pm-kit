@@ -101,6 +101,9 @@ export function setUnchanged(root: string, rec: any, listed: ModuleManifest = ma
   return same(rec.offered, offered) && same(rec.installed, [...coreRules(root).map(([n]) => n), ...offered.filter((m) => rec.modules.includes(m)).map((m) => `${BINDS_DIR[listed[m]!.binds as string]}/${m}`)]);
 }
 
+/** The rules choice is due again: rec was made for other rules, and not only their texts changed under an import (sync applies those). */
+export const rulesChanged = (root: string, rec: any): boolean => rec.rules_sha !== rulesSha(root, Array.isArray(rec.modules) ? rec.modules : []) && !(rec.choice === "import" && setUnchanged(root, rec));
+
 /** Installed names (setup.json rec.installed) whose <state>/rules copy differs from root's file (missing copy included); kept names and names root no longer ships are left out. */
 export function staleCopies(root: string, state: string, rec: any): string[] {
   if (!Array.isArray(rec?.installed)) return [];

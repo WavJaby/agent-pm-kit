@@ -10,7 +10,7 @@ import { setup as codex } from "./platform/codex-setup.ts";
 import { applyAnswers } from "./own-rules-apply.ts";
 import { scan } from "./own-rules.ts";
 import type { PlatformName } from "./platform/types.ts";
-import { antigravity as recordAntigravity, isTag, language, recordT3 } from "./setup-answers.ts";
+import { answersReport, antigravity as recordAntigravity, isTag, language, recordAnswers, recordT3 } from "./setup-answers.ts";
 import { Refusal, backupConfig, failWrite, message, readManifest, restore, type Json } from "./setup-files.ts";
 import { DEFAULT_SHARE, SHAREABLE, applyLinks, fakeVolume, findDir, linkPlan, restoreLinks } from "./setup-links.ts";
 import { memoryDelete, memoryList, memoryOff, memoryRemove, memoryStatus } from "./setup-memory.ts";
@@ -19,7 +19,7 @@ import { applyClaude, compare, syncRules, unlink, useModules } from "./setup-rul
 import { autoCompact, mergeSettings, revertSettings } from "./setup-settings.ts";
 
 class UsageError extends Error {}
-const MODES = ["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "hooks", "sync", "own-rules", "auto-compact", "links", "memory", "language", "t3", "antigravity"];
+const MODES = ["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "hooks", "sync", "own-rules", "auto-compact", "links", "memory", "language", "t3", "antigravity", "answers"];
 const PLATFORMS: Readonly<Record<PlatformName, PlatformSetup | null>> = { claude: null, antigravity, codex }; // null: the verbs' own Claude side
 const HELP = `usage: setup.mjs {${MODES.join(",")}} [path] [options]
 
@@ -42,6 +42,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   language [TAG]     reply language, a BCP-47 tag or "" for none; no TAG shows it
   t3 yes|no          records whether the person uses T3 Code
   antigravity [yes|no]  records the quota sample through agy; no answer looks for agy
+  answers [ID=yes|no | ID ...]  records answers to the setup skill's questions with revision, date and version (bare ID: the answer another verb stored), then prints the recorded ones and those open: never answered, or answered to an earlier revision
 
   --platform P       backup, compare, apply, remove, settings, drop-old, hooks, memory off: claude (default) | antigravity | codex
   --config-dir DIR   Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)
@@ -60,7 +61,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   --project ROOT     memory: the main checkout (default: cwd)
   --files a,b        memory delete: files memory list shows
 
-Reads: rules/, settings/snippets.json, .claude-plugin/plugin.json, every Claude config dir, Codex home and ~/.gemini, <state>/{setup.json,config-links.json,options.json,tools.json}, PATH
+Reads: rules/, skills/setup/SKILL.md, settings/snippets.json, .claude-plugin/plugin.json, every Claude config dir, Codex home and ~/.gemini, <state>/{setup.json,config-links.json,options.json,tools.json,routing/benchmarks.local.json,delegation-orchestrator/config.json}, PATH
 Writes: <state>/{rules,personal,backup,setup.json,config-links.json,config-links.state,options.json,tools.json}, <config>/{settings.json,rules/agent-pm-kit*} and the linked items, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml,hooks.json}, ~/.agents/skills/<kit skill> (links), ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json}, <T3 instance>/config/hooks.json, <project>/.agents/rules/agent-pm-kit-memory.md; drop-old: AGENTS.md, GEMINI.md; own-rules apply: the person's instruction files of every platform
 Default: mutating
 `;
@@ -197,7 +198,7 @@ function run(argv: string[]): number {
     process.stdout.write(HELP);
     return 0;
   }
-  if (mode === undefined || !MODES.includes(mode) || more.length) throw new UsageError(mode === undefined ? "mode required" : `invalid arguments: ${[mode, ...more].join(" ")}`);
+  if (mode === undefined || !MODES.includes(mode) || (more.length && mode !== "answers")) throw new UsageError(mode === undefined ? "mode required" : `invalid arguments: ${[mode, ...more].join(" ")}`);
   for (const k of ["modules", "keep"] as const) if (v[k] !== undefined && mode !== "apply") throw new UsageError(`--${k} goes with apply`);
   if (v["fake-modules"]) useModules(v["fake-modules"]);
   v["fail-write"]?.forEach(failWrite);
@@ -297,6 +298,9 @@ function run(argv: string[]): number {
       break;
     case "antigravity":
       return applying("file", () => recordAntigravity(yesNo("antigravity", arg, true)));
+    case "answers":
+      if (arg !== undefined) recordAnswers([arg, ...more]);
+      emit(answersReport());
   }
   return 0;
 }
