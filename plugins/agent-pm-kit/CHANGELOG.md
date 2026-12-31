@@ -3,6 +3,9 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+### Fixed
+- `route.mjs rank`, with quota to spare: a model whose time was only an estimate could win as "the fastest" over one that passes more often and costs less. Estimates no longer decide between models: the cheapest of them competes with the measured ones.
+- `route.mjs`: the cost of a model that only Arena prices is put on the scale of the per-task benchmark, so it no longer looks cheaper than it is beside other models.
 
 ## [0.2.8] - 2026-12-31
 ### Action needed

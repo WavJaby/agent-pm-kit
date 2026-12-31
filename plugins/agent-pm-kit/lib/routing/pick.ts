@@ -19,7 +19,6 @@ export const OWN_MIN_N = 3; // timed own tasks before a wall time reads as measu
 const NOT_EVALUATED = "not open: not evaluated"; // a model not offered; a part of a running trial, which the TRIAL line offers
 export const LEVELS: readonly string[] = EFFORTS.filter((e) => e !== "default");
 
-export { vendor };
 const sum = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0);
 type Key = readonly (number | string | boolean)[];
 /** Order by a key of several parts, the first that differs decides. */
