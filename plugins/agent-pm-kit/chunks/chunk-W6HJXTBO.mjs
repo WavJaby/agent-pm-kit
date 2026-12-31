@@ -4,7 +4,7 @@ import {
   accountRow,
   costOf,
   fuseLog
-} from "./chunk-N2HKCVFG.mjs";
+} from "./chunk-OHMOAYH3.mjs";
 import {
   EFFORTS,
   cellStr,
@@ -12,18 +12,19 @@ import {
   group,
   logitTable,
   mean
-} from "./chunk-PRGYNC2B.mjs";
+} from "./chunk-AFQ2DYH7.mjs";
 import {
   HARNESSES,
   KINDS,
   currentAttempts,
-  modelKey
-} from "./chunk-FG2DZQ4S.mjs";
+  harnessOf,
+  modelKey,
+  vendor
+} from "./chunk-GENZRUNJ.mjs";
 import {
   Refusal
 } from "./chunk-GU7OSSWG.mjs";
 import {
-  FAMILIES,
   offeredFamily,
   pctOf
 } from "./chunk-6V7HAGVA.mjs";
@@ -32,7 +33,6 @@ import {
 } from "./chunk-2TJH4FP6.mjs";
 
 // plugins/agent-pm-kit/lib/routing/pick.ts
-var VENDOR_HARNESS = { claude: HARNESS.claude, gpt: HARNESS.codex, gemini: HARNESS.antigravity };
 var N0_PRIOR = 3;
 var N0_WALL = 1;
 var P_REF = 0.9;
@@ -42,8 +42,6 @@ var TRY_MAX_SHARE = 0.8;
 var OWN_MIN_N = 3;
 var NOT_EVALUATED = "not open: not evaluated";
 var LEVELS = EFFORTS.filter((e) => e !== "default");
-var vendor = (key) => FAMILIES.includes(key) ? "claude" : key.split("-")[0];
-var harnessOf = (key) => VENDOR_HARNESS[vendor(key)] ?? HARNESS.claude;
 var sum = (v) => v.reduce((a, b) => a + b, 0);
 var by = (key) => (a, b) => {
   const p = key(a), q = key(b), i = p.findIndex((v, j) => v !== q[j]);
@@ -108,7 +106,7 @@ function ladderOf(text) {
 function parseFallback(text) {
   const m = /^(\S+)\s+(\S+?)(?:@(\S+))?$/.exec(text.trim());
   if (!m) throw new Refusal(`route.fallback '${text}': want 'model effort[@harness]'`);
-  const key = modelKey(m[1]), harness = m[3] ?? VENDOR_HARNESS[vendor(key)] ?? "";
+  const key = modelKey(m[1]), harness = m[3] ?? harnessOf(key, "");
   if (!HARNESSES.includes(harness)) throw new Refusal(`route.fallback '${text}': harness '${harness}' not one of ${HARNESSES.join(", ")}`);
   return [key, m[2], harness];
 }
@@ -287,10 +285,13 @@ function pick({ kind, cfg, table, spread, accounts, running, providers = null, o
     const cheapest = (r) => [r.closed !== "", byRoom(r), r.uncosted ? r.benchmark_usd ?? Infinity : Infinity];
     const all = cells.map((r) => evaluate(a, r, (c) => c.usd === null && c.benchmark_usd !== null)).sort(by(cheapest)), low = all[0];
     if (low.closed || !low.surplus || low.bind5) return low;
-    const fast = first(
-      all.filter((r) => !r.closed && r.wall_min !== null),
-      (r) => [r.wall_min, ...cheapest(r)]
-    );
+    const timed = all.filter((r) => !r.closed && r.wall_min !== null), measured = timed.filter((r) => r.wall_n >= OWN_MIN_N), estimated = timed.filter((r) => r.wall_n < OWN_MIN_N), costKnown = (r) => r.uncosted ? r.benchmark_usd !== null : r.c7 !== null, compareCheap = by(cheapest), surviving = estimated.filter(
+      (estimate2) => !measured.some((cell) => {
+        if (cell.P === null || estimate2.P === null || !costKnown(cell) || !costKnown(estimate2)) return false;
+        const cost = compareCheap(cell, estimate2);
+        return cell.P >= estimate2.P && cost <= 0 && (cell.P > estimate2.P || cost < 0);
+      })
+    ), estimate = first(surviving, cheapest), fast = first([...measured, ...estimate ? [estimate] : []], (r) => [r.wall_min, ...cheapest(r)]);
     surplus.set(a.acct, { basis: !fast ? "no timed cell" : fast.wall_n >= OWN_MIN_N ? "wall" : "prior", wall_min: fast?.wall_min ?? null, wall_n: fast?.wall_n ?? 0, cheapest_cell: low.cell, cheapest_wall_min: low.wall_min, cheapest_wall_n: low.wall_n, pace_added7: a.pace_added7 ?? null });
     return fast ?? low;
   });
@@ -344,4 +345,4 @@ export {
   place,
   pick
 };
-//# sourceMappingURL=chunk-SSKU3JT3.mjs.map
+//# sourceMappingURL=chunk-W6HJXTBO.mjs.map

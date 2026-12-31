@@ -6,7 +6,7 @@ import {
   dispatchCandidate,
   projectOf,
   readRows
-} from "./chunk-FG2DZQ4S.mjs";
+} from "./chunk-GENZRUNJ.mjs";
 import {
   readLedger
 } from "./chunk-GU7OSSWG.mjs";
@@ -903,4 +903,4 @@ export {
   medianOf,
   main
 };
-//# sourceMappingURL=chunk-DP7LFCSV.mjs.map
+//# sourceMappingURL=chunk-WUTYY5XD.mjs.map

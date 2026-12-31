@@ -52,6 +52,9 @@ var LEGACY = "?";
 var logFile = (state = stateRoot()) => path.join(state, "routing", "log.jsonl");
 var budgetId = (acct) => acct.replace(/\s+/g, "_");
 var modelKey = (model) => family(model) ?? model;
+var vendor = (key) => FAMILIES.includes(key) ? "claude" : key.split("-")[0];
+var VENDOR_HARNESS = { claude: HARNESSES[0], gpt: HARNESSES[1], gemini: HARNESSES[2] };
+var harnessOf = (key, fallback = HARNESSES[0]) => VENDOR_HARNESS[vendor(key)] ?? fallback;
 var candStr = (c) => `${c.model} ${c.effort} ${c.harness} @${c.budget}`;
 var projOf = (r) => r.project || LEGACY;
 var show = (v) => JSON.stringify(v) ?? "undefined";
@@ -484,6 +487,8 @@ export {
   logFile,
   budgetId,
   modelKey,
+  vendor,
+  harnessOf,
   candStr,
   pickRow,
   readLog,
@@ -506,4 +511,4 @@ export {
   recordConsult,
   main
 };
-//# sourceMappingURL=chunk-FG2DZQ4S.mjs.map
+//# sourceMappingURL=chunk-GENZRUNJ.mjs.map

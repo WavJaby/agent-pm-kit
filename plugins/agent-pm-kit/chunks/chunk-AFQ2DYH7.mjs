@@ -1,7 +1,8 @@
 import {
   KINDS,
+  harnessOf,
   modelKey
-} from "./chunk-FG2DZQ4S.mjs";
+} from "./chunk-GENZRUNJ.mjs";
 import {
   isObj,
   parseJson
@@ -329,13 +330,37 @@ function stale(doc, today, days = STALE_DAYS) {
 }
 var cellKey = (model, effort) => `${model} ${effort}`;
 function costTable(doc) {
-  const rows = (v) => Array.isArray(v) ? v.filter((r) => isObj(r) && typeof r.model === "string") : [], key = (r) => cellKey(modelKey(r.model), r.effort);
-  const out = /* @__PURE__ */ new Map();
+  const rows = (v) => Array.isArray(v) ? v.filter((r) => isObj(r) && typeof r.model === "string") : [], key = (r) => cellKey(modelKey(r.model), r.effort), median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  };
+  const out = /* @__PURE__ */ new Map(), arena = /* @__PURE__ */ new Map();
   for (const [k, list] of group(rows(doc?.task_cost), key, (r) => r)) {
     const basis = list.some((r) => r.per === "task") ? "task" : "trial";
     out.set(k, { usd: mean(list.filter((r) => r.per === basis).map((r) => r.usd)), basis });
   }
-  for (const r of rows(isObj(doc?.cost) ? doc.cost.table : null)) if (!out.has(key(r))) out.set(key(r), { usd: r.cost_p50_usd, basis: "arena" });
+  for (const r of rows(isObj(doc?.cost) ? doc.cost.table : null)) {
+    const k = key(r);
+    if (!arena.has(k)) arena.set(k, { usd: r.cost_p50_usd, harness: harnessOf(modelKey(r.model)) });
+  }
+  const taskByHarness = /* @__PURE__ */ new Map(), ratios = /* @__PURE__ */ new Map();
+  for (const [k, list] of group(
+    rows(doc?.task_cost).filter((r) => r.per === "task" && typeof r.harness === "string" && r.harness !== "any"),
+    (r) => `${key(r)}\0${r.harness}`,
+    (r) => r
+  )) {
+    taskByHarness.set(k, mean(list.map((r) => r.usd)));
+  }
+  for (const [id, taskUsd] of taskByHarness) {
+    const split = id.lastIndexOf("\0"), k = id.slice(0, split), harness = id.slice(split + 1), listed = arena.get(k);
+    if (listed?.harness !== harness || listed.usd <= 0 || taskUsd <= 0) continue;
+    const values = ratios.get(harness) ?? [];
+    values.push(taskUsd / listed.usd);
+    ratios.set(harness, values);
+  }
+  const scaleByHarness = /* @__PURE__ */ new Map();
+  for (const [harness, values] of ratios) scaleByHarness.set(harness, median(values));
+  for (const [k, listed] of arena) if (!out.has(k)) out.set(k, { usd: listed.usd * (scaleByHarness.get(listed.harness) ?? 1), basis: "arena" });
   return out;
 }
 function taskCosts(file = localPath()) {
@@ -371,4 +396,4 @@ export {
   costTable,
   taskCosts
 };
-//# sourceMappingURL=chunk-PRGYNC2B.mjs.map
+//# sourceMappingURL=chunk-AFQ2DYH7.mjs.map

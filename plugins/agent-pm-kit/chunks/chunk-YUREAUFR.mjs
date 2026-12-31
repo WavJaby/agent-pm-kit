@@ -10,19 +10,19 @@ import {
 // plugins/agent-pm-kit/lib/hook-handlers.ts
 var always = () => true;
 var HANDLERS = {
-  bootstrap: { run: async (c) => (await import("./bootstrap-JPINULEQ.mjs")).main(c) },
+  bootstrap: { run: async (c) => (await import("./bootstrap-BYXOFGIY.mjs")).main(c) },
   "session-acct": { run: async (c) => (await import("./session-acct-34FMHMHA.mjs")).main(c) },
-  "session-note": { run: async (c) => (await import("./session-note-7WSY62BP.mjs")).main(c), blocks: always },
+  "session-note": { run: async (c) => (await import("./session-note-DZDSAV6O.mjs")).main(c), blocks: always },
   "language-note": { run: async (c) => (await import("./language-note-IOI24NZJ.mjs")).main(c) },
   "config-links": { run: async (c) => (await import("./config-links-3WG7VGZC.mjs")).main(c) },
   "role-rules": { run: async (c) => (await import("./role-rules-ONX4LN5V.mjs")).main(c) },
   "project-rules": { run: async (c) => (await import("./project-rules-BVCMRFHR.mjs")).hook(c) },
-  "project-state": { run: async (c) => (await import("./project-state-CCII3RLX.mjs")).main(c), blocks: always },
+  "project-state": { run: async (c) => (await import("./project-state-ALEAHKA5.mjs")).main(c), blocks: always },
   intake: { run: async (c) => (await import("./intake-DY4SAXWP.mjs")).main(c), blocks: (ev) => ev.event === "SubagentStart" || role(ev) === WORKER },
   "state-note": { run: async (c) => (await import("./state-note-B6XFCGAK.mjs")).main(c) },
   "docs-snap": { run: async (c) => (await import("./docs-snap-N27POAUN.mjs")).main(c), blocks: always },
-  pace: { run: async (c) => (await import("./pace-N2JLGIG7.mjs")).main(c), blocks: async (ev, [mode]) => (await import("./pace-N2JLGIG7.mjs")).measures(ev, mode) },
-  "dispatch-log": { run: async (c) => (await import("./dispatch-log-WYUIBGIM.mjs")).main(c), blocks: (ev, [mode]) => mode !== "prompt" || promptCompletions(ev.prompt?.text ?? "").length > 0 },
+  pace: { run: async (c) => (await import("./pace-K3CGTJWL.mjs")).main(c), blocks: async (ev, [mode]) => (await import("./pace-K3CGTJWL.mjs")).measures(ev, mode) },
+  "dispatch-log": { run: async (c) => (await import("./dispatch-log-KN6WVT5N.mjs")).main(c), blocks: (ev, [mode]) => mode !== "prompt" || promptCompletions(ev.prompt?.text ?? "").length > 0 },
   "notes-stop": { run: async (c) => (await import("./notes-stop-core-SCRDUZ7K.mjs")).main(c), blocks: (_ev, [mode]) => mode !== "prompt" },
   "notes-context": { run: async (c) => (await import("./notes-context-core-EIJANWYA.mjs")).main(c) },
   "last-stop": { run: async (c) => (await import("./last-stop-56SRF6XF.mjs")).main(c) },
@@ -73,4 +73,4 @@ export {
   HOOKS,
   runHandler
 };
-//# sourceMappingURL=chunk-E26I7UOY.mjs.map
+//# sourceMappingURL=chunk-YUREAUFR.mjs.map
