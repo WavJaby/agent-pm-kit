@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DRY_RUN, runCli, say, UsageError } from "./cli.ts";
-import { FRONTMATTER, frontmatter, isOwn, KINDS, locationKind, ONE_LINE_MAX_WORDS, ownRoots, readDoc, Refusal, RELATION_RESERVED, RELATION_TYPE, requireRoot, STATUSES, writeDoc, type Newline } from "./project.ts";
+import { FRONTMATTER, frontmatter, ISO_DATE, isOwn, KINDS, locationKind, needsMeasured, ONE_LINE_MAX_WORDS, ownRoots, readDoc, Refusal, RELATION_RESERVED, RELATION_TYPE, requireRoot, STATUSES, writeDoc, type Newline } from "./project.ts";
 import { refresh } from "./readme.ts";
 
 const HELP = `usage: docs_frontmatter.mjs [--write] MAP.json
@@ -11,14 +11,14 @@ const HELP = `usage: docs_frontmatter.mjs [--write] MAP.json
 Apply the judgement fields as YAML frontmatter. Dry-run by default.
 
 MAP.json: {docs-relative path: {field: value | null}}. Merge, not replace: a named field is set, null deletes it, a field the entry does not name stays as written.
-Judged per entry: the fields it names, and the presence of the required ones (\`one_line\`; \`kind\` where the path states none). A field it leaves alone is not judged (drift reports it).
+Judged per entry: the fields it names, and the presence of the required ones (\`one_line\`; \`kind\` where the path states none; \`measured\` under evidence/). A field it leaves alone is not judged (drift reports it).
 A refused entry is listed and its file untouched, the rest are applied, exit 1. Marked index READMEs above each written doc are regenerated.
 
 Nothing derivable is typed by hand: dates, links, section ids and code citations are read out of the files. The fields:
 
   kind, one_line  a document's job, and what it is for (at most ${ONE_LINE_MAX_WORDS} words). \`kind\` only where the path does not already state it: a written kind the path restates or contradicts is refused
   status          ${STATUSES.join(" | ")}; superseded needs superseded_by. Retired is no status: it is the path (archive/)
-  measured        the validity window of a number: when, on what host, on what build
+  measured        the validity window of a number: when, on what host, on what build; required, with an ISO date, under evidence/
   derived_from    the source document a fact was extracted from
   superseded_by, retires_when   the successor, and the condition that ends this entry
   code_at         the code commit the body was last reviewed against; written by \`docs_links affirm\`, never typed
@@ -84,6 +84,11 @@ function invalid(rel: string, body: string, merged: ReadonlyMap<string, unknown>
     status = text("status");
   if (!words) return "one_line is empty";
   if (named.has("one_line") && words > ONE_LINE_MAX_WORDS) return `one_line is ${words} words, over ${ONE_LINE_MAX_WORDS}`;
+  if (needsMeasured(rel)) {
+    const measured = text("measured");
+    if (!measured) return "measured is missing: an evidence doc says when its numbers were taken (an ISO date)";
+    if (named.has("measured") && !measured.match(ISO_DATE)) return `measured '${measured}' holds no ISO date`;
+  }
   if (named.has("status") && status && !(STATUSES as readonly string[]).includes(status)) return `status '${status}' is not ${oneOf(STATUSES)}`;
   if ((named.has("status") || named.has("superseded_by")) && status === "superseded" && !text("superseded_by")) {
     return "status is superseded with no superseded_by -- a reader who remembers the finding must be given its successor, not nothing";

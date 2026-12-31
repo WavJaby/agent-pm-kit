@@ -7,12 +7,14 @@ import { DOCS_TABLE, migrationMode, realPath } from "../paths.ts";
 import { runCli, say, UsageError } from "./cli.ts";
 import { DATA_TABLE_SHARE, numericShare, regenerate as regenerateData, tables } from "./data.ts";
 import { build, lfText, linesOf, splitId, type Graph } from "./graph.ts";
-import { loadState, planCandidates } from "./items.ts";
+import { loadState, planCandidates, type State } from "./items.ts";
 import { CANDIDATE, Head, kindProblems, Layout, mirrorProblem } from "./layout.ts";
 import {
   codeRoot,
   corpusDocs,
+  DATE,
   docKind,
+  EVIDENCE_DIR,
   externalRoots,
   FRONTMATTER,
   frontmatter,
@@ -20,6 +22,7 @@ import {
   INDEX_BEGIN,
   instructionFiles,
   isArchived,
+  ISO_DATE,
   isOwn,
   isPrivate,
   isUnmanaged,
@@ -31,6 +34,7 @@ import {
   moduleLabel,
   moduleOfDoc,
   moduleStemMin,
+  needsMeasured,
   ONE_LINE_MAX_WORDS,
   ownRoots,
   privateRefs,
@@ -48,14 +52,12 @@ import { regenerate as regenerateIndex } from "./readme.ts";
 
 const { PAPERS, PLAN, PRIVATE, PUBLIC_KINDS } = DOCS_TABLE;
 const README = "README.md";
-const DATE = "20\\d{2}-\\d{2}-\\d{2}";
 const HEADER_DATE = new RegExp(`^(?:Updated|Written|Measured|Opened|Decided|Read):\\s*(${DATE})`, "m");
-const ISO_DATE = new RegExp(`(?<![\\p{L}\\p{N}_])${DATE}(?![\\p{L}\\p{N}_])`, "gu");
 const NAMED_DOC = /(?:\]\(|`)([A-Za-z0-9_./-]+\.md)(?:\)|`)/g;
 const NAMED_DIR = /(?:\]\(|`)([A-Za-z0-9_./-]+\/)(?:\)|`)/g; // how an index is named: `plan/paging/`, never its README.md
 
 type Doc = { file: string; rel: string; text: string; front: Front };
-type Options = { staged?: boolean; external?: readonly string[] };
+type Options = { staged?: boolean; external?: readonly string[]; texts?: ReadonlyMap<string, string> };
 
 const isFile = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
 const isDir = (p: string): boolean => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -73,12 +75,11 @@ class Corpus {
   readonly staged: boolean;
   readonly external: readonly { entry: string; dir: string }[];
   readonly all: readonly Doc[];
-  constructor(root: string, { staged = false, external = [] }: Options) {
+  /** texts: the corpus as a graph of this root holds it, rel -> \n text; none given: read from disk. */
+  constructor(root: string, { staged = false, external = [], texts }: Options) {
     [this.root, this.docs, this.code, this.staged, this.external] = [root, path.join(root, "docs"), codeRoot(root), staged, externalRoots(root, external)];
-    this.all = corpusDocs(root).map((file) => {
-      const text = lfText(file);
-      return { file, rel: relPosix(file, this.docs), text, front: frontmatter(text) };
-    });
+    const read = texts ?? new Map(corpusDocs(root).map((file) => [relPosix(file, this.docs), lfText(file)]));
+    this.all = [...read].map(([rel, text]) => ({ file: path.join(this.docs, rel), rel, text, front: frontmatter(text) }));
   }
   #lazy<T>(key: string, make: () => T): T {
     if (!this.#once.has(key)) this.#once.set(key, make());
@@ -178,11 +179,92 @@ function dangling(c: Corpus): string[] {
   return out;
 }
 
+// --- orphan ---
+
+/** Code spans, link targets and quoted strings: where a glob is meant as one. */
+const QUOTED = /`([^`\n]+)`|\]\(([^)\n]+)\)|"([^"\n]+)"|'([^'\n]+)'/g;
+const BRACED = /(?<![\p{L}\p{N}_.*/-])[\p{L}\p{N}_.*/-]*\{[^{}\n]*,[^{}\n]*\}[\p{L}\p{N}_.*{},/-]*/gu; // from a run's start: else quadratic in its length
+const GLOB = /(?<![\p{L}\p{N}_.{}/-])[\p{L}\p{N}_.{}/-]*\*[\p{L}\p{N}_.*{}/-]*/gu;
+const GLOB_MIN = 2; // letters or digits a glob's segment needs besides its suffix: `*.json` names no file
+
+const braces = (s: string): string[] => {
+  const m = /\{([^{}]*)\}/.exec(s);
+  return m ? m[1]!.split(",").flatMap((alt) => braces(s.slice(0, m.index) + alt.trim() + s.slice(m.index + m[0].length))) : [s];
+};
+const escaped = (s: string): string => s.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&");
+
+type Text = { from: string; text: string }; // from: the doc's rel, "" for a script or instruction file
+
+/** Whether a text outside `child` names its entry `name`. Lenient on purpose: a missed orphan costs less than a false one.
+ * One search for all the wanted names: `show` runs this at every session start, and splitting every text into paths cost a second. */
+function mentioned(texts: readonly Text[], wanted: readonly string[]): (child: string, name: string, isFolder: boolean) => boolean {
+  const hits = new Map<string, { from: string; folder: boolean }[]>(),
+    globs: { from: string; match: RegExp }[] = [];
+  const longestFirst = [...new Set(wanted)].sort((a, b) => b.length - a.length),
+    any = new RegExp(`(?<![\\p{L}\\p{N}_.-])(?:${longestFirst.map(escaped).join("|")})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, "gu");
+  for (const { from, text } of texts) {
+    let all = text.replace(/\\/g, "/");
+    // `x-{a,b}.csv` is searched as the names it stands for
+    for (const [braced] of all.matchAll(BRACED)) all += `\n${braces(braced).join(" ")}`;
+    if (all.includes("*")) {
+      for (const m of all.matchAll(QUOTED)) {
+        for (const [token] of (m[1] ?? m[2] ?? m[3] ?? m[4])!.matchAll(GLOB)) {
+          for (const part of braces(token).flatMap((x) => x.split("/"))) {
+            if (!part.includes("*") || (part.replace(/\.[A-Za-z0-9]+$/, "").match(/[\p{L}\p{N}]/gu)?.length ?? 0) < GLOB_MIN) continue;
+            globs.push({ from, match: new RegExp(`^${part.split(/\*+/).map(escaped).join(".*")}$`, "u") });
+          }
+        }
+      }
+    }
+    if (!longestFirst.length) continue;
+    for (const m of all.matchAll(any)) {
+      const before = all.slice(Math.max(m.index - EVIDENCE_DIR.length - 1, 0), m.index),
+        after = all[m.index + m[0].length] ?? "";
+      // a folder's bare name is a word like any other: a path or a span of its own
+      const folder = after === "/" || before === `${EVIDENCE_DIR}/` || (/[`(]$/.test(before) && /[`)]/.test(after));
+      const list = hits.get(m[0]) ?? [];
+      if (!list.length) hits.set(m[0], list);
+      list.push({ from, folder });
+    }
+  }
+  return (child, name, isFolder) => {
+    const outside = ({ from }: { from: string }): boolean => from !== child && !from.startsWith(`${child}/`);
+    return Boolean(hits.get(name)?.some((h) => outside(h) && (!isFolder || h.folder))) || globs.some((g) => outside(g) && g.match.test(name));
+  };
+}
+
+/** The direct children of live evidence/ directories that hold data: folders, and files that are no doc. */
+function evidenceData(c: Corpus, texts: readonly Text[]): string[] {
+  const found = walkTree(c.docs).dirs.flatMap((dir) => {
+    const rel = relPosix(dir, c.docs);
+    if (rel.split("/").indexOf(EVIDENCE_DIR) !== rel.split("/").length - 1 || isArchived(rel) || isUnmanaged(rel) || rel.startsWith(`${PAPERS}/`)) return [];
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith(".") && e.name !== "__pycache__" && !e.name.endsWith(".md"));
+    return [{ dir, rel, names: entries.map((e) => e.name).sort() }];
+  });
+  const named = mentioned(
+      texts,
+      found.flatMap((f) => f.names),
+    ),
+    out: string[] = [];
+  const stem = (name: string): string => name.slice(0, name.length - path.posix.extname(name).length);
+  for (const { dir, rel, names } of found) {
+    const folders = new Set(names.filter((n) => isDir(path.join(dir, n)))),
+      reaches = (name: string): boolean => named(`${rel}/${name}`, name, folders.has(name));
+    for (const name of names) {
+      // an empty folder holds nothing; `<stem>.cmd` goes with its data file
+      if (folders.has(name) ? !walkTree(path.join(dir, name)).files.length : name.endsWith(".cmd") && names.some((n) => n !== name && !folders.has(n) && stem(n) === stem(name) && reaches(n))) continue;
+      if (!reaches(name)) out.push(`${rel}/${name}${folders.has(name) ? "/" : ""}`);
+    }
+  }
+  return out;
+}
+
 /** Scripts and manifests cite too: evidence only a gate reads is no orphan. A README is reached through its directory, named outright or by a doc in it. */
 function orphans(c: Corpus): string[] {
   const reached = new Set<string>(),
     dirs = new Set(["", PRIVATE]),
-    known = new Set(walkTree(c.docs).dirs.map((d) => relPosix(d, c.docs)));
+    known = new Set(walkTree(c.docs).dirs.map((d) => relPosix(d, c.docs))),
+    texts: Text[] = [];
   const scripts = path.join(c.root, "scripts"),
     sources = (isFile(scripts) ? [scripts] : walkTree(scripts).files).flatMap((file) => {
       try {
@@ -200,16 +282,23 @@ function orphans(c: Corpus): string[] {
   for (const { rel, text } of c.all) {
     for (const name of namesIn(text, NAMED_DOC)) {
       const to = resolveDoc(rel, name, c.names);
-      if (to !== null && to !== rel) reached.add(to);
-    } // a doc naming itself reaches nothing
+      if (to === null || to === rel) continue; // a doc naming itself reaches nothing
+      reached.add(to);
+      texts.push({ from: rel, text: to }); // a bare name resolved: the folders it lies in are named too
+    }
     directories(rel, text);
+    texts.push({ from: rel, text });
   }
   for (const text of [...sources, ...c.instructions.map((f) => f.text)]) {
     for (const name of namesIn(text, NAMED_DOC)) if (c.names.has(name)) reached.add(name);
     directories("", text);
+    texts.push({ from: "", text });
   }
   for (const rel of reached) dirs.add(dirOf(rel));
-  return c.current.filter(({ rel }) => !reached.has(rel) && !isUnmanaged(rel) && !(path.posix.basename(rel) === README && dirs.has(dirOf(rel)))).map(({ rel }) => `${rel}: nothing in docs, scripts or CLAUDE.md names it`);
+  const docs = c.current.filter(({ rel }) => !reached.has(rel) && !isUnmanaged(rel) && !(path.posix.basename(rel) === README && dirs.has(dirOf(rel)))).map(({ rel }) => rel);
+  const listed = new Set(docs),
+    data = evidenceData(c, texts).filter((e) => !(e.endsWith("/") && listed.has(`${e}${README}`))); // one finding per folder
+  return [...docs, ...data].map((rel) => `${rel}: nothing in docs, scripts or CLAUDE.md names it`);
 }
 
 /** Per directory: one index naming every document is what a hand-kept index cannot do. Evidence is found through the doc that cites it. */
@@ -273,6 +362,8 @@ async function visibility(c: Corpus): Promise<string[]> {
 }
 
 // --- fields, tables, generated blocks ---
+
+const undatedEvidence = ({ rel, front }: Doc): string[] => (needsMeasured(rel) && !JSON.stringify(front.measured ?? "").match(ISO_DATE) ? [`${rel}: evidence doc with no ISO date in \`measured:\``] : []);
 
 const oneLine = (c: Corpus): string[] =>
   c.current.flatMap(({ rel, front }) => {
@@ -339,13 +430,17 @@ async function planPath(c: Corpus): Promise<string[]> {
   });
 }
 
-async function planClosed(c: Corpus): Promise<string[]> {
+const closedPlans = (c: Corpus, g: Graph, state: State): string[] => {
   const live = new Set(plans(c).map((d) => d.rel));
-  return live.size
-    ? planCandidates(c.graph, await loadState(c.graph))
-        .filter((rel) => live.has(rel))
-        .map((rel) => `${rel}: ${CANDIDATE}`)
-    : [];
+  return planCandidates(g, state).filter((rel) => live.has(rel));
+};
+
+const planClosed = async (c: Corpus): Promise<string[]> => (plans(c).length ? closedPlans(c, c.graph, await loadState(c.graph)).map((rel) => `${rel}: ${CANDIDATE}`) : []);
+
+/** How many findings `orphan` and `plan-closed` hold, for a caller that has the graph and state already. */
+export function backlog(g: Graph, state: State): { unnamed: number; candidates: number } {
+  const c = new Corpus(g.root, { texts: g.texts });
+  return { unnamed: orphans(c).length, candidates: closedPlans(c, g, state).length };
 }
 
 // --- the checks ---
@@ -355,14 +450,14 @@ type Check = { about: string; run: (c: Corpus) => string[] | Promise<string[]> }
 const CHECKS = {
   "stale-date": { about: "a header date older than the newest date in the body", run: staleDate },
   dangling: { about: "a linked or backticked doc name that resolves to nothing, project instruction files included; a bad external root", run: dangling },
-  orphan: { about: "a doc that no doc, script or instruction file names", run: orphans },
+  orphan: { about: "a doc, or a data file or folder directly in a live evidence/, that no doc, script or instruction file names", run: orphans },
   uncovered: { about: "a doc its directory's README does not name; evidence/ exempt", run: uncovered },
   "paper-source": { about: "a paper study with neither the paper's source nor a `no-source:` line", run: paperSource },
   "duplicate-id": { about: "a section id used twice in one doc", run: duplicateId },
   leak: { about: "a public doc citing docs/.agent/ by path, or a section id only private docs define", run: leak },
   visibility: { about: "docs/.agent/ not ignored by git, tracked or a gitlink; a public doc of a private kind", run: visibility },
   graph: { about: "a bad `relations:` or `parent:`, a link to a missing section, an unknown `req:<n>`, a parent cycle", run: (c) => c.graph.findings },
-  kind: { about: "a `kind` or `status` that the vocabulary or the doc's path refuses", run: (c) => c.live.flatMap((d) => kindProblems(d.rel, d.text).map((why) => `${d.rel}: ${why}`)) },
+  kind: { about: "a `kind` or `status` that the vocabulary or the doc's path refuses; an evidence/ doc with no dated `measured:`", run: (c) => c.live.flatMap((d) => [...kindProblems(d.rel, d.text).map((why) => `${d.rel}: ${why}`), ...undatedEvidence(d)]) },
   "one-line": { about: `a \`one_line\` over ${ONE_LINE_MAX_WORDS} words`, run: oneLine },
   "archive-mirror": {
     about: "an archived doc outside legacy/ that mirrors no live directory",

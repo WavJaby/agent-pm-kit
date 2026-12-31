@@ -36,7 +36,7 @@ Edges (from -> to):
 A link to a missing doc is \`docs_drift\`'s \`dangling\`, not repeated here.
 
 around prints per node (blocks split by a blank line):
-  node <id> <kind> <status> <size>      doc \`<KB> <lines>L\`, section and symbol \`L<first>-<end>\`, file \`<lines>L\`
+  node <id> <kind> <status> <size> <date>  doc \`<KB> <lines>L\`, section and symbol \`L<first>-<end>\`, file \`<lines>L\`
   read: Read <path> offset=<a> limit=<n>  what to read: a span; a doc's sections; a file whole or its top-level symbols; for a request the sections citing it and the code they cite. At most 150 lines per node, the rest named
   calls (same file):                    a symbol's same-file callees, one level: header and first doc line
   up <parent> / down <child>            the chain, nearest first; the children
@@ -45,11 +45,13 @@ around prints per node (blocks split by a blank line):
   decision <date> <key> <record>        a request's decisions; \`folded into\`, \`split into\`, \`fold\`: what became of it
   code|data <STATE> <other> [detail]    a doc's citations; for a code or data node, who cites it
   <d> out|in <type>[:<rel>] <other> [L<line>] [via <id>]  d = hops
+<date>: of a doc, section or data node, when its content is from: \`measured:\`, else the newest ISO date in the headings (a section: its own heading, else the doc's \`measured:\`); data: a date in the file name; \`undated\`. Never a commit or file date.
+Neighbour lines end with it too; within one hop and direction the newest come first, undated last.
 While \`migration: incremental\` is on, node, up and down lines of a doc in an older layout end \` legacy (<reason>)\`.
 A stale symbol prints a did-you-mean and the file's outline.
 
 json: {schema: 1, nodes: [{id, type, ...}], edges: [{from, to, type, line?, rel?, state?, detail?, source?}], findings: [text]}
-  doc: title, kind, status, one_line, bytes, lines; section: doc, line, end, title; code: lines, or line and end; request: text, texts, msgs, at, state, closed_by, reason, into, decisions, decided
+  doc: title, kind, status, one_line, date, bytes, lines; section: doc, line, end, title, date; data: date (no date: undated); code: lines, or line and end; request: text, texts, msgs, at, state, closed_by, reason, into, decisions, decided
   from the ledger's \`state\` and \`away\` rows: item_state, item_state_at, away [{date, text}]
 
 candidates: \`size\` = more than one Read takes; \`growth\` = bytes added since the one_line took its value; \`unmeasurable\` = no usable history

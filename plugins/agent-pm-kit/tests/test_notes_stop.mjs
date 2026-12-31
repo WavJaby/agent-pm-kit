@@ -152,6 +152,24 @@ test("notes-stop: a baseline from a different check list re-seeds silently", () 
   });
 });
 
+// The check list of the previous release: what orphan and kind report over an unchanged corpus is seeded, not dumped on the next turn.
+test("notes-stop: a baseline from before evidence data and undated evidence docs were reported stays silent about them", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    write("proj/docs/.agent/plan/evidence/raw.log", "1\n");
+    write("proj/docs/.agent/plan/evidence/old.md", "---\nkind: evidence\none_line: undated\n---\n# Old\n");
+    promptRun(run, home); // seed
+    const statePath = path.join(privDir(home), ".drift-state"),
+      { checks, baseline } = driftState(home);
+    assert.ok(baseline.some((f) => f.includes("raw.log")) && baseline.some((f) => f.includes("no ISO date")), baseline.join("\n"));
+    fs.writeFileSync(statePath, JSON.stringify({ ...driftState(home), fingerprint: "old", checks: checks.replace(",kind", ""), baseline: baseline.filter((f) => !f.includes("evidence/")) }));
+    assert.equal(promptRun(run, home).out, "");
+    write("proj/docs/.agent/plan/evidence/new/raw.log", "1\n"); // no document changed: no run
+    write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "more\n");
+    assert.match(JSON.parse(promptRun(run, home).out).hookSpecificOutput.additionalContext, /1 new finding[\s\S]*plan\/evidence\/new\/: nothing/);
+  });
+});
+
 // .project-docs unreadable when the areas are read (a directory: readFileSync throws EISDIR on every OS): the new finding must not be baselined, so it blocks once the file reads again.
 test("notes-stop: an areas read that throws leaves the baseline unwritten; the finding is reported on the next run", () => {
   withHome(({ home, run, write }) => {

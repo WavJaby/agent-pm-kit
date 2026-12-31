@@ -99,7 +99,7 @@ const onWindows = {
     };
     const [live, legacy, closed, header, short, hang] = await Promise.all([variant("live", "live", SHARE("Fake", posix(code))), variant("legacy", "live", SHARE("Fake", posix(code), "wsl$")), ...["closed", "header", "short", "hang"].map((f) => variant(f, f, SHARE("Fake", posix(code))))]);
     const missing = await variant("missing", "live", SHARE("NoSuchDistro-selftest", "/x"));
-    const want = (host) => [`! ${N}#S2: recorded commit ${odd} is not in the repository`, `! ${N}#S1: state \`queued\` but commit ${first} is on main`, `git worktree wtb ${SHARE("Fake", posix("wt é"), host)} removable`];
+    const want = (host) => [`! ${N}#S2: recorded commit ${odd} is not in the repository`, `! ${N}#S1: state \`queued\` but commit ${first} is on main`, "backlog 1 docs/evidence nothing names: docs_drift.mjs --only orphan --only plan-closed", `git worktree wtb ${SHARE("Fake", posix("wt é"), host)} removable`];
     assert.deepEqual(live, { out: want(), err: "", started: ["sh"] });
     assert.deepEqual(legacy, { out: want("wsl$"), err: "", started: ["sh"] });
     for (const [got, why] of [
@@ -247,6 +247,7 @@ cases("docs_state", {
       '! -: dispatch agent-nonode brief has no `Nodes:` line (clear: rec {"resolve": {"agent-nonode": "<reason>"}})',
       unmet("agent-bad", `${N}#S13`),
       `! ${N}:${p.split("\n").indexOf("Cites (req:3) and `req:99`.") + 1}: cites \`req:99\`: no such request in the ledger`,
+      "backlog 12 docs/evidence nothing names: docs_drift.mjs --only orphan --only plan-closed", // ahead of the long lists: the bound cuts from the tail
       `running ${P}#S2 implementer agent-run build thing sonnet`,
       "running - implementer agent-nonode no nodes",
       `review ${P}#S11 ${f7} feat`,
@@ -491,6 +492,21 @@ cases("docs_state", {
     assert.deepEqual(await candidates(), ["b/README.md", "b/landed.md", "c2.md", "done.md", "q/doc.md"]);
     r.append("proj", report("d1"));
     assert.deepEqual(await candidates(), ["b/README.md", "b/landed.md", "c2.md", "d/README.md", "d/child.md", "done.md", "q/doc.md"]);
+  },
+
+  "backlog: show counts what drift orphan and plan-closed report, and says nothing without either; not under --plan": async (r) => {
+    await project(r, "proj", [OPTIN], {});
+    assert.deepEqual(starting(await show(r, "proj"), "backlog"), []);
+    r.put(`proj/${PRIVATE}/plan/done.md`, "---\nkind: plan\none_line: p\n---\n# Done\n");
+    r.put(`proj/${PRIVATE}/plan/evidence/raw/one.log`, "1\n");
+    const drifted = await r.ok("docs_drift", "proj", "--only", "orphan", "--only", "plan-closed");
+    has(drifted, "=== orphan: 2 ===", "=== plan-closed: 1 ===");
+    const line = "backlog 2 docs/evidence nothing names, 1 live plan(s) to archive?: docs_drift.mjs --only orphan --only plan-closed";
+    assert.deepEqual(starting(await show(r, "proj"), "backlog"), [line]);
+    assert.equal((await show(r, "proj", "--filter", "backlog")).trim(), line);
+    lacks(await show(r, "proj", "--json"), "backlog "); // not computed for a reader that did not ask
+    has(await show(r, "proj", "--json", "--filter", "backlog"), line);
+    assert.deepEqual(starting(await show(r, "proj", "--plan", ".agent/plan/done.md"), "backlog"), []);
   },
 
   "git group: a worktree set is judged with its private members, unlanded private branches are listed; a nested repository with a remote is no member; a headless dispatch holds its worktree until any report": async (r) => {

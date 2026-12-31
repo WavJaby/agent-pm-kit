@@ -3,6 +3,14 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+### Added
+- Docs check `orphan` also reports data files and folders in `evidence/` that no document names. `docs_state.mjs show` counts them, with the plans ready to archive, in one `backlog` line.
+- `docs_graph.mjs around` shows the date written in each doc, section and data file name, and lists newer neighbours first. Without one it says `undated`; a file or commit date is never used.
+- Rule: a measured number quoted from a doc comes with its date, after a look for a newer measurement.
+
+### Changed
+- Docs under `evidence/` need a `measured:` field with an ISO date: `docs_frontmatter.mjs` refuses an entry without one, and the docs check reports a new hand-written one. Existing docs stay silent until edited.
+- The docs check at the end of a turn also reports new bad `kind` and `status` values.
 
 ## [0.2.9] - 2026-12-31
 ### Action needed

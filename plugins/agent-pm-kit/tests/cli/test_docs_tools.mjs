@@ -207,6 +207,16 @@ cases("docs tools", {
     assert.equal(read(3), doc("kind: plan\none_line: three again", "# m3\n"));
   },
 
+  "docs_frontmatter: a doc under evidence/ needs a dated measured; docs_move carries an old one without it": async (r) => {
+    const old = doc("kind: evidence\none_line: old", "# Old\n");
+    await corpus(r, { "plan/t/evidence/old.md": old, "plan/t/evidence/new.md": "# New\n", "plan/t/a.md": "# A\n" });
+    refused(await front(r, { "plan/t/evidence/old.md": { one_line: "edited" }, "plan/t/evidence/new.md": { kind: "evidence", one_line: "n", measured: "last week" } }, "--write"), "plan/t/evidence/old.md: measured is missing", "plan/t/evidence/new.md: measured 'last week' holds no ISO date");
+    assert.equal(r.read(`${A}/plan/t/evidence/old.md`), old);
+    passed(await front(r, { "plan/t/evidence/new.md": { kind: "evidence", one_line: "n", measured: "2026-01-02, host A" }, "plan/t/a.md": { kind: "plan", one_line: "no date needed" } }, "--write"));
+    await r.ok("docs_move", "proj", "--write", ".agent/plan/t/evidence/old.md", ".agent/plan/u/evidence/old.md");
+    assert.equal(r.read(`${A}/plan/u/evidence/old.md`), old);
+  },
+
   "docs_frontmatter: kind is judged against the path: contradicting, restating, retired and missing kinds and a retired status are refused; the path's kind is never written": async (r) => {
     const working = doc("kind: state\none_line: working set");
     const bad = {

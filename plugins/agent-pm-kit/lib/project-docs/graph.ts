@@ -5,7 +5,7 @@ import path from "node:path";
 import { docsPaths, DOCS_TABLE, realPath } from "../paths.ts";
 import { changedAfter, changeTimes, dataRefs } from "./data.ts";
 import { citedIn, resolve, Symbols, type Cited, type Row } from "./links.ts";
-import { codeRoot, corpusDocs, docKind, FIELD_RELATIONS, frontmatter, isArchived, MD_MENTION, prose, readLedger, RELATION_RESERVED, RELATION_TYPE, relPosix, REQ_ID, resolveDoc, SECTION_HEAD, SECTION_ID_BODY, type Front, type LedgerRow } from "./project.ts";
+import { codeRoot, corpusDocs, DATE, docKind, FIELD_RELATIONS, frontmatter, isArchived, ISO_DATE, MD_MENTION, prose, readLedger, RELATION_RESERVED, RELATION_TYPE, relPosix, REQ_ID, resolveDoc, SECTION_HEAD, SECTION_ID_BODY, type Front, type LedgerRow } from "./project.ts";
 
 const { PRIVATE } = DOCS_TABLE;
 const README = "README.md";
@@ -24,6 +24,7 @@ export type Node = {
   kind?: string;
   status?: string;
   one_line?: string;
+  date?: string; // doc, section, data: when its content is from, as written in it; absent: undated
   bytes?: number; // doc
   lines?: number; // doc, code file
   doc?: string;
@@ -159,6 +160,14 @@ export function headings(lines: readonly string[]): { line: number; end: number;
   });
   return found;
 }
+
+// --- content dates ---
+// Written in the content only: a commit or file date is shared by every doc of a bulk move.
+
+const newest = (dates: readonly string[]): string | undefined => [...dates].sort().at(-1);
+const isoIn = (text: string): string | undefined => newest(text.match(ISO_DATE) ?? []);
+const NAME_DATE = new RegExp(`(?<!\\d)(?:${DATE}|20\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01]))(?!\\d)`, "g");
+const nameDate = (name: string): string | undefined => newest((name.match(NAME_DATE) ?? []).map((d) => (d.includes("-") ? d : `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`)));
 
 // --- the ledger's part ---
 
@@ -349,7 +358,15 @@ export function build(root: string, codeFlag?: string): Graph {
   );
 
   for (const [doc, { text, front, lines, sections }] of parsed) {
+    const measured = isoIn(JSON.stringify(front.measured ?? ""));
     g.node(doc, "doc", {
+      date:
+        measured ??
+        isoIn(
+          headings(lines)
+            .map((h) => lines[h.line - 1]!)
+            .join("\n"),
+        ),
       title: lines
         .slice(0, 30)
         .find((l) => l.startsWith("# "))
@@ -363,7 +380,7 @@ export function build(root: string, codeFlag?: string): Graph {
     } as Partial<Node>);
     for (const { id, line, end } of sections) {
       if (g.nodes.has(`${doc}#${id}`)) continue; // a duplicate id is drift's finding; the first one is the anchor
-      g.node(`${doc}#${id}`, "section", { doc, line, end, title: lines[line - 1]!.replace(/^[# ]+/, "").trim() });
+      g.node(`${doc}#${id}`, "section", { doc, line, end, title: lines[line - 1]!.replace(/^[# ]+/, "").trim(), date: isoIn(lines[line - 1]!) ?? measured });
       g.edge(`${doc}#${id}`, doc, "parent", { source: "section" });
     }
   }
@@ -419,7 +436,7 @@ export function build(root: string, codeFlag?: string): Graph {
   });
   for (const [doc, { text, sections }] of parsed) {
     for (const { line, target } of dataRefs(doc, text)) {
-      g.node(target, "data");
+      g.node(target, "data", { date: nameDate(path.posix.basename(splitId(target)[0])) });
       g.edge(citer(doc, sections, line), target, "cites", { line });
     }
   }

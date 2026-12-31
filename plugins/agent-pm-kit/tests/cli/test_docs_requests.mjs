@@ -159,7 +159,7 @@ cases("docs requests", {
     );
     const [one, three] = await Promise.all([around(r, "req:1"), around(r, "req:3")]);
     assert.equal(one[0], "node req:1 request");
-    assert.ok(one.includes(`1 in cites ${P}#D6 L${line}`), one.join("\n"));
+    assert.ok(one.includes(`1 in cites ${P}#D6 L${line} undated`), one.join("\n"));
     has(three.join("\n"), "closed by archived");
   },
 

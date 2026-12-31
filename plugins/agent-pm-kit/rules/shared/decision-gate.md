@@ -30,6 +30,7 @@
 
 # Knowledge layout
 
+- A measured number quoted from a doc: check its date first (a grep hit shows none; the heading or `measured:` does), look for a newer measurement with `docs_graph.mjs around <doc>`, and give the date with the number.
 - The `agent-pm-kit:project-docs` skill owns the `docs/` layout and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, or writing, replacing or deleting a tool. Project rules: rule Project rules.
 - Same fact in two homes -> keep the more specific one, point from the other.
 - Instruction files (rules, skills, references, briefs, prompts) describe the current design only. No transition text ("if it still holds the old X, update it"): existing content is handled by a migration or reported to the user, never by an instruction line.
