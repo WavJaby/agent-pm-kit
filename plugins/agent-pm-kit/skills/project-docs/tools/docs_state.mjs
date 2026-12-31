@@ -18,7 +18,7 @@ import {
   show,
   showData,
   showText
-} from "../../../chunks/chunk-SZIIXYKR.mjs";
+} from "../../../chunks/chunk-FI2FX62G.mjs";
 import {
   corpusIgnored,
   excludeFile,
@@ -30,7 +30,7 @@ import {
 import {
   drainNext
 } from "../../../chunks/chunk-HSPBKD6P.mjs";
-import "../../../chunks/chunk-4R64RR3L.mjs";
+import "../../../chunks/chunk-OGSQ7OMV.mjs";
 import "../../../chunks/chunk-4Z4QVRMT.mjs";
 import "../../../chunks/chunk-JZ5DADWM.mjs";
 import {
@@ -70,17 +70,17 @@ import {
 import {
   replyLanguage
 } from "../../../chunks/chunk-Y7BH2DLB.mjs";
-import "../../../chunks/chunk-23JT6LOL.mjs";
-import "../../../chunks/chunk-KK3ZN3FM.mjs";
-import "../../../chunks/chunk-JQOVGNNW.mjs";
-import "../../../chunks/chunk-HUOHXK5H.mjs";
+import "../../../chunks/chunk-ZLHL2TSA.mjs";
+import "../../../chunks/chunk-LJRNVD56.mjs";
+import "../../../chunks/chunk-HR6LYN67.mjs";
+import "../../../chunks/chunk-O2P4C7YV.mjs";
 import {
   candStr,
   openAttempts,
   projectOf,
   readRows,
   recordOutcome
-} from "../../../chunks/chunk-GVQPPAUL.mjs";
+} from "../../../chunks/chunk-FG2DZQ4S.mjs";
 import {
   REQ_ID,
   Refusal,
@@ -99,15 +99,15 @@ import {
   withLedgerLock,
   writeDoc
 } from "../../../chunks/chunk-GU7OSSWG.mjs";
-import "../../../chunks/chunk-USEWJK33.mjs";
-import "../../../chunks/chunk-K3GZTREI.mjs";
-import "../../../chunks/chunk-KTE6LR7M.mjs";
+import "../../../chunks/chunk-6V7HAGVA.mjs";
+import "../../../chunks/chunk-5U2VHOV4.mjs";
+import "../../../chunks/chunk-JTHPENGS.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
 import {
   MESSAGE_KEY,
   ownSession,
   readHookStdin
-} from "../../../chunks/chunk-ODCB5EOM.mjs";
+} from "../../../chunks/chunk-2TJH4FP6.mjs";
 import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-4NKKRRMP.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
@@ -208,7 +208,7 @@ var quote = (v) => typeof v !== "string" ? JSON.stringify(v) ?? "none" : v.inclu
 var dispatchHits = (key, ids) => ids.includes(key) ? [key] : key ? ids.filter((id) => id.endsWith(key)) : [];
 async function managerMessages(keys, since) {
   if (!keys.length) return /* @__PURE__ */ new Map();
-  const { scan, TranscriptError } = await import("../../../chunks/transcripts-scan-WF6GJ2N3.mjs");
+  const { scan, TranscriptError } = await import("../../../chunks/transcripts-scan-F32GQFCW.mjs");
   try {
     return await scan(keys, since ?? void 0);
   } catch (e) {

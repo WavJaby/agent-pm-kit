@@ -4,6 +4,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-31
+### Action needed
+- Nothing by hand.
+
+### Added
+- Nothing new.
+
+### Fixed
+- Claude: the hook that runs when you send a message read the whole transcript twice, so a long session (150 MB and more) waited seconds and could hit its 10 s limit. It now reads the current turn only.
+
 ## [0.2.7] - 2026-12-30
 ### Action needed
 - Requests can carry a title for the Manager. Open ones have none: the PM of each project adds them with `docs_state.mjs rec` (`{"title": {"req:<n>": "..."}}`, several in one call), about 20 full-width characters in the reply language. Until then readers show the text.
