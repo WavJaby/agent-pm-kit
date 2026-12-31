@@ -7,10 +7,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Docs check `orphan` also reports data files and folders in `evidence/` that no document names. `docs_state.mjs show` counts them, with the plans ready to archive, in one `backlog` line.
 - `docs_graph.mjs around` shows the date written in each doc, section and data file name, and lists newer neighbours first. Without one it says `undated`; a file or commit date is never used.
 - Rule: a measured number quoted from a doc comes with its date, after a look for a newer measurement.
+- `/agent-pm-kit:setup` starts with a choice. First install: Recommended (one list and one yes; what reads credentials, uses the network, writes into another platform or runs in the background is ticked separately) or Advanced (every question). Rerun: keep the settings and ask only what is new, go through everything, or change named items.
+- `setup.mjs answers` records every answer, a no included, and lists the questions still open. A question comes back only when its effect or consent text changes.
 
 ### Changed
 - Docs under `evidence/` need a `measured:` field with an ISO date: `docs_frontmatter.mjs` refuses an entry without one, and the docs check reports a new hand-written one. Existing docs stay silent until edited.
 - The docs check at the end of a turn also reports new bad `kind` and `status` values.
+- A rerun asks once about the quota job when no answer to its present text is recorded: the job was installed on some machines before that text named the sign-in token it reads.
 
 ## [0.2.9] - 2026-12-31
 ### Action needed
