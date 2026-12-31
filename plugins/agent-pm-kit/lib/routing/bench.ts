@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from "node:util";
 import { stateRoot } from "../paths.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { isObj, parseJson } from "../quota/parse.ts";
-import { KINDS, modelKey } from "./log.ts";
+import { harnessOf, KINDS, modelKey } from "./log.ts";
 
 export const SHIPPED = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "data", "benchmarks.json");
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max", "default"] as const; // default = the source's API-default settings (no effort)
@@ -434,16 +434,47 @@ export function stale(doc: Pick<Doc, "sources">, today: string, days = STALE_DAY
 export const cellKey = (model: string, effort: string): string => `${model} ${effort}`;
 export type Listed = { usd: number; basis: "task" | "trial" | "arena" };
 
-/** cellKey -> $: the mean of the sources that state $ per task, else of those per trial; a cell none of them has takes the cost table's, at its one effort, never scaled to another. */
+/** cellKey -> mean task $, else trial $; Arena-only $ uses the median task/Arena ratio for its harness, or stays raw without shared cells. */
 export function costTable(doc: { task_cost?: unknown; cost?: unknown } | null | undefined): Map<string, Listed> {
   const rows = (v: unknown): any[] => (Array.isArray(v) ? v.filter((r) => isObj(r) && typeof r.model === "string") : []),
-    key = (r: any): string => cellKey(modelKey(r.model), r.effort);
-  const out = new Map<string, Listed>();
+    key = (r: any): string => cellKey(modelKey(r.model), r.effort),
+    median = (values: readonly number[]): number => {
+      const sorted = [...values].sort((a, b) => a - b),
+        middle = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+    };
+  const out = new Map<string, Listed>(),
+    arena = new Map<string, { usd: number; harness: string }>();
   for (const [k, list] of group(rows(doc?.task_cost), key, (r) => r)) {
     const basis = list.some((r) => r.per === "task") ? "task" : "trial";
     out.set(k, { usd: mean(list.filter((r) => r.per === basis).map((r) => r.usd)), basis });
   }
-  for (const r of rows(isObj(doc?.cost) ? doc.cost.table : null)) if (!out.has(key(r))) out.set(key(r), { usd: r.cost_p50_usd, basis: "arena" });
+  for (const r of rows(isObj(doc?.cost) ? doc.cost.table : null)) {
+    const k = key(r);
+    if (!arena.has(k)) arena.set(k, { usd: r.cost_p50_usd, harness: harnessOf(modelKey(r.model)) });
+  }
+  const taskByHarness = new Map<string, number>(),
+    ratios = new Map<string, number[]>();
+  for (const [k, list] of group(
+    rows(doc?.task_cost).filter((r) => r.per === "task" && typeof r.harness === "string" && r.harness !== "any"),
+    (r) => `${key(r)}\0${r.harness}`,
+    (r) => r,
+  )) {
+    taskByHarness.set(k, mean(list.map((r) => r.usd)));
+  }
+  for (const [id, taskUsd] of taskByHarness) {
+    const split = id.lastIndexOf("\0"),
+      k = id.slice(0, split),
+      harness = id.slice(split + 1),
+      listed = arena.get(k);
+    if (listed?.harness !== harness || listed.usd <= 0 || taskUsd <= 0) continue;
+    const values = ratios.get(harness) ?? [];
+    values.push(taskUsd / listed.usd);
+    ratios.set(harness, values);
+  }
+  const scaleByHarness = new Map<string, number>();
+  for (const [harness, values] of ratios) scaleByHarness.set(harness, median(values));
+  for (const [k, listed] of arena) if (!out.has(k)) out.set(k, { usd: listed.usd * (scaleByHarness.get(listed.harness) ?? 1), basis: "arena" });
   return out;
 }
 

@@ -490,9 +490,64 @@ test("coverage and staleness", () => {
 });
 
 test("$ per task: per task before per trial before Arena's", () => {
-  const cost = (source, usd, per, effort = "high") => ({ model: "claude-opus-5-5", effort, harness: "any", source, usd, per });
+  const cost = (source, usd, per, effort = "high") => ({ model: "claude-opus-5-5", effort, harness: "claude-code", source, usd, per });
   const got = b.costTable({ task_cost: [cost("a", 9, "trial"), cost("a", 2, "task"), cost("b", 4, "task"), cost("a", 5, "trial", "low")], cost: { table: ["high", "low", "max"].map((effort) => ({ model: "claude-opus-5-5", effort, cost_p50_usd: 7 })) } });
-  assert.deepEqual(Object.fromEntries(got), { "opus high": { usd: 3, basis: "task" }, "opus low": { usd: 5, basis: "trial" }, "opus max": { usd: 7, basis: "arena" } });
+  // Opus high overlaps: task mean 3 / Arena 7; Arena max 7 x 3/7 = 3.
+  assert.deepEqual(Object.fromEntries(got), { "opus high": { usd: 3, basis: "task" }, "opus low": { usd: 5, basis: "trial" }, "opus max": { usd: 3, basis: "arena" } });
+});
+
+test("Arena-only costs use the odd median per-task/Arena ratio for their harness", () => {
+  const task = (model, effort, usd) => ({ model, effort, harness: "codex", source: "fc", usd, per: "task" }),
+    arena = (model, effort, cost_p50_usd) => ({ model, effort, cost_p50_usd });
+  const got = b.costTable({
+    task_cost: [task("gpt-6-luna", "low", 20), task("gpt-6-luna", "medium", 60), task("gpt-6-luna", "max", 200)],
+    cost: { table: [arena("gpt-6-luna", "low", 10), arena("gpt-6-luna", "medium", 20), arena("gpt-6-luna", "max", 40), arena("gpt-6.2-sol", "high", 7)] },
+  });
+  // Shared ratios are 2, 3, 5; their median is 3, so 7 x 3 = 21.
+  assert.deepEqual(got.get("gpt-6.2-sol high"), { usd: 21, basis: "arena" });
+});
+
+test("Arena-only costs use the even median per-task/Arena ratio for their harness", () => {
+  const task = (effort, usd) => ({ model: "gpt-6-luna", effort, harness: "codex", source: "fc", usd, per: "task" }),
+    arena = (model, effort, cost_p50_usd) => ({ model, effort, cost_p50_usd });
+  const got = b.costTable({
+    task_cost: [task("low", 20), task("medium", 80), task("high", 240), task("max", 400)],
+    cost: { table: [arena("gpt-6-luna", "low", 10), arena("gpt-6-luna", "medium", 20), arena("gpt-6-luna", "high", 40), arena("gpt-6-luna", "max", 50), arena("gpt-6.2-sol", "high", 3)] },
+  });
+  // Shared ratios are 2, 4, 6, 8; the median is (4 + 6) / 2 = 5, so 3 x 5 = 15.
+  assert.deepEqual(got.get("gpt-6.2-sol high"), { usd: 15, basis: "arena" });
+});
+
+test("Arena-only costs stay raw when no same-harness cell has both costs", () => {
+  const got = b.costTable({
+    task_cost: [{ model: "gpt-6-luna", effort: "low", harness: "codex", source: "fc", usd: 20, per: "task" }],
+    cost: { table: [{ model: "gpt-6.2-sol", effort: "high", cost_p50_usd: 7 }] },
+  });
+  assert.deepEqual(got.get("gpt-6.2-sol high"), { usd: 7, basis: "arena" });
+});
+
+test("Arena-only costs ignore another harness's ratio and per-trial-only overlap", () => {
+  const got = b.costTable({
+    task_cost: [
+      { model: "claude-opus-5-5", effort: "low", harness: "claude-code", source: "fc", usd: 8, per: "task" },
+      { model: "gpt-6-luna", effort: "low", harness: "codex", source: "tb", usd: 4, per: "trial" },
+    ],
+    cost: {
+      table: [
+        { model: "claude-opus-5-5", effort: "low", cost_p50_usd: 2 },
+        { model: "gpt-6-luna", effort: "low", cost_p50_usd: 10 },
+        { model: "gpt-6.2-sol", effort: "high", cost_p50_usd: 7 },
+      ],
+    },
+  });
+  // Claude's ratio is 4; Codex has no per-task overlap and keeps Arena's 7.
+  assert.deepEqual(
+    [got.get("gpt-6-luna low"), got.get("gpt-6.2-sol high")],
+    [
+      { usd: 4, basis: "trial" },
+      { usd: 7, basis: "arena" },
+    ],
+  );
 });
 
 // ---- the sources

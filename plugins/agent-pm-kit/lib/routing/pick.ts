@@ -4,12 +4,11 @@
 // Cost: accounts.ts costOf ($), times the plan's fitted weights (%). Room and closing reasons: accounts.ts accountRow.
 import { HARNESS, accountRow, costOf, fuseLog, NO_RUN, type Account, type AccountRow, type Done, type Fits, type Running, type Task } from "./accounts.ts";
 import { EFFORTS, cellStr, costTable, group, logitTable, mean, type Cell, type Doc, type Listed, type Table, type Weighted } from "./bench.ts";
-import { HARNESSES, KINDS, currentAttempts, modelKey, type Row } from "./log.ts";
+import { HARNESSES, KINDS, currentAttempts, harnessOf, modelKey, vendor, type Row } from "./log.ts";
 import { quotaGroup } from "../platform/antigravity.ts";
 import { Refusal } from "../project-docs/project.ts";
-import { FAMILIES, offeredFamily, pctOf } from "../quota/parse.ts";
+import { offeredFamily, pctOf } from "../quota/parse.ts";
 
-const VENDOR_HARNESS: Readonly<Record<string, string>> = { claude: HARNESS.claude, gpt: HARNESS.codex, gemini: HARNESS.antigravity };
 const N0_PRIOR = 3; // benchmark prior weight in own results = 4 / tau^2 - 1 at p 0.5, assumed board-to-task logit SD tau 1.0 (unmeasured)
 const N0_WALL = 1; // within-pair log-wall variance / prior-error variance = 1.13 / 1.31 = 0.86, rounded (175 walls, 2026-12-13)
 const P_REF = 0.9; // assumed pass rate of the kind's fallback cell
@@ -20,8 +19,7 @@ export const OWN_MIN_N = 3; // timed own tasks before a wall time reads as measu
 const NOT_EVALUATED = "not open: not evaluated"; // a model not offered; a part of a running trial, which the TRIAL line offers
 export const LEVELS: readonly string[] = EFFORTS.filter((e) => e !== "default");
 
-export const vendor = (key: string): string => (FAMILIES.includes(key) ? "claude" : key.split("-")[0]!);
-const harnessOf = (key: string): string => VENDOR_HARNESS[vendor(key)] ?? HARNESS.claude;
+export { vendor };
 const sum = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0);
 type Key = readonly (number | string | boolean)[];
 /** Order by a key of several parts, the first that differs decides. */
@@ -129,7 +127,7 @@ export function parseFallback(text: string): Cell {
   const m = /^(\S+)\s+(\S+?)(?:@(\S+))?$/.exec(text.trim());
   if (!m) throw new Refusal(`route.fallback '${text}': want 'model effort[@harness]'`);
   const key = modelKey(m[1]!),
-    harness = m[3] ?? VENDOR_HARNESS[vendor(key)] ?? "";
+    harness = m[3] ?? harnessOf(key, "");
   if (!(HARNESSES as readonly string[]).includes(harness)) throw new Refusal(`route.fallback '${text}': harness '${harness}' not one of ${HARNESSES.join(", ")}`);
   return [key, m[2]!, harness];
 }
@@ -416,7 +414,8 @@ export function place(a: Account, r: TableRow, rankable: (c: PlanCost) => boolea
   return { ...accountRow(a, run, spread, task), wall_min: r.wall_min, wall_n: r.wall_n };
 }
 const byRoom = (r: { room: number | null }): number => -(r.room ?? -1e9);
-/** The cell and account for one task of the kind: open good-enough cells first, the free policies' accounts and then the most room; without one, the fallback. accounts = one row per account, the usable first. */
+/** The cell and account for one task: open good-enough cells first, free policies' accounts then the most room; without one, fallback. accounts = one row per account, the usable first.
+ * In surplus, the fastest measured cell competes with only the cheapest estimate not dominated by a measured cell. */
 export function pick({ kind, cfg, table, spread, accounts, running, providers = null, offer = null }: PickInput): Picked {
   const mine = accounts.filter((a) => !providers || providers.includes(a.harness)),
     good = table.rows.filter((r) => r.open),
@@ -439,10 +438,21 @@ export function pick({ kind, cfg, table, spread, accounts, running, providers = 
     const all = cells.map((r) => evaluate(a, r, (c) => c.usd === null && c.benchmark_usd !== null)).sort(by(cheapest)),
       low = all[0]!;
     if (low.closed || !low.surplus || low.bind5) return low;
-    const fast = first(
-      all.filter((r) => !r.closed && r.wall_min !== null),
-      (r) => [r.wall_min!, ...cheapest(r)],
-    ); // quota left over: the fastest open cell
+    const timed = all.filter((r) => !r.closed && r.wall_min !== null),
+      measured = timed.filter((r) => r.wall_n >= OWN_MIN_N),
+      estimated = timed.filter((r) => r.wall_n < OWN_MIN_N),
+      costKnown = (r: PickRow): boolean => (r.uncosted ? r.benchmark_usd !== null : r.c7 !== null),
+      compareCheap = by(cheapest),
+      surviving = estimated.filter(
+        (estimate) =>
+          !measured.some((cell) => {
+            if (cell.P === null || estimate.P === null || !costKnown(cell) || !costKnown(estimate)) return false;
+            const cost = compareCheap(cell, estimate);
+            return cell.P >= estimate.P && cost <= 0 && (cell.P > estimate.P || cost < 0);
+          }),
+      ),
+      estimate = first(surviving, cheapest),
+      fast = first([...measured, ...(estimate ? [estimate] : [])], (r) => [r.wall_min!, ...cheapest(r)]); // quota left over: measured times plus the cheapest surviving estimate
     surplus.set(a.acct, { basis: !fast ? "no timed cell" : fast.wall_n >= OWN_MIN_N ? "wall" : "prior", wall_min: fast?.wall_min ?? null, wall_n: fast?.wall_n ?? 0, cheapest_cell: low.cell!, cheapest_wall_min: low.wall_min, cheapest_wall_n: low.wall_n, pace_added7: a.pace_added7 ?? null });
     return fast ?? low;
   });

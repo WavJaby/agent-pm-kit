@@ -316,9 +316,11 @@ test("rank: quota left over takes the fastest timed cell; wall times on every ro
       text.find((l) => /^ +haiku +high /.test(l)),
       / ~t 40 m \(prior\) /,
     );
-    // one timed task: prior (80^3 x 20)^(1/4) = 56.6, medium (56.6 x 20)^(1/2) = 33.6, low (56.6 x 80^3)^(1/4) = 73.4
-    assert.ok(run([80, 80, 80], [20]).includes(`${at}opus medium claude-code ~34 min (n 1 + prior) vs cheapest opus low claude-code 73 min`));
-    assert.deepEqual(last(), { basis: "prior", n: 1 });
+    // One medium result leaves it estimated at 34 min; measured low is 73 min, passes more often and costs less, so it dominates medium.
+    const dominated = run([80, 80, 80], [20]);
+    assert.ok(dominated.includes(`${at}opus low claude-code 73 min (n 3) vs cheapest opus low claude-code 73 min`), dominated.join("\n"));
+    assert.match(dominated.join("\n"), /^PICK opus low claude-code @a1: /m);
+    assert.deepEqual(last(), { basis: "wall", n: 3 });
     assert.ok(run([null], [null]).includes(`${at}opus low claude-code (no timed cell)`));
     assert.deepEqual(last(), { basis: "no timed cell", n: 0 });
     const plain = run([80, 80, 80], [20, 20, 20], 1); // one reading, no rate -> no surplus: the cheapest
@@ -362,7 +364,7 @@ test("board: the prior by its source; scores, costs and states as printed", () =
     near(b["sonnet low"].P, 6 / 7);
     near(b["haiku high"].P, (3 * 0.8 + 1) / 4); // 40 % -> odds 4
     near(d["haiku high"].P, 1 / (1 + Math.exp(0.94) / 9)); // the anchors lie 0.94 apart on a linear source
-    // $: BenchLM's before Arena's, Arena's at its own effort only, both x ratio 2; own 17.6 against three of 1.1: 1.1 x 16^(1/4) = 2.2
+    // Arena haiku high scales to 0.55 x 4/9 = 0.24444; ratio 2 gives 0.48889, blended with own 17.6 at n0 3 -> 1.19753.
     assert.deepEqual(
       [
         [b["opus low"].benchmark_usd, b["opus low"].usd, b["opus low"].cost],
@@ -371,13 +373,13 @@ test("board: the prior by its source; scores, costs and states as printed", () =
       ],
       [
         [4, 8, "bench"],
-        [0.55, "both 1", 1],
+        [(0.55 * 4) / 9, "both 1", 1],
         [null, "cost unknown"],
       ],
     );
-    near(b["haiku high"].usd, 2.2);
-    near(byCell(board, "test")["haiku high"].usd, 1.1);
-    near(b["haiku high"].costs.max5x.pct7d, 0.44);
+    near(b["haiku high"].usd, (((0.55 * 4) / 9) * 2) ** (3 / 4) * 17.6 ** (1 / 4));
+    near(byCell(board, "test")["haiku high"].usd, ((0.55 * 4) / 9) * 2);
+    near(b["haiku high"].costs.max5x.pct7d, (((0.55 * 4) / 9) * 2) ** (3 / 4) * 17.6 ** (1 / 4) * 0.2);
     assert.equal(byCell(board, "test")["haiku high"].cost, "arena");
     assert.deepEqual([b["fable low"].state, b["haiku high"].state, b["sonnet medium"], b["opus low"].effort_measured, b["opus medium"].effort_measured], ["not open: off", "open", undefined, false, true]);
     const text = h.lines("board", "bounded");
@@ -385,7 +387,7 @@ test("board: the prior by its source; scores, costs and states as printed", () =
     assert.match(text[1], /^ {2}MODEL +EFFORT +HARNESS +P +OWN P\/F +BENCH \$ +STD \$ +OWN N +TIME {2}%7D by plan \/ scores \/ prior \/ state$/);
     assert.match(
       text.find((l) => /^ +haiku +high /.test(l)),
-      /^ {2}haiku +high +claude-code +0\.85 +1\.0\/0\.0 +\$0\.5500 +\$2\.2000 +1 +- {2}max5x 0\.44; arena-agent-steering 0\.05, epoch-eci 140, benchlm-frontiercode-2 40; benchlm-frontiercode-2~; /,
+      /^ {2}haiku +high +claude-code +0\.85 +1\.0\/0\.0 +\$0\.2444 +\$1\.1975 +1 +- {2}max5x 0\.24; arena-agent-steering 0\.05, epoch-eci 140, benchlm-frontiercode-2 40; benchlm-frontiercode-2~; /,
     );
     assert.equal(h.rows().length, 2); // reads only
   }));

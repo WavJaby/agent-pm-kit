@@ -78,6 +78,17 @@ const run = (o = {}) => {
 };
 const states = (table, model) => Object.fromEntries(table.rows.filter((r) => r.cell[0] === model).map((r) => [r.effort, r.state]));
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+const zAt = (p0) => Math.log(p0 / (1 - p0)) - Math.log(9),
+  wallLogs = (minutes, n, prior) => Array(n).fill(((n + 1) * Math.log(minutes) - Math.log(prior)) / n),
+  surplusRun = ({ trust, plan, models, z, usd, own: results = [], walls, acct = {} }) =>
+    run({
+      cfg: cfgOf({ "route.trust": trust }),
+      bench: bench(z, usd),
+      fits: { plans: { [plan]: Object.fromEntries(models.map((m) => [m, w(1, 0.2)])) }, tasks: [], ratio: 1 },
+      own: results,
+      walls,
+      accounts: [account({ surplus: true, ...acct })],
+    });
 
 test("table: P, $ and % of a row", () => {
   const { table } = run({ own: [own("opus low", "mechanical", 4, 1), own("opus low", "bounded", 9)], done: [{ task: "t", kind: "mechanical", model: "opus", effort: "low" }], fits: { ...FITS, tasks: [{ task: "t", kind: "mechanical", usd: { opus: 27 } }] } });
@@ -160,6 +171,93 @@ test("pick: quota left over takes the fastest timed cell; without readings the c
   assert.deepEqual(left({}, { prior: 30, own: new Map() }), [cheap, "prior"]); // equal times: the cheapest
   const dark = run({ accounts: [] }).got;
   assert.deepEqual([dark.quota_unknown, dark.pick.cell, dark.pick.name, dark.accounts.map((r) => r.harness).sort()], [true, cell("haiku high"), "claude-code quota unknown", ["antigravity", "claude-code", "codex"]]);
+});
+
+test("surplus: the cheapest estimate that survives measured dominance competes with measured time", () => {
+  const models = ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"],
+    efforts = ["low", "medium", "high", "xhigh", "max"],
+    z = { "opus low": 0 };
+  for (const model of models) for (const effort of efforts) z[`${model} ${effort}`] = zAt(0.7);
+  Object.assign(z, {
+    "gpt-6.1-terra max": zAt(0.9),
+    "gpt-6.2-sol high": zAt(14 / 15),
+    "gpt-6.2-sol max": zAt(14 / 15),
+    "gpt-6-luna max": zAt(0.91),
+  });
+  const walls = {
+    prior: 45,
+    own: new Map([
+      [p.wallKey(cell("gpt-6.2-sol high"), "mechanical"), wallLogs(60, 1, 45)],
+      [p.wallKey(cell("gpt-6.2-sol max"), "mechanical"), wallLogs(57, 1, 45)],
+      [p.wallKey(cell("gpt-6-luna max"), "mechanical"), wallLogs(96, 24, 45)],
+    ]),
+  };
+  const { got } = surplusRun({
+    trust: { "gpt-6.1-terra": "max", "gpt-6.2-sol": "max", "gpt-6-luna": "max" },
+    plan: "pro",
+    models,
+    z,
+    usd: { "gpt-6.1-terra max": 5.1, "gpt-6.2-sol high": 4.04, "gpt-6.2-sol max": 5.35, "gpt-6-luna max": 1.12 },
+    own: [own("gpt-6.2-sol high", "mechanical", 1), own("gpt-6.2-sol max", "mechanical", 1)],
+    walls,
+    acct: { harness: "codex", platform: "codex", plan: "pro" },
+  });
+  // Terra .90 is dominated by measured Luna .91 at $1.12 vs $5.10; Sol high/max reach (3 x 14/15 + 1) / 4 = .95.
+  // Sol high's $4.04 beats max's $5.35 among estimates; its 60 min then beats Luna's measured 96.
+  assert.deepEqual([got.pick.cell, got.pick.wall_n, got.surplus.basis], [cell("gpt-6.2-sol high"), 1, "prior"]);
+  near(got.pick.wall_min, 60);
+});
+
+test("surplus: a dominated estimate cannot beat a slower measured cell", () => {
+  const walls = { prior: 20, own: new Map([[p.wallKey(cell("opus low"), "mechanical"), wallLogs(60, p.OWN_MIN_N, 20)]]) };
+  const { got } = surplusRun({
+    trust: { opus: "low", haiku: "high" },
+    plan: "max5x",
+    models: ["opus", "haiku"],
+    z: { "opus low": zAt(0.9), "haiku high": zAt(0.9) },
+    usd: { "opus low": 1, "haiku high": 2 },
+    own: [own("opus low", "mechanical", p.OWN_MIN_N)],
+    walls,
+  });
+  // Both pass at .90 before own data; measured Opus reaches .95, and $1 < $2 despite 60 > 20 min.
+  assert.deepEqual([got.pick.cell, got.pick.wall_n, got.surplus.basis], [cell("opus low"), p.OWN_MIN_N, "wall"]);
+  near(got.pick.wall_min, 60);
+});
+
+test("surplus: a non-dominated estimate can beat a slower measured cell", () => {
+  const walls = { prior: 20, own: new Map([[p.wallKey(cell("opus low"), "mechanical"), wallLogs(60, p.OWN_MIN_N, 20)]]) };
+  const { got } = surplusRun({
+    trust: { opus: "low", haiku: "high" },
+    plan: "max5x",
+    models: ["opus", "haiku"],
+    z: { "opus low": zAt(0.9), "haiku high": zAt(0.95) },
+    usd: { "opus low": 1, "haiku high": 2 },
+    walls,
+  });
+  // Estimated Haiku passes at .95 vs measured Opus at .90, so it survives despite costing more; 20 < 60 min.
+  assert.deepEqual([got.pick.cell, got.pick.wall_n, got.surplus.basis], [cell("haiku high"), 0, "prior"]);
+  near(got.pick.wall_min, 20);
+});
+
+test("surplus: two measured cells are still decided by time", () => {
+  const walls = {
+    prior: 30,
+    own: new Map([
+      [p.wallKey(cell("opus low"), "mechanical"), wallLogs(10, p.OWN_MIN_N, 30)],
+      [p.wallKey(cell("haiku high"), "mechanical"), wallLogs(20, p.OWN_MIN_N, 30)],
+    ]),
+  };
+  const { got } = surplusRun({
+    trust: { opus: "low", haiku: "high" },
+    plan: "max5x",
+    models: ["opus", "haiku"],
+    z: { "opus low": zAt(0.9), "haiku high": zAt(0.9) },
+    usd: { "opus low": 2, "haiku high": 1 },
+    walls,
+  });
+  // Both have OWN_MIN_N readings; the $2 cell at 10 min wins over the cheaper $1 cell at 20 min.
+  assert.deepEqual([got.pick.cell, got.pick.wall_n, got.surplus.basis], [cell("opus low"), p.OWN_MIN_N, "wall"]);
+  near(got.pick.wall_min, 10);
 });
 
 test("TRY: a cheaper cell that a shared source scores no lower", () => {

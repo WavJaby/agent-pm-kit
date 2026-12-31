@@ -65,6 +65,9 @@ export const logFile = (state = stateRoot()): string => path.join(state, "routin
 export const budgetId = (acct: string): string => acct.replace(/\s+/g, "_");
 /** Claude ids -> their priced family, others as given: the model of a routing cell. */
 export const modelKey = (model: string): string => family(model) ?? model;
+export const vendor = (key: string): string => (FAMILIES.includes(key) ? "claude" : key.split("-")[0]!);
+const VENDOR_HARNESS: Readonly<Record<string, (typeof HARNESSES)[number]>> = { claude: HARNESSES[0], gpt: HARNESSES[1], gemini: HARNESSES[2] };
+export const harnessOf = (key: string, fallback: string = HARNESSES[0]): string => VENDOR_HARNESS[vendor(key)] ?? fallback;
 export const candStr = (c: Candidate): string => `${c.model} ${c.effort} ${c.harness} @${c.budget}`;
 export const projOf = (r: { project?: string | null }): string => r.project || LEGACY;
 
