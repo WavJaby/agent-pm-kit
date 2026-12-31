@@ -45,7 +45,7 @@ Run `T backup` (copies `CLAUDE.md` and `settings.json` into `~/.agent-pm-kit/bac
 
 `T answers` prints the recorded `answers` and `open` = questions with no answer, or with one to an earlier revision. Of `open`, only those whose condition below holds on this machine count.
 
-- **An answer given before answers were recorded**: what the machine shows (hook entries, scheduled job, link, writable root, deny file, download, status line, memory switch) is a `yes` to revision 1: record it, do not ask. Exception: the Antigravity memory file settles only the project it is in; do not record it. What nothing shows, above all an earlier `no`, is asked once and then recorded.
+- **An answer given before answers were recorded**: what the machine shows (hook entries, scheduled job, link, writable root, deny file, download, status line, memory switch) is a `yes` to revision 1: a question still at `@1` -> record it, do not ask; at a later revision -> ask, since the consent text changed after that install. Exception: the Antigravity memory file settles only the project it is in; do not record it. What nothing shows, above all an earlier `no`, is asked once and then recorded.
 - **A recorded `yes` whose effect is gone** (job removed, entry deleted): ask again, never reinstall silently.
 - **T3 Code detected while `t3` is `no`**: ask `t3` and `job-keepalive` again; a recorded no keeps the pacing text off.
 - **Rules**: `rules_changed` with `rules: skip` -> ask `rules` again. `new_modules` -> ask each new module, default yes.
@@ -82,7 +82,7 @@ Each opens with `id@revision`. Maintainers: raise the revision when the effect o
 - `statusline@1` (step 7; `settings/snippets.json` has a `statusLine` key). "Show the agent-pm-kit status line in Claude Code?" Default: yes.
 - `t3@1` *home: `T t3 yes|no`* (step 7). "Do you use T3 Code?" Detected -> yes. Not found -> the list says "T3 Code: not found, taken as not used; if you use it, put `t3` on PATH or set `T3CODE_CLI_PATH`, then rerun setup". Advanced asks when it is not found.
 
-Also in the list, no question of their own: the settings snippets (step 5) and the personal store (step 4).
+Also in the list, no question of their own: the settings snippets (step 5; name the deny rules, the empty attribution and the allow rule for the config tool) and the personal store (step 4).
 
 ### Codex (any Codex home present)
 
@@ -100,7 +100,7 @@ Also in the list, no question of their own: the settings snippets (step 5) and t
 
 ### Network and scheduled jobs
 
-- `job-sample@1` (step 7). "Install the job that records quota use of every account: Claude each minute, Codex every 5 min? For Claude the job also reads the OAuth token of each Claude config dir from its `.credentials.json` and sends it to `api.anthropic.com/api/oauth/usage`, at most once an hour per account, to read the account's banked resets; the token is never stored, logged or refreshed, and nothing is redeemed."
+- `job-sample@2` (step 7). "Install the job that records quota use of every account: Claude each minute, Codex every 5 min? For Claude the job also reads the OAuth token of each Claude config dir from its `.credentials.json` and sends it to `api.anthropic.com/api/oauth/usage`, at most once an hour per account, to read the account's banked resets; the token is never stored, logged or refreshed, and nothing is redeemed."
 - `bench@1` (step 7). "Download benchmark values for model routing (network: datasets-server.huggingface.co for Arena's CC BY 4.0 dataset, epoch.ai for Epoch's CC BY 4.0 ECI csv; about 110 KB, read-only GETs, no credentials sent)? A rerun of setup refreshes the download."
 - `benchlm@1` *home: `bench_fetch.mjs refresh --benchlm yes|no`* (step 7). "Also download BenchLM data (coding / terminal rows per effort for the bounded, unknown and test kinds; network: benchlm.ai, about 5 MB, one page per model)? Licence CC BY-NC 4.0, attribution 'Data from BenchLM.ai': non-commercial use only; using it for commercial work needs a license from BenchLM." Option label: "Download (Recommended for non-commercial use)".
 - `job-weekly@1` (step 7). "Install the job that refreshes the offered model list and the benchmark values weekly? It runs `agy models` when agy is installed, and when a benchmark download exists it fetches it again from the same sites (huggingface.co, epoch.ai, and benchlm.ai only if you chose BenchLM); never a first download."
