@@ -128,6 +128,10 @@ export const INDEX_END = "<!-- index:end -->";
 export const EVIDENCE_DIR = "evidence";
 const README = "README.md";
 
+export const DATE = "20\\d{2}-\\d{2}-\\d{2}";
+export const ISO_DATE = new RegExp(`(?<![\\p{L}\\p{N}_])${DATE}(?![\\p{L}\\p{N}_])`, "gu");
+/** A live doc under evidence/ says in `measured` when its numbers were taken. */
+export const needsMeasured = (rel: string): boolean => !isArchived(rel) && rel.split("/").slice(0, -1).includes(EVIDENCE_DIR);
 export const isPrivate = (rel: string): boolean => cut(rel, "/")[0] === PRIVATE;
 const atOrUnder = (rel: string, dir: string): boolean => rel === dir || rel.startsWith(`${dir}/`);
 export const isArchived = (rel: string): boolean => atOrUnder(rel, ARCHIVE);

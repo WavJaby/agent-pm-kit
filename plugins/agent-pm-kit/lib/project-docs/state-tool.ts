@@ -32,6 +32,7 @@ Groups, in print order:
   away       decisions taken while the manager was away, to be reviewed
   next       queued items not running, in review or landed: live plans (\`relations: {type: after}\` first), then reports, then requests
   report     live reports without an item state, newest first
+  backlog    plain show or --filter backlog only: how many docs and evidence/ data nothing names (drift \`orphan\`), how many live plans are archive candidates (\`plan-closed\`), and the command that lists them; none: no line
   git        operations in progress, worktree sets (in use, dirty, unknown, removable, unmerged) with their private members, unlanded private branches, unpushed branches
 Landed = the commit an item's \`commit\` row records is on the default branch; without a row nothing is judged.
 Capped: next ${NEXT_PER_PLAN} per plan and ${CAPS.next} in all, report ${CAPS.report}, git ${CAPS.git}. What a cap or --max-chars leaves out is counted: \`(+N: ... --filter <group>)\`.

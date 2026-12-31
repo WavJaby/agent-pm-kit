@@ -63,7 +63,7 @@ const GATE_TOOL = join(TOOLS, "git_hooks.mjs");
 
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
 // `module-size` / `module-data` block too (layout v3 Q3): a module doc larger than its code, or holding data, is new drift.
-const DRIFT_CHECKS: readonly CheckName[] = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id", "stale-date", "generated-stale", "data-table", "module-size", "module-data"];
+const DRIFT_CHECKS: readonly CheckName[] = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id", "stale-date", "generated-stale", "data-table", "module-size", "module-data", "kind"];
 
 // Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as project.ts requireRoot.
 
@@ -885,7 +885,7 @@ export const areaOwner = (areas: Area[], rel: string | undefined): string | unde
 const findingPath = (f: string): string | undefined =>
   f
     .trim()
-    .match(/^([^\s:`]+\.\w+):/)?.[1]
+    .match(/^([^\s:`]+(?:\.\w+|\/)):/)?.[1]
     ?.replace(/^docs\//, "");
 // This session's owner name: the first `owner:` line of the project's (shared) .project-docs whose checkout is the checkout at cwd. Per checkout -> per PM:
 // each PM works in its own checkout, and the line names its checkout against the main checkout (projectStateRoot), also from a worktree's own corpus.

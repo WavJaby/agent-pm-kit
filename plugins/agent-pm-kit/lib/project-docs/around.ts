@@ -227,6 +227,9 @@ async function messageLines(keys: readonly string[]): Promise<string[]> {
   });
 }
 
+const DATED: readonly Node["type"][] = ["doc", "section", "data"];
+const dateOf = (n: Node | undefined): string => (n && DATED.includes(n.type) ? (n.date ?? "undated") : "");
+
 const sizeOf = (n: Node): string => (n.end !== undefined ? `L${n.line}-${n.end}` : n.bytes !== undefined ? `${(n.bytes / 1024).toFixed(1)}KB ${n.lines}L` : n.lines !== undefined ? `${n.lines}L` : "");
 
 function stateTail({ state, detail: d = {} }: Edge): string {
@@ -250,7 +253,7 @@ async function nodeLines(g: Graph, layout: Layout, n: Node, depth: number): Prom
       return why === undefined ? "" : ` legacy (${why})`;
     };
   const out = [
-    `${["node", s(n.id), n.kind ?? (n.type === "doc" ? "" : n.type), n.status, sizeOf(n)].filter(Boolean).join(" ")}${n.one_line ? ` -- ${n.one_line}` : ""}${mark(n.id)}`,
+    `${["node", s(n.id), n.kind ?? (n.type === "doc" ? "" : n.type), n.status, sizeOf(n), dateOf(n)].filter(Boolean).join(" ")}${n.one_line ? ` -- ${n.one_line}` : ""}${mark(n.id)}`,
     ...(n.type === "request" && n.title ? [`title ${JSON.stringify(n.title)}`] : []),
     ...(await intakeLines(g, n)),
     ...chain.slice(1).map((id) => `up ${s(id)}${mark(id)}`),
@@ -265,7 +268,8 @@ async function nodeLines(g: Graph, layout: Layout, n: Node, depth: number): Prom
       .map((e) => `fold ${s(e.from)}`),
     ...(n.closed_by === "archived" ? [`closed by archived: its \`at\` ${s(n.at!)} is in an archived doc`] : []),
   ];
-  const printed = new Set<string>();
+  const printed = new Set<string>(),
+    neighbours: { hop: number; out: boolean; date: string; line: string }[] = [];
   for (const step of walk(g, n.id, depth)) {
     const { hop, here, edge: e, other } = step,
       status = isStatus(g, step, n.id),
@@ -275,9 +279,13 @@ async function nodeLines(g: Graph, layout: Layout, n: Node, depth: number): Prom
       key = status ? other : `${way} ${kind} ${other}`;
     if (printed.has(key) || (!status && other === n.id)) continue;
     printed.add(key);
-    out.push(status ? `${g.nodes.get(e.to)!.type} ${e.state ?? "?"} ${s(other)}${at}${stateTail(e)}` : `${hop} ${way} ${kind} ${s(other)}${at}${hop > 1 ? ` via ${s(here)}` : ""}`);
+    const target = g.nodes.get(status ? e.to : other),
+      date = dateOf(target),
+      line = status ? `${target!.type} ${e.state ?? "?"} ${s(other)}${at}${stateTail(e)}` : `${hop} ${way} ${kind} ${s(other)}${at}${hop > 1 ? ` via ${s(here)}` : ""}`;
+    neighbours.push({ hop, out: step.out, date: target?.date ?? "", line: date ? `${line} ${date}` : line });
   }
-  return out;
+  neighbours.sort((a, b) => a.hop - b.hop || Number(b.out) - Number(a.out) || (a.date === b.date ? 0 : a.date < b.date ? 1 : -1)); // stable: ties keep the walk's order
+  return [...out, ...neighbours.map((x) => x.line)];
 }
 
 export type AroundOptions = { depth?: number; bestEffort?: boolean; codeRoot?: string | undefined };

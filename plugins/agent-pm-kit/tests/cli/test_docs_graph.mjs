@@ -43,6 +43,37 @@ const edges = (g) => g.edges.map((e) => `${e.from.replace(T, "")} ${e.type}${e.r
 const parents = (g) => Object.fromEntries(g.edges.filter((e) => e.type === "parent").map((e) => [e.from.replace(T, ""), `${e.to.replace(T, "")} ${e.source}`]));
 
 cases("docs_graph", {
+  "dates: from measured, headings or a data file's name, never git; around prints them and lists neighbours of one hop and direction newest first": async (r) => {
+    await seed(
+      r,
+      {},
+      {
+        "plan/t/a.md": "# A\n\n[old](old.md) [none](none.md) [new](new.md) [same](same.md)\n\n<!-- data:begin evidence/runs-20260105.csv -->\n<!-- data:end -->\n\n## S1 done 2026-03-04\n\n## S2 plain\n",
+        "plan/t/old.md": "# Old 2026-01-01\n\n## Rerun 2025-12-31\n\nbody 2026-09-09\n",
+        "plan/t/new.md": "---\nmeasured: 2026-02-02, host A\n---\n# New 2026-08-08\n\n## S1 none\n",
+        "plan/t/same.md": "# Same 2026-01-01\n",
+        "plan/t/none.md": "# None\n",
+        "plan/t/evidence/runs-20260105.csv": "a\n1\n",
+      },
+    );
+    const g = await r.graph("proj");
+    const date = Object.fromEntries(g.nodes.map((n) => [n.id.replace(".agent/plan/t/", ""), n.date]));
+    assert.deepEqual([date["a.md"], date["a.md#S1"], date["a.md#S2"], date["old.md"], date["new.md"], date["new.md#S1"], date["none.md"], date["evidence/runs-20260105.csv"]], ["2026-03-04", "2026-03-04", undefined, "2026-01-01", "2026-02-02", "2026-02-02", undefined, "2026-01-05"]);
+    const out = await around(r, "plan/t/a.md");
+    assert.match(out[0], /^node plan\/t\/a\.md .*L 2026-03-04/);
+    assert.deepEqual(
+      out
+        .filter((l) => /^(1 out|data )/.test(l))
+        .map((l) =>
+          l
+            .replace(/ L\d+/, "")
+            .replace("plan/t/", "")
+            .replace(/^data \S+/, "data"),
+        ),
+      ["1 out link new.md 2026-02-02", "data evidence/runs-20260105.csv 2026-01-05", "1 out link old.md 2026-01-01", "1 out link same.md 2026-01-01", "1 out link none.md undated"],
+    );
+  },
+
   "json: parents by location and by frontmatter, link / mention / relation / citation edges; every bad edge is a finding, and docs_drift lists the same ones": async (r) => {
     await topic(r);
     const g = await r.graph("proj");
@@ -70,7 +101,7 @@ cases("docs_graph", {
     const out = lines(a);
     assert.match(out[0], /^node plan\/topic\/a\.md plan /);
     assert.equal(out[1], "up plan/topic/README.md");
-    for (const l of ["down plan/topic/sub/c.md", "1 out link plan/topic/b.md#S1 L11", "1 out relation:extends plan/topic/b.md"]) assert.ok(out.includes(l), a);
+    for (const l of ["down plan/topic/sub/c.md", "1 out link plan/topic/b.md#S1 L11 undated", "1 out relation:extends plan/topic/b.md undated"]) assert.ok(out.includes(l), a);
     assert.ok(
       out.some((l) => l.startsWith("code CHANGED src/a.c L11")),
       a,
@@ -82,9 +113,9 @@ cases("docs_graph", {
     assert.deepEqual([blocks.length, blocks[0], blocks[3]], [4, a.trim(), c.trim()]);
     assert.match(blocks[1], /^error no\/such\.md:/);
     assert.match(blocks[2], /^error src\/u\.go#x:.*no language backend/s);
-    assert.deepEqual(lines(section).slice(0, 3), ["node plan/topic/b.md#S1 section L3-6", "read: Read docs/.agent/plan/topic/b.md offset=3 limit=4", "up plan/topic/b.md"]);
+    assert.deepEqual(lines(section).slice(0, 3), ["node plan/topic/b.md#S1 section L3-6 undated", "read: Read docs/.agent/plan/topic/b.md offset=3 limit=4", "up plan/topic/b.md"]);
     has(section, "1 in link plan/topic/a.md L11");
-    assert.equal(lines(big)[0], "node plan/topic/big.md 2.5KB 3L");
+    assert.equal(lines(big)[0], "node plan/topic/big.md 2.5KB 3L undated");
     for (const id of ["no/such.md", "src/u.go#x"]) assert.notEqual((await r.run("docs_graph", "proj", "around", id)).rc, 0, id);
   },
 

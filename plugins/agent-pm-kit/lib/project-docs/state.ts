@@ -6,6 +6,7 @@ import { DOCS_TABLE, docsPaths, migrationMode, optInAt, stateOn } from "../paths
 import { isoSeconds } from "../iso-time.ts";
 import { leftoverNotes, openAttempts, projectOf, readRows, type Attempt } from "../routing/log.ts";
 import { readStoredMessages } from "./around.ts";
+import { backlog } from "./drift.ts";
 import { branchesOf, inProgress, landedAt, sameDirKey, unpushed, worktreeSets, type Worktree } from "./git-state.ts";
 import { build, ITEM_MARK_TYPES, lookup, short, splitId, UNKNOWN_REQUEST, type Graph, type Node } from "./graph.ts";
 import { loadState, planCandidates, trunkOf, type State } from "./items.ts";
@@ -378,6 +379,13 @@ const report = (v: View): string[] =>
           return item && (queued(item) || LISTED_ELSEWHERE.includes(keyword(item))) ? [] : [`report ${name(v, doc)}${item?.item_state ? ` [${item.item_state}]` : ""} ${clip(n.one_line || n.title)}`];
         });
 
+const unfiled = ({ g, state, plan }: View): string[] => {
+  if (plan !== null) return [];
+  const { unnamed, candidates } = backlog(g, state);
+  const counts = [...(unnamed ? [`${unnamed} docs/evidence nothing names`] : []), ...(candidates ? [`${candidates} live plan(s) to archive?`] : [])];
+  return counts.length ? [`backlog ${counts.join(", ")}: docs_drift.mjs --only orphan --only plan-closed`] : [];
+};
+
 // --- git ---
 
 /** What to do with each worktree set. In use: a running dispatch records it; or it was born after a running one asked for a worktree and recorded none, and no row has it: T3 adds the worktree after its call returned. */
@@ -434,6 +442,7 @@ const GROUPS = {
   away,
   next,
   report,
+  backlog: unfiled,
   git: gitLines,
 } satisfies Record<string, (v: View) => Lines | Promise<Lines>>;
 export type Group = keyof typeof GROUPS;
@@ -485,9 +494,9 @@ async function buildView(g: Graph, asked: readonly Group[], plan: string | null)
   return v;
 }
 
-async function renderShown(v: View, asked: readonly Group[], maxChars: number): Promise<Shown[]> {
+async function renderShown(v: View, asked: readonly Group[], maxChars: number, left: readonly Group[] = []): Promise<Shown[]> {
   const shown = await Promise.all(
-    NAMES.filter((n) => v.capped || asked.includes(n)).map(async (group): Promise<Shown> => {
+    NAMES.filter((n) => (v.capped ? !left.includes(n) : asked.includes(n))).map(async (group): Promise<Shown> => {
       const got: Lines = await GROUPS[group](v),
         { lines, hidden } = Array.isArray(got) ? { lines: got, hidden: 0 } : got,
         cap = v.capped ? (CAPS[group] ?? Infinity) : Infinity;
@@ -567,10 +576,10 @@ export async function show(g: Graph, asked: readonly Group[], maxChars: number, 
   return renderShown(await buildView(g, asked, plan), asked, maxChars);
 }
 
-/** `show` plus the uncapped structured `items` built from the same view. */
+/** `show` plus the uncapped structured `items` built from the same view. `backlog` scans every text for a count no item holds: only when asked for. */
 export async function showData(g: Graph, asked: readonly Group[], maxChars: number, plan: string | null, { messages = false }: { messages?: boolean } = {}): Promise<{ shown: Shown[]; items: StateItem[] }> {
   const v = await buildView(g, asked, plan),
-    [shown, items] = await Promise.all([renderShown(v, asked, maxChars), renderItems(v, asked, messages)]);
+    [shown, items] = await Promise.all([renderShown(v, asked, maxChars, ["backlog"]), renderItems(v, asked, messages)]);
   return { shown, items };
 }
 

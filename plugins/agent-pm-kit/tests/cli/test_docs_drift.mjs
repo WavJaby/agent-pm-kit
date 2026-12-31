@@ -21,6 +21,37 @@ const drift = async (r, checks, ...args) => {
 };
 
 cases("docs_drift", {
+  "orphan: a folder or data file directly in a live evidence/ that no doc, script or instruction file outside it names": async (r) => {
+    const E = `${PRIVATE}/plan/x/evidence`;
+    seed(r, {
+      [`${PRIVATE}/plan/x/README.md`]: "# x\n\nSee [doc](evidence/byname/a.md), `evidence/bare/`, evidence/slashed, `gates-0175-*` and `evidence/pair-{a,b}.jsonl`, run.csv, `*.log`.\n",
+      "scripts/gate.sh": "cat docs/.agent/plan/x/evidence/scripted.json\n",
+      [`${E}/byname/a.md`]: "# a\n",
+      [`${E}/byname/raw.log`]: "1\n",
+      [`${E}/bare/raw.log`]: "1\n",
+      [`${E}/slashed/raw.log`]: "1\n",
+      [`${E}/gates-0175-one/raw.log`]: "1\n",
+      [`${E}/pair-a.jsonl`]: "1\n",
+      [`${E}/pair-b.jsonl`]: "1\n",
+      [`${E}/run.csv`]: "1\n",
+      [`${E}/run.cmd`]: "1\n",
+      [`${E}/scripted.json`]: "1\n",
+      [`${E}/lost/one.log`]: "1\n",
+      [`${E}/lost/two.log`]: "1\n",
+      [`${E}/selfish/README.md`]: "# selfish\n\n`evidence/selfish/` and `selfish/raw.log`.\n",
+      [`${E}/selfish/raw.log`]: "1\n",
+      [`${E}/quiet/notes.log`]: "names lost and alone.log\n",
+      [`${E}/alone.log`]: "1\n",
+      [`${E}/alone.cmd`]: "1\n",
+      [`${PRIVATE}/archive/plan/y/evidence/old.log`]: "1\n",
+      [`${PRIVATE}/papers/p/evidence/paper.log`]: "1\n",
+    });
+    const out = await drift(r, ["orphan"]);
+    has(out, "plan/x/evidence/lost/: nothing", "plan/x/evidence/alone.log: nothing", "plan/x/evidence/alone.cmd: nothing", "plan/x/evidence/quiet/: nothing", "plan/x/evidence/selfish/README.md: nothing");
+    lacks(out, "byname/", "bare/", "slashed/", "gates-0175", "pair-", "run.c", "scripted", "lost/one", "old.log", "paper.log", "evidence/selfish/:");
+    has(out, "=== orphan: 6 ==="); // the five above and plan/x/README.md
+  },
+
   "a link resolves from the citing file's directory and dangles outside the repo; a bare name is judged in the corpus; a public link into docs/.agent is a leak, not a dangling one": async (r) => {
     r.put("outside.md", "beside the repo, not in it\n");
     seed(r, {
@@ -148,7 +179,7 @@ cases("docs_drift", {
       "plan/t/a.md": "kind: run-evidence\none_line: retired kind name",
       "plan/t/b.md": "kind: evidence\none_line: new name\nstatus: stale",
       "plan/t/c.md": "kind: state\none_line: clean working-set kind",
-      "reference/t/evidence/e.md": "kind: evidence\none_line: working set", // evidence/ under the module mirror writes its kind
+      "reference/t/evidence/e.md": "kind: evidence\none_line: working set\nmeasured: 2026-01-02 on host", // evidence/ under the module mirror writes its kind
       "papers/p/README.md": "kind: paper-study\none_line: restated",
       "archive/plan/t/old.md": "kind: plan\none_line: mirrored, clean",
       "archive/scratch/x.md": "one_line: mirrors nothing",
