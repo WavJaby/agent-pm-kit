@@ -421,7 +421,7 @@ cases("docs requests", {
       [[], ["B: smaller ledger"], ["B2: smallest ledger", "B: smaller ledger"]],
     );
     assert.deepEqual(
-      [first, same, later].map((out) => out.filter((l) => /^= req:1: the new decision changes/.test(l)).length),
+      [first, same, later].map((out) => out.filter((l) => /^= req:1: if the new decision changes/.test(l)).length),
       [0, 1, 1],
     );
     const read = await around(r, "req:1");

@@ -437,7 +437,6 @@ async function finishMigration(g: Graph): Promise<string[]> {
   return [`migration ${INCREMENTAL} done: no legacy doc left and no module open; removed the \`migration:\` line from ${OPT_IN}`];
 }
 
-/** The rows and doc lines of a judged plan, written under the lock -> the output lines and the nodes they touch. rows read under the lock win over what was judged. */
 /** Earlier decisions of a request shown under a new one, whole; the rest are counted. Covers all of most requests at a few hundred tokens. */
 const EARLIER_SHOWN = 8;
 function earlierLines(id: string, earlier: readonly Decision[]): string[] {
@@ -448,10 +447,11 @@ function earlierLines(id: string, earlier: readonly Decision[]): string[] {
       .slice(0, EARLIER_SHOWN)
       .map((d) => `  earlier ${(d.ts ?? "").slice(0, 10)} ${d.record}`),
     ...(rest > 0 ? [`  (+${rest} earlier: docs_graph.mjs around ${id})`] : []),
-    `= ${id}: the new decision changes or drops one of these -> name that one to the Manager in this turn's reply`,
+    `= ${id}: if the new decision changes or drops one of these, name that one to the Manager in this turn's reply`,
   ];
 }
 
+/** The rows and doc lines of a judged plan, written under the lock -> the output lines and the nodes they touch. rows read under the lock win over what was judged. */
 function write(plan: Plan, g: Graph, now: Date): { out: string[]; touched: Set<string>; decided: Set<string>; checkTitle: Set<string> } {
   const { ledger } = docsPaths(g.root),
     ts = now.toISOString(),
