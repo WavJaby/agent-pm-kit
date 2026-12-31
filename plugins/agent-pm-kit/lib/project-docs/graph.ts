@@ -190,6 +190,9 @@ function addMarks(g: Graph, rows: readonly LedgerRow[]): void {
 
 const union = (a: readonly string[] | undefined, b: readonly string[] | undefined): string[] => [...new Set([...(a ?? []), ...(b ?? [])])];
 
+/** Newest first; of one time, the later recorded first. */
+export const newestFirst = (decisions: readonly Decision[]): Decision[] => [...decisions].reverse().sort((a, b) => ((a.ts ?? "") < (b.ts ?? "") ? 1 : (a.ts ?? "") > (b.ts ?? "") ? -1 : 0));
+
 /** Request nodes from `req` rows, the messages and decisions of `msg` rows, and what `close` rows ended: a fold (`into` one), a split (`into` its parts) or an outcome without a doc or a landing. */
 function addRequests(g: Graph, rows: readonly LedgerRow[]): void {
   for (const row of rows) {

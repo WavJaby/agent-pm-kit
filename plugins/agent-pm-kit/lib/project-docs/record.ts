@@ -12,7 +12,7 @@ import { openAttempts, projectOf, readRows, recordOutcome, candStr, type Attempt
 import { MESSAGE_KEY } from "../sticky.ts";
 import { UsageError } from "./cli.ts";
 import { branchesOf } from "./git-state.ts";
-import { build, headings, ITEM_MARK_TYPES, lookup, short, splitId, type Graph } from "./graph.ts";
+import { build, headings, ITEM_MARK_TYPES, lookup, newestFirst, short, splitId, type Decision, type Graph } from "./graph.ts";
 import { loadState, planCandidates, trunkOf, type State } from "./items.ts";
 import { Layout } from "./layout.ts";
 import { commitsOf, handedBack, resolved, rowsOf, running, type Row } from "./ledger.ts";
@@ -438,6 +438,20 @@ async function finishMigration(g: Graph): Promise<string[]> {
 }
 
 /** The rows and doc lines of a judged plan, written under the lock -> the output lines and the nodes they touch. rows read under the lock win over what was judged. */
+/** Earlier decisions of a request shown under a new one, whole; the rest are counted. Covers all of most requests at a few hundred tokens. */
+const EARLIER_SHOWN = 8;
+function earlierLines(id: string, earlier: readonly Decision[]): string[] {
+  if (!earlier.length) return [];
+  const rest = earlier.length - EARLIER_SHOWN;
+  return [
+    ...newestFirst(earlier)
+      .slice(0, EARLIER_SHOWN)
+      .map((d) => `  earlier ${(d.ts ?? "").slice(0, 10)} ${d.record}`),
+    ...(rest > 0 ? [`  (+${rest} earlier: docs_graph.mjs around ${id})`] : []),
+    `= ${id}: the new decision changes or drops one of these -> name that one to the Manager in this turn's reply`,
+  ];
+}
+
 function write(plan: Plan, g: Graph, now: Date): { out: string[]; touched: Set<string>; decided: Set<string>; checkTitle: Set<string> } {
   const { ledger } = docsPaths(g.root),
     ts = now.toISOString(),
@@ -487,7 +501,7 @@ function write(plan: Plan, g: Graph, now: Date): { out: string[]; touched: Set<s
           sectionLines.push({ at: it.at, line: `- ${today} [user] ${it.record} (on ${req})` });
           touched.add(it.at);
         } else records.set(key, { ...records.get(key), [req]: it.record });
-        out.push(`+ ${req} decided: ${clip(it.record)}`);
+        out.push(`+ ${req} decided: ${clip(it.record)}`, ...(decided.has(req) ? [] : earlierLines(req, g.nodes.get(req)?.decisions ?? [])));
         decided.add(req);
       }
     for (const [key, reqs] of links) {

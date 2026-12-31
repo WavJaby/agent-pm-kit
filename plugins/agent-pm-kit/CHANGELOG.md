@@ -11,6 +11,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `setup.mjs answers` records every answer, a no included, and lists the questions still open. A question comes back only when its effect or consent text changes.
 
 ### Changed
+- `docs_graph.mjs around req:<n>` prints the request's decisions ahead of its messages, newest first, so a cut output still shows them.
+- `docs_state.mjs rec` lists the request's earlier decisions under a new one, with a reminder to tell the Manager which one it changes. It refuses nothing.
 - Docs under `evidence/` need a `measured:` field with an ISO date: `docs_frontmatter.mjs` refuses an entry without one, and the docs check reports a new hand-written one. Existing docs stay silent until edited.
 - The docs check at the end of a turn also reports new bad `kind` and `status` values.
 - A rerun asks once about the quota job when no answer to its present text is recorded: the job was installed on some machines before that text named the sign-in token it reads.

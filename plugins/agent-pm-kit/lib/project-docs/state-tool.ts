@@ -61,7 +61,7 @@ rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or 
   close    ends a running dispatch nothing else will end, every running one of a node, or a request; an outcome that says landed, merged, released or done needs a landed commit or a live doc that cites the request
   resolve  clears a dispatch's anomaly; for one since the opt-in the reason names a request: \`manager, req:<n>\`
   fold     a duplicate closes, its messages and decisions move to the other request
-Texts are one line. Any error: exit 2, all of them listed, nothing written. Printed: a line per change, \`?\` for requests near a new one, what a landing leaves owed, anomalies of the touched nodes.
+Texts are one line. Any error: exit 2, all of them listed, nothing written. Printed: a line per change, under a new decision the request's earlier ones, \`?\` for requests near a new one, what a landing leaves owed, anomalies of the touched nodes.
 A finished \`migration: incremental\` loses its line in docs/${DOCS_TABLE.OPT_IN}.
 
 init makes docs/${DOCS_TABLE.PRIVATE} with its own repository, the marker docs/${DOCS_TABLE.OPT_IN} and the ledger's \`optin\` row, and keeps the directory out of the project's git through info/exclude. A second run changes nothing it finds done.

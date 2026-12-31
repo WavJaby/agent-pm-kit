@@ -42,7 +42,7 @@ around prints per node (blocks split by a blank line):
   up <parent> / down <child>            the chain, nearest first; the children
   text <date> before: "<old>"           a reworded request: the texts it replaced
   msg <key> <date>                      a request's messages, then the words from the local transcript: \`| \` text, \`> quote -- comment\`, \`? question -> answer\`; \`(<why>)\` = no words, bare = the lookup failed
-  decision <date> <key> <record>        a request's decisions; \`folded into\`, \`split into\`, \`fold\`: what became of it
+  decision <date> <key> <record>        a request's decisions, newest first, ahead of its messages; \`folded into\`, \`split into\`, \`fold\`: what became of it
   code|data <STATE> <other> [detail]    a doc's citations; for a code or data node, who cites it
   <d> out|in <type>[:<rel>] <other> [L<line>] [via <id>]  d = hops
 <date>: of a doc, section or data node, when its content is from: \`measured:\`, else the newest ISO date in the headings (a section: its own heading, else the doc's \`measured:\`); data: a date in the file name; \`undated\`. Never a commit or file date.

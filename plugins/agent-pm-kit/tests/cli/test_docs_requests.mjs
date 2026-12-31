@@ -415,6 +415,18 @@ cases("docs requests", {
     const same = await recorded(r, { msgs: { [key("decide02")]: [{ ref: "req:1", record: "B2: smallest ledger" }] }, state: { "req:1": "queued" } });
     const later = await said(r, "decide03", { ref: "req:1", record: "B3: keep the ledger" });
     for (const out of [same, later]) assert.ok(!out.includes(prompt), out.join("\n"));
+    const heads = (lines, word) => lines.filter((l) => l.trimStart().startsWith(word)).map((l) => l.match(/B\d?: .*/)[0]);
+    assert.deepEqual(
+      [first, same, later].map((out) => heads(out, "earlier ")),
+      [[], ["B: smaller ledger"], ["B2: smallest ledger", "B: smaller ledger"]],
+    );
+    assert.deepEqual(
+      [first, same, later].map((out) => out.filter((l) => /^= req:1: the new decision changes/.test(l)).length),
+      [0, 1, 1],
+    );
+    const read = await around(r, "req:1");
+    assert.deepEqual(heads(read, "decision "), ["B3: keep the ledger", "B2: smallest ledger", "B: smaller ledger"]);
+    assert.ok(read.findLastIndex((l) => l.startsWith("decision ")) < read.findIndex((l) => l.startsWith("msg ")), read.join("\n"));
     await recorded(r, { state: { "req:1": null } });
     assert.match((await show(r, "request"))[0], /^request req:1 decided \S+ "B3: keep the ledger"$/);
     await said(r, "decide04", { ref: "req:1", record: "C: keep the D6 note", at: `${P}#D6` });

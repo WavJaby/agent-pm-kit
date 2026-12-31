@@ -2,7 +2,7 @@
 // `docs_graph around`: one node's place in the graph, and what to read for it. Called in-process by the CLI and, through a worker thread, by the intake hook.
 import fs from "node:fs";
 import path from "node:path";
-import { build, headings, judge, judgeData, lfText, linesOf, lookup, short, splitId, type Edge, type Graph, type Node } from "./graph.ts";
+import { build, headings, judge, judgeData, lfText, linesOf, lookup, newestFirst, short, splitId, type Edge, type Graph, type Node } from "./graph.ts";
 import { Layout } from "./layout.ts";
 import type { Sym } from "./lang/index.ts";
 import { Refusal, requireRoot } from "./project.ts";
@@ -255,12 +255,13 @@ async function nodeLines(g: Graph, layout: Layout, n: Node, depth: number): Prom
   const out = [
     `${["node", s(n.id), n.kind ?? (n.type === "doc" ? "" : n.type), n.status, sizeOf(n), dateOf(n)].filter(Boolean).join(" ")}${n.one_line ? ` -- ${n.one_line}` : ""}${mark(n.id)}`,
     ...(n.type === "request" && n.title ? [`title ${JSON.stringify(n.title)}`] : []),
+    // ahead of everything of open length: a reader that cuts the output still gets what was decided
+    ...newestFirst(n.decisions ?? []).map((d) => `decision ${day(d.ts)} ${d.key} ${d.record}`),
     ...(await intakeLines(g, n)),
     ...chain.slice(1).map((id) => `up ${s(id)}${mark(id)}`),
     ...children.map((id) => `down ${s(id)}${mark(id)}`),
     ...(n.texts ?? []).map((t) => `text ${day(t.ts)} before: ${JSON.stringify(t.text)}`),
     ...(await messageLines(n.msgs ?? [])),
-    ...(n.decisions ?? []).map((d) => `decision ${day(d.ts)} ${d.key} ${d.record}`),
     ...(n.into === undefined ? [] : [typeof n.into === "string" ? `folded into ${s(n.into)}` : `split into ${n.into.map(s).join(",")}`]),
     ...g
       .in(n.id)
