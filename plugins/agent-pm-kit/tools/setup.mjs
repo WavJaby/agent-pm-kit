@@ -10,13 +10,17 @@ import {
   scan,
   targets,
   tomlFlat
-} from "../chunks/chunk-W7QQTFXO.mjs";
+} from "../chunks/chunk-SJPYB4QZ.mjs";
 import {
   editable,
   setKey,
   setup as setup2
-} from "../chunks/chunk-JUBHNS4M.mjs";
-import "../chunks/chunk-57EKRWRU.mjs";
+} from "../chunks/chunk-ZTHNRZB3.mjs";
+import "../chunks/chunk-NKQAEVWY.mjs";
+import {
+  HARNESSES,
+  SKILL
+} from "../chunks/chunk-5MLZ24VA.mjs";
 import {
   dumps
 } from "../chunks/chunk-X74RTGHP.mjs";
@@ -28,7 +32,7 @@ import {
 import {
   agyPath,
   setup
-} from "../chunks/chunk-MB6G2BAG.mjs";
+} from "../chunks/chunk-SBEY4KD7.mjs";
 import {
   applyPlatform,
   backupPlatform,
@@ -38,7 +42,7 @@ import {
   removePlatform,
   syncPlatform,
   updatePlatform
-} from "../chunks/chunk-6DV5UCEV.mjs";
+} from "../chunks/chunk-PTS26PL2.mjs";
 import {
   Refusal,
   allOrNothing,
@@ -61,6 +65,7 @@ import {
   linkGroup,
   manifest,
   message,
+  newModules,
   norm,
   pickKeep,
   present,
@@ -86,19 +91,28 @@ import {
   writeIfChanged,
   writeRecord,
   writeSet
-} from "../chunks/chunk-SZ7GVQOX.mjs";
+} from "../chunks/chunk-M36OHHO3.mjs";
 import "../chunks/chunk-E4ME4FE5.mjs";
-import "../chunks/chunk-HR6LYN67.mjs";
+import {
+  rulesChanged
+} from "../chunks/chunk-U7LJWD5X.mjs";
 import {
   moduleOn
 } from "../chunks/chunk-O2P4C7YV.mjs";
+import {
+  localPath
+} from "../chunks/chunk-7BD7PJFE.mjs";
+import "../chunks/chunk-X4QKC55J.mjs";
+import "../chunks/chunk-CPVQB5ZM.mjs";
 import {
   family
 } from "../chunks/chunk-6V7HAGVA.mjs";
 import {
   effective,
   forFamily,
-  isDict
+  isDict,
+  localDate,
+  readJson
 } from "../chunks/chunk-5U2VHOV4.mjs";
 import {
   candidates
@@ -256,15 +270,68 @@ function language(tag) {
   updateState("options.json", (now) => ({ ...now, reply_language: tag }));
   return { reply_language: tag };
 }
-function antigravity(yes) {
+function antigravity(yes2) {
   const agy = agyPath();
-  if (yes === void 0) return { agy };
-  if (yes) {
+  if (yes2 === void 0) return { agy };
+  if (yes2) {
     if (agy === null) throw new Refusal("antigravity: agy not found on PATH or in the installer's directory; install the Antigravity CLI, then rerun");
     updateState("tools.json", (now) => ({ ...now, agy: path2.resolve(agy) }));
   }
-  updateRecord((rec) => ({ ...rec, antigravity: yes }));
-  return { antigravity: yes, agy: yes ? agy : null };
+  updateRecord((rec) => ({ ...rec, antigravity: yes2 }));
+  return { antigravity: yes2, agy: yes2 ? agy : null };
+}
+var yes = (v) => typeof v === "boolean" ? v ? "yes" : "no" : null;
+var strings = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+var isSearch = (module) => module.startsWith("code-search-");
+var worker = (harness) => ({ by: `config.mjs set ${HARNESSES}`, read: (_, stamped) => strings(effective(SKILL)[HARNESSES]).includes(harness) ? "yes" : stamped ? "no" : null });
+function benchlm() {
+  const doc = readJson(localPath());
+  return Object.keys(doc).length ? yes(strings(doc.optional).includes("benchlm")) : null;
+}
+var ANSWER_HOMES = {
+  language: { by: "language <tag>", read: () => readOptions().reply_language },
+  rules: { by: "apply --choice", read: (rec) => rec.choice },
+  modules: { by: "apply --modules", read: (rec) => Array.isArray(rec.modules) ? strings(rec.modules).filter((m) => !isSearch(m)) : null },
+  "code-search": { by: "apply --modules", read: (rec) => strings(rec.offered).some(isSearch) ? strings(rec.modules).find(isSearch) ?? "none" : null },
+  "rules-codex": { by: "apply --platform codex --choice", read: (rec) => rec.platforms?.codex?.choice },
+  "rules-antigravity": { by: "apply --platform antigravity --choice", read: (rec) => rec.platforms?.antigravity?.choice },
+  t3: { by: "t3 yes|no", read: (rec) => yes(rec.t3) },
+  "agy-quota": { by: "antigravity yes|no", read: (rec) => yes(rec.antigravity) },
+  benchlm: { by: "bench_fetch.mjs refresh --benchlm yes|no", read: benchlm },
+  "worker-codex": worker("codex"),
+  "worker-antigravity": worker("antigravity"),
+  "worker-claude": worker("claude-code")
+};
+var questions = () => Object.fromEntries([...readText(path2.join(PLUGIN_ROOT, "skills", "setup", "SKILL.md")).matchAll(/^- `([a-z0-9-]+)@(\d+)`/gm)].map((m) => [m[1], Number(m[2])]));
+var pluginVersion = () => readJson(path2.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json")).version;
+var homeOf = (id) => Object.hasOwn(ANSWER_HOMES, id) ? ANSWER_HOMES[id] : void 0;
+function answered(rec) {
+  const stamps = isDict(rec.answers) ? rec.answers : {}, out = {};
+  for (const id of /* @__PURE__ */ new Set([...Object.keys(ANSWER_HOMES), ...Object.keys(stamps)])) {
+    const stamp = isDict(stamps[id]) ? stamps[id] : null, home = homeOf(id), answer = home ? home.read(rec, stamp !== null) : stamp?.answer;
+    if (answer !== null && answer !== void 0) out[id] = { rev: null, ...stamp, answer };
+  }
+  return out;
+}
+var openQuestions = (asked, given) => Object.keys(asked).filter((id) => !Object.hasOwn(given, id) || (given[id].rev ?? 1) < asked[id]);
+function answersReport() {
+  const rec = record(), answers2 = answered(rec);
+  return { version: pluginVersion(), setup_version: rec.version ?? null, rules_changed: rulesChanged(PLUGIN_ROOT, rec), new_modules: newModules(), keep: rec.keep ?? [], answers: answers2, open: openQuestions(questions(), answers2) };
+}
+function recordAnswers(items) {
+  const asked = questions(), stamp = { date: localDate(), version: pluginVersion() };
+  updateRecord((rec) => {
+    const answers2 = isDict(rec.answers) ? { ...rec.answers } : {};
+    for (const item of items) {
+      const [id = "", answer, ...rest] = item.split("="), home = homeOf(id);
+      if (!Object.hasOwn(asked, id)) throw new Refusal(`answers ${item}: no such question; known: ${Object.keys(asked).join(", ")}`);
+      if (home && answer !== void 0) throw new Refusal(`answers ${item}: this answer is stored by \`${home.by}\`; run that, then pass ${id} alone`);
+      if (home && (home.read(rec, true) ?? null) === null) throw new Refusal(`answers ${id}: no answer stored yet; run \`${home.by}\` first`);
+      if (!home && (rest.length || answer !== "yes" && answer !== "no")) throw new Refusal(`answers ${item}: want ${id}=yes or ${id}=no`);
+      answers2[id] = { rev: asked[id], ...home ? {} : { answer }, ...stamp };
+    }
+    return { ...rec, answers: answers2 };
+  });
 }
 
 // plugins/agent-pm-kit/lib/setup-links.ts
@@ -608,7 +675,7 @@ function autoCompact() {
 // plugins/agent-pm-kit/lib/setup-tool.ts
 var UsageError = class extends Error {
 };
-var MODES = ["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "hooks", "sync", "own-rules", "auto-compact", "links", "memory", "language", "t3", "antigravity"];
+var MODES = ["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "hooks", "sync", "own-rules", "auto-compact", "links", "memory", "language", "t3", "antigravity", "answers"];
 var PLATFORMS = { claude: null, antigravity: setup, codex: setup2 };
 var HELP = `usage: setup.mjs {${MODES.join(",")}} [path] [options]
 
@@ -631,6 +698,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   language [TAG]     reply language, a BCP-47 tag or "" for none; no TAG shows it
   t3 yes|no          records whether the person uses T3 Code
   antigravity [yes|no]  records the quota sample through agy; no answer looks for agy
+  answers [ID=yes|no | ID ...]  records answers to the setup skill's questions with revision, date and version (bare ID: the answer another verb stored), then prints the recorded ones and those open: never answered, or answered to an earlier revision
 
   --platform P       backup, compare, apply, remove, settings, drop-old, hooks, memory off: claude (default) | antigravity | codex
   --config-dir DIR   Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)
@@ -649,7 +717,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   --project ROOT     memory: the main checkout (default: cwd)
   --files a,b        memory delete: files memory list shows
 
-Reads: rules/, settings/snippets.json, .claude-plugin/plugin.json, every Claude config dir, Codex home and ~/.gemini, <state>/{setup.json,config-links.json,options.json,tools.json}, PATH
+Reads: rules/, skills/setup/SKILL.md, settings/snippets.json, .claude-plugin/plugin.json, every Claude config dir, Codex home and ~/.gemini, <state>/{setup.json,config-links.json,options.json,tools.json,routing/benchmarks.local.json,delegation-orchestrator/config.json}, PATH
 Writes: <state>/{rules,personal,backup,setup.json,config-links.json,config-links.state,options.json,tools.json}, <config>/{settings.json,rules/agent-pm-kit*} and the linked items, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml,hooks.json}, ~/.agents/skills/<kit skill> (links), ~/.gemini/config/{rules/agent-pm-kit-*.md,hooks.json}, <T3 instance>/config/hooks.json, <project>/.agents/rules/agent-pm-kit-memory.md; drop-old: AGENTS.md, GEMINI.md; own-rules apply: the person's instruction files of every platform
 Default: mutating
 `;
@@ -769,7 +837,7 @@ function run(argv) {
     process.stdout.write(HELP);
     return 0;
   }
-  if (mode === void 0 || !MODES.includes(mode) || more.length) throw new UsageError(mode === void 0 ? "mode required" : `invalid arguments: ${[mode, ...more].join(" ")}`);
+  if (mode === void 0 || !MODES.includes(mode) || more.length && mode !== "answers") throw new UsageError(mode === void 0 ? "mode required" : `invalid arguments: ${[mode, ...more].join(" ")}`);
   for (const k of ["modules", "keep"]) if (v[k] !== void 0 && mode !== "apply") throw new UsageError(`--${k} goes with apply`);
   if (v["fake-modules"]) useModules(v["fake-modules"]);
   v["fail-write"]?.forEach(failWrite);
@@ -867,6 +935,9 @@ function run(argv) {
       break;
     case "antigravity":
       return applying("file", () => antigravity(yesNo("antigravity", arg, true)));
+    case "answers":
+      if (arg !== void 0) recordAnswers([arg, ...more]);
+      emit(answersReport());
   }
   return 0;
 }

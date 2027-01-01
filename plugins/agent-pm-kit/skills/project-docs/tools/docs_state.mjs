@@ -18,7 +18,7 @@ import {
   show,
   showData,
   showText
-} from "../../../chunks/chunk-EHHF2KLP.mjs";
+} from "../../../chunks/chunk-RP43HIZN.mjs";
 import {
   corpusIgnored,
   excludeFile,
@@ -26,43 +26,45 @@ import {
   ignoreCorpus,
   install,
   planned
-} from "../../../chunks/chunk-RFGJ6ZPY.mjs";
+} from "../../../chunks/chunk-Z3O3D23W.mjs";
+import "../../../chunks/chunk-ONLCOLP4.mjs";
 import {
   drainNext
-} from "../../../chunks/chunk-HSPBKD6P.mjs";
-import "../../../chunks/chunk-OGSQ7OMV.mjs";
-import "../../../chunks/chunk-4Z4QVRMT.mjs";
-import "../../../chunks/chunk-JZ5DADWM.mjs";
+} from "../../../chunks/chunk-ZNQB3NYS.mjs";
+import "../../../chunks/chunk-YHTSS3GM.mjs";
+import "../../../chunks/chunk-U2QIVPLY.mjs";
+import "../../../chunks/chunk-5HKQR2ZX.mjs";
 import {
   Layout
-} from "../../../chunks/chunk-FIP272H7.mjs";
+} from "../../../chunks/chunk-7VKFXJSH.mjs";
 import {
   ITEM_MARK_TYPES,
   build,
   headings,
   loadState,
   lookup,
+  newestFirst,
   planCandidates,
   short,
   splitId,
   trunkOf
-} from "../../../chunks/chunk-T2UGDODK.mjs";
-import "../../../chunks/chunk-PDNCWIBT.mjs";
-import "../../../chunks/chunk-2UETUM4C.mjs";
+} from "../../../chunks/chunk-7Z2Y7XLG.mjs";
+import "../../../chunks/chunk-GUVAZA3E.mjs";
+import "../../../chunks/chunk-E7XBG645.mjs";
 import "../../../chunks/chunk-VLGYXELY.mjs";
 import {
   UsageError,
   exitCode,
   parseCommand,
   say
-} from "../../../chunks/chunk-R5YPHG3R.mjs";
+} from "../../../chunks/chunk-LSDA6NVX.mjs";
 import {
   commitsOf,
   handedBack,
   resolved,
   rowsOf,
   running
-} from "../../../chunks/chunk-6AB4GHDM.mjs";
+} from "../../../chunks/chunk-Z44TYTPB.mjs";
 import "../../../chunks/chunk-DXTSBKDS.mjs";
 import {
   isoSeconds
@@ -70,9 +72,9 @@ import {
 import {
   replyLanguage
 } from "../../../chunks/chunk-Y7BH2DLB.mjs";
-import "../../../chunks/chunk-ZLHL2TSA.mjs";
-import "../../../chunks/chunk-LJRNVD56.mjs";
-import "../../../chunks/chunk-HR6LYN67.mjs";
+import "../../../chunks/chunk-WLKDUEDZ.mjs";
+import "../../../chunks/chunk-YQRWFHOC.mjs";
+import "../../../chunks/chunk-U7LJWD5X.mjs";
 import "../../../chunks/chunk-O2P4C7YV.mjs";
 import {
   candStr,
@@ -80,7 +82,7 @@ import {
   projectOf,
   readRows,
   recordOutcome
-} from "../../../chunks/chunk-GENZRUNJ.mjs";
+} from "../../../chunks/chunk-X4QKC55J.mjs";
 import {
   REQ_ID,
   Refusal,
@@ -98,7 +100,7 @@ import {
   walkTree,
   withLedgerLock,
   writeDoc
-} from "../../../chunks/chunk-GU7OSSWG.mjs";
+} from "../../../chunks/chunk-CPVQB5ZM.mjs";
 import "../../../chunks/chunk-6V7HAGVA.mjs";
 import "../../../chunks/chunk-5U2VHOV4.mjs";
 import "../../../chunks/chunk-JTHPENGS.mjs";
@@ -455,6 +457,16 @@ async function finishMigration(g) {
   );
   return [`migration ${INCREMENTAL} done: no legacy doc left and no module open; removed the \`migration:\` line from ${OPT_IN}`];
 }
+var EARLIER_SHOWN = 8;
+function earlierLines(id, earlier) {
+  if (!earlier.length) return [];
+  const rest = earlier.length - EARLIER_SHOWN;
+  return [
+    ...newestFirst(earlier).slice(0, EARLIER_SHOWN).map((d) => `  earlier ${(d.ts ?? "").slice(0, 10)} ${d.record}`),
+    ...rest > 0 ? [`  (+${rest} earlier: docs_graph.mjs around ${id})`] : [],
+    `= ${id}: if the new decision changes or drops one of these, name that one to the Manager in this turn's reply`
+  ];
+}
 function write(plan, g, now) {
   const { ledger } = docsPaths(g.root), ts = now.toISOString(), today = localDate(now), own = ownSession();
   const prefixes = new Set([...plan.msgs.keys()].map((k) => k.split(".")[0])), session = own ?? (prefixes.size === 1 ? [...prefixes][0] : null);
@@ -490,7 +502,7 @@ function write(plan, g, now) {
           sectionLines.push({ at: it.at, line: `- ${today} [user] ${it.record} (on ${req})` });
           touched.add(it.at);
         } else records.set(key, { ...records.get(key), [req]: it.record });
-        out.push(`+ ${req} decided: ${clip(it.record)}`);
+        out.push(`+ ${req} decided: ${clip(it.record)}`, ...decided.has(req) ? [] : earlierLines(req, g.nodes.get(req)?.decisions ?? []));
         decided.add(req);
       }
     for (const [key, reqs] of links) {
@@ -690,6 +702,7 @@ Groups, in print order:
   anomaly    \`! <text>\`: an open state on a landed commit and not rewritten since; a \`state\` or \`away\` row that names no item, or a state outside the grammar; a recorded commit git does not have;
              a dispatch without a \`Nodes:\` line, one that names nothing, or an implementer's hand-back without a commit (cleared by a \`resolve\`); an unknown \`req:<n>\`; a queued section no live plan holds
   migration  while \`migration: incremental\` is on: the count of legacy docs, each with its reason under --filter; with \`migration-drain: on\` the module to migrate next. An item of a legacy doc is marked \` legacy\` in every group
+  backlog    plain show or --filter backlog only: how many docs and evidence/ data nothing names (drift \`orphan\`), how many live plans are archive candidates (\`plan-closed\`), and the command that lists them; none: no line
   running    dispatches without a report: \`<item> <role> <id> <task> [model]\`
   routing    this project's open routing attempts, and state notes no live task needs
   review     items whose recorded commit is on an unmerged branch: \`<node> <sha7> <branches>\`
@@ -727,7 +740,7 @@ rec, the input, every key optional; a node is an id'd section \`<doc>#<id>\` or 
   close    ends a running dispatch nothing else will end, every running one of a node, or a request; an outcome that says landed, merged, released or done needs a landed commit or a live doc that cites the request
   resolve  clears a dispatch's anomaly; for one since the opt-in the reason names a request: \`manager, req:<n>\`
   fold     a duplicate closes, its messages and decisions move to the other request
-Texts are one line. Any error: exit 2, all of them listed, nothing written. Printed: a line per change, \`?\` for requests near a new one, what a landing leaves owed, anomalies of the touched nodes.
+Texts are one line. Any error: exit 2, all of them listed, nothing written. Printed: a line per change, under a new decision the request's earlier ones, \`?\` for requests near a new one, what a landing leaves owed, anomalies of the touched nodes.
 A finished \`migration: incremental\` loses its line in docs/${DOCS_TABLE.OPT_IN}.
 
 init makes docs/${DOCS_TABLE.PRIVATE} with its own repository, the marker docs/${DOCS_TABLE.OPT_IN} and the ledger's \`optin\` row, and keeps the directory out of the project's git through info/exclude. A second run changes nothing it finds done.

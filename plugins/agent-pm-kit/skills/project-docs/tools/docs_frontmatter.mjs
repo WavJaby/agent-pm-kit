@@ -2,21 +2,22 @@
 import "../../../chunks/chunk-ADJ62FA4.mjs";
 import {
   refresh
-} from "../../../chunks/chunk-JZ5DADWM.mjs";
-import "../../../chunks/chunk-FIP272H7.mjs";
-import "../../../chunks/chunk-T2UGDODK.mjs";
-import "../../../chunks/chunk-PDNCWIBT.mjs";
-import "../../../chunks/chunk-2UETUM4C.mjs";
+} from "../../../chunks/chunk-5HKQR2ZX.mjs";
+import "../../../chunks/chunk-7VKFXJSH.mjs";
+import "../../../chunks/chunk-7Z2Y7XLG.mjs";
+import "../../../chunks/chunk-GUVAZA3E.mjs";
+import "../../../chunks/chunk-E7XBG645.mjs";
 import "../../../chunks/chunk-VLGYXELY.mjs";
 import {
   DRY_RUN,
   UsageError,
   runCli,
   say
-} from "../../../chunks/chunk-R5YPHG3R.mjs";
-import "../../../chunks/chunk-6AB4GHDM.mjs";
+} from "../../../chunks/chunk-LSDA6NVX.mjs";
+import "../../../chunks/chunk-Z44TYTPB.mjs";
 import {
   FRONTMATTER,
+  ISO_DATE,
   KINDS,
   ONE_LINE_MAX_WORDS,
   RELATION_RESERVED,
@@ -26,11 +27,12 @@ import {
   frontmatter,
   isOwn,
   locationKind,
+  needsMeasured,
   ownRoots,
   readDoc,
   requireRoot,
   writeDoc
-} from "../../../chunks/chunk-GU7OSSWG.mjs";
+} from "../../../chunks/chunk-CPVQB5ZM.mjs";
 import "../../../chunks/chunk-ENPIDIIG.mjs";
 import "../../../chunks/chunk-NZAMWIVQ.mjs";
 import "../../../chunks/chunk-5IZVCS4I.mjs";
@@ -45,14 +47,14 @@ var HELP = `usage: docs_frontmatter.mjs [--write] MAP.json
 Apply the judgement fields as YAML frontmatter. Dry-run by default.
 
 MAP.json: {docs-relative path: {field: value | null}}. Merge, not replace: a named field is set, null deletes it, a field the entry does not name stays as written.
-Judged per entry: the fields it names, and the presence of the required ones (\`one_line\`; \`kind\` where the path states none). A field it leaves alone is not judged (drift reports it).
+Judged per entry: the fields it names, and the presence of the required ones (\`one_line\`; \`kind\` where the path states none; \`measured\` under evidence/). A field it leaves alone is not judged (drift reports it).
 A refused entry is listed and its file untouched, the rest are applied, exit 1. Marked index READMEs above each written doc are regenerated.
 
 Nothing derivable is typed by hand: dates, links, section ids and code citations are read out of the files. The fields:
 
   kind, one_line  a document's job, and what it is for (at most ${ONE_LINE_MAX_WORDS} words). \`kind\` only where the path does not already state it: a written kind the path restates or contradicts is refused
   status          ${STATUSES.join(" | ")}; superseded needs superseded_by. Retired is no status: it is the path (archive/)
-  measured        the validity window of a number: when, on what host, on what build
+  measured        the validity window of a number: when, on what host, on what build; required, with an ISO date, under evidence/
   derived_from    the source document a fact was extracted from
   superseded_by, retires_when   the successor, and the condition that ends this entry
   code_at         the code commit the body was last reviewed against; written by \`docs_links affirm\`, never typed
@@ -105,6 +107,11 @@ function invalid(rel, body, merged, named) {
   const words = text("one_line").split(/\s+/).filter(Boolean).length, status = text("status");
   if (!words) return "one_line is empty";
   if (named.has("one_line") && words > ONE_LINE_MAX_WORDS) return `one_line is ${words} words, over ${ONE_LINE_MAX_WORDS}`;
+  if (needsMeasured(rel)) {
+    const measured = text("measured");
+    if (!measured) return "measured is missing: an evidence doc says when its numbers were taken (an ISO date)";
+    if (named.has("measured") && !measured.match(ISO_DATE)) return `measured '${measured}' holds no ISO date`;
+  }
   if (named.has("status") && status && !STATUSES.includes(status)) return `status '${status}' is not ${oneOf(STATUSES)}`;
   if ((named.has("status") || named.has("superseded_by")) && status === "superseded" && !text("superseded_by")) {
     return "status is superseded with no superseded_by -- a reader who remembers the finding must be given its successor, not nothing";
