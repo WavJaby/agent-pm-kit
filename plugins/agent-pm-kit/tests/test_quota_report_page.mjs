@@ -496,7 +496,9 @@ test("report page from file://: every state in every layout, the same figures, u
       await reads('[data-f="conv.count"]', "3 conversations, $25.00"); // + 3 of seven days ago
       await click('[data-range="90"]');
       await reads('[data-f="conv.count"]', "4 conversations, $45.00"); // + 20 of forty days ago
-      for (const m of months) assert.equal(requests(m), 1, `${m} read once`);
+      // conv-recent.js holds today and the 6 days before: on the 1st to the 6th it covers the running month whole, whose file is then not read
+      const recentFrom = `conv/${dayAgo(now, 6)}`;
+      for (const m of months) assert.equal(requests(m), `${m}-01` < recentFrom ? 1 : 0, `${m}: read once when it starts before ${recentFrom}, else never`);
       assert.equal(await text('[data-conv="c-1"] button'), MARKUP);
       assert.deepEqual(await value(`[!!window.__ran, document.querySelectorAll("[data-conversations] :is(img, b)").length]`), [false, 0]);
       assert.match(await text('[data-conv="c-3"]'), /no project · kind unknown.*unpriced/);
