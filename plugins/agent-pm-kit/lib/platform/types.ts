@@ -81,6 +81,8 @@ export interface Transcript {
   readonly sessionKey: string;
   firstPrompt(): string | undefined;
   managerMessages(sinceTs?: string): ManagerMessage[];
+  /** Stop tail: messages from byte `from` to EOF, and the next Stop offset (last complete line, or an unanswered AskUserQuestion's line). Omitted -> Stop reads the whole file. */
+  managerMessagesFrom?(sinceTs: string | undefined, from: number): { messages: ManagerMessage[]; next: number };
   automatedNotices(): Notice[];
   promptMessage(sinceTs: string | undefined, prompt: HookEvent["prompt"]): ManagerMessage | undefined;
   completions(): Completion[];

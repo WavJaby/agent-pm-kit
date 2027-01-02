@@ -56,6 +56,87 @@ function lineRecord(l: string): TranscriptRecord | undefined {
   }
 }
 
+const STOP_READ_CHUNK = 1 << 16; // I/O step, no effect on the result
+
+/** Byte offset Stop may resume from: integer in [0, size], and a line start (0, EOF, or the byte after a newline). Else 0 = whole file. */
+function stopStart(path: string, from: number, size: number): number {
+  if (!Number.isInteger(from) || from < 0 || from > size) return 0;
+  if (from === 0 || from === size) return from;
+  const fd = openSync(path, "r");
+  try {
+    const b = Buffer.alloc(1);
+    return readSync(fd, b, 0, 1, from - 1) === 1 && b[0] === 10 ? from : 0;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Complete lines from byte `start` to EOF: `{line, start}` per line, and `next` = byte after the last complete line (a torn last line stays unread). */
+function linesFrom(path: string, start: number): { lines: { line: string; start: number }[]; next: number } {
+  const fd = openSync(path, "r");
+  try {
+    const chunk = Buffer.alloc(STOP_READ_CHUNK);
+    let buf = Buffer.alloc(0),
+      abs = start,
+      readPos = start;
+    const lines: { line: string; start: number }[] = [];
+    for (;;) {
+      const n = readSync(fd, chunk, 0, chunk.length, readPos);
+      if (!n) break;
+      readPos += n;
+      buf = buf.length ? Buffer.concat([buf, chunk.subarray(0, n)]) : Buffer.from(chunk.subarray(0, n));
+      for (;;) {
+        const nl = buf.indexOf(10);
+        if (nl < 0) break;
+        lines.push({ line: buf.subarray(0, nl).toString("utf8"), start: abs });
+        abs += nl + 1;
+        buf = buf.subarray(nl + 1);
+      }
+    }
+    return { lines, next: abs };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** AskUserQuestion tool_use ids on an assistant record. */
+function askIds(o: TranscriptRecord): string[] {
+  if (!asksQuestion(o)) return [];
+  return o.message.content.filter((x: any) => x?.type === "tool_use" && x.name === ASK_TOOL && typeof x.id === "string").map((x: any) => x.id);
+}
+
+/** tool_use ids a user record answers (any tool_result: a decline closes the question too). */
+function answeredIds(o: TranscriptRecord): string[] {
+  if (o?.type !== "user" || !Array.isArray(o.message?.content)) return [];
+  return o.message.content.filter((x: any) => x?.type === "tool_result" && typeof x.tool_use_id === "string").map((x: any) => x.tool_use_id);
+}
+
+/** Manager messages from byte `from` (0 or a stored Stop offset) and the offset the next Stop should use. Bad `from` -> whole file. An unanswered AskUserQuestion keeps `next` at that line so a later answer still sees the ask (`answersOf`). */
+export function managerMessagesFrom(path: string | null | undefined, sinceTs: string | undefined, from: number): { messages: ManagerMessage[]; next: number } {
+  if (!path) return { messages: [], next: 0 };
+  let size: number;
+  try {
+    size = statSync(path).size;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { messages: [], next: 0 };
+    throw e;
+  }
+  const start = stopStart(path, from, size);
+  const { lines, next: end } = linesFrom(path, start);
+  const records: TranscriptRecord[] = [];
+  const open = new Map<string, number>(); // unanswered AskUserQuestion id -> line start
+  for (const { line, start: lineStart } of lines) {
+    const o = lineRecord(line);
+    if (!o) continue;
+    records.push(o);
+    for (const id of askIds(o)) open.set(id, lineStart);
+    for (const id of answeredIds(o)) open.delete(id);
+  }
+  let next = end;
+  for (const at of open.values()) if (at < next) next = at;
+  return { messages: managerMessages(path, sinceTs, records), next };
+}
+
 /** transcriptRecords of promptId's turn, read from the file's end: everything after the newest record of another prompt, in transcript order. A turn's records are contiguous (4,969 turns of 8 transcripts, none resumed after another prompt), so nothing of it lies further back; a prompt not written yet costs the last block only. */
 function turnRecords(path: string, promptId: string): TranscriptRecord[] {
   const out: TranscriptRecord[] = [];
@@ -514,6 +595,7 @@ export function claudeTranscript(ref: string): Transcript {
     sessionKey: basename(ref, ".jsonl").slice(0, 8),
     firstPrompt: () => firstPrompt(ref),
     managerMessages: (sinceTs?: string) => managerMessages(ref, sinceTs),
+    managerMessagesFrom: (sinceTs: string | undefined, from: number) => managerMessagesFrom(ref, sinceTs, from),
     automatedNotices: () => automatedNotices(ref),
     promptMessage: (sinceTs: string | undefined, prompt: HookEvent["prompt"]) => promptMessage(ref, sinceTs, prompt),
     completions: () => completions(ref),

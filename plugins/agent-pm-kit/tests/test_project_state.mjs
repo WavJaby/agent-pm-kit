@@ -981,3 +981,78 @@ test("antigravity PM: prompt hint, Stop block, clean-point check (by conversatio
     );
     assert.doesNotMatch(clean(h, proj, convId).out, /manager messages/);
   }));
+
+// --- Stop tail read: Claude resumes from the last complete line; show --clean still reads the whole file
+const stopUser = (head, body) => ({ type: "user", uuid: uuid(head), promptId: uuid(head), timestamp: "2026-12-06T12:00:00.000Z", message: { role: "user", content: body } });
+const stopAsk = (id, question) => ({
+  type: "assistant",
+  uuid: uuid("e00000aa"),
+  message: { content: [{ type: "tool_use", id, name: "AskUserQuestion", input: { questions: [{ question, header: "Pick", options: [{ label: "A" }] }] } }] },
+});
+const stopAnswer = (rid, toolId, question) => ({
+  type: "user",
+  uuid: uuid(rid),
+  timestamp: "2026-12-06T12:00:01.000Z",
+  message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolId, content: "x" }] },
+  toolUseResult: { answers: { [question]: "A" } },
+});
+const sessionStopState = (h) => path.join(h.state, "cache", "project-state", `${SESSION}.json`);
+const appendRecs = (file, recs, { nl = true } = {}) => fs.appendFileSync(file, recs.map((o) => JSON.stringify(o)).join("\n") + (nl ? "\n" : ""));
+
+test("stop: a second Stop reads only the new part of the transcript", () =>
+  withHome((h) => {
+    const first = stopUser("aa000001", "hello one");
+    const p = project(h, [first]);
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000001"]);
+    const mutated = stopUser("aa000002", "hello one");
+    const before = fs.readFileSync(p.transcript);
+    fs.writeFileSync(p.transcript, `${JSON.stringify(mutated)}\n`);
+    assert.equal(fs.statSync(p.transcript).size, before.length); // same length: a stored offset still lands at EOF
+    assert.equal(stop(h, p).out, ""); // a full re-read would see the rewritten key
+    assert.equal(messageReason(h, p), unrecorded("de5340d9.aa000002")); // show --clean still reads the whole file
+  }));
+
+test("stop: a message arriving after the first Stop blocks", () =>
+  withHome((h) => {
+    const p = project(h, [stopUser("aa000001", "hello one")]);
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000001"]);
+    appendRecs(p.transcript, [stopUser("aa000003", "hello two")]);
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000003"]);
+  }));
+
+test("stop: a question asked before a Stop and answered after it still blocks", () =>
+  withHome((h) => {
+    const q = "Which target?";
+    const p = project(h, [stopAsk("toolu_q1", q)]);
+    assert.equal(stop(h, p).out, "");
+    const askAt = 0; // the ask is the first line
+    assert.equal(JSON.parse(fs.readFileSync(sessionStopState(h), "utf8")).stopRead, askAt);
+    appendRecs(p.transcript, [stopAnswer("aa000010", "toolu_q1", q)]);
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000010"]);
+  }));
+
+test("stop: a torn last line is read again once it is completed", () =>
+  withHome((h) => {
+    const p = project(h, []);
+    fs.writeFileSync(p.transcript, JSON.stringify(stopUser("aa000004", "torn")));
+    assert.equal(stop(h, p).out, "");
+    fs.appendFileSync(p.transcript, "\n");
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000004"]);
+  }));
+
+test("stop: a bad stored position reads the whole file", () =>
+  withHome((h) => {
+    const p = project(h, [stopUser("aa000001", "hello one")]);
+    fs.mkdirSync(path.dirname(sessionStopState(h)), { recursive: true });
+    fs.writeFileSync(sessionStopState(h), JSON.stringify({ stopRead: "nope", stopRef: p.transcript }));
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000001"]);
+  }));
+
+test("stop: a file shorter than the stored position reads the whole file", () =>
+  withHome((h) => {
+    const p = project(h, [stopUser("aa000001", "hello one"), stopUser("aa000003", "hello two")]);
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000001", "de5340d9.aa000003"]);
+    fs.writeFileSync(p.transcript, `${JSON.stringify(stopUser("aa000005", "short"))}\n`);
+    assert.ok(fs.statSync(p.transcript).size < JSON.parse(fs.readFileSync(sessionStopState(h), "utf8")).stopRead);
+    assert.deepEqual(reasonKeys(stop(h, p)), ["de5340d9.aa000005"]);
+  }));
