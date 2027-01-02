@@ -515,6 +515,71 @@ cases("Antigravity hooks", {
   },
 });
 
+// ---- Grok Build (T3 provider cursor): no rule files, ~/.cursor/hooks.json (version 1)
+
+const GROK_CACHE = ".t3/caches/cursor.json",
+  GROK_HOOKS = ".cursor/hooks.json",
+  GROK_EVENTS = ["sessionStart", "beforeSubmitPrompt", "postToolUse", "stop"];
+const grokEntry = (h, event, more = {}) => {
+  const { command: cmd, timeout } = command(h, event, "grok");
+  return { command: cmd, timeout, ...more };
+};
+const grokApply = applyOn("grok");
+
+cases("Grok", {
+  "no ~/.t3/caches/cursor.json: absent, nothing written": async (h) => {
+    assert.deepEqual([await run(h, "grok", "compare"), await grokApply(h), await hooks(h, "grok")], [{ present: false }, { present: false }, { present: false }]);
+    assert.deepEqual(h.tree(), {});
+  },
+  "import and skip record the choice without writing rule files": async (h) => {
+    h.write(GROK_CACHE, "{}");
+    const imp = await grokApply(h);
+    assert.deepEqual(imp.written, []);
+    assert.equal(h.record().platforms.grok.choice, "import");
+    assert.equal((await run(h, "grok", "compare")).recorded.choice, "import");
+    assert.equal((await grokApply(h, "skip")).rules, "declined");
+    assert.equal(h.record().platforms.grok.choice, "skip");
+    await run(h, "grok", "remove");
+    assert.ok(!("platforms" in h.record()));
+  },
+  "hooks: version 1, bare handlers merged beside user's, recorded, replaced on update, removed cleanly": async (h) => {
+    h.write(GROK_CACHE, "{}");
+    const userEntry = { command: "echo mine", timeout: 10 };
+    h.write(GROK_HOOKS, { version: 1, hooks: { sessionStart: [userEntry] } });
+    const a = await hooks(h, "grok");
+    assert.deepEqual(a.homes[0].added, GROK_EVENTS);
+    const doc = h.json(GROK_HOOKS);
+    assert.equal(doc.version, 1);
+    assert.deepEqual(doc.hooks.sessionStart, [userEntry, grokEntry(h, "sessionStart")]);
+    assert.deepEqual(doc.hooks.postToolUse, [grokEntry(h, "postToolUse")]);
+    assert.deepEqual(h.record().platforms["grok-hooks"][h.p(".cursor")], Object.fromEntries(GROK_EVENTS.map((e) => [e, grokEntry(h, e)])));
+    // Rerun is idempotent
+    assert.deepEqual((await hooks(h, "grok")).homes[0].same, GROK_EVENTS);
+    // Replace recorded older entry
+    const oldStop = grokEntry(h, "stop", { timeout: 30 }),
+      rec = h.record();
+    rec.platforms["grok-hooks"][h.p(".cursor")].stop = oldStop;
+    doc.hooks.stop = [oldStop];
+    h.write(GROK_HOOKS, doc);
+    h.write(`${STATE}/setup.json`, rec);
+    assert.deepEqual((await hooks(h, "grok")).homes[0].replaced, ["stop"]);
+    assert.deepEqual(h.json(GROK_HOOKS).hooks.stop, [grokEntry(h, "stop")]);
+    // Remove takes only our entries and leaves the user's
+    assert.deepEqual((await hooks(h, "grok", ["--remove"])).homes[0].removed, GROK_EVENTS);
+    assert.deepEqual(h.json(GROK_HOOKS), { version: 1, hooks: { sessionStart: [userEntry] } });
+    assert.ok(!h.record().platforms?.["grok-hooks"]);
+  },
+  "hooks: removing when only our hooks exist deletes hooks.json; non-v1 version is a conflict": async (h) => {
+    h.write(GROK_CACHE, "{}");
+    await hooks(h, "grok");
+    assert.ok(exists(h.p(GROK_HOOKS)));
+    await hooks(h, "grok", ["--remove"]);
+    assert.ok(!exists(h.p(GROK_HOOKS)));
+    const file = h.write(GROK_HOOKS, { version: 2, hooks: {} });
+    assert.deepEqual(paths((await hooks(h, "grok", [], { rc: 1 })).conflicts), [file]);
+  },
+});
+
 // ---- the personal store and Codex's right to write it
 
 const STORE = `${STATE}/personal`,

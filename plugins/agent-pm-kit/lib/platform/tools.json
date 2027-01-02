@@ -25,5 +25,14 @@
     "send-t3": ["mcp_t3-code_t3_thread_send", "mcp_t3-code_tool_call", "call_mcp_tool"],
     "read": ["read_file", "run_command"],
     "edit": ["edit_file", "write_file"]
+  },
+  "grok": {
+    "dispatch-native": [],
+    "dispatch-t3": [],
+    "cancel-t3": [],
+    "pending-t3": [],
+    "send-t3": [],
+    "read": ["Read", "Shell"],
+    "edit": ["Write", "StrReplace"]
   }
 }

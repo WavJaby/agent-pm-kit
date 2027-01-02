@@ -8,7 +8,7 @@ import { NAME } from "../lib/paths.ts";
 import { PLUGIN } from "./harness.mjs";
 
 const SKILL = path.join(PLUGIN, "skills", "delegation-orchestrator");
-const BINDINGS = ["t3", "claude-code", "antigravity", "antigravity-pm", "codex"].map((n) => `references/${n}.md`);
+const BINDINGS = ["t3", "claude-code", "antigravity", "antigravity-pm", "codex", "grok"].map((n) => `references/${n}.md`);
 const read = (...p) => fs.readFileSync(path.join(...p), "utf8");
 /** Files below dir, relative to it, without the directories named in skip. */
 const filesOf = (dir, skip) =>

@@ -16,6 +16,8 @@ import {
   classifyRoutingOffer,
   classifyAntigravityHooks,
   classifyRulesAntigravity,
+  classifyGrokHooks,
+  classifyRulesGrok,
   classifyCodexHooks,
   codexHookHash,
   codexTrustedKeys,
@@ -349,6 +351,8 @@ test("registry order: checks follow in table order", () => {
     "hooks-codex",
     "rules-antigravity",
     "hooks-antigravity",
+    "rules-grok",
+    "hooks-grok",
     "config-links",
     "scheduled-jobs",
     "personal-store",
@@ -759,6 +763,28 @@ test("classifyRulesAntigravity: an own shared file without its import file warns
   assert.deepEqual(own.detail.own, ["mine"]);
 });
 
+test("classifyRulesGrok: not tested, pass (not chosen / declined / enabled), unparseable", () => {
+  assert.equal(classifyRulesGrok({ status: 0, stdout: JSON.stringify({ present: false }), stderr: "" }).status, "not tested");
+  assert.equal(classifyRulesGrok({ status: 0, stdout: JSON.stringify({ present: true, recorded: null }), stderr: "" }).status, "pass");
+  assert.equal(classifyRulesGrok({ status: 0, stdout: JSON.stringify({ present: true, recorded: { choice: "skip", rules: "declined" } }), stderr: "" }).reason, "declined in setup");
+  assert.equal(classifyRulesGrok({ status: 0, stdout: JSON.stringify({ present: true, recorded: { choice: "import", rules: [] } }), stderr: "" }).reason, "Grok rules enabled");
+  assert.equal(classifyRulesGrok({ status: 0, stdout: "not json", stderr: "" }).status, "fail");
+});
+
+test("classifyGrokHooks: not tested, pass beside user hooks, missing fail, unset warn", () => {
+  const cursorHome = path.resolve("/fake/cursor");
+  const entry = { command: 'node "/s/launch.mjs" hook sessionStart --platform grok', timeout: 140 };
+  const rec = { [cursorHome]: { sessionStart: entry } };
+  assert.equal(classifyGrokHooks(rec, []).status, "not tested");
+  assert.equal(classifyGrokHooks(rec, [{ home: cursorHome, hooks: { version: 1, hooks: { sessionStart: [{ command: "mine" }, entry] } } }]).status, "pass");
+  const missing = classifyGrokHooks(rec, [{ home: cursorHome, hooks: { version: 1, hooks: { sessionStart: [] } } }]);
+  assert.equal(missing.status, "fail");
+  assert.match(missing.reason, /missing from hooks\.json/);
+  const unset = classifyGrokHooks(null, [{ home: cursorHome, hooks: null }]);
+  assert.equal(unset.status, "warn");
+  assert.equal(unset.reason, "Grok hooks not installed");
+});
+
 test("classifyConfigLinks: no manifest, intact, relinkable, manual status, excluded, rc 2, unparseable", () => {
   const one = classifyConfigLinks({ status: 0, stdout: JSON.stringify({ needed: false, dirs: ["/fake/a"] }), stderr: "" }, false, FAKE_CTX);
   assert.equal(one.status, "pass");
@@ -930,7 +956,7 @@ test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
 
 test("doctor CLI: setup checks under empty fixture home (real tools)", () =>
   withHome(({ run }) => {
-    const ids = ["rules-claude", "rules-codex", "rules-antigravity", "hooks-antigravity", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
+    const ids = ["rules-claude", "rules-codex", "rules-antigravity", "hooks-antigravity", "rules-grok", "hooks-grok", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
     const result = run(ENTRY, ["--check", ids.join(",")]);
     assert.equal(result.rc, 0, result.err);
     const byId = new Map(JSON.parse(result.out).checks.map((row) => [row.id, row]));
@@ -939,6 +965,8 @@ test("doctor CLI: setup checks under empty fixture home (real tools)", () =>
     assert.equal(byId.get("rules-codex").status, "not tested");
     assert.equal(byId.get("rules-antigravity").status, "not tested");
     assert.equal(byId.get("hooks-antigravity").status, "not tested");
+    assert.equal(byId.get("rules-grok").status, "not tested");
+    assert.equal(byId.get("hooks-grok").status, "not tested");
     assert.equal(byId.get("config-links").status, "pass");
     assert.equal(byId.get("config-links").reason, "one config dir");
     assert.ok(byId.get("scheduled-jobs").status === "pass" || byId.get("scheduled-jobs").status === "warn", JSON.stringify(byId.get("scheduled-jobs")));

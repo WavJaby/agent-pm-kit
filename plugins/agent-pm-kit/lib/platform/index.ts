@@ -5,10 +5,11 @@ import { hookError } from "../hook-errors.ts";
 import * as antigravity from "./antigravity.ts";
 import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
+import * as grok from "./grok.ts";
 import { stripWinLongPrefix } from "./codex-transcript.ts";
 import { PLATFORM_NAMES, SESSION_ENVS, type HookCall, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
 
-const adapters: Record<PlatformName, Platform> = { claude, codex, antigravity };
+const adapters: Record<PlatformName, Platform> = { claude, codex, antigravity, grok };
 
 export { SESSION_ENVS };
 

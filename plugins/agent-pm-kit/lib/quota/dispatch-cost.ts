@@ -295,6 +295,7 @@ const GAPS: Readonly<Record<PlatformName, string[]>> = {
   claude: [],
   codex: ["no Read tool (reads are shell): whole-read and re-read anomalies not derivable"],
   antigravity: ["tool output sizes not in the transcript: output and top not derivable"],
+  grok: ["no Grok usage or transcript reader"],
 };
 
 /** A Codex or Antigravity worker's cost from its own record (file = rollout, or conversation database). Antigravity without an aligned transcript: stages null. */
@@ -303,6 +304,7 @@ export function workerAnalysis(platform: Exclude<PlatformName, "claude">, file: 
     const r = codexResponses(file);
     return analyzeWorker("codex", r, briefCore(r.brief), cfg, GAPS.codex, project);
   }
+  if (platform === "grok") return { role: "unknown", model: null, platform: "grok", total: null, stages: null, wall_I: null, anoms: [], top: [], notes: [], gaps: [...GAPS.grok] };
   const r = antigravityResponses(file);
   if (!r.aligned) return { role: parseBrief(briefCore(r.brief)).role, model: r.responses[0]?.model ?? null, platform: "antigravity", total: sumOf(r.responses), stages: null, wall_I: null, anoms: [], top: [], notes: [], gaps: [...GAPS.antigravity, "transcript not aligned with the model calls: stages not derivable"] };
   return analyzeWorker("antigravity", r, briefCore(r.brief), cfg, GAPS.antigravity, project);

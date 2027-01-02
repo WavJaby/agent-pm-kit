@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { NODE_MIN } from "./node-guard.ts";
 import { NAME, antigravityHomes, codexHomes, docsPaths, findRoot, home, mainCheckout } from "./paths.ts";
+import { grokHomes } from "./platform/grok-setup.ts";
 import { generate } from "./project-rules.ts";
 import { replyLanguageOf } from "./options.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -56,6 +57,8 @@ const trustFix: Fix = { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`
 const hooksCodexStaticFix: Fix = { kind: "offer", action: `Run setup.mjs backup --platform codex, then setup.mjs hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
 const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.mjs backup --platform antigravity, then setup.mjs apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
 const hooksAgyStaticFix: Fix = { kind: "offer", action: "Run setup.mjs hooks --platform antigravity.", owner: "agent-pm-kit" };
+const rulesGrokStaticFix: Fix = { kind: "offer", action: "Run setup.mjs apply --platform grok --choice import.", owner: "agent-pm-kit" };
+const hooksGrokStaticFix: Fix = { kind: "offer", action: "Run setup.mjs hooks --platform grok.", owner: "agent-pm-kit" };
 const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
 const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.mjs install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.mjs sync.", owner: "user" };
@@ -713,6 +716,65 @@ async function runHooksAntigravity(ctx: Ctx): Promise<Outcome> {
   return classifyAntigravityHooks((platforms?.["antigravity-hooks"] as Record<string, unknown> | undefined) ?? null, homes);
 }
 
+export function classifyRulesGrok(out: RunOutput): Outcome {
+  if (out.status !== 0 || out.timedOut) return failOutput(out);
+  const parsed = parseJson(out.stdout);
+  if (!parsed.ok) return parsed.outcome;
+  if (!parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value) || typeof (parsed.value as Record<string, unknown>).present !== "boolean") {
+    return { status: "fail", reason: `check error: unparseable output: ${out.stdout.replace(/\s+/g, " ").trim().slice(0, UNPARSEABLE_SNIPPET_MAX)}` };
+  }
+  const data = parsed.value as Record<string, unknown>;
+  if (!data.present) return { status: "not tested", reason: "no Grok provider" };
+  const recorded = data.recorded as Record<string, unknown> | null | undefined;
+  if (!recorded) return { status: "pass", reason: "not chosen in setup" };
+  if (recorded.choice === "skip") return { status: "pass", reason: "declined in setup" };
+  return { status: "pass", reason: "Grok rules enabled" };
+}
+
+async function runRulesGrok(ctx: Ctx): Promise<Outcome> {
+  const result = await runBounded(setupArgv(ctx.root, ["compare", "--platform", "grok"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  return classifyRulesGrok(result);
+}
+
+export type GrokHome = { home: string; hooks: Record<string, unknown> | null };
+
+/** Own entries (setup.json platforms."grok-hooks" {home: {event: handler}}) present in ~/.cursor/hooks.json. */
+export function classifyGrokHooks(recorded: Record<string, unknown> | null, homes: readonly GrokHome[]): Outcome {
+  if (!homes.length) return { status: "not tested", reason: "no Grok provider" };
+  const fold = (p: string): string => {
+    const n = path.resolve(p).replace(/\\/g, "/");
+    return process.platform === "win32" ? n.toLowerCase() : n;
+  };
+  const rec = new Map(Object.entries(recorded ?? {}).map(([h, events]) => [fold(h), events]));
+  const missing: string[] = [];
+  const unset: string[] = [];
+  for (const h of homes) {
+    const own = rec.get(fold(h.home));
+    if (!own || typeof own !== "object" || Array.isArray(own)) {
+      unset.push(h.home);
+      continue;
+    }
+    const file = path.join(h.home, "hooks.json");
+    const hookMap = h.hooks && typeof h.hooks === "object" && !Array.isArray(h.hooks) ? (h.hooks as Record<string, unknown>).hooks : undefined;
+    const events = hookMap && typeof hookMap === "object" && !Array.isArray(hookMap) ? (hookMap as Record<string, unknown>) : {};
+    for (const [ev, entry] of Object.entries(own as Record<string, unknown>)) {
+      const list = Array.isArray(events[ev]) ? (events[ev] as unknown[]) : [];
+      if (!list.some((g) => isDeepStrictEqual(g, entry))) missing.push(`${file} ${ev}`);
+    }
+  }
+  const detail = { missing, not_installed: unset };
+  if (missing.length) return { status: "fail", reason: `${missing.length} agent-pm-kit hook(s) missing from hooks.json`, detail, fix: hooksGrokStaticFix };
+  if (unset.length === homes.length) return { status: "warn", reason: "Grok hooks not installed", detail, fix: hooksGrokStaticFix };
+  if (unset.length) return { status: "warn", reason: `Grok hooks not installed in ${unset.join(", ")}`, detail, fix: hooksGrokStaticFix };
+  return { status: "pass", reason: "hooks present" };
+}
+
+async function runHooksGrok(ctx: Ctx): Promise<Outcome> {
+  const homes = grokHomes().map((h) => ({ home: h, hooks: readJsonFile(path.join(h, "hooks.json")) }));
+  const platforms = readJsonFile(path.join(ctx.state, "setup.json"))?.platforms as Record<string, unknown> | undefined;
+  return classifyGrokHooks((platforms?.["grok-hooks"] as Record<string, unknown> | undefined) ?? null, homes);
+}
+
 export function classifyConfigLinks(out: RunOutput, hasManifest: boolean, ctx?: FixCtx): Outcome {
   if (out.status !== 0 || out.timedOut) {
     if (!out.timedOut && (out.status === 2 || /is not a config dir/i.test(out.stderr))) {
@@ -1211,6 +1273,24 @@ const CORE_CHECKS: Check[] = [
     symptoms: ["rules-not-followed", "session-note-missing"],
     fix: hooksAgyStaticFix,
     run: runHooksAntigravity,
+  },
+  {
+    id: "rules-grok",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed"],
+    fix: rulesGrokStaticFix,
+    run: runRulesGrok,
+  },
+  {
+    id: "hooks-grok",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "session-note-missing"],
+    fix: hooksGrokStaticFix,
+    run: runHooksGrok,
   },
   {
     id: "config-links",

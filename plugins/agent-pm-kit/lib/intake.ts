@@ -234,7 +234,7 @@ export async function main(call: HookCall): Promise<string> {
       return await deliver(root, ev, ev.cwd, text);
     }
     if (ev.event === "UserPromptSubmit") {
-      if (ev.platform !== "claude") return "";
+      if (ev.platform !== "claude" && ev.platform !== "grok") return "";
       if (role(ev) !== WORKER) return "";
       if (ev.transcript?.firstPrompt() !== undefined) return "";
       const text = stripSenderHeader(ev.prompt?.text ?? "");

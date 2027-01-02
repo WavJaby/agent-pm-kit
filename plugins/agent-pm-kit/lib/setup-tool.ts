@@ -7,6 +7,7 @@ import { NAME } from "./paths.ts";
 import { setup as antigravity } from "./platform/antigravity-setup.ts";
 import { configDir } from "./platform/claude.ts";
 import { setup as codex } from "./platform/codex-setup.ts";
+import { setup as grok } from "./platform/grok-setup.ts";
 import { applyAnswers } from "./own-rules-apply.ts";
 import { scan } from "./own-rules.ts";
 import type { PlatformName } from "./platform/types.ts";
@@ -20,7 +21,7 @@ import { autoCompact, mergeSettings, revertSettings } from "./setup-settings.ts"
 
 class UsageError extends Error {}
 const MODES = ["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "hooks", "sync", "own-rules", "auto-compact", "links", "memory", "language", "t3", "antigravity", "answers"];
-const PLATFORMS: Readonly<Record<PlatformName, PlatformSetup | null>> = { claude: null, antigravity, codex }; // null: the verbs' own Claude side
+const PLATFORMS: Readonly<Record<PlatformName, PlatformSetup | null>> = { claude: null, antigravity, codex, grok }; // null: the verbs' own Claude side
 const HELP = `usage: setup.mjs {${MODES.join(",")}} [path] [options]
 
 Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (backup: a dir). Exit code 1: refused, or conflicts that are the person's files; 2: usage. A failed write puts every file of that step back.
@@ -33,7 +34,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   remove             takes out setup's own links and settings changes (--platform: its files); never <state>/personal
   drop-old           cuts older pm-kit sections from the platform's instruction files; backup first
   settings           merges settings/snippets.json into settings.json; a different scalar is a conflict. --platform codex: the deny list as rules/agent-pm-kit.rules
-  hooks              adds the kit's hooks to the hook files of --platform codex | antigravity
+  hooks              adds the kit's hooks to the hook files of --platform codex | antigravity | grok
   own-rules scan     sections of the person's own instruction files on every platform; read-only
   own-rules apply    moves the sections of --answers into <state>/rules/{shared,pm,worker} and records every answer; a dry run without --write, backup first with it
   auto-compact       each Claude config dir's auto-compact windows beside the PM's context bands; read-only
@@ -44,7 +45,7 @@ Deterministic steps of the setup skill. State = ~/.agent-pm-kit. Output: JSON (b
   antigravity [yes|no]  records the quota sample through agy; no answer looks for agy
   answers [ID=yes|no | ID ...]  records answers to the setup skill's questions with revision, date and version (bare ID: the answer another verb stored), then prints the recorded ones and those open: never answered, or answered to an earlier revision
 
-  --platform P       backup, compare, apply, remove, settings, drop-old, hooks, memory off: claude (default) | antigravity | codex
+  --platform P       backup, compare, apply, remove, settings, drop-old, hooks, memory off: claude (default) | antigravity | codex | grok
   --config-dir DIR   Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)
   --choice C         apply: import | skip
   --modules a,b      apply: module names ("" = none; omitted = the recorded set)
@@ -242,7 +243,7 @@ function run(argv: string[]): number {
   switch (mode) {
     case "drop-old":
     case "hooks":
-      throw new UsageError(`${mode} needs --platform antigravity or codex`);
+      throw new UsageError(`${mode} needs --platform antigravity, codex or grok`);
     case "backup":
       say(backupConfig(cfg, ["CLAUDE.md", "settings.json"]));
       break;
@@ -270,6 +271,7 @@ function run(argv: string[]): number {
         syncRules((delivered) => {
           const overrides = syncPlatform(codex, delivered);
           syncPlatform(antigravity, delivered);
+          syncPlatform(grok, delivered);
           return overrides;
         }),
       );

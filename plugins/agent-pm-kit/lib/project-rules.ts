@@ -202,10 +202,11 @@ function checkoutRoot(dir: string): string {
 /** SessionStart hook (startup|clear|compact): PM and worker alike; silent on a platform that reads the rules from files. */
 export function hook(call: HookCall): string {
   try {
-    if (!platformAdapter(call.platform).projectRulesByHook) return "";
+    const adapter = platformAdapter(call.platform);
+    if (!adapter.projectRulesByHook) return "";
     const ev = callEvent(call);
     const r = role(ev);
-    const text = compose(checkoutRoot(ev.cwd ?? process.cwd()), NOTE_MAX - sticky("project-rules", r, "").length);
+    const text = compose(checkoutRoot(ev.cwd ?? process.cwd()), (adapter.sessionNoteMax ?? NOTE_MAX) - sticky("project-rules", r, "").length);
     if (text) return contextOutput({ platform: ev.platform, event: "SessionStart" }, sticky("project-rules", r, text));
   } catch (e) {
     hookError("project-rules", e);

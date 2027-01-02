@@ -82,7 +82,7 @@ function syncRules(state: string, root: string): boolean {
   return true;
 }
 
-const PLATFORM_NAME: Record<string, string> = { antigravity: "Antigravity", codex: "Codex" };
+const PLATFORM_NAME: Record<string, string> = { antigravity: "Antigravity", codex: "Codex", grok: "Grok" };
 
 /** T3 Code instances without an enabled agent-pm-kit key in config/hooks.json. */
 function t3HooksLacking(instances: readonly { id: string; dir: string }[]): string[] {

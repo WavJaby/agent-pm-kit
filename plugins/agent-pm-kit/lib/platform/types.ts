@@ -1,4 +1,4 @@
-export const PLATFORM_NAMES = ["claude", "codex", "antigravity"] as const;
+export const PLATFORM_NAMES = ["claude", "codex", "antigravity", "grok"] as const;
 
 export type PlatformName = (typeof PLATFORM_NAMES)[number];
 
@@ -7,6 +7,7 @@ export const PLATFORM_SESSION_ENV: Readonly<Record<PlatformName, string>> = {
   claude: "CLAUDE_CODE_SESSION_ID", // set by Claude Code in the Bash tool environment
   codex: "CODEX_THREAD_ID", // injected by Codex into shell tool env (openai/codex codex-rs/core/src/exec_env.rs `CODEX_THREAD_ID_ENV_VAR`; matches hook `session_id: ThreadId`)
   antigravity: "ANTIGRAVITY_CONVERSATION_ID", // set by Antigravity in `run_command` env to the full UUIDv4 `conversationId`
+  grok: "CURSOR_CONVERSATION_ID", // set by Grok Build / Cursor SDK in the Shell tool environment
 };
 
 /** Ordered per-platform shell session env vars. */
@@ -184,6 +185,14 @@ export interface Platform {
   readonly projectRulesByHook?: boolean;
   // platform PreToolUse has no context field: move edit-only PreToolUse groups to PostToolUse
   readonly editHooksAtPostToolUse?: boolean;
+  // every session on this platform is a worker for hooks (sticky.role)
+  readonly alwaysWorker?: boolean;
+  // no rule file is written for this platform: role-rules carries shared rules beside the role's own
+  readonly sharedRulesByHook?: boolean;
+  // replaces NOTE_MAX for session-start rule/note budgets (role-rules, project-rules, session-note)
+  readonly sessionNoteMax?: number;
+  // prompt hook context does not reach the model: hook-run holds it per session and delivers it with PostToolUse results within this character limit per call
+  readonly holdPromptMaxChars?: number;
   // map platform event + payload to core HookEventName(s) to run in order ([] = known no-op, null = unknown event)
   eventOf(platformEvent: string, payload: Record<string, unknown>): readonly MappedHookEvent[] | null;
   // handler outputs, in handler order -> the one output of the event

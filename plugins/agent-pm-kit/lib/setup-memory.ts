@@ -112,6 +112,7 @@ const SWITCHES: Readonly<Record<PlatformName, Switch & { record: string }>> = {
   claude: { record: "memory-claude", files: (_, cfg) => linkGroup(cfg).map((d) => path.join(d, "settings.json")), change: claudeOff },
   codex: { record: "memory-codex-home", files: () => codexHomes().map(configToml), change: codexOff },
   antigravity: { record: "memory-antigravity", files: (root) => [agyRule(root)], change: agyOff },
+  grok: { record: "memory-grok", files: () => [], change: () => ({ plan: [], conflicts: [] }) },
 };
 
 /** Backs up, then turns the platform's memory off: claude in cfg's config-links group and codex in every home (all projects), antigravity in the project at root. A failed write puts every file back. */

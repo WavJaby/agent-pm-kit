@@ -3,6 +3,7 @@
 import { antigravityContext } from "./antigravity-context.ts";
 import { claudeContext } from "./claude-context.ts";
 import { codexContext } from "./codex-context.ts";
+import { grokContext } from "./grok-context.ts";
 import type { ContextReader, PlatformName } from "./types.ts";
 
-export const contextReaders: Readonly<Record<PlatformName, ContextReader>> = { claude: claudeContext, codex: codexContext, antigravity: antigravityContext };
+export const contextReaders: Readonly<Record<PlatformName, ContextReader>> = { claude: claudeContext, codex: codexContext, antigravity: antigravityContext, grok: grokContext };
