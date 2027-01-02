@@ -2,10 +2,18 @@
 // lib/quota/meter.ts (live estimate, forecast, 7d/5h ratio, projection), bank resets of lib.ts, and the account row of routing/accounts.ts. Pure: rows in, numbers out.
 // Every expected value is worked out by hand in the comment beside it, never by calling the code under test.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
 import * as q from "../lib/quota/lib.ts";
 import { EST_ERR, METER_ERR, RATE_S, forecast, liveRows, liveUsed, projection, windowRatios, windowsAt } from "../lib/quota/meter.ts";
 import { NO_RUN, accountRow, buildAccounts, line, stateOf } from "../lib/routing/accounts.ts";
+
+// buildAccounts reads account policies: the host's own must not reach these numbers
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "quota-meter-"));
+process.env.HOME = process.env.USERPROFILE = HOME;
+after(() => fs.rmSync(HOME, { recursive: true }));
 
 const H = 3600,
   NOW = 1_797_073_082;

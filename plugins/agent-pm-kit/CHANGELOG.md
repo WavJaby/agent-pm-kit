@@ -3,6 +3,9 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+### Added
+- Routing and quota know Grok (T3's Grok Build provider): its dispatches are logged, its models are offered with the effort levels the plan lists (used only after a trial or a config change), and its weekly pool is read every 30 minutes when the `grok` command is installed.
+
 
 ## [0.2.10] - 2027-01-01
 ### Action needed

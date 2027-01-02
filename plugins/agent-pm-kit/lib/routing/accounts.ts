@@ -16,8 +16,8 @@ import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type 
 
 export const PLATFORMS = ["claude", "codex", "antigravity", "grok"] as const;
 export const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity", grok: "grok" };
-/** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, the others 5: quota/sample.ts SAMPLERS) + 2, at least 5. */
-export const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7, grok: 7 };
+/** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, grok 30, the others 5: quota/sample.ts SAMPLERS) + 2, at least 5. */
+export const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7, grok: 35 };
 const FREE_POLICIES = ["burn", "unlimited"]; // filled first
 const RUN_MAX_H = 3; // an older open dispatch is lost, not running
 const DEFAULT_SPREAD = 1.53; // p80 / median task size while fits.json has none

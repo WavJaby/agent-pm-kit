@@ -52,8 +52,8 @@ export const SAMPLERS: Readonly<Record<Platform, Sampler>> = {
   },
   // agy's /usage (slash command, 0 tokens, ~2 s), 40 s bound, opt-in. 60 readings per 5 h window suffice for the fit at a fifth of the starts of 60 s; cost: a reset shows up to 5 min late
   antigravity: { cadenceS: 300, timeoutS: 50, on: () => readJson(path.join(stateRoot(), "setup.json")).antigravity === true, argv: (log) => command("antigravity", ["--write"], log) },
-  // grok usage --json (the CLI's own weekly pool reading, no model turn). Only with the grok CLI
-  grok: { cadenceS: 300, timeoutS: 50, on: () => grokPath() !== null, argv: (log) => command("grok", ["--write"], log) },
+  // grok usage --json (the CLI's own weekly pool reading, no model turn). Only with the grok CLI. Each run starts its background service (~5 s) and leaves an empty daemon-<pid>.sock.lock behind; one weekly window needs no denser readings
+  grok: { cadenceS: 1800, timeoutS: 50, on: () => grokPath() !== null, argv: (log) => command("grok", ["--write"], log) },
 };
 export const DUE_SLACK_S = 15; // minute-trigger jitter: a row written 50-59 s ago at a 60 s cadence is due (the Claude sampler writes at --log-every 50)
 export const LOCK_STALE_S = 600; // > the 3 min schedule limit: a lock this old belongs to a killed run even if its pid was reused
