@@ -3,7 +3,7 @@
 // session-start (SessionStart startup|resume|clear|compact): injects `docs_state.mjs show` (a bounded worker thread: a hanging git must not hold the session start) + `context_usage --state`, both read in this process, + the clean-point check command with this session's id; the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with the state marker only (otherwise no output, no block):
-// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `docs_state.mjs show --clean --session <id>` and the prompt hint.
+// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). Claude Stop resumes the transcript from the last complete line (per-session cache file); show --clean and rec still read the whole file. It stays visible: `docs_state.mjs show --clean --session <id>` and the prompt hint.
 // prompt (UserPromptSubmit): no state store in a git project -> the per-project question (I6, offer), once per project (project-docs-asked.json). Else injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.ts): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json
@@ -49,10 +49,58 @@ export function adoption(cwd: string): { rows: ReturnType<typeof readLedger>; si
   return since === null ? null : { rows, since };
 }
 
+const SESSION_ID = /^[0-9a-f-]{36}$/;
+const sessionStateDir = () => join(stateRoot(), "cache", "project-state");
+const sessionStateFile = (sessionId: string) => join(sessionStateDir(), `${sessionId}.json`);
+
+function readSessionState(sessionId: string): Record<string, unknown> {
+  try {
+    const state = JSON.parse(readFileSync(sessionStateFile(sessionId), "utf8"));
+    return state && typeof state === "object" && !Array.isArray(state) ? state : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSessionState(sessionId: string, patch: Record<string, unknown>): void {
+  mkdirSync(sessionStateDir(), { recursive: true });
+  writeFileSync(sessionStateFile(sessionId), JSON.stringify({ ...readSessionState(sessionId), ...patch }));
+}
+
+/** Stored Stop offset for this session's transcript; 0 = no usable position (whole file). Path is kept so a reused session id on another file cannot skip that file's head. */
+function storedStopFrom(sessionId: string | null | undefined, ref: string): number {
+  if (!SESSION_ID.test(sessionId ?? "")) return 0;
+  const state = readSessionState(sessionId as string);
+  return state.stopRef === ref && typeof state.stopRead === "number" ? state.stopRead : 0;
+}
+
+function saveStopFrom(sessionId: string | null | undefined, ref: string, next: number): void {
+  if (!SESSION_ID.test(sessionId ?? "")) return;
+  try {
+    writeSessionState(sessionId as string, { stopRead: next, stopRef: ref });
+  } catch {
+    /* next Stop reads the whole file */
+  }
+}
+
+/** Messages whose key has no ledger `msg` row. */
+function missingOf(messages: ManagerMessage[], rows: ReturnType<typeof readLedger>): ManagerMessage[] {
+  const recorded = new Set(rows.filter((r) => r.t === "msg").map((r) => r.key));
+  return messages.filter((m) => !recorded.has(m.key));
+}
+
 /** Manager messages since `since` whose key has no ledger `msg` row, in transcript order. */
 export function unrecorded(transcript: Transcript | null, rows: ReturnType<typeof readLedger>, since: string): ManagerMessage[] {
-  const recorded = new Set(rows.filter((r) => r.t === "msg").map((r) => r.key));
-  return (transcript?.managerMessages(since) ?? []).filter((m) => !recorded.has(m.key));
+  return missingOf(transcript?.managerMessages(since) ?? [], rows);
+}
+
+/** Stop gate: Claude resumes from the stored offset; other platforms read the whole transcript. `next` is saved only after `firstBlocks`. */
+function stopMissing(sessionId: string | null | undefined, transcript: Transcript | null, rows: ReturnType<typeof readLedger>, since: string): { missing: ManagerMessage[]; next?: number; ref?: string } {
+  if (transcript?.managerMessagesFrom) {
+    const got = transcript.managerMessagesFrom(since, storedStopFrom(sessionId, transcript.ref));
+    return { missing: missingOf(got.messages, rows), next: got.next, ref: transcript.ref };
+  }
+  return { missing: unrecorded(transcript, rows, since) };
 }
 
 /** Keys the Stop gate has blocked on (one block per key): {<session id>: {t: ms of its last block, keys}}. Per OS user: message keys are session-scoped, so one file serves every project. */
@@ -191,23 +239,17 @@ function blockChanges(previous: string, current: string): string {
 
 /** One per-session block; resume emits only its diff when that is shorter than the full block. */
 export function sessionBlock(sessionId: string | null | undefined, source: string | null | undefined, current: string): string {
-  const valid = /^[0-9a-f-]{36}$/.test(sessionId ?? "");
-  const dir = join(stateRoot(), "cache", "project-state");
-  const file = valid ? join(dir, `${sessionId}.json`) : null;
+  const valid = SESSION_ID.test(sessionId ?? "");
+  const dir = sessionStateDir();
   let previous = null;
-  if (file) {
-    try {
-      const state = JSON.parse(readFileSync(file, "utf8"));
-      if (typeof state?.block === "string") previous = state.block;
-    } catch {
-      /* missing or broken state means the full block */
-    }
+  if (valid) {
+    const state = readSessionState(sessionId as string);
+    if (typeof state.block === "string") previous = state.block;
   }
   const output = source === "resume" && previous !== null ? blockChanges(previous, current) : current;
-  if (file) {
+  if (valid) {
     try {
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify({ block: current }));
+      writeSessionState(sessionId as string, { block: current });
     } catch {
       /* state failure must not silence the derived block */
     }
@@ -268,7 +310,9 @@ async function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths)
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
-    const fresh = a ? firstBlocks(p.sessionId ?? "", unrecorded(p.transcript, a.rows, a.since)) : [];
+    const got = a ? stopMissing(p.sessionId, p.transcript, a.rows, a.since) : { missing: [] as ManagerMessage[] };
+    const fresh = a ? firstBlocks(p.sessionId ?? "", got.missing) : [];
+    if (got.next !== undefined && got.ref) saveStopFrom(p.sessionId, got.ref, got.next);
     const reasons = [compactBlock(p, paths.contextUsageMjs), fresh.length ? blockReason(fresh, paths.docsStateMjs) : ""].filter(Boolean);
     return reasons.length ? blockOutput(p, reasons.join(" ")) : "";
   }

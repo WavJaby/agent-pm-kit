@@ -6,6 +6,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 - Routing and quota know Grok (T3's Grok Build provider): its dispatches are logged, its models are offered with the effort levels the plan lists (used only after a trial or a config change), and its weekly pool is read every 30 minutes when the `grok` command is installed.
 
+### Fixed
+- The check at the end of each PM reply reads only the new part of a Claude transcript instead of the whole file, which reaches hundreds of MB in long sessions.
 
 ## [0.2.10] - 2027-01-01
 ### Action needed
