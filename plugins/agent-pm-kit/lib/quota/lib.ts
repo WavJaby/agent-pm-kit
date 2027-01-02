@@ -23,7 +23,8 @@ import type { Interval } from "./numeric.ts";
 import { TOKEN_TYPES, cost, dollars, family, isObj, parseJson, type QuotaUsd, type Tokens } from "./parse.ts";
 import { NUMERIC_VERSION, keptParses, memo, parses } from "./store.ts";
 
-export type Platform = "claude" | "codex" | "antigravity";
+export type Platform = "claude" | "codex" | "antigravity" | "grok";
+export const GROK_ACCT = "grok"; // budget key: one account, one weekly pool, whichever route spends it
 export const DEFAULT_PLATFORM: Platform = "claude"; // usage-log rows without a platform field are Claude's (every row written before 2026-11-24)
 /** Usage-log fields per quota; codex rows use the same fields, filled by window length. */
 export const QUOTAS = { "5h": { used: "used5", reset: "reset5", meter: "meter5" }, "7d": { used: "used7", reset: "reset", meter: "meter7" } } as const;
@@ -427,15 +428,15 @@ export function endAtEvenRate(entries: Policies, latest: Record<string, Pick<Lat
 const canonPlan = (v: unknown): string | null => (typeof v === "string" ? v.replace(/[\s_-]+/g, "").toLowerCase() || null : null);
 
 /** The plan an account's own CLI reports: Codex in its newest reading (the sampler records it), Claude in the tier of its config dir; null = none. */
-export const detectedPlan = (acct: string): string | null => canonPlan(acct === CODEX_ACCT ? (latest7d([acct], "codex")[acct]?.row as Sample | undefined)?.plan : candidates().find((c) => c.acct === acct && c.tier)?.tier);
+export const detectedPlan = (acct: string): string | null => canonPlan(acct === CODEX_ACCT || acct === GROK_ACCT ? (latest7d([acct], acct === GROK_ACCT ? "grok" : "codex")[acct]?.row as Sample | undefined)?.plan : candidates().find((c) => c.acct === acct && c.tier)?.tier);
 
 /** The one plan resolver: accounts.json "plan" when set, else planHint (a row's own plan), else the detected one; null = none, so the account is never pooled. */
 export const planOf = (pol: Policies, acct: string | null, planHint?: unknown): string | null => (acct === null ? null : (canonPlan(pol[acct]?.plan) ?? canonPlan(planHint) ?? detectedPlan(acct)));
 
-/** Pooling key of one account; an unknown plan keys on the account itself. Codex's plans carry its name: Claude sells a "pro" too, and one key would merge two different quotas. */
+/** Pooling key of one account; an unknown plan keys on the account itself. Codex's and Grok's plans carry their name: Claude sells a "pro" too, and one key would merge two different quotas. */
 export function planKey(pol: Policies, acct: string | null, planHint?: unknown): string {
   const plan = planOf(pol, acct, planHint);
-  return plan === null ? `unknown-${acct}` : acct === CODEX_ACCT ? `${CODEX_ACCT}-${plan}` : plan;
+  return plan === null ? `unknown-${acct}` : acct === CODEX_ACCT || acct === GROK_ACCT ? `${acct}-${plan}` : plan;
 }
 
 /** Rows (oldest first) or records by planKey, keys in order of first appearance. A row keys on its own `plan`, so plan changes never merge into one series.
@@ -461,11 +462,12 @@ export function byPlan<T extends { acct?: string | null; plan?: unknown }>(items
   return out;
 }
 
-/** User-facing names -> budget keys: Claude accounts, Codex, Antigravity groups. account: the name is one of tools/accounts.mjs list. */
+/** User-facing names -> budget keys: Claude accounts, Codex, Grok, Antigravity groups. account: the name is one of tools/accounts.mjs list. */
 export function budgetTargets(): { name: string; acct: string | null; platform: Platform; dir: string | null; account: boolean }[] {
   return [
     ...candidates().map((c) => ({ name: c.name, acct: c.acct, platform: "claude" as const, dir: c.dir, account: true })),
     { name: CODEX_ACCT, acct: CODEX_ACCT, platform: "codex" as const, dir: null, account: false },
+    { name: GROK_ACCT, acct: GROK_ACCT, platform: "grok" as const, dir: null, account: false },
     ...QUOTA_GROUPS.map(([group]) => ({ name: group, acct: group, platform: "antigravity" as const, dir: null, account: false })),
   ];
 }
@@ -780,7 +782,7 @@ export function antigravityUsage(since = 0, { roots = antigravityUsageRoots() }:
 }
 
 /** The first read of a host parses every source written since then (24 h: seconds; all: minutes): a hook never waits for it. */
-export const loadUsage = async (since = 0, platform: Platform = DEFAULT_PLATFORM): Promise<Usage> => (platform === "codex" ? codexUsage(since) : platform === "antigravity" ? antigravityUsage(since) : claudeUsage(since));
+export const loadUsage = async (since = 0, platform: Platform = DEFAULT_PLATFORM): Promise<Usage> => (platform === "codex" ? codexUsage(since) : platform === "antigravity" ? antigravityUsage(since) : platform === "grok" ? { recs: [], sessions: new Map(), unread: null } : claudeUsage(since)); // grok: no usage records read yet
 
 // ---- buckets and intervals
 

@@ -14,10 +14,10 @@ import { isObj, parseJson, pctOf, type QuotaUsd } from "../quota/parse.ts";
 import { cellKey, taskCosts, type Listed } from "./bench.ts";
 import { attempts, budgetId, candStr, currentAttempts, modelKey, readRows, type Candidate, type Row } from "./log.ts";
 
-export const PLATFORMS = ["claude", "codex", "antigravity"] as const;
-export const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity" };
+export const PLATFORMS = ["claude", "codex", "antigravity", "grok"] as const;
+export const HARNESS: Readonly<Record<Platform, string>> = { claude: "claude-code", codex: "codex", antigravity: "antigravity", grok: "grok" };
 /** Minutes after which a reading is stale: the sampler's cadence (claude 1 min, the others 5: quota/sample.ts SAMPLERS) + 2, at least 5. */
-export const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7 };
+export const STALE_MIN: Readonly<Record<Platform, number>> = { claude: 5, codex: 7, antigravity: 7, grok: 7 };
 const FREE_POLICIES = ["burn", "unlimited"]; // filled first
 const RUN_MAX_H = 3; // an older open dispatch is lost, not running
 const DEFAULT_SPREAD = 1.53; // p80 / median task size while fits.json has none
@@ -419,7 +419,7 @@ export function line(r: AccountRow): string {
   );
 }
 
-const HELP = `usage: quota_status [--platform claude|codex|antigravity] [--json]
+const HELP = `usage: quota_status [--platform claude|codex|antigravity|grok] [--json]
 
 Per-account quota state, room, live used5/used7, burn rates, 7 d target and resets: one line per account of --platform (default claude).
   state     = first (policy burn / unlimited: filled first) | open | closed <why>: stop, stale <N>m, 7d full, 5h full, 5h (open dispatches past 100 on the 5 h window)
@@ -432,7 +432,7 @@ Per-account quota state, room, live used5/used7, burn rates, 7 d target and rese
   7d / 5h reset = the reset time in force: an early 7 d reset (the manager's --reset-at, else bank-derived) counts, then "(provider <when>)" shows the provider's own; "-" when none
   bank <n> redeem <when> (expires <when>) = n banked resets count in this window: redeem the earliest-expiring at <when>, "redeem now" once 7 d use is full; none counted or a manual reset -> absent
   stop without an end: closed stop until the sampler ends it at the even rate
-Accounts are rows of the usage log: Claude and Codex accounts (key = hash), Antigravity quota groups (key = group name).
+Accounts are rows of the usage log: Claude and Codex accounts (key = hash), Antigravity quota groups (key = group name), the one Grok account (key = grok; weekly window only).
   "<plan>: %/$ at <f> x its usual level since <when>" = the provider changed the limits of a shown plan; used5 / used7 estimates already count it (text output only)
   last line = "fits.json ... the last scheduled fit failed <when>: <why>: repair: <command>" while the sample job's newest %/$ fit failed (text output only)
   --json    = one object per account and quota group (--platform's only, else every platform), numbers unrounded; + platform, state, meter5/7 (shown reading), err5/7 (bound of the estimate), k, k_n, cap7, reset7_provider, bank

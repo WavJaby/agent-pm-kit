@@ -45,7 +45,7 @@ import { closedByPm, type ConsultRow, type DispatchRow, type ReportRow } from ".
 import { readLedger, runningDispatches } from "./project-docs/project.ts";
 import { costBlock, workerCost, type Cost } from "./quota/dispatch-cost.ts";
 import { budgetTargets } from "./quota/lib.ts";
-import { budgetId, callerProject, dispatchBudget, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
+import { PROVIDERS, budgetId, callerProject, dispatchBudget, recordConsult, recordDispatch, recordOutcome, recordReports } from "./routing/log.ts";
 import { runInWorker } from "./run-tool-core.ts";
 import { KIND_LINE, NODES_LINE, NODES_SEP, ROLE_LINE, briefText, lookupCall, parseBrief } from "./brief.ts";
 export { lookupCall };
@@ -476,7 +476,8 @@ export async function migrationReminder(root: string, rows: any[], legacy: (root
 export async function record(event: string, obj: any, ts: string = new Date().toISOString()): Promise<string> {
   if (!["dispatch", "report", "cancel", "consult"].includes(event)) throw new Error(`unknown event ${event}`);
   if (typeof obj?.id !== "string" || !obj.id) throw new Error("event requires id");
-  if (event === "dispatch" && !["codex", "antigravity", "claude-code"].includes(obj.provider)) throw new Error("invalid provider");
+  const provider = PROVIDERS.find(([id]) => id === obj.provider);
+  if (event === "dispatch" && !provider) throw new Error("invalid provider");
   if (event === "report" && !["completed", "failed"].includes(obj.status)) throw new Error("invalid report status");
   if (event === "consult" && !["pm", "review"].includes(obj.by)) throw new Error("invalid consult by");
   const cwd = obj.cwd ?? process.cwd();
@@ -489,8 +490,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
       notes.push(`routing row refused: ${e?.message ?? e}`);
     }
   };
-  const effortKey = obj.provider === "codex" ? "reasoningEffort" : obj.provider === "antigravity" ? "thought_level" : "effort";
-  const target = { model: obj.model, providerInstanceId: obj.provider, options: { [effortKey]: obj.effort }, ...(obj.acct === undefined ? {} : { acct: obj.acct }) };
+  const target = { model: obj.model, providerInstanceId: obj.provider, options: { [provider?.[2][0] ?? "effort"]: obj.effort }, ...(obj.acct === undefined ? {} : { acct: obj.acct }) };
   const dispatchEvent = { sessionId: obj.session ?? null, cwd, tool: { name: "delegate_task", kind: "dispatch-t3" as const, input: { task: obj.brief, target }, response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }), useId: null } };
   const routeDispatch = () =>
     notice(() => {

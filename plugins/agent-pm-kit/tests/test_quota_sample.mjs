@@ -303,6 +303,9 @@ test("opt-in: antigravity needs setup's yes, codex its CLI", () => {
     assert.equal(s.SAMPLERS.codex.on(), false);
     write(".agent-pm-kit/tools.json", { codex: process.execPath });
     assert.equal(s.SAMPLERS.codex.on(), true);
+    assert.equal(s.SAMPLERS.grok.on(), false);
+    write(".agent-pm-kit/tools.json", { grok: process.execPath });
+    assert.equal(s.SAMPLERS.grok.on(), true);
   } finally {
     process.env.PATH = PATH;
   }

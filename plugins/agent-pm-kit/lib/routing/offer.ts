@@ -4,6 +4,7 @@
 //   codex fallback: models_cache.json of every Codex home, which codex refreshes; ids with visibility `hide` left out.
 //   antigravity fallback: the `agy models` cache, <state>/routing/agy-models.json {fetched, models}: a network call of a few seconds, re-read by rank and offer when older than AGY_CACHE_S.
 //   claude: the T3 cache alone; without it Claude is unfiltered. Claude ids never come from the codex or agy lists.
+//   grok: the T3 cache alone (T3 provider `cursor`), grok and composer ids only; each model's effort levels come from its capabilities. A missing list is no fault: most hosts have no Grok.
 // Order in a family = parsed version, the newest first: no list documents its order.
 // <state>/routing/notices.json {new_models, reminded, seen}: what the PM session note has still to say (route.ts sessionNotices).
 import fs from "node:fs";
@@ -14,7 +15,7 @@ import { codexHomes, home, stateRoot } from "../paths.ts";
 import { AgyError, runAgy } from "../platform/antigravity-cli.ts";
 import { agyPath } from "../platform/antigravity-setup.ts";
 import { isObj, offeredFamily } from "../quota/parse.ts";
-import { PROVIDERS } from "./log.ts";
+import { PROVIDERS, harnessOf, modelKey } from "./log.ts";
 import type { Offer } from "./pick.ts";
 
 const AGY_CACHE_S = 3600;
@@ -36,8 +37,19 @@ const slugs = (file: string, keep: (m: Record<string, any>) => boolean = () => t
   return Array.isArray(models) ? models.filter((m) => isObj(m) && typeof m.slug === "string" && keep(m)).map((m) => m.slug) : [];
 };
 
-/** Harness -> the ids of its T3 provider caches; a harness without any is absent. */
-function t3Lists(): Map<string, string[]> {
+/** Effort levels per model of a provider cache: the options of its effort descriptor; a model without one has none. */
+function effortLevels(file: string, optionIds: readonly string[]): [string, string[]][] {
+  const { models } = readJson(file);
+  return (Array.isArray(models) ? models : []).flatMap((m): [string, string[]][] => {
+    if (!isObj(m) || typeof m.slug !== "string") return [];
+    const list: unknown = (m.capabilities as Record<string, unknown> | undefined)?.optionDescriptors,
+      effort = (Array.isArray(list) ? list : []).find((d) => isObj(d) && optionIds.includes(d.id as string));
+    return [[modelKey(m.slug), strings((Array.isArray(effort?.options) ? effort.options : []).map((o: unknown) => (isObj(o) ? o.id : null)))]];
+  });
+}
+
+/** Harness -> the ids of its T3 provider caches; a harness without any is absent. levels: filled with the Grok models' effort levels. */
+function t3Lists(levels: Record<string, string[]> = {}): Map<string, string[]> {
   const dir = path.join(home(), ".t3", "caches"),
     out = new Map<string, string[]>();
   let names: string[];
@@ -47,8 +59,10 @@ function t3Lists(): Map<string, string[]> {
     return out;
   }
   for (const name of names.filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort()) {
-    const harness = PROVIDERS.find(([prefix]) => name.startsWith(prefix))?.[1],
+    const provider = PROVIDERS.find(([prefix]) => name.startsWith(prefix)),
+      harness = provider?.[1],
       ids = harness ? slugs(path.join(dir, name)) : [];
+    if (provider && harness === "grok") for (const [model, list] of effortLevels(path.join(dir, name), provider[2])) levels[model] = [...new Set([...(levels[model] ?? []), ...list])];
     if (harness && ids.length) out.set(harness, [...(out.get(harness) ?? []), ...ids]);
   }
   return out;
@@ -103,24 +117,27 @@ function compare(a: string, b: string): number {
 
 /** The offer (ids per family, the newest first; listed = harnesses with a usable list) and the lists it lacks, derived from listed. */
 export function discover(): { offer: Offer; missing: string[] } {
-  const t3 = t3Lists(),
+  const levels: Record<string, string[]> = {},
+    t3 = t3Lists(levels),
     usable = (harness: string, fallback: () => string[]): string[] => others(t3.get(harness) ?? fallback());
   const codex = usable("codex", () => codexHomes().flatMap((h) => slugs(path.join(h, "models_cache.json"), (m) => m.visibility !== "hide"))),
     agy = usable("antigravity", () => agyCached().ids),
-    claude = (t3.get("claude-code") ?? []).filter((i) => offeredFamily(i));
+    claude = (t3.get("claude-code") ?? []).filter((i) => offeredFamily(i)),
+    grok = usable("grok", () => []).filter((i) => harnessOf(modelKey(i), "") === "grok"); // paid plans also list other vendors' models
   const ids: Record<string, string[]> = {};
-  for (const id of [...new Set([...codex, ...agy, ...claude])].sort((a, b) => compare(b, a))) (ids[offeredFamily(id)!] ??= []).push(id);
+  for (const id of [...new Set([...codex, ...agy, ...claude, ...grok])].sort((a, b) => compare(b, a))) (ids[offeredFamily(id)!] ??= []).push(id);
   const listed = (
     [
       ["codex", codex],
       ["antigravity", agy],
       ["claude-code", claude],
+      ["grok", grok],
     ] as const
   )
     .filter(([, v]) => v.length)
     .map(([harness]) => harness);
   return {
-    offer: { ids, listed },
+    offer: { ids, listed, levels },
     missing: [...(listed.includes("codex") ? [] : ["codex (no T3 cache and no readable models_cache.json in a Codex home)"]), ...(listed.includes("antigravity") ? [] : ["antigravity (no T3 cache and no cached list: route.mjs offer --refresh)"])],
   };
 }

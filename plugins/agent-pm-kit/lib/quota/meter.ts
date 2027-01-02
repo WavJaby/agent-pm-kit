@@ -13,8 +13,8 @@ const WINDOW_RATIO_MIN_D5 = 20; // minimum 5h rise (%) for a 5h window to enter 
 export const METER_ERR = 0.5; // half-step bound of a bare integer meter reading
 /** Step-crossing base offset subtracted from a shown integer n (n = 0 -> 0). claude: measured round (first step 0.53-0.68 of later steps, intercept offset 0.23-0.40). codex: rounding rule unmeasured, the midpoint of round and floor caps the miss at 0.5 either way. */
 export const METER_BASE = 0.5;
-/** Live mid-step error bound (+-pp): measured p10..p90 mid-step band rounded up. Antigravity reports continuous fractions: 0. */
-export const EST_ERR: Readonly<Record<Platform, number>> = { claude: 0.25, codex: 0.45, antigravity: 0 };
+/** Live mid-step error bound (+-pp): measured p10..p90 mid-step band rounded up. Antigravity and Grok report continuous fractions: 0. */
+export const EST_ERR: Readonly<Record<Platform, number>> = { claude: 0.25, codex: 0.45, antigravity: 0, grok: 0 };
 const H5 = WINDOW_S["5h"] / 3600;
 
 const max0 = (v: number): number => Math.max(0, v);

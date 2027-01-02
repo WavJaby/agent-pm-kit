@@ -18,11 +18,11 @@ import { quotaGroup } from "../platform/antigravity.ts";
 import { CODEX_ACCT } from "../platform/codex.ts";
 import { readHookStdin } from "../platform/index.ts";
 import { Refusal, readLedger, requireRoot, runningDispatches } from "../project-docs/project.ts";
-import { appendLocked, loadUsage } from "../quota/lib.ts";
+import { GROK_ACCT, appendLocked, loadUsage } from "../quota/lib.ts";
 import { FAMILIES, family, isObj, parseJson } from "../quota/parse.ts";
 
 export const KINDS = ["mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan"] as const; // the one kind list; a brief's Kind: line is checked against it here
-export const HARNESSES = ["claude-code", "codex", "antigravity"] as const;
+export const HARNESSES = ["claude-code", "codex", "antigravity", "grok"] as const;
 export const OUTCOMES = ["done", "fail", "abandoned"] as const;
 export const CAUSES = ["model", "brief", "outside"] as const; // only model counts against the model
 export const BY = ["pm", "review"] as const; // who answered a worker's question: the PM, or a review worker's answer the PM relayed
@@ -66,7 +66,7 @@ export const budgetId = (acct: string): string => acct.replace(/\s+/g, "_");
 /** Claude ids -> their priced family, others as given: the model of a routing cell. */
 export const modelKey = (model: string): string => family(model) ?? model;
 export const vendor = (key: string): string => (FAMILIES.includes(key) ? "claude" : key.split("-")[0]!);
-const VENDOR_HARNESS: Readonly<Record<string, (typeof HARNESSES)[number]>> = { claude: HARNESSES[0], gpt: HARNESSES[1], gemini: HARNESSES[2] };
+const VENDOR_HARNESS: Readonly<Record<string, (typeof HARNESSES)[number]>> = { claude: HARNESSES[0], gpt: HARNESSES[1], gemini: HARNESSES[2], grok: HARNESSES[3], composer: HARNESSES[3] };
 export const harnessOf = (key: string, fallback: string = HARNESSES[0]): string => VENDOR_HARNESS[vendor(key)] ?? fallback;
 export const candStr = (c: Candidate): string => `${c.model} ${c.effort} ${c.harness} @${c.budget}`;
 export const projOf = (r: { project?: string | null }): string => r.project || LEGACY;
@@ -318,18 +318,20 @@ const field = (project: string): string | null => (project === LEGACY ? null : p
 
 // ---- dispatch hook
 
-// T3 providerInstanceId prefix -> harness, the id of its effort in target.options (orchestrator_capabilities, 2026-12-07). Prefix: T3 names extra instances of one provider <id>_<suffix>.
+// T3 providerInstanceId prefix -> harness, the ids its effort has in target.options (orchestrator_capabilities, 2026-12-07; cursor: differs by model). Prefix: T3 names extra instances of one provider <id>_<suffix>.
 export const PROVIDERS = [
-  ["claudeAgent", "claude-code", "effort"],
-  ["claude-code", "claude-code", "effort"],
-  ["codex", "codex", "reasoningEffort"],
-  ["antigravity", "antigravity", "thought_level"],
+  ["claudeAgent", "claude-code", ["effort"]],
+  ["claude-code", "claude-code", ["effort"]],
+  ["codex", "codex", ["reasoningEffort"]],
+  ["antigravity", "antigravity", ["thought_level"]],
+  ["cursor", "grok", ["reasoning_effort", "effort"]],
 ] as const;
 
-/** The candidate's budget: an Antigravity model's quota group; codex; for Claude the given acct (headless), else the account whose accounts.json t3_provider is the call's, else (a native Agent) the session's; `?` = unknown. */
+/** The candidate's budget: an Antigravity model's quota group; codex; grok (one account whatever the route); for Claude the given acct (headless), else the account whose accounts.json t3_provider is the call's, else (a native Agent) the session's; `?` = unknown. */
 function budgetOf(harness: string, model: string, provider: unknown, session: unknown, acct: unknown, state: string): string {
   if (harness === "antigravity") return budgetId(quotaGroup(model));
   if (harness === "codex") return CODEX_ACCT;
+  if (harness === "grok") return GROK_ACCT;
   if (typeof acct === "string") return budgetId(acct);
   let found: string | undefined;
   if (provider != null) found = Object.entries(readJson(path.join(state, "accounts.json"))?.accounts ?? {}).findLast(([, v]) => isDict(v) && v.t3_provider === provider)?.[0];
@@ -353,12 +355,13 @@ function budgetOf(harness: string, model: string, provider: unknown, session: un
 export function hookRow(d: Record<string, any>, state = stateRoot()): Dispatch {
   const brief = parseBrief(typeof d.brief === "string" ? d.brief : ""),
     given = d.provider ?? null;
-  const hit = given === null ? (["", "claude-code", null] as const) : PROVIDERS.find(([prefix]) => typeof given === "string" && given.startsWith(prefix));
+  const hit = given === null ? (["", "claude-code", [] as readonly string[]] as const) : PROVIDERS.find(([prefix]) => typeof given === "string" && given.startsWith(prefix));
   if (!hit) throw new Refusal(`providerInstanceId ${show(given)} has no routing harness (PROVIDERS)`);
   if (d.id === null) throw new Refusal("hook input: id must be a non-empty token");
-  const [, harness, effortId] = hit,
-    model = String(d.model || "?");
-  const cand = { model: modelKey(model), effort: (effortId && isObj(d.options) && d.options[effortId]) || brief.effort || "?", harness, budget: budgetOf(harness, model, given, d.session, d.acct, state) };
+  const [, harness, effortIds] = hit,
+    model = String(d.model || "?"),
+    chosen = isObj(d.options) ? effortIds.map((id) => (d.options as Record<string, unknown>)[id]).find(Boolean) : undefined;
+  const cand = { model: modelKey(model), effort: chosen || brief.effort || "?", harness, budget: budgetOf(harness, model, given, d.session, d.acct, state) };
   return dispatchRow(d.t, brief.task, d.kind, cand, { session: d.session, src: "hook", project: typeof d.cwd === "string" ? projectOf(d.cwd) : null, id: d.id, reason: d.reason, model_id: /\d/.test(model) ? model : null });
 }
 

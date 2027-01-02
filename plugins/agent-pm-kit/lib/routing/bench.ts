@@ -19,7 +19,7 @@ import { harnessOf, KINDS, modelKey } from "./log.ts";
 
 export const SHIPPED = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "data", "benchmarks.json");
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max", "default"] as const; // default = the source's API-default settings (no effort)
-const HARNESSES = ["any", "claude-code", "codex", "antigravity"]; // any = the source fixes no harness
+const HARNESSES = ["any", "claude-code", "codex", "antigravity", "grok"]; // any = the source fixes no harness
 const QUALITY = ["good", "fair", "poor", "none"];
 const CI_LEVELS = ["95", "unstated"]; // unstated: the source does not say which level its bounds are
 const SHIPPABLE = ["CC-BY-4.0"]; // the only licences the shipped file may carry

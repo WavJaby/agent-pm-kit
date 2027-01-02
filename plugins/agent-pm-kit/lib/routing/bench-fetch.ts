@@ -50,6 +50,9 @@ const ARENA_IDS = new Map(
     "GPT-6.1 Terra": "gpt-6.1-terra",
     "GPT-6.2 Astra": "gpt-6.2-astra",
     "GPT-6.2 Sol": "gpt-6.2-sol",
+    "Grok 4.5": "grok-4.5",
+    "Grok 4.6": "grok-4.6",
+    "Grok 4.7": "grok-4.7",
   }),
 );
 const BENCHLM_FAMILY = "benchlm";

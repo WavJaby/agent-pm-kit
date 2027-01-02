@@ -301,7 +301,7 @@ test("prior: the weights are shared among the sources that have the model", () =
 
 test("config text that names no cell or ladder is refused", () => {
   assert.deepEqual(p.parseFallback("claude-opus-5-5 high@codex"), ["opus", "high", "codex"]);
-  for (const bad of ["opus", "opus high@vim", "grok high"]) assert.throws(() => p.parseFallback(bad), /route\.fallback/);
+  for (const bad of ["opus", "opus high@vim", "mistral high"]) assert.throws(() => p.parseFallback(bad), /route\.fallback/);
   for (const bad of ["", "test / ", "test test", "test / nap"]) assert.throws(() => p.ladderOf(bad), /route\.ladder/);
 });
 
@@ -327,6 +327,15 @@ test("offered: absent from a listed platform -> not offered; absent from an unli
   assert.deepEqual([p.offered("gpt-6.2-sol", listed), p.offered("gpt-7-luna", listed), p.offered("gpt-6-luna", listed)], [false, true, false]);
   const unlisted = { ids: { opus: ["claude-opus-5-5"] }, listed: ["claude-code"] };
   assert.deepEqual([p.offered("gpt-6.2-sol", unlisted), p.offered("gemini-4-neon", unlisted), p.offered("gpt-6.2-sol", null)], [true, true, true]);
+});
+
+test("offer levels: only the efforts the account lists become cells; a model with none gets none", () => {
+  const offer = { ids: { grok: ["grok-4.7"], composer: ["composer-2.5"] }, listed: ["grok"], levels: { "grok-4.7": ["medium"], "composer-2.5": [] } };
+  const { table } = run({ offer, cfg: cfgOf({ "route.trust": { "grok-4.7": "max", "composer-2.5": "max" } }) });
+  assert.deepEqual(
+    table.rows.filter((r) => r.harness === "grok").map((r) => [r.cell[0], r.effort]),
+    [["grok-4.7", "medium"]],
+  );
 });
 
 // ---- random cases

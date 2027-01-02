@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { SHIPPED } from "../lib/routing/bench.ts";
 import { sessionNotices } from "../lib/routing/route.ts";
+import { discover } from "../lib/routing/offer.ts";
 import { HOST } from "../lib/schedule.ts";
 import { withHome } from "./harness.mjs";
 
@@ -95,4 +96,23 @@ test("a scheduler that does not answer in time is no answer: nothing is said or 
     assert.throws(() => h.notices({ ...HOST, run: () => hang(300) }), { code: "ETIMEDOUT" });
     assert.ok(!fs.existsSync(path.join(h.home, ROUTING, "notices.json")));
     assert.equal(h.notices(scheduler(false)).length, 1);
+  }));
+
+test("T3's cursor cache: grok and composer ids with their listed effort levels; other vendors and a missing list are left out", () =>
+  withHome((h) => {
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CODEX_HOME: process.env.CODEX_HOME };
+    Object.assign(process.env, { HOME: h.home, USERPROFILE: h.home, CODEX_HOME: path.join(h.home, ".codex") });
+    try {
+      assert.ok(!discover().missing.join().includes("grok"));
+      const effort = (id) => [{ id, options: [{ id: "medium" }] }],
+        model = (slug, optionDescriptors) => ({ slug, capabilities: { optionDescriptors } });
+      fs.mkdirSync(path.join(h.home, ".t3", "caches"), { recursive: true });
+      fs.writeFileSync(path.join(h.home, ".t3", "caches", "cursor.json"), JSON.stringify({ models: [model("grok-4.5", effort("effort")), model("grok-4.7", effort("reasoning_effort")), model("composer-2.5", [{ id: "fastMode", options: [{ id: "false" }] }]), model("gpt-6.2-sol", effort("effort"))] }));
+      const { offer } = discover();
+      assert.deepEqual(offer.ids, { grok: ["grok-4.7", "grok-4.5"], composer: ["composer-2.5"] });
+      assert.deepEqual(offer.listed, ["grok"]);
+      assert.deepEqual([offer.levels["grok-4.7"], offer.levels["grok-4.5"], offer.levels["composer-2.5"]], [["medium"], ["medium"], []]);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    }
   }));

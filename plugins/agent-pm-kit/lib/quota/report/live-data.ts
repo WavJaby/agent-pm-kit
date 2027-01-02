@@ -146,7 +146,7 @@ function rateOf(est: readonly LiveRow[], acct: string, quota: QuotaKey, reset: n
   return { per_h: Math.max(0, f.rate), hours: (f.t - f.t0) / 3600 };
 }
 
-const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", grok: "Grok" };
 const TIER = /^([A-Za-z]+)[\s_-]*(\d+x)$/;
 export const platformName = (p: Platform): string => PLATFORM_NAMES[p];
 export const planLabel = (plan: string): string => {
@@ -163,7 +163,7 @@ export function planDisplay(platform: Platform, pol: Policies, acct: string): st
 }
 
 /** Neutral display name: local alias if known, else "Codex" / group name / 12-hex hash; never an e-mail. */
-export const accountName = (platform: Platform, acct: string, alias: string | null): string => (alias && !alias.includes("@") ? alias : platform === "codex" ? platformName("codex") : acct);
+export const accountName = (platform: Platform, acct: string, alias: string | null): string => (alias && !alias.includes("@") ? alias : platform === "codex" || platform === "grok" ? platformName(platform) : acct);
 
 /** Spend since dayStart for one account: per-model totals, hourly priced $, and 7 d quota share %. */
 function buildToday(recs: readonly UsageRecord[], plan: string, fits: Fits): Today {

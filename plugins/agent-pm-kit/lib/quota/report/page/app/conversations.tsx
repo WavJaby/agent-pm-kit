@@ -221,8 +221,8 @@ const Shares = (props: { of: Conv; quota: "five" | "week"; name: (id: string) =>
 );
 
 const TOP = 8; // bars drawn
-const TONE: Readonly<Record<Platform, string>> = { claude: "s1", codex: "s2", antigravity: "s0" };
-const PLATFORM_NAME: Readonly<Record<Platform, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+const TONE: Readonly<Record<Platform, string>> = { claude: "s1", codex: "s2", antigravity: "s0", grok: "s3" };
+const PLATFORM_NAME: Readonly<Record<Platform, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", grok: "Grok" };
 
 /** The largest conversations of the list by the sorted measure; the rest is one line of text for $ only: as a bar it would dwarf the others, and shares of several accounts do not add up. */
 function Bars(props: { of: readonly Conv[]; by: Measure; name: (id: string) => string }) {

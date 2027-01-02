@@ -132,7 +132,9 @@ export function parseFallback(text: string): Cell {
 }
 
 /** Model ids the platforms offer: per family the ids, newest first; listed = the harnesses whose list is usable. null = no filter. */
-export type Offer = { ids: Record<string, string[]>; listed: string[] };
+/** levels: model -> the effort levels the account offers; a model without an entry has all. */
+export type Offer = { ids: Record<string, string[]>; listed: string[]; levels?: Record<string, string[]> };
+const hasLevel = (offer: Offer | null, model: string, effort: string): boolean => offer?.levels?.[model]?.includes(effort) ?? true;
 /** A listed family: its newest id is offered. An absent family: offered only when its harness gave no list. */
 export function offered(key: string, offer: Offer | null): boolean {
   if (!offer) return true;
@@ -196,7 +198,7 @@ export function buildTable({ kind, cfg, own = [], bench, fits, done = [], offer 
   /** Efforts up to the model's cap; all of them without one. */
   const allowed = (model: string): readonly string[] => {
     const cap = level(trust.get(model) ?? "");
-    return cap < 0 ? LEVELS : LEVELS.slice(0, cap + 1);
+    return (cap < 0 ? LEVELS : LEVELS.slice(0, cap + 1)).filter((e) => hasLevel(offer, model, e));
   };
   const cells = new Map<string, { cell: Cell; label: string; hidden: string | null }>();
   for (const [model, label] of labels)
@@ -207,7 +209,7 @@ export function buildTable({ kind, cfg, own = [], bench, fits, done = [], offer 
   for (const [model, effort, harness] of [...extraCells, fallback]) {
     const key = modelKey(model),
       cell: Cell = [key, effort, harness];
-    if (!cells.has(cellStr(cell))) cells.set(cellStr(cell), { cell, label: model, hidden: !labels.has(key) ? NOT_EVALUATED : !allowed(key).includes(effort) && level(trust.get(key) ?? "") >= 0 ? "not open: over effort cap" : "not open: effort not offered" });
+    if (!cells.has(cellStr(cell))) cells.set(cellStr(cell), { cell, label: model, hidden: !labels.has(key) ? NOT_EVALUATED : level(trust.get(key) ?? "") >= 0 && level(effort) > level(trust.get(key)!) ? "not open: over effort cap" : "not open: effort not offered" });
   }
 
   const cost = costOf(fits, bench.costs, done),
@@ -383,7 +385,7 @@ export const accountRuns = (a: Pick<Account, "acct" | "harness">, cell: Cell): b
 /** The fallback cell where the harness runs it and it is open to use, else the first trusted model of the harness at the fallback effort (at most its cap, or its nearest lower/lowest usable effort). */
 function fallbackFor(harness: string, table: KindTable, cfg: RouteConfig, offer: Offer | null): Cell | null {
   const ended = new Set(table.rows.filter((r) => r.trial_state?.state === "ended").map((r) => r.cell[0])),
-    usable = (c: Cell, cap: string): boolean => LEVELS.includes(cap) && LEVELS.indexOf(c[1]) <= LEVELS.indexOf(cap) && c[2] === harness && offered(c[0], offer) && !ended.has(c[0]) && !table.rows.some((r) => r.trial_blocked && cellStr(r.cell) === cellStr(c));
+    usable = (c: Cell, cap: string): boolean => LEVELS.includes(cap) && LEVELS.indexOf(c[1]) <= LEVELS.indexOf(cap) && c[2] === harness && offered(c[0], offer) && hasLevel(offer, c[0], c[1]) && !ended.has(c[0]) && !table.rows.some((r) => r.trial_blocked && cellStr(r.cell) === cellStr(c));
   const trust = trustOf(cfg),
     fb = table.fallback;
   if (usable(fb, trust.get(fb[0]) ?? "")) return fb;

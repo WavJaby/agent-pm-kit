@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/platform/claude-transcript.ts";
 import { answerOf, cancelRows, consultBy, consultRows, lookupCall, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
 import { canonPath } from "../lib/paths.ts";
+import { hookRow } from "../lib/routing/log.ts";
 import { isBillingError } from "../lib/platform/index.ts";
 import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 import { tool } from "./tool.mjs";
@@ -676,7 +677,7 @@ test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing r
     postTool(
       h,
       p,
-      waitedPayload((r) => r, { task: "Task: x\nKind: review", target: { providerInstanceId: "cursor", model: "x-1" } }),
+      waitedPayload((r) => r, { task: "Task: x\nKind: review", target: { providerInstanceId: "acme", model: "x-1" } }),
     ); // no PROVIDERS prefix
     assert.equal(p.errors().length, 2);
     assert.equal(rows(ROUTING(h)).length, 1);
@@ -1786,3 +1787,12 @@ for (const [platform, event, payloadOf] of [
       assert.match(r.out, /cost task-a .*D 4K/, r.err);
       assert.equal(w.reports()[0].cost.total.tok, 4000);
     }));
+
+test("cursor dispatch -> grok harness and budget; effort under either option id, else the brief's, else ?", () =>
+  withHome((h) => {
+    const row = (options, brief = "Task: t") => hookRow({ t: 1, brief, kind: "bounded", model: "grok-4.7", provider: "cursor", options, id: "a" }, h.home).candidate;
+    assert.deepEqual(row({ reasoning_effort: "medium" }), { model: "grok-4.7", effort: "medium", harness: "grok", budget: "grok" });
+    assert.equal(row({ effort: "high" }).effort, "high");
+    assert.equal(row({}, "Task: t\nEffort: low").effort, "low");
+    assert.equal(row({}).effort, "?");
+  }));

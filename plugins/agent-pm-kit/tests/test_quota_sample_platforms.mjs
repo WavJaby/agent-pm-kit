@@ -61,7 +61,7 @@ async function withFakes(body) {
     const script = write("fake.mjs", FAKE),
       cli = write(NT ? "fake.cmd" : "fake", NT ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
     fs.chmodSync(cli, 0o755);
-    write(`${ST}/tools.json`, { codex: cli, agy: cli });
+    write(`${ST}/tools.json`, { codex: cli, agy: cli, grok: cli });
     const env = { ...process.env, HOME: home, USERPROFILE: home };
     for (const k of [...AMBIENT, "CODEX_HOME"]) delete env[k];
     const start = (argv, fake = {}) =>
@@ -382,5 +382,33 @@ cases("antigravity sampler", {
     assert.equal(typeof st.failed.antigravity.t, "number");
     assert.match(st.failed.antigravity.msg, /^error:/);
     assert.ok(!st.failed.antigravity.msg.includes("example.com"), st.failed.antigravity.msg);
+  },
+});
+
+// ---- Grok
+
+const GROK = { status: "ok", plan: "Plus", period: "weekly", usedPercent: 0.288, resetsAt: "2099-01-09T06:08:56Z", payAsYouGo: {}, partialFailure: null };
+
+cases("grok sampler", {
+  "one weekly row from `usage --json`; quota_status ranks it without a 5h window": async (h) => {
+    const since = Date.now() / 1000,
+      r = await h.call("quota_sample", ["--write", "--platform", "grok"], { reply: GROK });
+    assert.equal(r.rc, 0, r.out + r.err);
+    assert.deepEqual(h.seen().args, ["usage", "--json"]);
+    assert.deepEqual(
+      h.rows().map((row) => timeless(row, since)),
+      [{ platform: "grok", acct: "grok", used7: 0.288, reset: Date.parse(GROK.resetsAt) / 1000, used5: null, no5h: true, plan: "Plus" }],
+    );
+    const status = await h.call("quota_status", ["--platform", "grok", "--json"]),
+      [account] = JSON.parse(status.out);
+    assert.deepEqual([account.budget, account.harness, account.used5, account.used7, account.closed], ["grok", "grok", null, 0.288, ""]);
+  },
+  "anything but a full ok weekly reading writes nothing": async (h) => {
+    for (const reply of [{ ...GROK, status: "error" }, { ...GROK, period: "monthly" }, { ...GROK, usedPercent: undefined }, { ...GROK, resetsAt: null }, { ...GROK, partialFailure: "x" }, "not json"]) {
+      const r = await h.call("quota_sample", ["--sampler", "grok", "--write"], { reply });
+      assert.deepEqual([r.rc, r.errors.length, h.rows()], [1, 1, null], JSON.stringify(reply));
+    }
+    const r = await h.call("quota_sample", ["--sampler", "grok", "--write"], { mode: "exit", reply: GROK });
+    assert.deepEqual([r.rc, r.errors, h.rows()], [1, ["error: grok exit 3"], null]);
   },
 });

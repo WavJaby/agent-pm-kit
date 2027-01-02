@@ -25,10 +25,10 @@ Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) 
                             A plain set or unset of KEY drops the temporary overrides on KEY and its entries; the next write drops expired ones.
   unset KEY [--skill S]     back to the default.
   --skill is needed only when two skills ship the same key.
-Budget policy: <state>/accounts.json "accounts" {budget_key: {plan, policy, policy_until, policy_end, reset_at, reset_ref, t3_provider, ends}}; keys are Claude account ids, "codex", or Antigravity group names.
-  accounts                  logged-in Claude accounts plus Codex and both Antigravity groups: NAME, budget key, policy in force (unlisted = pace), override end (\`until\` or \`expired\`), plan, t3_provider, subscription end.
+Budget policy: <state>/accounts.json "accounts" {budget_key: {plan, policy, policy_until, policy_end, reset_at, reset_ref, t3_provider, ends}}; keys are Claude account ids, "codex", "grok", or Antigravity group names.
+  accounts                  logged-in Claude accounts plus Codex, Grok and both Antigravity groups: NAME, budget key, policy in force (unlisted = pace), override end (\`until\` or \`expired\`), plan, t3_provider, subscription end.
   accounts NAME [--policy pace|burn|unlimited|stop] [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]
-                            NAME is a Claude account name, "codex", or an Antigravity group; empty values remove fields. A Claude account without a login on record: exit 2.
+                            NAME is a Claude account name, "codex", "grok", or an Antigravity group; empty values remove fields. A Claude account without a login on record: exit 2.
                             --plan and --provider apply only to Claude accounts.
                             --policy alone is permanent, except burn, unlimited and stop: burn and unlimited end at the budget's next 7 d reset (latest usage-log reading while still ahead; none -> now + 7 d), stored as policy_until + policy_end "7d_reset".
                             stop alone ends at its even rate (7 d used at or under its linear share, ahead <= 0) or at that reset, stored as policy_until + policy_end "even". Set while already at or under its even rate, it ends at the next sampling; use --until / --for to hold it while behind.

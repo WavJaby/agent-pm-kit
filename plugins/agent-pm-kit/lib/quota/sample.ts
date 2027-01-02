@@ -22,6 +22,7 @@ import { PARSER_VERSION, SWEEP_EVERY_S, sweep } from "./store.ts";
 import { run as antigravity } from "./sample-antigravity.ts";
 import { run as claude } from "./sample-claude.ts";
 import { run as codex } from "./sample-codex.ts";
+import { grokPath, run as grok } from "./sample-grok.ts";
 import { writeHistoryFiles } from "./report/history-data.ts";
 import { installReportPage } from "./report/install.ts";
 import { readDataGen, reportDataDir, writeLiveData } from "./report/live-data.ts";
@@ -30,7 +31,7 @@ const SCRIPTS = path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scr
 const ENTRY = path.join(SCRIPTS, "quota_sample.mjs");
 
 /** Platform -> its sampler: run(argv) -> exit code. */
-const RUNNERS: Readonly<Record<Platform, (argv: string[]) => Promise<number>>> = { claude, codex, antigravity };
+const RUNNERS: Readonly<Record<Platform, (argv: string[]) => Promise<number>>> = { claude, codex, antigravity, grok };
 /** Command of a platform's sampler: this entry again, as a child. */
 const command = (p: Platform, args: string[], log: string | null): string[] => [process.execPath, ENTRY, "--sampler", p, ...args, ...(log ? ["--log", log] : [])];
 
@@ -51,6 +52,8 @@ export const SAMPLERS: Readonly<Record<Platform, Sampler>> = {
   },
   // agy's /usage (slash command, 0 tokens, ~2 s), 40 s bound, opt-in. 60 readings per 5 h window suffice for the fit at a fifth of the starts of 60 s; cost: a reset shows up to 5 min late
   antigravity: { cadenceS: 300, timeoutS: 50, on: () => readJson(path.join(stateRoot(), "setup.json")).antigravity === true, argv: (log) => command("antigravity", ["--write"], log) },
+  // grok usage --json (the CLI's own weekly pool reading, no model turn). Only with the grok CLI
+  grok: { cadenceS: 300, timeoutS: 50, on: () => grokPath() !== null, argv: (log) => command("grok", ["--write"], log) },
 };
 export const DUE_SLACK_S = 15; // minute-trigger jitter: a row written 50-59 s ago at a 60 s cadence is due (the Claude sampler writes at --log-every 50)
 export const LOCK_STALE_S = 600; // > the 3 min schedule limit: a lock this old belongs to a killed run even if its pid was reused
@@ -66,8 +69,8 @@ const HELP = `usage: quota_sample [--write] [--platform P]... [--log FILE] [--st
 
 Runs every platform's quota sampler that is due: one scheduled task for all platforms. Samples only; the verdict is quota_status.mjs.
 
-Claude: every account, each ${SAMPLERS.claude.cadenceS} s (usage_refresh.mjs --all-accounts). Codex: each ${SAMPLERS.codex.cadenceS} s, only with \`codex\` installed; one login, its home $CODEX_HOME else ~/.codex. Antigravity: each ${SAMPLERS.antigravity.cadenceS} s, only when setup recorded your yes.
-Rows -> <state>/usage-log.jsonl: t, used7, reset, used5, reset5, acct (12 hex of SHA-256 of the account uuid); codex and antigravity rows add platform.
+Claude: every account, each ${SAMPLERS.claude.cadenceS} s (usage_refresh.mjs --all-accounts). Codex: each ${SAMPLERS.codex.cadenceS} s, only with \`codex\` installed; one login, its home $CODEX_HOME else ~/.codex. Antigravity: each ${SAMPLERS.antigravity.cadenceS} s, only when setup recorded your yes. Grok: each ${SAMPLERS.grok.cadenceS} s, only with \`grok\` installed (tools.json, PATH, ~/.grok/bin).
+Rows -> <state>/usage-log.jsonl: t, used7, reset, used5, reset5, acct (12 hex of SHA-256 of the account uuid); codex, antigravity and grok rows add platform.
 Due: now - max(newest row of the platform in the log, its last attempt) >= cadence - ${DUE_SLACK_S} s. The log survives a lost state file; the attempt keeps a failing sampler at its own cadence.
 Due samplers run in parallel, each with its own timeout (its process tree is killed); one failure never stops the others. Only platform, exit code and last stderr line print: a sampler's stdout carries account keys. Exit 1 if any due sampler failed.
 Overlap: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than ${LOCK_STALE_S} s, is taken over = that run was killed at the task limit or crashed -> one row in overruns.jsonl + a printed line.

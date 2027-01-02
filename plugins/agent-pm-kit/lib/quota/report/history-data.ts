@@ -401,7 +401,7 @@ function buildPrices(pools: readonly Pool[], now: number): Price[] {
     if (!present.has(p)) continue;
     if (p === "claude") for (const [m, [i, o, cr]] of [...Object.entries(PRICE), ...Object.entries(VERSION_PRICE)]) add(m, i, o, cr, i * CACHE_WRITE_5M_MULT, i * CACHE_WRITE_1H_MULT);
     else if (p === "codex") for (const [m, [[i, o, cr]]] of Object.entries(CODEX_PRICE)) add(m, i, o, cr, null, null);
-    else for (const [m, [i, o, cr, cw5]] of Object.entries(antigravityPrices(now))) add(m, i, o, cr, cw5 > 0 ? cw5 : null, null);
+    else if (p === "antigravity") for (const [m, [i, o, cr, cw5]] of Object.entries(antigravityPrices(now))) add(m, i, o, cr, cw5 > 0 ? cw5 : null, null);
   }
   return out;
 }
