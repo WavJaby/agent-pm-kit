@@ -341,11 +341,12 @@ async function extend(value: string, w: Where): Promise<string> {
 
 // ---- CLI
 
-const HELP = `usage: context_usage [--platform claude|codex|antigravity] [--session ID | --transcript PATH] [--cwd DIR] [--agent ID] [--warn-tokens N] [--json]
+const HELP = `usage: context_usage [--platform ${PLATFORM_NAMES.join("|")}] [--session ID | --transcript PATH] [--cwd DIR] [--agent ID] [--warn-tokens N] [--json]
        context_usage --active MIN | --state [--hours H] | --extend K|off
 
 A session's context size from its transcript, the PM's pacing band and derived session state.
 Context = the prompt of the last main-thread request (input + cache read + cache writes); Codex: input tokens of the last token_count; Antigravity: input + cache read of the last PLANNER_RESPONSE, no window.
+  --platform    ${PLATFORM_NAMES.join(" | ")}; default claude. Grok sessions keep no transcript the tool can read
   --session     default: the newest transcript of the project; check the printed id
   --cwd         project directory, else its nearest ancestor with transcripts (default: current)
   --transcript  a hook's transcript path; when that file does not exist its session is looked up in every project
