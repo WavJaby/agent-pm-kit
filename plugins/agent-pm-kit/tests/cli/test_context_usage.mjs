@@ -268,3 +268,17 @@ test("Codex and Antigravity: size, window, active list, state with worker and qu
     assert.deepEqual([session, tokens, window, pct, verdict], [AGY, 450_000, null, null, "compact-now"]);
     assert.equal(raw(["--platform", "codex", "--session", "none"]).rc, 1);
   }));
+
+test("help names every --platform value; grok has no transcript the tool can read", () =>
+  scene(({ raw }) => {
+    const help = raw(["--help"]),
+      unknown = raw(["--platform", "nope"]),
+      accepted = unknown.err.match(/want one of (.+)$/)[1].split(", "),
+      grok = raw(["--platform", "grok"]);
+    assert.equal(help.rc, 0);
+    assert.equal(unknown.rc, 2);
+    for (const p of accepted) assert.match(help.out, new RegExp(`\\b${p}\\b`));
+    assert.match(help.out, /Grok sessions keep no transcript the tool can read/);
+    assert.equal(grok.rc, 1);
+    assert.match(grok.err, /Grok/);
+  }));
