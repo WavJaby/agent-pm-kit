@@ -17,6 +17,7 @@ import { antigravityCost, antigravityDbs, antigravityUsageRoots, readAntigravity
 import { transcriptParser, type Transcript } from "../platform/claude-usage.ts";
 import { CODEX_ACCT, configDir as codexHome } from "../platform/codex.ts";
 import { CODEX_FREE, GUARDIAN, isFree, rolloutParser, rolloutSpend, rollouts, type QuotaKey, type Rollout } from "../platform/codex-usage.ts";
+import { GROK_ACCT } from "../platform/grok.ts";
 import { T3_DELEGATED_PREFIX, isBrief, stripSenderHeader } from "../sticky.ts";
 import * as numeric from "./numeric.ts";
 import type { Interval } from "./numeric.ts";
@@ -24,7 +25,7 @@ import { TOKEN_TYPES, cost, dollars, family, isObj, parseJson, type QuotaUsd, ty
 import { NUMERIC_VERSION, keptParses, memo, parses } from "./store.ts";
 
 export type Platform = "claude" | "codex" | "antigravity" | "grok";
-export const GROK_ACCT = "grok"; // budget key: one account, one weekly pool, whichever route spends it
+export { GROK_ACCT };
 export const DEFAULT_PLATFORM: Platform = "claude"; // usage-log rows without a platform field are Claude's (every row written before 2026-11-24)
 /** Usage-log fields per quota; codex rows use the same fields, filled by window length. */
 export const QUOTAS = { "5h": { used: "used5", reset: "reset5", meter: "meter5" }, "7d": { used: "used7", reset: "reset", meter: "meter7" } } as const;

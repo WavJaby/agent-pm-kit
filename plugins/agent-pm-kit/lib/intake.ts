@@ -7,7 +7,7 @@ import { parseBrief } from "./brief.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, nodeRun, pluginTools, projectRoot, projectStateRoot, stateNotePath, stateRoot } from "./paths.ts";
 import { latestAgentDispatches } from "./platform/claude-transcript.ts";
-import { callEvent } from "./platform/index.ts";
+import { callEvent, platformAdapter } from "./platform/index.ts";
 import type { HookCall, HookEvent } from "./platform/types.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
 import { NOTE_MAX } from "./rules.ts";
@@ -234,7 +234,7 @@ export async function main(call: HookCall): Promise<string> {
       return await deliver(root, ev, ev.cwd, text);
     }
     if (ev.event === "UserPromptSubmit") {
-      if (ev.platform !== "claude" && ev.platform !== "grok") return "";
+      if (ev.platform !== "claude" && !platformAdapter(ev.platform).holdPromptMaxChars) return "";
       if (role(ev) !== WORKER) return "";
       if (ev.transcript?.firstPrompt() !== undefined) return "";
       const text = stripSenderHeader(ev.prompt?.text ?? "");

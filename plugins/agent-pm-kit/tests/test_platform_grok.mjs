@@ -223,6 +223,7 @@ test("hooks/run.mjs sessionStart delivers worker note, shared+worker rules, and 
     assert.ok(parsed.additional_context.includes("[hook:session-note -> Worker; not from the Manager]"));
     assert.ok(parsed.additional_context.includes("[hook:role-rules -> Worker; not from the Manager]"));
     assert.ok(parsed.additional_context.includes("# Worker"), "worker rules included");
+    assert.ok(parsed.additional_context.includes("apply only when your first message holds a `Role:` line"), "the person's own session is told the worker rules are conditional");
     assert.ok(parsed.additional_context.includes("# Roles"), "shared rules included via sharedRulesByHook");
     assert.ok(parsed.additional_context.includes("private-rule-marker-991"), "private project rules included");
 

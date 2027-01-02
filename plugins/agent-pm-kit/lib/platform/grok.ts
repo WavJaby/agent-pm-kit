@@ -10,7 +10,7 @@ import { PLATFORM_SESSION_ENV, type HookEvent, type HookEventName, type HookOutp
 
 export const sessionEnv = PLATFORM_SESSION_ENV.grok;
 export const sandboxed = false;
-export const GROK_ACCT = "grok";
+export const GROK_ACCT = "grok"; // budget key: one account, one weekly pool, whichever route spends it
 
 export const tools: Readonly<Record<ToolKind, readonly string[]>> = toolNames.grok;
 const TOOL_KIND = new Map<string, ToolKind>((Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])));

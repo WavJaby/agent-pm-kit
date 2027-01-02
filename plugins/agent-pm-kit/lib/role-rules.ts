@@ -21,7 +21,8 @@ export function main(call: HookCall): string {
     if (imported) {
       const adapter = platformAdapter(ev.platform);
       const r = role(ev);
-      const open = "Your role's rules, part of the global rules:\n\n";
+      // alwaysWorker: the role is assumed, not seen; the person's own session there has no brief
+      const open = adapter.alwaysWorker ? "The worker start note and the worker rules (section Worker) apply only when your first message holds a `Role:` line. Without one, work for the user directly under the other rules.\n\n" : "Your role's rules, part of the global rules:\n\n";
       const on = (n: string) => moduleOn(n);
       const own = audienceRules(root, stateRoot(), r === WORKER ? "worker" : "pm", on);
       const rules = adapter.sharedRulesByHook ? [...own, ...audienceRules(root, stateRoot(), "shared", on)] : own;
