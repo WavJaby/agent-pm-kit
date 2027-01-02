@@ -219,7 +219,7 @@ if (mode === "hold") {
 }
 if (mode === "change") fs.writeFileSync("grok.txt", "changed");
 if (mode === "effort-note" || mode === "effort-note-fail") {
-  console.error("Grok 4.7 has no effort levels; ignoring");
+  console.error("warning: Grok 4.7 has no effort levels; ignoring --effort/--reasoning-effort medium");
 }
 if (mode === "effort-note-fail") {
   process.exitCode = 1;

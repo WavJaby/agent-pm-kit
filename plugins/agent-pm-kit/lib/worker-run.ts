@@ -235,11 +235,11 @@ function claimAttempt(chainId: string, startNum: number): { id: string; dir: str
   }
 }
 
-/** Worker note of a brief-injecting harness (codex, grok): session-note's builder + private project rules (where projectRulesByHook) + packed intake block (and scratch exclude / state-note seed), in-process. */
+/** Worker note of a brief-injecting harness (codex, grok): session-note's builder + private project rules (where no installed hook or file brings them: sharedRulesByHook; codex's own SessionStart hook does) + packed intake block (and scratch exclude / state-note seed), in-process. */
 export async function workerNote(root: string, cwd: string, harness: HarnessName, brief = ""): Promise<string> {
   const platform = harness as Exclude<HarnessName, "claude-code">;
   const base = sessionWorkerNote({ route: "paste", cwd, root, platform });
-  const proj = platformAdapter(platform).projectRulesByHook ? composeProjectRules(cwd, Infinity) : "";
+  const proj = platformAdapter(platform).sharedRulesByHook ? composeProjectRules(cwd, Infinity) : "";
   const { task, nodes } = parseBrief(brief);
   ensureTmpExclude(cwd);
   if (task) seedStateNote(cwd, task);

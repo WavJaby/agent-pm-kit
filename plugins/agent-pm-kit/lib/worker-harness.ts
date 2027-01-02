@@ -425,7 +425,7 @@ async function readClaudeOutcome(dir: string, _run: HarnessRun): Promise<Harness
 }
 
 // grok prints a note when a model has no effort levels; never a failure cause.
-const GROK_EFFORT_NOTE = /^.*has no effort levels; ignoring\s*$/gm;
+const GROK_EFFORT_NOTE = /^.*has no effort levels; ignoring.*$/gm;
 const GROK_DENIAL_RE = /permission required:.*was not run/;
 
 function grokArgs(run: HarnessRun, flag: "-s" | "-r", session: string): string[] {
