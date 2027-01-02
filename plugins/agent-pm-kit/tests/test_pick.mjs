@@ -2,10 +2,13 @@
 // lib/routing/pick.ts: the table's P, cost and states, TRY, the pick with its fallback, by hand; then random cases against fixtures/pick.json, decisions an independent implementation of the same rules gave.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { defaults } from "../lib/config.ts";
 import { Random } from "../lib/quota/numeric.ts";
+import { discover } from "../lib/routing/offer.ts";
 import * as p from "../lib/routing/pick.ts";
+import { withHome } from "./harness.mjs";
 
 const NOW = 1_800_000_000,
   H = 3600,
@@ -337,6 +340,44 @@ test("offer levels: only the efforts the account lists become cells; a model wit
     [["grok-4.7", "medium"]],
   );
 });
+
+test("offer: cached grok models without T3 uses medium; T3 cursor cache wins over it", () =>
+  withHome((h) => {
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CODEX_HOME: process.env.CODEX_HOME };
+    Object.assign(process.env, { HOME: h.home, USERPROFILE: h.home, CODEX_HOME: path.join(h.home, ".codex") });
+    try {
+      h.write(".agent-pm-kit/routing/grok-models.json", { fetched: 1_800_000_000, models: ["grok-4.7", "grok-4.6", "composer-2.5", "grok-4.5"] });
+      const { offer: cachedOffer } = discover();
+      assert.deepEqual(cachedOffer.ids, { grok: ["grok-4.7", "grok-4.6", "grok-4.5"], composer: ["composer-2.5"] });
+      assert.deepEqual(cachedOffer.listed, ["grok"]);
+      assert.deepEqual([cachedOffer.levels["grok-4.7"], cachedOffer.levels["composer-2.5"]], [["medium"], ["medium"]]);
+      const { table: cachedTable } = run({ offer: cachedOffer, cfg: cfgOf({ "route.trust": { "grok-4.7": "max", "composer-2.5": "max" } }) });
+      assert.deepEqual(
+        cachedTable.rows.filter((r) => r.harness === "grok").map((r) => [r.cell[0], r.effort]),
+        [
+          ["composer-2.5", "medium"],
+          ["grok-4.7", "medium"],
+        ],
+      );
+
+      // T3 cursor.json cache wins over grok-models.json for both ids and effort levels
+      fs.mkdirSync(path.join(h.home, ".t3", "caches"), { recursive: true });
+      fs.writeFileSync(
+        path.join(h.home, ".t3", "caches", "cursor.json"),
+        JSON.stringify({
+          models: [
+            { slug: "grok-4.7", capabilities: { optionDescriptors: [{ id: "reasoning_effort", options: [{ id: "low" }, { id: "high" }] }] } },
+            { slug: "composer-2.5", capabilities: { optionDescriptors: [] } },
+          ],
+        }),
+      );
+      const { offer: t3Offer } = discover();
+      assert.deepEqual(t3Offer.ids, { grok: ["grok-4.7"], composer: ["composer-2.5"] });
+      assert.deepEqual([t3Offer.levels["grok-4.7"], t3Offer.levels["composer-2.5"]], [["low", "high"], []]);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    }
+  }));
 
 // ---- random cases
 

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { effective } from "./config.ts";
 import { cliTranscriptPath, escalationsSince } from "./platform/antigravity-transcript.ts";
+import { grokPath } from "./platform/grok-setup.ts";
+import { SESSION_ENVS } from "./platform/index.ts";
 import { findExecutable } from "./which.ts";
 
 export const SKILL = "delegation-orchestrator";
 export const HARNESSES = "worker.headless_harnesses";
 
-export type HarnessName = "codex" | "antigravity" | "claude-code";
+export type HarnessName = "codex" | "antigravity" | "claude-code" | "grok";
 
 export type HarnessAccount = {
   name: string;
@@ -27,6 +30,7 @@ export type HarnessRun = {
   cwd: string;
   started: string;
   executable: [string, ...string[]];
+  session?: string | null;
   resume_session?: string | null;
   account?: HarnessAccount | null;
 };
@@ -46,6 +50,7 @@ export type HarnessSpec = {
   requiresAccount: boolean;
   injectsWorkerNote: boolean;
   injectsWorktreeNote: boolean;
+  newSession?: () => string;
   resolveExecutable: () => [string, ...string[]];
   env: (run: HarnessRun) => NodeJS.ProcessEnv;
   startArgs: (dir: string, run: HarnessRun) => string[];
@@ -74,24 +79,39 @@ function readText(file: string): string | null {
   }
 }
 
-function resolveBin(envVar: string, name: string, { toolsJson = false } = {}): [string, ...string[]] {
+function parseEnvArgv(envVar: string): [string, ...string[]] | null {
   // Tests inject argv because Windows cannot execute a .cmd shim without a shell.
-  if (process.env[envVar] !== undefined) {
-    let argv: unknown;
-    try {
-      argv = JSON.parse(process.env[envVar]!);
-    } catch {
-      throw new UsageError(`${envVar} must be a JSON argv array`);
-    }
-    if (!Array.isArray(argv) || argv.length === 0 || !argv.every((s) => typeof s === "string") || !argv[0]) {
-      throw new UsageError(`${envVar} must be a JSON argv array`);
-    }
-    return argv as [string, ...string[]];
+  if (process.env[envVar] === undefined) return null;
+  let argv: unknown;
+  try {
+    argv = JSON.parse(process.env[envVar]!);
+  } catch {
+    throw new UsageError(`${envVar} must be a JSON argv array`);
   }
+  if (!Array.isArray(argv) || argv.length === 0 || !argv.every((s) => typeof s === "string") || !argv[0]) {
+    throw new UsageError(`${envVar} must be a JSON argv array`);
+  }
+  return argv as [string, ...string[]];
+}
+
+function resolveBin(envVar: string, name: string, { toolsJson = false } = {}): [string, ...string[]] {
+  const override = parseEnvArgv(envVar);
+  if (override) return override;
   const { exe, shim } = findExecutable(name, { toolsJson });
   if (exe) return [exe];
   if (shim) throw new UsageError(`found only a ${name}.cmd shim on PATH; worker_run requires ${name}.exe`);
   throw new UsageError(`${name} was not found on PATH`);
+}
+
+function resolveGrok(): [string, ...string[]] {
+  const override = parseEnvArgv("WORKER_RUN_GROK");
+  if (override) return override;
+  const bin = grokPath();
+  if (!bin) throw new UsageError("grok was not found (tools.json, PATH, ~/.grok/bin)");
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(bin)) {
+    throw new UsageError("found only a grok.cmd shim on PATH; worker_run requires grok.exe");
+  }
+  return [bin];
 }
 
 function codexCommonArgs(dir: string, run: HarnessRun): string[] {
@@ -292,14 +312,16 @@ async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutc
   };
 }
 
-// PM-session variables every worker drops: T3CODE_* (else session-acct records the PM's T3 thread as the worker's) + any inherited AGENT_PM_KIT_WORKER (set fresh below).
+// PM-session variables every worker drops: every platform's session env + GROK_SESSION_ID (else the kit takes the PM for the worker), T3CODE_* (else session-acct records the PM's T3 thread as the worker's), and any inherited AGENT_PM_KIT_WORKER (set fresh below).
 // Shared by all harnesses so a new harness cannot inherit the PM's identity.
+const PM_SESSION_ENV = new Set([...SESSION_ENVS, "GROK_SESSION_ID"]);
+
 function workerEnv(run: HarnessRun, strip: ReadonlySet<string> = new Set()): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   const win = process.platform === "win32";
   for (const key of Object.keys(env)) {
     const norm = win ? key.toUpperCase() : key; // Windows env keys are case-insensitive
-    if (norm === "AGENT_PM_KIT_WORKER" || norm.startsWith("T3CODE_") || strip.has(norm)) delete env[key];
+    if (norm === "AGENT_PM_KIT_WORKER" || norm.startsWith("T3CODE_") || PM_SESSION_ENV.has(norm) || strip.has(norm)) delete env[key];
   }
   env.AGENT_PM_KIT_WORKER = run.id; // session-acct.ts tags the worker's session rows with it
   return env;
@@ -312,7 +334,6 @@ const CLAUDE_STRIP_ENV = new Set([
   "CLAUDE_PID",
   "CLAUDE_CODE_ENTRYPOINT",
   "CLAUDE_CODE_EXECPATH",
-  "CLAUDE_CODE_SESSION_ID",
   "CLAUDE_CODE_SESSION_ATTENDED",
   "CLAUDE_CODE_CHILD_SESSION",
   "CLAUDE_CODE_CHILD_NOTES_DIR",
@@ -403,6 +424,64 @@ async function readClaudeOutcome(dir: string, _run: HarnessRun): Promise<Harness
   };
 }
 
+// grok prints a note when a model has no effort levels; never a failure cause.
+const GROK_EFFORT_NOTE = /^.*has no effort levels; ignoring\s*$/gm;
+const GROK_DENIAL_RE = /permission required:.*was not run/;
+
+function grokArgs(run: HarnessRun, flag: "-s" | "-r", session: string): string[] {
+  return [...run.executable.slice(1), "-p", "-", "--cwd", run.cwd, "--trust", "-m", run.model, "--effort", run.effort, flag, session, "--always-approve", "--deny", "Bash(git push*)", "--no-subagents", "--no-memory", "--no-auto-update", "--output-format", "json"];
+}
+
+async function readGrokOutcome(dir: string, run: HarnessRun): Promise<HarnessOutcome> {
+  const raw = readText(path.join(dir, "events.jsonl")) ?? "";
+  let obj: Record<string, unknown> | null = null;
+  if (raw.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) obj = parsed as Record<string, unknown>;
+    } catch {
+      /* truncated or non-JSON stdout */
+    }
+  }
+  const parsedSession = typeof obj?.session_id === "string" && obj.session_id ? obj.session_id : typeof obj?.sessionId === "string" && obj.sessionId ? obj.sessionId : null;
+  const stopReason = typeof obj?.stopReason === "string" ? obj.stopReason : null;
+  const subtype = typeof obj?.subtype === "string" ? obj.subtype : null;
+  const isError = obj?.is_error === true;
+  const resultText = typeof obj?.result === "string" ? obj.result : null;
+  const stderr = readText(path.join(dir, "stderr.log")) ?? "";
+  const cleanStderr = stderr.replace(GROK_EFFORT_NOTE, "");
+  const denials = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => GROK_DENIAL_RE.test(line));
+  const hasResult = resultText !== null && resultText.trim().length > 0;
+  // exit 0 also covers refused approvals, model refusals and token cuts
+  const completed = obj !== null && stopReason === "end_turn" && subtype === "success" && !isError && hasResult;
+  let error: string | null = null;
+  if (!completed) {
+    if (!obj) {
+      error = denials[0] ?? stderrCause(cleanStderr);
+    } else if (stopReason !== "end_turn") {
+      const tag = stopReason ? `stopReason ${stopReason}` : "unknown stopReason";
+      const detail = denials[0] ?? (hasResult ? lastLine(resultText!) : null) ?? stderrCause(cleanStderr);
+      error = detail ? `${tag}: ${detail}` : tag;
+    } else if (isError || subtype !== "success") {
+      error = (hasResult ? resultText!.trim() : null) ?? subtype ?? stderrCause(cleanStderr) ?? "grok error";
+    } else {
+      error = denials[0] ?? stderrCause(cleanStderr) ?? "empty result";
+    }
+  }
+  return {
+    session: parsedSession ?? run.session ?? run.resume_session ?? null,
+    completed,
+    error,
+    reportText: resultText,
+    denials,
+    escalations: [],
+    missingCompletionError: "missing result json",
+  };
+}
+
 export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
   codex: {
     supportsNetwork: true,
@@ -436,6 +515,18 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
     startArgs: (_dir, run) => claudeBaseArgs(run),
     resumeArgs: (_dir, run, session) => [...claudeBaseArgs(run), "--resume", session],
     readOutcome: readClaudeOutcome,
+  },
+  grok: {
+    supportsNetwork: false,
+    requiresAccount: false,
+    injectsWorkerNote: true,
+    injectsWorktreeNote: true,
+    newSession: () => crypto.randomUUID(),
+    resolveExecutable: resolveGrok,
+    env: (run) => ({ ...workerEnv(run), GROK_ASK_USER_QUESTION: "0" }),
+    startArgs: (_dir, run) => grokArgs(run, "-s", run.session!),
+    resumeArgs: (_dir, run, session) => grokArgs(run, "-r", session),
+    readOutcome: readGrokOutcome,
   },
 };
 

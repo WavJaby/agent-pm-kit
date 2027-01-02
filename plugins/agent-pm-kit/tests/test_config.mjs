@@ -24,7 +24,8 @@ test("config choices validate every list element and allow changes in length", (
     [["codex"], true],
     [["antigravity"], true],
     [["claude-code"], true],
-    [["codex", "antigravity", "claude-code"], true],
+    [["grok"], true],
+    [["codex", "antigravity", "claude-code", "grok"], true],
     [["nope"], false],
     ["codex", false],
   ]) {

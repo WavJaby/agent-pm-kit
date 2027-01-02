@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: MIT
 // quota_grok_sample: one usage-log row from `grok usage --json`, the CLI's own reading of the weekly pool (no model turn). Nothing else of grok is run, its sign-in file is never read.
-import fs from "node:fs";
-import path from "node:path";
 import { parseArgs } from "node:util";
 import { home, usageLog } from "../paths.ts";
+import { grokPath } from "../platform/grok-setup.ts";
 import { runBounded } from "../run-tool-core.ts";
-import { cmdArgv, findExecutable } from "../which.ts";
+import { cmdArgv } from "../which.ts";
 import { GROK_ACCT, appendLocked } from "./lib.ts";
 import { epoch, isObj, parseJson } from "./parse.ts";
+
+export { grokPath };
 
 const BOUND_S = 40; // the sample job's own bound for this sampler (50 s) sits above it
 
 /** A reading that must not be written; the message is the one stderr line of the run. */
 class SampleError extends Error {}
-
-/** tools.json, PATH, then the installer's ~/.grok/bin; null = not installed. */
-export function grokPath(): string | null {
-  const { exe, shim } = findExecutable("grok", { toolsJson: true });
-  if (exe ?? shim) return exe ?? shim;
-  const file = path.join(home(), ".grok", "bin", process.platform === "win32" ? "grok.exe" : "grok");
-  return fs.existsSync(file) ? file : null;
-}
 
 /** usage JSON -> row at time t; throws unless status ok, period weekly, every number present and no partial failure. used5 null + no5h: the pool has no 5 h window. */
 function usageRow(doc: unknown, t: number): Record<string, unknown> {

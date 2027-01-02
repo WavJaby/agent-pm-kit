@@ -8,8 +8,6 @@ import { UsageError, finishTempSub, setTemp } from "../config-tool.ts";
 import { effective, localDate } from "../config.ts";
 import { writeFileAtomic } from "../lockfile.ts";
 import { nodeRun, stateNotePath, stateRoot } from "../paths.ts";
-import { AgyError } from "../platform/antigravity-cli.ts";
-import { agyPath } from "../platform/antigravity-setup.ts";
 import { PLUGIN_ROOT } from "../plugin-root.ts";
 import { Refusal } from "../project-docs/project.ts";
 import { windowLabel } from "../quota/lib.ts";
@@ -18,7 +16,7 @@ import { NO_RUN, PLATFORMS, doneTasks, fitLine, fitState, readAccounts, readFits
 import { refresh as refreshBench } from "./bench-fetch.ts";
 import { BenchError, cellStr, load, localPath, readDoc, stale, type Doc } from "./bench.ts";
 import { CAUSES, HARNESSES, KINDS, LEGACY, OUTCOMES, append, budgetId, callerProject, currentAttempts, currentVersions, liveTasks, logFile, main as logMain, modelKey, pickRow, readLog, readRows, type Row } from "./log.ts";
-import { agyCache, agyCached, discover, readNotices, refreshAgy, refreshStaleAgy, withNew, writeNotices } from "./offer.ts";
+import { CLI_OFFER_HARNESSES, OfferError, discover, offerCache, offerCached, offerInstalled, readNotices, refreshOffer, refreshStaleOffer, withNew, writeNotices, type CliOfferHarness } from "./offer.ts";
 import { LEVELS, OWN_MIN_N, accountRuns, benchView, buildTable, g4, ownResults, pick, place, unfitted, wallKey, type KindTable, type Picked, type PickRow, type TableRow, type Walls } from "./pick.ts";
 import { ANSWERS, PASS_LIMIT, SKILL, TRIAL_S, boardState, listing, minute, parseParts, partCells, scoresOf, trialLine, trialStates, writeTrial, type TrialInput, type TrialLine, type Trials } from "./trials.ts";
 
@@ -170,13 +168,15 @@ function rankJson(r: Rank): object {
   };
 }
 
-/** A stale agy list is read again; a failed read keeps the old one and says so. */
+/** Stale CLI lists (antigravity, grok) are read again; a failed read keeps the old one and says so. */
 async function freshOffer(): Promise<void> {
-  try {
-    await refreshStaleAgy();
-  } catch (e) {
-    if (!(e instanceof AgyError)) throw e;
-    complain(`antigravity refresh failed, cache kept: ${e.message}`);
+  for (const h of CLI_OFFER_HARNESSES) {
+    try {
+      await refreshStaleOffer(h);
+    } catch (e) {
+      if (!(e instanceof OfferError)) throw e;
+      complain(`${h} refresh failed, cache kept: ${e.message}`);
+    }
   }
 }
 /** Live pick for one kind from cached inputs (never starts agy): reads inputs + accounts, ranks, appends the pick row. */
@@ -308,25 +308,31 @@ function trial([given, answer]: string[], o: Options): void {
 
 // ---- offered list, weekly refresh, session note
 
-const refreshed = async (): Promise<void> => say(`antigravity: ${await refreshAgy()} id(s) cached in ${agyCache()}`);
+const refreshed = async (h: CliOfferHarness): Promise<void> => say(`${h}: ${await refreshOffer(h)} id(s) cached in ${offerCache(h)}`);
 async function offer(_: string[], o: Options): Promise<number> {
-  let failed: string | null = null;
-  if (o.refresh)
-    try {
-      await refreshed();
-    } catch (e) {
-      if (!(e instanceof AgyError)) throw e;
-      failed = `antigravity refresh failed, cache unchanged: ${e.message}`;
+  const failed: string[] = [];
+  if (o.refresh) {
+    const installed = CLI_OFFER_HARNESSES.filter((h) => offerInstalled(h));
+    const targets: readonly CliOfferHarness[] = installed.length ? installed : ["antigravity"];
+    for (const h of targets) {
+      try {
+        await refreshed(h);
+      } catch (e) {
+        if (!(e instanceof OfferError)) throw e;
+        failed.push(`${h} refresh failed, cache unchanged: ${e.message}`);
+      }
     }
-  else if (!o.cached) await freshOffer();
-  const { offer, missing } = discover(),
-    { fetched } = agyCached();
-  if (fetched) say(`antigravity list fetched ${minute(fetched)}`);
+  } else if (!o.cached) await freshOffer();
+  const { offer, missing } = discover();
+  for (const h of CLI_OFFER_HARNESSES) {
+    const { fetched } = offerCached(h);
+    if (fetched) say(`${h} list fetched ${minute(fetched)}`);
+  }
   for (const m of missing) say(`no list from ${m}`);
   for (const f of Object.keys(offer.ids).sort()) say(`${f}: ${offer.ids[f]!.join(" ")}`);
   if (!Object.keys(offer.ids).length) say("discovered: nothing (no filter)");
-  if (failed) complain(failed);
-  return failed ? 1 : 0;
+  for (const msg of failed) complain(msg);
+  return failed.length ? 1 : 0;
 }
 
 const REFRESH_MSG_CHARS = 200; // bounded weekly refresh result text (matches sample.ts FIT_REASON_CHARS)
@@ -343,16 +349,20 @@ function writeRefreshLog(rc: number, errors: readonly string[]): void {
 async function refresh(): Promise<number> {
   let rc = 0;
   const errors: string[] = [];
-  if (agyPath() === null) say("offer refresh skipped: agy not found");
-  else
+  for (const h of CLI_OFFER_HARNESSES) {
+    if (!offerInstalled(h)) {
+      if (h === "antigravity") say("offer refresh skipped: agy not found");
+      continue;
+    }
     try {
-      await refreshed();
+      await refreshed(h);
     } catch (e) {
-      if (!(e instanceof AgyError)) throw e;
-      complain(`error: antigravity refresh failed, cache unchanged: ${e.message}`);
-      errors.push(`antigravity: ${e.message}`);
+      if (!(e instanceof OfferError)) throw e;
+      complain(`error: ${h} refresh failed, cache unchanged: ${e.message}`);
+      errors.push(`${h}: ${e.message}`);
       rc = 1;
     }
+  }
   if (!fs.existsSync(localPath())) {
     say("benchmark refresh skipped: no benchmark download");
     writeRefreshLog(rc, errors);
@@ -373,14 +383,16 @@ async function refresh(): Promise<number> {
   }
 }
 
-/** PM session-note lines, and the notices file with what was shown: each newly offered model once; the agy list or the benchmark download older than the weekly job's interval while that job is not installed, once per stale period (its key = the stale dates). */
+/** PM session-note lines, and the notices file with what was shown: each newly offered model once; a cached CLI list or the benchmark download older than the weekly job's interval while that job is not installed, once per stale period (its key = the stale dates). */
 export function sessionNotices(now = nowS(), host: Host = HOST): string[] {
   const n = withNew(readNotices()),
     days = JOBS.weekly.intervalS / 86400,
-    old: { what: string; key: string }[] = [],
-    { fetched } = agyCached();
+    old: { what: string; key: string }[] = [];
   const lines = n.new_models.map((m) => `new model offered: ${m}; trial with route.mjs trial`);
-  if (fetched !== null && (now - fetched) / 86400 > days) old.push({ what: `offered list ${localDate(fetched)}`, key: `agy:${fetched}` });
+  for (const h of CLI_OFFER_HARNESSES) {
+    const { fetched } = offerCached(h);
+    if (fetched !== null && (now - fetched) / 86400 > days) old.push({ what: `offered list ${localDate(fetched)}`, key: `${h === "antigravity" ? "agy" : h}:${fetched}` });
+  }
   let sources: unknown;
   if (fs.existsSync(localPath()))
     try {
@@ -438,15 +450,15 @@ Pick a worker model and account, show the model table, record outcomes and audit
   board     every offered model and effort with P, cost (STD $ = at the standard rate, no long-prompt tier: what the weights take), quota share per plan and state (default: every kind); read-only: [--json]
   trial     list the trials, or record the manager's answer ${ANSWERS.join("|")}; yes starts ${TRIAL_S / 86400} days of temporary trust
               [--cap EFFORT] highest effort for yes (default max) [--part KIND[:EFFORT]]... continue an ended trial on these parts
-  offer     the offered models; an agy list older than an hour is read again: [--refresh] read it now [--cached] never run agy
-  refresh   body of the weekly job: offer --refresh when agy is installed, the benchmark download when there is one (its BenchLM answer kept); a skip is one line, a failure exits 1
+  offer     the offered models; a cached agy or grok list older than an hour is read again: [--refresh] read now [--cached] never run agy or grok
+  refresh   body of the weekly job: offer --refresh when agy or grok is installed, the benchmark download when there is one (its BenchLM answer kept); a skip is one line, a failure exits 1
   notice    PM session-note lines: each newly offered model once; routing inputs older than the weekly job's interval while that job is not installed, once per stale period
   record    append an outcome (route_log outcome): [--cause ${CAUSES.join("|")}] required for fail [--candidate 'model effort harness @budget'] [--project DIR|'?']
   audit     the project's open attempts (route_log audit): [--all] [--project DIR|'?']
   note      print each task's state-note path for the brief: [--project DIR] [--remove] delete a leftover; refused while a named task has an open attempt or a running dispatch
 Kinds: ${KINDS.join(", ")}
 Reads: <state>/routing/, <state>/usage-log.jsonl, <state>/accounts.json, <state>/cache/quota-sample/fit.log, <state>/workers/models/<key>.md, the ${SKILL} config (route.*), T3 and Codex model caches; rank and audit also transcripts
-Writes: <state>/routing/log.jsonl (rank, record); trials.json and the ${SKILL} config (trial answer); agy-models*.json (rank, offer, refresh); benchmarks.local.json (refresh); notices.json (notice); state notes (record, note --remove); parses in <state>/cache/quota-report/v3
+Writes: <state>/routing/log.jsonl (rank, record); trials.json and the ${SKILL} config (trial answer); agy-models*.json, grok-models*.json (rank, offer, refresh); benchmarks.local.json (refresh); notices.json (notice); state notes (record, note --remove); parses in <state>/cache/quota-report/v3
 Default: mutating
 `;
 const TEXT = { type: "string" } as const,

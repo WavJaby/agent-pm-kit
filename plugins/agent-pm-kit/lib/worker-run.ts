@@ -13,8 +13,9 @@ import { hookError } from "./hook-errors.ts";
 import { INTAKE_BODY_MAX, ensureTmpExclude, intakeBlock, seedStateNote } from "./intake.ts";
 import { acquire, alive, locked, LOCK_WAIT_MS, PROCESS_QUERY_MS, processStart, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
-import { ownSession } from "./platform/index.ts";
+import { ownSession, platformAdapter } from "./platform/index.ts";
 import { PLUGIN_ROOT } from "./plugin-root.ts";
+import { compose as composeProjectRules } from "./project-rules.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
 import { mirrorStateNote } from "./state-note.ts";
 import { WORKER, sticky } from "./sticky.ts";
@@ -29,7 +30,7 @@ const RUN_LOCK_WAIT_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS; // a run lock holder m
 const START_MS = PROCESS_QUERY_MS + RUN_LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS; // supervisor: own query, lock, child query
 const WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
 const USAGE = `Usage:
-  worker_run start --harness codex|antigravity|claude-code [--account NAME] --model M --effort E [--isolation worktree|none] [--from BRANCH] [--network] [--project DIR] BRIEF_FILE
+  worker_run start --harness codex|antigravity|claude-code|grok [--account NAME] --model M --effort E [--isolation worktree|none] [--from BRANCH] [--network] [--project DIR] BRIEF_FILE
   worker_run answer ID TEXT|-
   worker_run continue ID TEXT|-
   worker_run wait ID [--timeout SECONDS]
@@ -61,6 +62,7 @@ type Run = {
   started: string;
   dispatch_session: string | null;
   executable: [string, ...string[]];
+  session?: string | null;
   resume_session?: string | null;
   account?: HarnessAccount | null;
 };
@@ -233,14 +235,16 @@ function claimAttempt(chainId: string, startNum: number): { id: string; dir: str
   }
 }
 
-/** Worker note of a brief-injecting harness (codex): session-note's builder + packed intake block (and scratch exclude / state-note seed), in-process. */
+/** Worker note of a brief-injecting harness (codex, grok): session-note's builder + private project rules (where projectRulesByHook) + packed intake block (and scratch exclude / state-note seed), in-process. */
 export async function workerNote(root: string, cwd: string, harness: HarnessName, brief = ""): Promise<string> {
-  const base = sessionWorkerNote({ route: "paste", cwd, root, platform: harness as Exclude<HarnessName, "claude-code"> });
+  const platform = harness as Exclude<HarnessName, "claude-code">;
+  const base = sessionWorkerNote({ route: "paste", cwd, root, platform });
+  const proj = platformAdapter(platform).projectRulesByHook ? composeProjectRules(cwd, Infinity) : "";
   const { task, nodes } = parseBrief(brief);
   ensureTmpExclude(cwd);
   if (task) seedStateNote(cwd, task);
   const intake = nodes.length ? await intakeBlock({ root, cwd, nodes, task, maxChars: INTAKE_BODY_MAX }) : "";
-  return intake ? `${base}\n\n${sticky("intake", WORKER, intake)}` : base;
+  return [base, proj, intake ? sticky("intake", WORKER, intake) : ""].filter(Boolean).join("\n\n");
 }
 
 function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promise<Termination> } {
@@ -442,6 +446,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
     started: new Date().toISOString(),
     dispatch_session: ownSession(),
     executable,
+    ...(spec.newSession ? { session: spec.newSession() } : {}),
     ...(account ? { account } : {}),
   };
   let dispatched = false;

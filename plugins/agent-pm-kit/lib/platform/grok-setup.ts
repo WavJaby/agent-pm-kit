@@ -6,7 +6,16 @@ import { isDict } from "../config.ts";
 import { home } from "../paths.ts";
 import { isFile, type Json } from "../setup-files.ts";
 import { hookHandler, platformRecord, type HookEdit, type PlatformSetup } from "../setup-platform.ts";
+import { findExecutable } from "../which.ts";
 import { configDir } from "./grok.ts";
+
+/** tools.json, PATH, then the installer's ~/.grok/bin; null = not installed. */
+export function grokPath(): string | null {
+  const { exe, shim } = findExecutable("grok", { toolsJson: true });
+  if (exe ?? shim) return exe ?? shim;
+  const file = path.join(home(), ".grok", "bin", process.platform === "win32" ? "grok.exe" : "grok");
+  return isFile(file) ? file : null;
+}
 
 const providerCache = (): string => path.join(home(), ".t3", "caches", "cursor.json");
 const hookFile = (dir: string): string => path.join(dir, "hooks.json");

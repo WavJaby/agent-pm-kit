@@ -942,7 +942,7 @@ test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
   const pass = classifyRoutingOffer({ status: 0, stdout: "antigravity list fetched 2026-12-09 04:02\nneon: gemini-4-neon\n", stderr: "" }, FAKE_CTX);
   assert.equal(pass.status, "pass");
 
-  const warn = classifyRoutingOffer({ status: 0, stdout: "no list from codex\ndiscovered: nothing (no filter)\n", stderr: "" }, FAKE_CTX);
+  const warn = classifyRoutingOffer({ status: 0, stdout: "grok list fetched 2026-12-09 04:02\nno list from codex\ndiscovered: nothing (no filter)\n", stderr: "" }, FAKE_CTX);
   assert.equal(warn.status, "warn");
   assert.equal(warn.reason, "no offered models cached");
   assert.equal(warn.fix.kind, "offer");

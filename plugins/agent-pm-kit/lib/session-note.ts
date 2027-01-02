@@ -84,9 +84,9 @@ export function workerNote({ route, cwd, root, platform, model }: NoteCtx): stri
   return open + fitRules(rules, route === "agent" ? (adapter.sessionNoteMax ?? NOTE_MAX) - sticky("session-note", WORKER, open).length : Infinity, own);
 }
 
-/** Does the worker's global instruction set already hold shared/? agent: its Claude config link; paste: the platform's imported copy. */
+/** Does the worker's global instruction set already hold shared/? agent: its Claude config link; paste: the platform's imported copy, unless its setup writes no rule file (sharedRulesByHook). */
 function rulesReached(route: NoteRoute, platform: PlatformName, state: string): boolean {
-  if (route === "paste") return platformImported(platform);
+  if (route === "paste") return !platformAdapter(platform).sharedRulesByHook && platformImported(platform);
   return claudeImported(state);
 }
 

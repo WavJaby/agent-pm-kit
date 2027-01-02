@@ -931,7 +931,7 @@ export function classifyRoutingOffer(out: RunOutput, ctx?: FixCtx): Outcome {
     return { ...failOutput(out), fix: { kind: "report", action: "File the report with this check's output.", owner: "agent-pm-kit" } };
   }
   const outLines = lines(out.stdout);
-  const modelLines = outLines.filter((line) => !/^antigravity list fetched\b/i.test(line) && !/^no list from\b/i.test(line) && !/^discovered:\s*nothing\b/i.test(line) && line.includes(":"));
+  const modelLines = outLines.filter((line) => !/^(?:antigravity|grok) list fetched\b/i.test(line) && !/^no list from\b/i.test(line) && !/^discovered:\s*nothing\b/i.test(line) && line.includes(":"));
   if (modelLines.length) return { status: "pass", reason: `${modelLines.length} model families cached`, detail: { families: modelLines.length } };
   return {
     status: "warn",

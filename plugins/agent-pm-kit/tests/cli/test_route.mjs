@@ -82,8 +82,8 @@ const times = (n, f) => Array.from({ length: n }, f).flat();
 const has = (dir, name) => ["", ".exe", ".cmd"].some((x) => fs.existsSync(path.join(dir, name + x)));
 const PATH = (process.env.PATH ?? "")
   .split(path.delimiter)
-  .filter((d) => !has(d, "agy"))
-  .join(path.delimiter); // the host's agy is never found
+  .filter((d) => !has(d, "agy") && !has(d, "grok"))
+  .join(path.delimiter); // the host's agy and grok are never found
 /** A temp home with one git project; agy's list is read and empty, so no command asks for it. */
 const withRoute = (body) =>
   withHome((h) => {
@@ -491,7 +491,7 @@ const cached = (h) => JSON.parse(fs.readFileSync(path.join(h.home, AGY), "utf8")
     h.write(`${dir}/models_cache.json`, { models });
     h.write(`${dir}/auth.json`, {});
   };
-const families = (lines) => lines.filter((l) => !/^(antigravity list fetched |antigravity: |no list from )/.test(l));
+const families = (lines) => lines.filter((l) => !/^((?:antigravity|grok) list fetched |antigravity: |grok: \d+ id\(s\) |no list from )/.test(l));
 
 test("offer: agy's ids without their effort, Codex's from every home, newest first per family; Claude's only from its own list", () =>
   withRoute((h) => {
@@ -572,6 +572,32 @@ test("offer: an agy list over an hour old is read again; a failing agy is asked 
     h.write(tried, { t: nowS() - H });
     assert.match(h.run("offer").err, /agy exit 1/);
     assert.equal(calls().length, 3);
+  }));
+
+test("offer: grok models CLI populates grok-models.json without T3 and skips when T3 cursor cache exists", () =>
+  withRoute((h) => {
+    const grokOut = ["You are logged in with cursor.com.", "", "Default model: grok-4.7", "", "Available models:", "  * grok-4.7 (default)", "  - grok-4.6", "  - composer-2.5", "  - grok-4.5", ""].join("\n");
+    const js = h.write("grok/grok.mjs", `import fs from "node:fs";\nfs.appendFileSync(${JSON.stringify(path.join(h.home, "grok", "calls"))}, JSON.stringify(process.argv.slice(2)) + "\\n");\nprocess.stdout.write(${JSON.stringify(grokOut)});\n`);
+    const bin = process.platform === "win32" ? h.write("grok/grok.cmd", `@"${process.execPath}" "${js}" %*\r\n`) : h.write("grok/grok", `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`);
+    if (process.platform !== "win32") fs.chmodSync(bin, 0o755);
+    h.write(`${ST}/tools.json`, { grok: bin });
+    const grokCalls = () =>
+      fs.existsSync(path.join(h.home, "grok", "calls"))
+        ? fs
+            .readFileSync(path.join(h.home, "grok", "calls"), "utf8")
+            .trim()
+            .split("\n")
+            .map(JSON.parse)
+        : [];
+    const out = h.lines("offer", "--refresh");
+    assert.deepEqual(grokCalls(), [["models"]]);
+    assert.ok(out.some((l) => l.startsWith("grok: 4 id(s) cached")));
+    assert.deepEqual(families(out), ["composer: composer-2.5", "grok: grok-4.7 grok-4.6 grok-4.5"]);
+    // T3 cursor.json cache prevents re-running grok models even if grok-models.json is stale
+    h.write(`${ST}/routing/grok-models.json`, { fetched: nowS() - 2 * H, models: ["grok-4.5"] });
+    h.write(".t3/caches/cursor.json", { models: [{ slug: "grok-4.7" }] });
+    assert.deepEqual(families(h.lines("offer")), ["grok: grok-4.7"]);
+    assert.equal(grokCalls().length, 1);
   }));
 
 /** Answers the child's fetch from the recorded replies, by a module loaded before the tool -> the URLs asked. refuse: every request fails. */

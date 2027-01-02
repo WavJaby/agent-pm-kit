@@ -16,6 +16,8 @@ Quota and routing (SKILL §1 and §2):
 ## Start a worker
 In T3: `delegate_task` with `target` `{providerInstanceId: "cursor", model: <model>, options: {reasoning_effort: <level>}}` (ids from `orchestrator_capabilities`), `isolation: "worktree"` for a repo-writing role, `role` as the brief's. Brief: an ordinary brief (`sessionStart` delivers shared, worker and project rules plus the worker start note; `beforeSubmitPrompt` intake is held and delivered with the first `postToolUse` results, at most 10,000 characters per call).
 
+Without T3 (headless `grok` CLI): enable `grok` in `worker.headless_harnesses` and run `worker_run.mjs start --harness grok ...` (`worker_run.mjs --help` and `worker_run.mjs harnesses` for flags, `wait`, `continue`, `answer`, `stop`). Without T3's `cursor.json` cache, `route.mjs offer` caches `grok models` with effort `medium`. Headless lacks mid-turn steering and hooks: rules and intake are injected ahead of the brief, and the state note is not mirrored out during the run, so name the worktree path when continuing.
+
 ## Start a worker on another provider
 This file is that binding for Grok: *Start a worker* above. Setup writes no rule file; hooks live in `~/.cursor/hooks.json` (`version: 1`, doctor rows `rules-grok` and `hooks-grok`).
 

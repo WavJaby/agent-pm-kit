@@ -20,6 +20,7 @@ const CONFIG = path.join(PLUGIN, "tools", "config.mjs");
 const MODEL = "gpt-6.2-sol";
 const AGY_MODEL = "gemini-4-neon";
 const CLAUDE_MODEL = "claude-sonnet-5-5";
+const GROK_MODEL = "grok-4.7";
 const EFFORT = "high";
 const DISPATCH_SESSION = "pm-session";
 const CODEX_SESSION = "stub-thread";
@@ -191,6 +192,68 @@ const sid = mode === "result-session-only" ? "claude-res-only" : "claude-sess-1"
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Claude report\nStatus: claude hand-back\n", permission_denials: [], session_id: sid }));
 `;
 
+const GROK_STUB = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const argv = process.argv.slice(2);
+const mode = process.env.WORKER_STUB_MODE;
+const outDir = process.env.WORKER_STUB_OUT;
+const prompt = fs.readFileSync(0, "utf8");
+fs.mkdirSync(outDir, { recursive: true });
+const pick = (keys) => Object.fromEntries(keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k) ? process.env[k] : null]));
+const sIdx = argv.indexOf("-s");
+const rIdx = argv.indexOf("-r");
+const sid = sIdx >= 0 ? argv[sIdx + 1] : rIdx >= 0 ? argv[rIdx + 1] : "grok-fallback";
+fs.appendFileSync(path.join(outDir, "grok-calls.jsonl"), JSON.stringify({
+  argv, prompt, cwd: process.cwd(),
+  env: pick([
+    "GROK_ASK_USER_QUESTION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
+    "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID", "GROK_SESSION_ID",
+    "T3CODE_THREAD_ID", "AGENT_PM_KIT_WORKER",
+  ]),
+}) + "\n");
+if (mode === "hold") {
+  spawn(process.execPath, ["-e", process.env.WORKER_STUB_HOLD], { stdio: "ignore", windowsHide: true });
+  return;
+}
+if (mode === "change") fs.writeFileSync("grok.txt", "changed");
+if (mode === "effort-note" || mode === "effort-note-fail") {
+  console.error("Grok 4.7 has no effort levels; ignoring");
+}
+if (mode === "effort-note-fail") {
+  process.exitCode = 1;
+  return;
+}
+if (mode === "refusal") {
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, stopReason: "refusal", result: "cannot comply", session_id: sid }, null, 2));
+  return;
+}
+if (mode === "max-tokens") {
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, stopReason: "max_tokens", result: "", session_id: sid }));
+  return;
+}
+if (mode === "empty-result") {
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, stopReason: "end_turn", result: "   ", session_id: sid }));
+  return;
+}
+if (mode === "denied") {
+  console.error("permission required: Bash(git push origin main) was not run");
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, stopReason: "end_turn", result: "Blocked push\nStatus: grok denied\n", session_id: sid }, null, 2));
+  return;
+}
+console.log(JSON.stringify({
+  type: "result",
+  subtype: "success",
+  is_error: false,
+  stopReason: "end_turn",
+  result: "Grok report\nStatus: grok hand-back\n",
+  text: "Grok report\nStatus: grok hand-back\n",
+  sessionId: sid,
+  session_id: sid,
+}, null, 2));
+`;
+
 async function until(check, label) {
   const deadline = Date.now() + LIMIT;
   for (;;) {
@@ -210,6 +273,7 @@ async function fixture(body) {
   const stub = path.join(home, "codex-stub.cjs");
   const agyStub = path.join(home, "agy-stub.cjs");
   const claudeStub = path.join(home, "claude-stub.cjs");
+  const grokStub = path.join(home, "grok-stub.cjs");
   const stubOut = path.join(home, "stub-out");
   const codexHome = path.join(home, ".codex");
   const brief = path.join(home, "brief.md");
@@ -227,6 +291,7 @@ async function fixture(body) {
     WORKER_RUN_CODEX: JSON.stringify([process.execPath, stub]),
     WORKER_RUN_AGY: JSON.stringify([process.execPath, agyStub]),
     WORKER_RUN_CLAUDE: JSON.stringify([process.execPath, claudeStub]),
+    WORKER_RUN_GROK: JSON.stringify([process.execPath, grokStub]),
     WORKER_STUB_OUT: stubOut,
     WORKER_STUB_HOLD: `setInterval(() => require("node:fs").existsSync(${JSON.stringify(keep)}) || process.exit(), ${POLL}); setTimeout(() => process.exit(), ${LIMIT * 2});`,
   };
@@ -235,6 +300,8 @@ async function fixture(body) {
   delete env.T3CODE_THREAD_ID;
   delete env.CODEX_THREAD_ID;
   delete env.ANTIGRAVITY_CONVERSATION_ID;
+  delete env.CURSOR_CONVERSATION_ID;
+  delete env.GROK_SESSION_ID;
   const clients = new Map();
   const cli = (args, { cwd = project, mode = "clean", extra = {}, input, entry = ENTRY } = {}) =>
     new Promise((resolve, reject) => {
@@ -282,7 +349,7 @@ async function fixture(body) {
   };
   const config = (...args) => exec(process.execPath, [CONFIG, ...args]);
   const enable = (harnesses = ["codex"]) => config("set", "worker.headless_harnesses", JSON.stringify(harnesses));
-  const startArgs = (args = [], harness = "codex", model = harness === "antigravity" ? AGY_MODEL : harness === "claude-code" ? CLAUDE_MODEL : MODEL) => ["start", "--harness", harness, "--model", model, "--effort", EFFORT, ...args, brief];
+  const startArgs = (args = [], harness = "codex", model = harness === "antigravity" ? AGY_MODEL : harness === "claude-code" ? CLAUDE_MODEL : harness === "grok" ? GROK_MODEL : MODEL) => ["start", "--harness", harness, "--model", model, "--effort", EFFORT, ...args, brief];
   const runDir = (id) => path.join(runs, id);
   const manifest = (id) => read(path.join(runDir(id), "run.json"));
   const result = (id) => read(path.join(runDir(id), "result.json"));
@@ -323,6 +390,16 @@ async function fixture(body) {
       .filter(Boolean)
       .map((l) => JSON.parse(l));
   };
+  const grokCalls = () => {
+    const file = path.join(stubOut, "grok-calls.jsonl");
+    if (!fs.existsSync(file)) return [];
+    return fs
+      .readFileSync(file, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  };
 
   try {
     fs.mkdirSync(project);
@@ -330,6 +407,7 @@ async function fixture(body) {
     fs.writeFileSync(stub, STUB);
     fs.writeFileSync(agyStub, AGY_STUB);
     fs.writeFileSync(claudeStub, CLAUDE_STUB);
+    fs.writeFileSync(grokStub, GROK_STUB);
     fs.writeFileSync(keep, "");
     git("init", "-b", "main");
     git("config", "user.name", "Worker test");
@@ -341,7 +419,7 @@ async function fixture(body) {
     fs.mkdirSync(path.dirname(ledger), { recursive: true });
     fs.writeFileSync(path.join(project, ".git", "info", "exclude"), "/docs/\n");
     fs.writeFileSync(path.join(path.dirname(ledger), ".project-docs"), "");
-    return await body({ home, state, codexHome, stubOut, external, project, runs, ledger, routing, cli, git, enable, config, putBrief, brief, startArgs, start, runDir, result, join, wait, grandchild, agyCalls, claudeCalls, run: manifest, exec });
+    return await body({ home, state, codexHome, stubOut, external, project, runs, ledger, routing, cli, git, enable, config, putBrief, brief, startArgs, start, runDir, result, join, wait, grandchild, agyCalls, claudeCalls, grokCalls, run: manifest, exec });
   } finally {
     // Let in-flight starts reach their PID hand-off before inspecting the manifests. Each client has its own bound.
     await Promise.all(clients.values());
@@ -393,20 +471,25 @@ test("harnesses prints each harness's setting and executable, or why it cannot s
     assert.match(off[0], /^codex off \S/);
     assert.match(off[1], /^antigravity off \S/);
     assert.match(off[2], /^claude-code off \S/);
-    assert.match(off[3], /^change: .*worker\.headless_harnesses '\["codex","antigravity","claude-code"\]'$/);
-    f.enable(["antigravity", "claude-code"]);
+    assert.match(off[3], /^grok off \S/);
+    assert.match(off[4], /^change: .*worker\.headless_harnesses '\["codex","antigravity","claude-code","grok"\]'$/);
+    f.enable(["antigravity", "claude-code", "grok"]);
     const bin = path.join(f.home, "no-harness");
     fs.mkdirSync(bin);
-    const bare = await lines({ extra: { PATH: bin, WORKER_RUN_CODEX: undefined, WORKER_RUN_CLAUDE: undefined } });
+    const bare = await lines({ extra: { PATH: bin, WORKER_RUN_CODEX: undefined, WORKER_RUN_CLAUDE: undefined, WORKER_RUN_GROK: undefined } });
     assert.equal(bare[0], "codex off missing: codex was not found on PATH");
     assert.match(bare[1], /^antigravity on (?!missing)/);
     assert.equal(bare[2], "claude-code on missing: claude was not found on PATH");
+    assert.equal(bare[3], "grok on missing: grok was not found (tools.json, PATH, ~/.grok/bin)");
     const fakeClaude = path.join(bin, "claude-recorded");
+    const fakeGrok = path.join(bin, "grok-recorded");
     fs.writeFileSync(fakeClaude, "");
+    fs.writeFileSync(fakeGrok, "");
     fs.mkdirSync(f.state, { recursive: true });
-    fs.writeFileSync(path.join(f.state, "tools.json"), JSON.stringify({ claude: fakeClaude }));
-    const fromTools = await lines({ extra: { PATH: bin, WORKER_RUN_CLAUDE: undefined } });
+    fs.writeFileSync(path.join(f.state, "tools.json"), JSON.stringify({ claude: fakeClaude, grok: fakeGrok }));
+    const fromTools = await lines({ extra: { PATH: bin, WORKER_RUN_CLAUDE: undefined, WORKER_RUN_GROK: undefined } });
     assert.equal(fromTools[2], `claude-code on ${fakeClaude}`);
+    assert.equal(fromTools[3], `grok on ${fakeGrok}`);
   }));
 
 test("--from starts the worktree at another run's branch and refuses an unknown one", () =>
@@ -1251,8 +1334,18 @@ test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) 
     assert.match(a2Wait.out, /escalations=none/);
   }));
 
-test("every harness env drops the PM's T3CODE_* and inherited AGENT_PM_KIT_WORKER and sets the run's own", () => {
-  const pm = { T3CODE_THREAD_ID: "mcp:pm-thread", T3CODE_EXTRA: "drop-me", AGENT_PM_KIT_WORKER: "pm-run", KEEP_ME: "kept" };
+test("every harness env drops all PM session vars, T3CODE_* and inherited AGENT_PM_KIT_WORKER and sets the run's own", () => {
+  const pm = {
+    T3CODE_THREAD_ID: "mcp:pm-thread",
+    T3CODE_EXTRA: "drop-me",
+    AGENT_PM_KIT_WORKER: "pm-run",
+    CLAUDE_CODE_SESSION_ID: "claude-pm",
+    CODEX_THREAD_ID: "codex-pm",
+    ANTIGRAVITY_CONVERSATION_ID: "agy-pm",
+    CURSOR_CONVERSATION_ID: "cursor-pm",
+    GROK_SESSION_ID: "grok-pm",
+    KEEP_ME: "kept",
+  };
   const saved = Object.fromEntries(Object.keys(pm).map((k) => [k, process.env[k]]));
   Object.assign(process.env, pm);
   try {
@@ -1263,10 +1356,14 @@ test("every harness env drops the PM's T3CODE_* and inherited AGENT_PM_KIT_WORKE
         [],
         name,
       );
+      for (const key of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID", "GROK_SESSION_ID"]) {
+        assert.equal(env[key], undefined, `${name} kept ${key}`);
+      }
       assert.equal(env.AGENT_PM_KIT_WORKER, "run-42", name);
       assert.equal(env.KEEP_ME, "kept", name);
     }
     assert.equal(HARNESS_TABLE.antigravity.env({ id: "run-42", account: null }).AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+    assert.equal(HARNESS_TABLE.grok.env({ id: "run-42", account: null }).GROK_ASK_USER_QUESTION, "0");
   } finally {
     for (const [k, v] of Object.entries(saved))
       if (v === undefined) delete process.env[k];
@@ -1445,4 +1542,119 @@ test("dispatch_session falls back to ANTIGRAVITY_CONVERSATION_ID when CLAUDE_COD
     const r2 = f.run(`${r1.id}.2`);
     await f.join(r2);
     assert.equal(r2.dispatch_session, agyPmSession);
+  }));
+
+test("grok: start/resume argv, pre-generated session id (also killed), note + rules prefix, env, and outcomes", () =>
+  fixture(async (f) => {
+    f.enable(["grok"]);
+    // Simulate T3 grok setup recorded as imported (writes no rule file): headless grok must still inject shared + worker rules.
+    fs.mkdirSync(f.state, { recursive: true });
+    fs.writeFileSync(path.join(f.state, "setup.json"), JSON.stringify({ platforms: { grok: { choice: "import" } } }));
+    // Private project rules in .agents/ must also be injected for headless grok.
+    fs.mkdirSync(path.join(f.project, ".agents"), { recursive: true });
+    fs.writeFileSync(path.join(f.project, ".agents", "AGENTS.md"), "Private grok project rule.\n");
+    fs.writeFileSync(path.join(f.project, ".git", "info", "exclude"), "/docs/\n/.agents/\n");
+
+    const rawBrief = f.putBrief("grok-work");
+    for (const [args, pattern] of [
+      [["--network"], /does not support --network/],
+      [["--account", "work"], /--account is not valid/],
+    ]) {
+      const refused = await f.cli(f.startArgs(args, "grok"));
+      assert.equal(refused.code, 2, refused.err);
+      assert.match(refused.err, pattern);
+    }
+
+    const extraEnv = {
+      CLAUDE_CODE_SESSION_ID: "claude-pm",
+      CODEX_THREAD_ID: "codex-pm",
+      ANTIGRAVITY_CONVERSATION_ID: "agy-pm",
+      CURSOR_CONVERSATION_ID: "cursor-pm",
+      GROK_SESSION_ID: "grok-pm",
+      T3CODE_THREAD_ID: "thread:pm",
+    };
+    const r1 = await f.start(["--isolation", "none"], { mode: "effort-note", extra: extraEnv }, "grok");
+    assert.match(r1.session, /^[0-9a-f-]{36}$/i);
+    const w1 = await f.wait(r1.id);
+    assert.equal(w1.code, 0, w1.out + w1.err);
+    await f.join(r1);
+    assert.equal(f.result(r1.id).status, "completed");
+    assert.equal(f.result(r1.id).session, r1.session);
+    assert.deepEqual(f.result(r1.id).escalations, []);
+    assert.match(w1.out, /^Status: grok hand-back$/m);
+
+    const call1 = f.grokCalls()[0];
+    assert.deepEqual(call1.argv, ["-p", "-", "--cwd", f.project, "--trust", "-m", GROK_MODEL, "--effort", EFFORT, "-s", r1.session, "--always-approve", "--deny", "Bash(git push*)", "--no-subagents", "--no-memory", "--no-auto-update", "--output-format", "json"]);
+    assert.match(call1.prompt, /^Skills by path:/m);
+    assert.match(call1.prompt, /^Worker rules:/m);
+    assert.match(call1.prompt, /^# Worker$/m);
+    assert.match(call1.prompt, /^# Roles$/m); // shared rule included despite platforms.grok.choice = import
+    assert.match(call1.prompt, /Private grok project rule\./);
+    assert.ok(call1.prompt.endsWith(`\n\n${rawBrief}`), call1.prompt);
+    assert.equal(call1.env.GROK_ASK_USER_QUESTION, "0");
+    assert.equal(call1.env.AGENT_PM_KIT_WORKER, r1.id);
+    for (const k of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID", "GROK_SESSION_ID", "T3CODE_THREAD_ID"]) {
+      assert.equal(call1.env[k], null, `grok kept ${k}`);
+    }
+
+    // Resume passes -r <session> instead of -s
+    const cont = await f.cli(["continue", r1.id, "second turn"], { mode: "clean" });
+    assert.equal(cont.code, 0, cont.err);
+    assert.equal((await f.wait(r1.id)).code, 0);
+    await f.join(f.run(`${r1.id}.2`));
+    const call2 = f.grokCalls()[1];
+    assert.deepEqual(call2.argv, ["-p", "-", "--cwd", f.project, "--trust", "-m", GROK_MODEL, "--effort", EFFORT, "-r", r1.session, "--always-approve", "--deny", "Bash(git push*)", "--no-subagents", "--no-memory", "--no-auto-update", "--output-format", "json"]);
+    assert.equal(call2.prompt, "second turn");
+
+    // Killed run keeps our pre-generated session id so continue can resume it
+    f.putBrief("grok-kill");
+    const rKill = await f.start(["--isolation", "none"], { mode: "hold" }, "grok");
+    assert.match(rKill.session, /^[0-9a-f-]{36}$/i);
+    assert.equal((await f.cli(["stop", rKill.id, "--reason", "killed early"])).code, 0);
+    await f.join(rKill);
+    assert.equal(f.result(rKill.id).status, "cancelled");
+    assert.equal(f.result(rKill.id).session, rKill.session);
+    assert.equal((await f.cli(["continue", rKill.id, "resume killed"], { mode: "clean" })).code, 0);
+    assert.equal((await f.wait(rKill.id)).code, 0);
+    await f.join(f.run(`${rKill.id}.2`));
+    const callKillResume = f.grokCalls().at(-1);
+    assert.equal(callKillResume.argv[callKillResume.argv.indexOf("-r") + 1], rKill.session);
+
+    // Outcomes: refusal + max_tokens (exit 0 -> failed naming stopReason), empty result, denial line, effort note not taken as failure cause
+    f.putBrief("grok-refusal");
+    const rRef = await f.start(["--isolation", "none"], { mode: "refusal" }, "grok");
+    assert.equal((await f.wait(rRef.id)).code, 1);
+    await f.join(rRef);
+    assert.equal(f.result(rRef.id).status, "failed");
+    assert.match(f.result(rRef.id).error, /stopReason refusal/);
+
+    f.putBrief("grok-tokens");
+    const rTok = await f.start(["--isolation", "none"], { mode: "max-tokens" }, "grok");
+    assert.equal((await f.wait(rTok.id)).code, 1);
+    await f.join(rTok);
+    assert.equal(f.result(rTok.id).status, "failed");
+    assert.match(f.result(rTok.id).error, /stopReason max_tokens/);
+
+    f.putBrief("grok-empty");
+    const rEmp = await f.start(["--isolation", "none"], { mode: "empty-result" }, "grok");
+    assert.equal((await f.wait(rEmp.id)).code, 1);
+    await f.join(rEmp);
+    assert.equal(f.result(rEmp.id).status, "failed");
+    assert.equal(f.result(rEmp.id).error, "empty result");
+
+    f.putBrief("grok-denied");
+    const rDen = await f.start(["--isolation", "none"], { mode: "denied" }, "grok");
+    const wDen = await f.wait(rDen.id);
+    assert.equal(wDen.code, 0, wDen.out + wDen.err);
+    await f.join(rDen);
+    assert.deepEqual(f.result(rDen.id).denials, ["permission required: Bash(git push origin main) was not run"]);
+    assert.match(wDen.out, /denials=1/);
+    assert.match(wDen.out, /^denial: permission required: Bash\(git push origin main\) was not run$/m);
+
+    f.putBrief("grok-note-fail");
+    const rNote = await f.start(["--isolation", "none"], { mode: "effort-note-fail" }, "grok");
+    assert.equal((await f.wait(rNote.id)).code, 1);
+    await f.join(rNote);
+    assert.equal(f.result(rNote.id).status, "failed");
+    assert.equal(f.result(rNote.id).error, "grok exit 1"); // effort note on stderr is not taken as the failure cause
   }));

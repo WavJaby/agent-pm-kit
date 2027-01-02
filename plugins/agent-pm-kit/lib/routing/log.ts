@@ -325,6 +325,7 @@ export const PROVIDERS = [
   ["codex", "codex", ["reasoningEffort"]],
   ["antigravity", "antigravity", ["thought_level"]],
   ["cursor", "grok", ["reasoning_effort", "effort"]],
+  ["grok", "grok", ["effort"]],
 ] as const;
 
 /** The candidate's budget: an Antigravity model's quota group; codex; grok (one account whatever the route); for Claude the given acct (headless), else the account whose accounts.json t3_provider is the call's, else (a native Agent) the session's; `?` = unknown. */
